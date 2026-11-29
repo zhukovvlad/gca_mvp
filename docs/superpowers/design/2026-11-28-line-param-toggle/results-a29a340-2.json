@@ -1,0 +1,109 @@
+{
+ "database": "gca_dev",
+ "tender": 7,
+ "round": 23,
+ "offer": 76,
+ "series": 1,
+ "rounds": 3,
+ "threshold_s": 1.5,
+ "lines": {
+  "vitrazh": {
+   "position_item_id": 223872,
+   "ignore": {
+    "plain": null,
+    "catalog": "",
+    "loosen": "234"
+   },
+   "median_s": {
+    "plain": 0.648,
+    "catalog": 0.528,
+    "loosen": 0.508
+   },
+   "runs_s": {
+    "plain": [
+     0.648,
+     0.714,
+     0.511
+    ],
+    "catalog": [
+     0.441,
+     0.528,
+     0.661
+    ],
+    "loosen": [
+     0.524,
+     0.508,
+     0.464
+    ]
+   },
+   "preview_state": {
+    "plain": "no_history",
+    "catalog": "no_history",
+    "loosen": "comparable"
+   },
+   "preview_rung": {
+    "plain": null,
+    "catalog": null,
+    "loosen": 2
+   }
+  },
+  "zhb": {
+   "position_item_id": 223663,
+   "ignore": {
+    "plain": null,
+    "catalog": "343",
+    "loosen": "343,342",
+    "tighten": ""
+   },
+   "median_s": {
+    "plain": 0.61,
+    "catalog": 0.53,
+    "loosen": 0.419,
+    "tighten": 0.424
+   },
+   "runs_s": {
+    "plain": [
+     0.435,
+     0.61,
+     0.638
+    ],
+    "catalog": [
+     0.552,
+     0.391,
+     0.53
+    ],
+    "loosen": [
+     0.419,
+     0.378,
+     0.465
+    ],
+    "tighten": [
+     0.424,
+     0.411,
+     0.655
+    ]
+   },
+   "preview_state": {
+    "plain": "no_history",
+    "catalog": "no_history",
+    "loosen": "no_history",
+    "tighten": "no_history"
+   },
+   "preview_rung": {
+    "plain": null,
+    "catalog": null,
+    "loosen": null,
+    "tighten": null
+   }
+  }
+ },
+ "same": {
+  "vitrazh/catalog_equals_plain": true,
+  "vitrazh/plain_unchanged_after_preview": true,
+  "zhb/catalog_equals_plain": true,
+  "zhb/plain_unchanged_after_preview": true,
+  "stage_cache_generation_kept": true
+ },
+ "worst_preview_median_s": 0.508,
+ "within_threshold": true
+}
