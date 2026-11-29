@@ -315,7 +315,10 @@ function PanelContent({
   // Просмотр правила пользователя (спека А12 §5 п. 4, 6): ничего не пишет, решений строки не показывает.
   const preview = data.rule?.preview ?? null;
   const previewing = preview !== null;
-  const canAct = canEdit && !previewing;
+  // Режим правила пользователя: просмотр пришёл или правило выбрано, а ответ ещё грузится (placeholderData
+  // держит обычный ответ). Запись в этом режиме закрыта, иначе клавиатура обходит серый слой (спека А12: цель не меняется).
+  const ruleMode = previewing || ignored !== null;
+  const canAct = canEdit && !ruleMode;
   const noAnalogsInPreview =
     previewing &&
     line.kind === "work" &&
@@ -347,7 +350,7 @@ function PanelContent({
           {line.kind === "work" && <LineZoneBlock chain={data.zone_chain} canEdit={canAct} answer={answer} />}
         </Section>
       )}
-      <Prices line={line} vat={vat} vatRate={vatRate} hideToOurs={previewing} />
+      <Prices line={line} vat={vat} vatRate={vatRate} hideToOurs={ruleMode} />
       <WorkParamsSection
         params={line.params}
         basis={line.params_basis}
@@ -425,10 +428,10 @@ function PanelContent({
           >
             {lumpWhy(line.lump, vat, vatRate)}
           </p>
-          {!previewing && <LumpBlock line={line} canEdit={canEdit} vat={vat} />}
+          {!ruleMode && <LumpBlock line={line} canEdit={canEdit} vat={vat} />}
         </Section>
       )}
-      {line.kind === "work" && !previewing && line.choice?.kind === "reference" && (
+      {line.kind === "work" && !ruleMode && line.choice?.kind === "reference" && (
         <ReferenceTarget
           tenderId={tenderId}
           roundId={roundId}
@@ -448,11 +451,11 @@ function PanelContent({
           data={data}
           vat={vat}
           canEdit={canEdit}
-          readOnly={previewing}
+          readOnly={ruleMode}
         />
       )}
       {/* У строки со ступенью блок поправки стоит в «Сравнении» сразу под карточками (макет, состояние 3). */}
-      {!previewing && line.state !== "lump_sum" && line.lump !== null && !(line.kind === "work" && line.work_rung !== null) && (
+      {!ruleMode && line.state !== "lump_sum" && line.lump !== null && !(line.kind === "work" && line.work_rung !== null) && (
         <LumpBlock line={line} canEdit={canEdit} vat={vat} />
       )}
       {line.rungs.length > 0 && (
@@ -488,12 +491,12 @@ function PanelContent({
           onSaved={() => onRung(null)}
         />
       )}
-      {!previewing && data.parts_reference.length > 0 && (
+      {!ruleMode && data.parts_reference.length > 0 && (
         <Section title={SHEET_SECTION.parts} testId="sheet-parts">
           <PartsReference groups={data.parts_reference} vat={vat} unit={line.unit} />
         </Section>
       )}
-      {!previewing && (
+      {!ruleMode && (
         <ReferencePanel
           tenderId={tenderId}
           roundId={roundId}
@@ -504,7 +507,7 @@ function PanelContent({
           canEdit={canEdit}
         />
       )}
-      {!previewing && data.group_lines.length > 0 && <Family line={line} groupLines={data.group_lines} vat={vat} />}
+      {!ruleMode && data.group_lines.length > 0 && <Family line={line} groupLines={data.group_lines} vat={vat} />}
       {data.contracts.length > 0 && <Contracts contracts={data.contracts} vat={vat} />}
       {data.vat_dropped.length > 0 && (
         <Section title={SHEET_SECTION.vatDropped} testId="sheet-vat-dropped">
@@ -518,7 +521,7 @@ function PanelContent({
           </ul>
         </Section>
       )}
-      {!previewing && (
+      {!ruleMode && (
         <Section title={SHEET_SECTION.export} testId="sheet-export">
           <ExportBlock
             tenderId={tenderId}

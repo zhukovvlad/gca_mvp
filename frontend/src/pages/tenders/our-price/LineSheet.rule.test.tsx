@@ -383,6 +383,84 @@ describe("просмотр: что скрыто и что не меняется"
   });
 });
 
+describe("запись закрыта, пока грузится просмотр (ревью Codex, P2)", () => {
+  const withTarget = (): OurPriceLineView =>
+    normalView({
+      analogs: [
+        ourPriceAnalogFixture({ analog_id: 8001, is_lowest: true }),
+        ourPriceAnalogFixture({ analog_id: 8002, contract_id: 102, is_freshest: true }),
+      ],
+    });
+
+  /** Все не-GET запросы страницы: запись по цели и по другим путям панели. */
+  const watchWrites = () => {
+    const writes: string[] = [];
+    const onStart = ({ request }: { request: Request }) => {
+      if (request.method !== "GET") writes.push(`${request.method} ${new URL(request.url).pathname}`);
+    };
+    server.events.on("request:start", onStart);
+    return { writes, stop: () => server.events.removeListener("request:start", onStart) };
+  };
+
+  /** Табом идём по странице и жмём Enter на карточке «Самая низкая», если фокус до неё дошёл. */
+  const tabToLowestAndEnter = async () => {
+    const lowest = screen.getByTestId("figure-lowest");
+    let reached = false;
+    for (let i = 0; i < 80 && !reached; i += 1) {
+      await userEvent.tab();
+      reached = lowest.contains(document.activeElement);
+    }
+    if (reached) await userEvent.keyboard("{Enter}");
+    return reached;
+  };
+
+  it("до: в обычном ответе Tab и Enter на «Самая низкая» шлют запись", async () => {
+    serve({ normal: withTarget });
+    renderSheet();
+    await screen.findByTestId("figure-lowest");
+    const spy = watchWrites();
+    try {
+      expect(await tabToLowestAndEnter()).toBe(true);
+      await waitFor(() => expect(spy.writes.length).toBeGreaterThan(0));
+      expect(spy.writes.some((w) => w.includes("/target"))).toBe(true);
+    } finally {
+      spy.stop();
+    }
+  });
+
+  it("после: ответ с ignore ещё не пришёл — карточка недоступна с клавиатуры, запросов записи нет", async () => {
+    let release: (v: OurPriceLineView) => void = () => {};
+    const gate = new Promise<OurPriceLineView>((resolve) => {
+      release = resolve;
+    });
+    const asked = serve({ normal: withTarget });
+    server.use(
+      http.get(LINE_PATH, async ({ request }) => {
+        asked.push(request.url);
+        if (ignoreOf(request.url) === null) return HttpResponse.json(withTarget());
+        return HttpResponse.json(await gate);
+      })
+    );
+    renderSheet();
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await waitFor(() => expect(asked.some((u) => ignoreOf(u) !== null)).toBe(true));
+    expect(screen.queryByTestId(BANNER)).not.toBeInTheDocument();
+    const spy = watchWrites();
+    try {
+      expect(await tabToLowestAndEnter()).toBe(false);
+      expect(within(screen.getByTestId("figure-lowest")).queryByRole("button")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("sheet-export")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("sheet-reference-search")).not.toBeInTheDocument();
+      expect(spy.writes).toEqual([]);
+    } finally {
+      release(previewView([GLASS, LOAD], { analogs: withTarget().analogs }));
+      await screen.findByTestId(BANNER);
+      spy.stop();
+    }
+    expect(spy.writes).toEqual([]);
+  });
+});
+
 describe("просмотр: нет аналогов", () => {
   const noAnalogs = (reason: "composite" | "no_analogs" = "no_analogs") => (ignore: number[]) => {
     const view = previewView(ignore);
