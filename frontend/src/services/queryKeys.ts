@@ -218,9 +218,23 @@ export const qk = {
       positionItemId: number,
       level: string | null,
       scope: string | null,
-      seriesId: number | null
+      seriesId: number | null,
+      /** Правило пользователя (спека А12 §5 п. 3): отсортированный список или `null` - правило каталога. */
+      ignore: number[] | null = null
     ) =>
-      ["tenders", "our-price", "line", tenderId, roundId, offerId, positionItemId, level, scope, seriesId] as const,
+      [
+        "tenders",
+        "our-price",
+        "line",
+        tenderId,
+        roundId,
+        offerId,
+        positionItemId,
+        level,
+        scope,
+        seriesId,
+        ignore === null ? null : [...ignore].sort((a, b) => a - b),
+      ] as const,
     /** Поиск справочных строк строки КП: под префиксом панелей, решение по строке обновляет и его. */
     ourPriceReferenceSearch: (
       tenderId: number,

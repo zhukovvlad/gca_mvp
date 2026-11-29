@@ -33,6 +33,7 @@ pytestmark = pytest.mark.integration
 D = Decimal
 
 PARAM_KEYS = {
+    "parameter_id",
     "name",
     "role",
     "value",

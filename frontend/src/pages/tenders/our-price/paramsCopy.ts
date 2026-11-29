@@ -78,6 +78,19 @@ function nearestMatchText(nearest: LineParam["nearest"]): string {
 }
 
 /**
+ * Подпись применения под переключателем «при подборе» (спека А12 §5 п. 2): только когда применение
+ * отличается от положения переключателя. Положение «должен совпасть» при `match = ignored` не бывает.
+ */
+export function applyNote(param: LineParam, position: "required" | "ignored"): string | null {
+  if (position !== "ignored") return null;
+  if (param.match === "required") return "сейчас совпал: найдены точные аналоги";
+  if (param.match === "same_set") return `по-прежнему нужен такой же набор: ${param.value ?? ""}`;
+  if (param.match === "nearest") return nearestMatchText(param.nearest);
+  if (param.match === "matched") return "совпал";
+  return null;
+}
+
+/**
  * Приписка к значению в таблице (спека §2.7): правило подбора у главного параметра - только при
  * основании `rung`; «(из разделов)» у значения из разделов смет. Обе - одной строкой, источник первым.
  */
@@ -117,6 +130,21 @@ export const PARAMS_COPY = {
   catalogHint: "(аналогов нет — настройка каталога)",
   matchHint:
     "Не учитывается — значение не сравнивается; сборные строки договоров при этом не берутся. Нужен такой же набор — строка договора должна быть сборной из тех же частей.",
+  /** Переключатель правила подбора и плашка просмотра (спека А12 §5). */
+  rule: {
+    column: "При подборе",
+    required: "должен совпасть",
+    ignored: "не учитывать",
+    previewTitle: "Просмотр: ваше правило подбора",
+    previewTail: "Цифры строки в таблице, итоги, цель и файл подрядчику не меняются.",
+    reset: "Как считает система",
+    changed: (catalog: "required" | "ignored"): string =>
+      `изменено вами · в каталоге: ${catalog === "required" ? "должен совпасть" : "не учитывать"}`,
+    ignoredLine: (items: Array<{ name: string; by: "user" | "catalog" }>): string =>
+      `Не учитывается: ${items.map((i) => `${lowerFirst(i.name)} (${i.by === "user" ? "вы" : "каталог"})`).join(", ")}`,
+    requiredLine: (items: Array<{ name: string }>): string =>
+      `Должен совпасть: ${items.map((i) => `${lowerFirst(i.name)} (вы)`).join(", ")}`,
+  },
   pathNote:
     "Значение «из разделов смет» общее для строк каталога с этим наименованием; они бывают из разных разделов и смет, какой раздел дал значение — не хранится.",
 } as const;

@@ -113,6 +113,8 @@ class FamilyLadderInfo:
     names: Mapping[int, str]
     #: parameter_id -> шкала главного точного параметра; только параметры-шкалы (спека ближайшего значения §1).
     scales: Mapping[int, Scale] = field(default_factory=dict)
+    #: Правило пользователя панели (спека А12 §3 п. 2): только ступени 2 и 4; ступень 2 и при пустом наборе.
+    values_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -599,7 +601,7 @@ def ladder_for(
     def _dropped_on_first_rung() -> tuple[int, ...]:
         """Без ступени — выпавшие в первой паре «область, ступень», где они нашлись бы (порядок подбора)."""
         for scope in scopes:
-            for rung_no in _RUNGS:
+            for rung_no in search.rungs:
                 found = dropped_on(scope, rung_no, set())
                 if found:
                     return tuple(sorted(found))
@@ -739,10 +741,13 @@ class _Search:
         self.excluded = excluded
         self.tender_class_id = tender_class_id
         info = history.families.get(kp.family_id)
+        # Правило пользователя (спека А12 §3 п. 2-3): только ступени 2 и 4, ступень 2 и при пустом наборе.
+        self.values_only = info is not None and info.values_only
+        self.rungs: tuple[RungNo, ...] = (2, 4) if self.values_only else _RUNGS
         self.releasable_ladder = (
             info is not None
             and kp.schema_id == info.schema_id
-            and any(p in info.releasable_ids for p in info.main_parameter_ids)
+            and (self.values_only or any(p in info.releasable_ids for p in info.main_parameter_ids))
         )
         required = _required_ids(info)
         self.kp_values = _values_key(kp.main_values, kp.forms, kp.conflicted, required, _releasable_ids(info))
@@ -811,7 +816,7 @@ class _Search:
         return True
 
     def pairs(self) -> list[ExcludedStep]:
-        return [(scope, rung_no) for scope in self.scopes for rung_no in _RUNGS]
+        return [(scope, rung_no) for scope in self.scopes for rung_no in self.rungs]
 
     def picked_in(self, scope: ZoneScope, rung_no: RungNo) -> list[_Candidate]:
         return [c for c in self.known(scope, rung_no) if self.class_fits(rung_no, c.contract)]

@@ -2923,6 +2923,7 @@ export function nodeTotalsFixture(
 /** Параметр строки: по умолчанию главный, из наименования, «должен совпасть». */
 export function ourPriceParamFixture(overrides: Partial<LineParam> = {}): LineParam {
   return {
+    parameter_id: 100,
     name: "Параметр 1",
     role: "main",
     value: "значение 1",
@@ -2993,9 +2994,9 @@ export function ourPriceLineFixture(overrides: Partial<OurPriceLine> = {}): OurP
     // Ступень семьи `v` (ниже): правила подбора описывают фактический подбор, главные - `required`.
     params_basis: "rung",
     params: [
-      ourPriceParamFixture({ name: "Тип конструкции", value: "стены" }),
-      ourPriceParamFixture({ name: "Марка по водонепроницаемости", value: "W6" }),
-      ourPriceParamFixture({ name: "Цвет", role: "secondary", value: "серый", match: "ignored" }),
+      ourPriceParamFixture({ parameter_id: 11, name: "Тип конструкции", value: "стены" }),
+      ourPriceParamFixture({ parameter_id: 12, name: "Марка по водонепроницаемости", value: "W6" }),
+      ourPriceParamFixture({ parameter_id: 13, name: "Цвет", role: "secondary", value: "серый", match: "ignored" }),
     ],
     state: "comparable",
     waiting_admin: false,
@@ -3290,6 +3291,7 @@ export function ourPriceLineViewFixture(
     vat_dropped: [],
     zone_chain: null,
     comment: { kind: "template", text: KP_FILE_TEMPLATE_TEXT, template_text: KP_FILE_TEMPLATE_TEXT },
+    rule: null,
   };
 }
 

@@ -3692,6 +3692,8 @@ export type ParamsBasis = "rung" | "catalog";
 
 /** Параметр строки с названием, значением и источником (спека параметров варианта §2.4). */
 export interface LineParam {
+  /** Id параметра схемы: по нему переключатель «при подборе» шлёт правило (спека А12 §4.1). */
+  parameter_id: number;
   name: string;
   role: "main" | "secondary";
   value: string | null;
@@ -3705,6 +3707,18 @@ export interface LineParam {
   nearest: { values: string[]; without_value: boolean } | null;
   /** Главный параметр работы, который схема семьи отпускает на ступенях 2 и 4 (спека параметров варианта, ред. 4). */
   releasable: boolean;
+}
+
+/** Просмотр правила пользователя: кто снял параметр и что пользователь пометил «должен совпасть» (спека А12 §4.2). */
+export interface LineRulePreview {
+  ignored: Array<{ parameter_id: number; name: string; by: "user" | "catalog" }>;
+  required_by_user: Array<{ parameter_id: number; name: string }>;
+}
+
+/** Правило подбора строки: правило каталога и, в просмотре, разбор правила пользователя (спека А12 §4.1). */
+export interface LineRule {
+  catalog_ignored: number[];
+  preview: LineRulePreview | null;
 }
 
 /** Статья со своей цепочкой от корня классификатора; `chain` кончается самой статьёй. */
@@ -4177,6 +4191,8 @@ export interface OurPriceLineView {
    * шаблонный всегда (`null` у КП с неизвестной базой НДС).
    */
   comment: { kind: CommentKind | null; text: string | null; template_text: string | null };
+  /** `null` — переключателей нет (системная строка, комплект, строка без лестницы); спека А12 §4.1. */
+  rule: LineRule | null;
 }
 
 // ---------------------------------------------------------------------------

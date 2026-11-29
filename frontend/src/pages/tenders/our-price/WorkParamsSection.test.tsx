@@ -1,9 +1,10 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 
 import { ourPriceParamFixture } from "@/test/fixtures";
 import { renderWithProviders } from "@/test/utils";
-import type { LineParam, ParamsBasis } from "@/types/domain";
+import type { LineParam, LineRule, ParamsBasis } from "@/types/domain";
 
 import { WorkParamsSection } from "./WorkParamsSection";
 
@@ -177,5 +178,66 @@ describe("WorkParamsSection: подсказка и примечание", () => 
       ourPriceParamFixture({ name: "П2", value: null, source: "path_conflict" }),
     ]);
     expect(screen.queryByText(PATH_NOTE)).not.toBeInTheDocument();
+  });
+});
+
+describe("WorkParamsSection: переключатели правила (спека А12 §5)", () => {
+  const rule: LineRule = { catalog_ignored: [2], preview: null };
+  const main = (over: Partial<LineParam>) => ourPriceParamFixture({ role: "main", ...over });
+  const render = (
+    params: LineParam[],
+    over: { rule?: LineRule | null; ignored?: number[]; onToggle?: (id: number, ignored: boolean) => void } = {}
+  ) =>
+    renderWithProviders(
+      <WorkParamsSection
+        params={params}
+        basis="rung"
+        kind="work"
+        rule={over.rule === undefined ? rule : over.rule}
+        ignored={over.ignored}
+        onToggle={over.onToggle}
+      />
+    );
+
+  it("rule === null — переключателей нет, прежняя подпись", () => {
+    render([main({ parameter_id: 1, name: "П1", match: "required" })], { rule: null });
+    expect(screen.queryByRole("button", { name: "не учитывать" })).not.toBeInTheDocument();
+    expect(within(rows()[0]).getByText("должен совпасть")).toBeInTheDocument();
+  });
+
+  it("переключатель только у главного; положение — catalog_ignored, если набор не передан", () => {
+    render([
+      main({ parameter_id: 1, name: "П1" }),
+      main({ parameter_id: 2, name: "П2", match: "ignored" }),
+      ourPriceParamFixture({ parameter_id: 3, name: "П3", role: "secondary", match: "ignored" }),
+    ]);
+    const [a, b, c] = rows();
+    expect(within(a).getByRole("button", { name: "должен совпасть" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(b).getByRole("button", { name: "не учитывать" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(c).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(c).getByText("не учитывается")).toBeInTheDocument();
+  });
+
+  it("выбор другого положения вызывает onToggle(id, ignored); выбранное — ничего", async () => {
+    const onToggle = vi.fn();
+    render([main({ parameter_id: 1, name: "П1" })], { onToggle });
+    const row = rows()[0];
+    await userEvent.click(within(row).getByRole("button", { name: "должен совпасть" }));
+    expect(onToggle).not.toHaveBeenCalled();
+    await userEvent.click(within(row).getByRole("button", { name: "не учитывать" }));
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith(1, true);
+  });
+
+  it("подпись применения под переключателем и пометка изменённого", () => {
+    render([main({ parameter_id: 1, name: "П1", match: "required" })], { ignored: [1, 2] });
+    const row = rows()[0];
+    expect(within(row).getByRole("button", { name: "не учитывать" })).toHaveAttribute("aria-pressed", "true");
+    expect(row).toHaveTextContent("сейчас совпал: найдены точные аналоги");
+    expect(row).toHaveTextContent("изменено вами · в каталоге: должен совпасть");
+  });
+
+  it("положение каталога — пометки нет", () => {
+    render([main({ parameter_id: 2, name: "П2", match: "ignored" })], { ignored: [2] });
+    expect(rows()[0]).not.toHaveTextContent("изменено вами");
   });
 });

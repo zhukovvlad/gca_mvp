@@ -2940,7 +2940,8 @@ export function useOurPriceLine(
   offerId: number,
   positionItemId: number | null,
   rung: { level: RungLevel; scope: RungScope } | null,
-  seriesId: number | null
+  seriesId: number | null,
+  ignore: number[] | null = null
 ) {
   const queryKey = qk.tenders.ourPriceLine(
     tenderId,
@@ -2949,16 +2950,18 @@ export function useOurPriceLine(
     positionItemId ?? 0,
     rung?.level ?? null,
     rung?.scope ?? null,
-    seriesId
+    seriesId,
+    ignore
   );
   return useQuery({
     queryKey,
     queryFn: () =>
-      tendersApi.ourPriceLine(tenderId, roundId, offerId, positionItemId as number, rung, seriesId),
+      tendersApi.ourPriceLine(tenderId, roundId, offerId, positionItemId as number, rung, seriesId, ignore),
     enabled: positionItemId !== null,
     retry: false,
+    // Хвост ключа - ступень, область, ряд и правило: смена любого из них держит старые цифры под серым слоем.
     placeholderData: (previous, previousQuery) =>
-      keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 3),
+      keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 4),
   });
 }
 

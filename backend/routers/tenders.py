@@ -174,14 +174,17 @@ def our_price_offer(tender_id: int, round_id: int, offer_id: int,
 @router.get("/{tender_id}/rounds/{round_id}/our-price/offers/{offer_id}/lines/{position_item_id}")
 def our_price_line(tender_id: int, round_id: int, offer_id: int, position_item_id: int,
                    level: str | None = Query(default=None), scope: str | None = Query(default=None),
-                   inflation_series_id: int | None = Query(default=None), db: Session = Depends(get_db)):
+                   inflation_series_id: int | None = Query(default=None), ignore: str | None = Query(default=None),
+                   db: Session = Depends(get_db)):
     """Панель строки и предпросмотр ступени (спека 4а §2.5, §2.12). `level` и `scope`
     разбираются как строки: неполная пара, неизвестное значение и недоступная строке
-    ступень дают один код `unknown_rung` (422), а не валидационную форму FastAPI."""
+    ступень дают один код `unknown_rung` (422), а не валидационную форму FastAPI. `ignore` — правило
+    подбора пользователя, главные параметры через запятую (спека А12 §2): разбирается на сервере, любой
+    отказ — `rule_not_applicable` (422)."""
     try:
         return decimal_json(crud_our_price.build_line_view(
             db, tender_id, round_id, offer_id, position_item_id, level=level, scope=scope,
-            inflation_series_id=inflation_series_id))
+            inflation_series_id=inflation_series_id, ignore=ignore))
     except DomainError as e:
         raise_domain_error(e)
 

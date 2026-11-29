@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { LineParam, ParamMatch, ParamSource, ParamsBasis } from "@/types/domain";
 
 import {
+  applyNote,
   PARAMS_COPY,
   lowerFirst,
   matchText,
@@ -384,5 +385,65 @@ describe("А14: matchText и tableNote с ближайшими", () => {
     );
     expect(tableNote({ ...base, match: "nearest", nearest: { values: ["B40"], without_value: false } }, "catalog")).toBeNull();
     expect(tableNote({ ...base, match: "matched" }, "rung")).toBeNull();
+  });
+});
+
+describe("applyNote: подпись применения под переключателем (спека А12 §5 п. 2)", () => {
+  const param = (over: Partial<LineParam> = {}) =>
+    ({ value: "W6", match: "required", nearest: null, ...over }) as LineParam;
+
+  it("не учитывать, но применён required — «сейчас совпал: найдены точные аналоги»", () => {
+    expect(applyNote(param({ match: "required" }), "ignored")).toBe("сейчас совпал: найдены точные аналоги");
+  });
+
+  it("не учитывать, same_set — «по-прежнему нужен такой же набор: {value}»", () => {
+    expect(applyNote(param({ match: "same_set", value: "плиты + балки" }), "ignored")).toBe(
+      "по-прежнему нужен такой же набор: плиты + балки"
+    );
+  });
+
+  it("не учитывать, nearest — «ближайшее: B40»", () => {
+    expect(
+      applyNote(param({ match: "nearest", nearest: { values: ["B40"], without_value: false } }), "ignored")
+    ).toBe("ближайшее: B40");
+  });
+
+  it("не учитывать, matched — «совпал»", () => {
+    expect(applyNote(param({ match: "matched" }), "ignored")).toBe("совпал");
+  });
+
+  it("положение и применение совпали — null", () => {
+    expect(applyNote(param({ match: "ignored" }), "ignored")).toBeNull();
+    expect(applyNote(param({ match: "required" }), "required")).toBeNull();
+    expect(applyNote(param({ match: null }), "ignored")).toBeNull();
+  });
+
+  it("«должен совпасть» при ignored не бывает — подписи нет", () => {
+    expect(applyNote(param({ match: "ignored" }), "required")).toBeNull();
+  });
+});
+
+describe("тексты переключателя и плашки просмотра", () => {
+  it("положения переключателя и заголовок плашки дословно", () => {
+    expect(PARAMS_COPY.rule.required).toBe("должен совпасть");
+    expect(PARAMS_COPY.rule.ignored).toBe("не учитывать");
+    expect(PARAMS_COPY.rule.previewTitle).toBe("Просмотр: ваше правило подбора");
+    expect(PARAMS_COPY.rule.previewTail).toBe("Цифры строки в таблице, итоги, цель и файл подрядчику не меняются.");
+    expect(PARAMS_COPY.rule.reset).toBe("Как считает система");
+  });
+
+  it("пометка изменённого называет положение каталога", () => {
+    expect(PARAMS_COPY.rule.changed("required")).toBe("изменено вами · в каталоге: должен совпасть");
+    expect(PARAMS_COPY.rule.changed("ignored")).toBe("изменено вами · в каталоге: не учитывать");
+  });
+
+  it("перечни плашки: имя с маленькой буквы, пометка (вы) / (каталог)", () => {
+    expect(
+      PARAMS_COPY.rule.ignoredLine([
+        { name: "Тип остекления/заполнения", by: "user" },
+        { name: "Разрывная нагрузка", by: "catalog" },
+      ])
+    ).toBe("Не учитывается: тип остекления/заполнения (вы), разрывная нагрузка (каталог)");
+    expect(PARAMS_COPY.rule.requiredLine([{ name: "Марка" }])).toBe("Должен совпасть: марка (вы)");
   });
 });

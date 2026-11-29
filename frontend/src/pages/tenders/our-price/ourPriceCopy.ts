@@ -519,6 +519,10 @@ export const EXCLUDED_HINT = "не входят в вилку и медиану"
 export function excludedTitle(count: number): string {
   return `Исключены (${count})`;
 }
+/** Просмотр правила подбора, аналогов нет (спека А12 §5 п. 7). */
+export const PREVIEW_NO_ANALOGS = "По вашему правилу аналогов тоже нет.";
+export const PREVIEW_NO_ANALOGS_COMPOSITE =
+  "Аналогов нет: сборное значение требует такого же набора частей. Аналоги по частям — в «Как считает система», блок «По частям».";
 export const EXCLUDED_NO_COMPARE = "Найденные строки договоров отмечены «не аналог». Сравнить не с чем.";
 export const ZONE_SCOPE_AREA: Record<ZoneScope, string> = { own: "своя зона", other: "другие зоны", any: "любые зоны" };
 /** Область в предложном падеже: «на ступени 4 своей зоны». */

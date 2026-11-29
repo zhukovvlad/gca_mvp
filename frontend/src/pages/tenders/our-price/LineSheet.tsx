@@ -7,8 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { kpDecisionMutationKey, useDeleteTarget, useOurPriceLine, usePutTarget } from "@/services/queries";
-import type { Decimal, OurPriceLine, OurPriceLineView, RungLevel, RungScope } from "@/types/domain";
+import { apiErrorDetail, kpDecisionMutationKey, useDeleteTarget, useOurPriceLine, usePutTarget } from "@/services/queries";
+import type { Decimal, LineRulePreview, OurPriceLine, OurPriceLineView, RungLevel, RungScope } from "@/types/domain";
 
 import { AnalogsTable } from "./AnalogsTable";
 import { ExcludedAnalogs } from "./ExcludedAnalogs";
@@ -18,6 +18,7 @@ import { PartsReference } from "./PartsReference";
 import { ReferencePanel } from "./ReferenceBlocks";
 import { ReferenceTargetCard, TargetCards } from "./TargetCards";
 import { targetAnalogId, type TargetStrategy } from "./targetSelection";
+import { PARAMS_COPY } from "./paramsCopy";
 import { WorkParamsSection } from "./WorkParamsSection";
 
 import { comparedKpPrice, comparedUnit, formatMoney, formatSigned, formatUnitPrice, pick, type VatView } from "./money";
@@ -42,6 +43,8 @@ import {
   NO_ZONE_COMPARE,
   NO_ZONE_COMPARE_ADMIN_TAIL,
   NO_ZONE_COMPARE_NO_CHAIN,
+  PREVIEW_NO_ANALOGS,
+  PREVIEW_NO_ANALOGS_COMPOSITE,
   priceBasisLabel,
   RECALC_LABEL,
   ratioNote,
@@ -150,13 +153,36 @@ function LineSheetBody({
   canResolve = false,
 }: BodyProps) {
   const [rung, setRung] = useState<Rung | null>(null);
+  // Правило пользователя (спека А12 §5 п. 3): id снятых главных параметров; `null` - правило каталога.
+  // Живёт с телом панели (смена строки и закрытие сбрасывают его), в адрес не пишется.
+  const [ignore, setIgnore] = useState<number[] | null>(null);
   const { data: currentUser } = useCurrentUser();
   const canEdit = currentUser?.role === "admin";
   const saving = useIsMutating({ mutationKey: kpDecisionMutationKey(tenderId, roundId, offerId) }) > 0;
   // Автоматическая ступень остаётся известной и при предпросмотре другой: это тот же запрос, пока выбора нет.
   const autoQuery = useOurPriceLine(tenderId, roundId, offerId, positionItemId, null, seriesId);
-  const query = useOurPriceLine(tenderId, roundId, offerId, positionItemId, rung, seriesId);
+  // Ступень системы и правило пользователя сервер вместе не принимает: просмотр идёт без ступени.
+  const query = useOurPriceLine(
+    tenderId,
+    roundId,
+    offerId,
+    positionItemId,
+    ignore === null ? rung : null,
+    seriesId,
+    ignore
+  );
   const data = query.data;
+  const resetRule = () => setIgnore(null);
+  const toggleParam = (parameterId: number, ignored: boolean) => {
+    const rule = data?.rule ?? null;
+    if (rule === null) return;
+    const base = ignore ?? rule.catalog_ignored;
+    const next = ignored ? [...new Set([...base, parameterId])] : base.filter((id) => id !== parameterId);
+    const sameAsCatalog =
+      next.length === rule.catalog_ignored.length && rule.catalog_ignored.every((id) => next.includes(id));
+    // Набор каталога - обычный запрос: ключ и ответ те же, что без правила.
+    setIgnore(sameAsCatalog ? null : [...next].sort((a, b) => a - b));
+  };
   // Строка на действующей ступени: у неё ручная ступень, лестница и метка «авто» / «ручная».
   const baseLine = autoQuery.data?.line ?? null;
 
@@ -166,12 +192,25 @@ function LineSheetBody({
         <SheetTitle>{data === undefined ? SHEET_TITLE : data.line.title}</SheetTitle>
         <SheetDescription>{data === undefined ? SHEET_DESCRIPTION : subtitle(data.line)}</SheetDescription>
       </SheetHeader>
-      {data === undefined && query.isError && (
+      {data === undefined && query.isError && ignore === null && (
         <div
           role="alert"
           className="mx-4 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning-text"
         >
           {SHEET_ERROR_LABEL}
+        </div>
+      )}
+      {data === undefined && query.isError && ignore !== null && (
+        // Отказ или сбой запроса с правилом: без кнопки возврата панель осталась бы без выхода.
+        <div
+          role="alert"
+          data-testid="rule-refusal"
+          className="mx-4 space-y-2 rounded-lg border border-border bg-surface-sunken px-3 py-2 text-sm"
+        >
+          <p>{apiErrorDetail(query.error) ?? SHEET_ERROR_LABEL}</p>
+          <Button type="button" variant="outline" size="sm" onClick={resetRule}>
+            {PARAMS_COPY.rule.reset}
+          </Button>
         </div>
       )}
       {data === undefined && !query.isError && (
@@ -197,10 +236,32 @@ function LineSheetBody({
             seriesId={seriesId}
             rung={rung}
             onRung={setRung}
+            ignored={ignore}
+            onToggleParam={toggleParam}
+            onResetRule={resetRule}
           />
         </RecalcOverlay>
       )}
     </>
+  );
+}
+
+/** Плашка просмотра правила пользователя (спека А12 §5 п. 4): нейтральная, не предупреждение. */
+function RulePreviewBanner({ preview, onReset }: { preview: LineRulePreview; onReset: () => void }) {
+  return (
+    <div
+      role="note"
+      data-testid="rule-preview-banner"
+      className="mx-4 mb-4 space-y-1 rounded-lg border border-border bg-surface-sunken px-3 py-2 text-sm"
+    >
+      <p className="font-semibold">{PARAMS_COPY.rule.previewTitle}</p>
+      {preview.ignored.length > 0 && <p>{PARAMS_COPY.rule.ignoredLine(preview.ignored)}</p>}
+      {preview.required_by_user.length > 0 && <p>{PARAMS_COPY.rule.requiredLine(preview.required_by_user)}</p>}
+      <p className="text-fg-secondary">{PARAMS_COPY.rule.previewTail}</p>
+      <Button type="button" variant="outline" size="sm" onClick={onReset}>
+        {PARAMS_COPY.rule.reset}
+      </Button>
+    </div>
   );
 }
 
@@ -225,6 +286,10 @@ interface PanelContentProps {
   seriesId: number | null;
   rung: Rung | null;
   onRung: (rung: Rung | null) => void;
+  /** Правило пользователя из состояния панели; `null` - правило каталога. */
+  ignored: number[] | null;
+  onToggleParam: (parameterId: number, ignored: boolean) => void;
+  onResetRule: () => void;
 }
 
 function PanelContent({
@@ -241,11 +306,29 @@ function PanelContent({
   seriesId,
   rung,
   onRung,
+  ignored,
+  onToggleParam,
+  onResetRule,
 }: PanelContentProps) {
   const { line } = data;
   const stateText = lineStateLabel(line);
+  // Просмотр правила пользователя (спека А12 §5 п. 4, 6): ничего не пишет, решений строки не показывает.
+  const preview = data.rule?.preview ?? null;
+  const previewing = preview !== null;
+  // Режим правила пользователя: просмотр пришёл или правило выбрано, а ответ ещё грузится (placeholderData
+  // держит обычный ответ). Запись в этом режиме закрыта, иначе клавиатура обходит серый слой (спека А12: цель не меняется).
+  const ruleMode = previewing || ignored !== null;
+  const canAct = canEdit && !ruleMode;
+  const noAnalogsInPreview =
+    previewing &&
+    line.kind === "work" &&
+    line.state === "no_history" &&
+    line.work_rung === null &&
+    line.no_history_reason !== "excluded" &&
+    line.no_history_reason !== "composite";
   return (
     <div className="space-y-5 px-4 pb-6">
+      {preview !== null && <RulePreviewBanner preview={preview} onReset={onResetRule} />}
       {stateText !== null && line.state !== "lump_sum" && (
         <p data-testid="sheet-state" className="text-sm text-fg-secondary">
           <LineStateText line={line} label={stateText} canResolve={canResolve} />
@@ -264,11 +347,18 @@ function PanelContent({
       {(line.kind === "work" || (line.article ?? null) !== null || line.chapter_path.length > 0) && (
         <Section title={SHEET_SECTION.where} testId="sheet-where">
           <LineWhere article={line.article} chapterPath={line.chapter_path} />
-          {line.kind === "work" && <LineZoneBlock chain={data.zone_chain} canEdit={canEdit} answer={answer} />}
+          {line.kind === "work" && <LineZoneBlock chain={data.zone_chain} canEdit={canAct} answer={answer} />}
         </Section>
       )}
-      <Prices line={line} vat={vat} vatRate={vatRate} />
-      <WorkParamsSection params={line.params} basis={line.params_basis} kind={line.kind} />
+      <Prices line={line} vat={vat} vatRate={vatRate} hideToOurs={ruleMode} />
+      <WorkParamsSection
+        params={line.params}
+        basis={line.params_basis}
+        kind={line.kind}
+        rule={data.rule}
+        ignored={ignored ?? undefined}
+        onToggle={onToggleParam}
+      />
       {line.kind === "work" && line.state === "no_zone" && (
         <Section title={SHEET_SECTION.comparison} testId="sheet-comparison">
           <p data-testid="no-zone-compare" className="text-sm text-fg-secondary">
@@ -281,11 +371,30 @@ function PanelContent({
       )}
       {line.kind === "work" && line.no_history_reason === "composite" && (
         <Section title={SHEET_SECTION.comparison} testId="sheet-comparison">
+          {previewing ? (
+            <p
+              data-testid="preview-no-analogs"
+              className="rounded-lg border border-border bg-surface-sunken px-3 py-2 text-sm"
+            >
+              {PREVIEW_NO_ANALOGS_COMPOSITE}
+            </p>
+          ) : (
+            <p
+              data-testid="composite-no-target"
+              className="rounded-lg border border-border bg-surface-sunken px-3 py-2 text-sm"
+            >
+              {COMPOSITE_NO_TARGET(line.composite_parameter?.name ?? null)}
+            </p>
+          )}
+        </Section>
+      )}
+      {noAnalogsInPreview && (
+        <Section title={SHEET_SECTION.comparison} testId="sheet-comparison">
           <p
-            data-testid="composite-no-target"
+            data-testid="preview-no-analogs"
             className="rounded-lg border border-border bg-surface-sunken px-3 py-2 text-sm"
           >
-            {COMPOSITE_NO_TARGET(line.composite_parameter?.name ?? null)}
+            {PREVIEW_NO_ANALOGS}
           </p>
         </Section>
       )}
@@ -301,7 +410,7 @@ function PanelContent({
             items={data.excluded}
             workRung={null}
             vat={vat}
-            canEdit={canEdit}
+            canEdit={canAct}
             ids={{ tenderId, roundId, offerId, kpItemId: line.position_item_id }}
             family={line.family}
           />
@@ -319,10 +428,10 @@ function PanelContent({
           >
             {lumpWhy(line.lump, vat, vatRate)}
           </p>
-          <LumpBlock line={line} canEdit={canEdit} vat={vat} />
+          {!ruleMode && <LumpBlock line={line} canEdit={canEdit} vat={vat} />}
         </Section>
       )}
-      {line.kind === "work" && line.choice?.kind === "reference" && (
+      {line.kind === "work" && !ruleMode && line.choice?.kind === "reference" && (
         <ReferenceTarget
           tenderId={tenderId}
           roundId={roundId}
@@ -342,10 +451,11 @@ function PanelContent({
           data={data}
           vat={vat}
           canEdit={canEdit}
+          readOnly={ruleMode}
         />
       )}
       {/* У строки со ступенью блок поправки стоит в «Сравнении» сразу под карточками (макет, состояние 3). */}
-      {line.state !== "lump_sum" && line.lump !== null && !(line.kind === "work" && line.work_rung !== null) && (
+      {!ruleMode && line.state !== "lump_sum" && line.lump !== null && !(line.kind === "work" && line.work_rung !== null) && (
         <LumpBlock line={line} canEdit={canEdit} vat={vat} />
       )}
       {line.rungs.length > 0 && (
@@ -381,21 +491,23 @@ function PanelContent({
           onSaved={() => onRung(null)}
         />
       )}
-      {data.parts_reference.length > 0 && (
+      {!ruleMode && data.parts_reference.length > 0 && (
         <Section title={SHEET_SECTION.parts} testId="sheet-parts">
           <PartsReference groups={data.parts_reference} vat={vat} unit={line.unit} />
         </Section>
       )}
-      <ReferencePanel
-        tenderId={tenderId}
-        roundId={roundId}
-        offerId={offerId}
-        seriesId={seriesId}
-        data={data}
-        vat={vat}
-        canEdit={canEdit}
-      />
-      {data.group_lines.length > 0 && <Family line={line} groupLines={data.group_lines} vat={vat} />}
+      {!ruleMode && (
+        <ReferencePanel
+          tenderId={tenderId}
+          roundId={roundId}
+          offerId={offerId}
+          seriesId={seriesId}
+          data={data}
+          vat={vat}
+          canEdit={canEdit}
+        />
+      )}
+      {!ruleMode && data.group_lines.length > 0 && <Family line={line} groupLines={data.group_lines} vat={vat} />}
       {data.contracts.length > 0 && <Contracts contracts={data.contracts} vat={vat} />}
       {data.vat_dropped.length > 0 && (
         <Section title={SHEET_SECTION.vatDropped} testId="sheet-vat-dropped">
@@ -409,18 +521,20 @@ function PanelContent({
           </ul>
         </Section>
       )}
-      <Section title={SHEET_SECTION.export} testId="sheet-export">
-        <ExportBlock
-          tenderId={tenderId}
-          roundId={roundId}
-          offerId={offerId}
-          line={baseLine ?? line}
-          comment={data.comment}
-          canEdit={canEdit}
-          vatView={vat}
-          vatRate={vatRate}
-        />
-      </Section>
+      {!ruleMode && (
+        <Section title={SHEET_SECTION.export} testId="sheet-export">
+          <ExportBlock
+            tenderId={tenderId}
+            roundId={roundId}
+            offerId={offerId}
+            line={baseLine ?? line}
+            comment={data.comment}
+            canEdit={canEdit}
+            vatView={vat}
+            vatRate={vatRate}
+          />
+        </Section>
+      )}
     </div>
   );
 }
@@ -434,7 +548,18 @@ function Section({ title, testId, children }: { title: string; testId?: string; 
   );
 }
 
-function Prices({ line, vat, vatRate }: { line: OurPriceLine; vat: VatView; vatRate: Decimal | null }) {
+function Prices({
+  line,
+  vat,
+  vatRate,
+  hideToOurs = false,
+}: {
+  line: OurPriceLine;
+  vat: VatView;
+  vatRate: Decimal | null;
+  /** Просмотр правила: «К самой низкой» - итог, который он не меняет (спека А12 §5 п. 6). */
+  hideToOurs?: boolean;
+}) {
   const unitPrice = comparedKpPrice(line, vat);
   const priceUnit = comparedUnit(line);
   const system = line.kind === "system";
@@ -466,10 +591,14 @@ function Prices({ line, vat, vatRate }: { line: OurPriceLine; vat: VatView; vatR
         </dd>
         {!onLadder && (
           <>
-            <dt className="text-fg-secondary">{SHEET_FIELD.toOurs}</dt>
-            <dd data-testid="sheet-to-ours" className="font-mono tabular-nums">
-              {toOurs === null ? DASH : formatSigned(toOurs)}
-            </dd>
+            {!hideToOurs && (
+              <>
+                <dt className="text-fg-secondary">{SHEET_FIELD.toOurs}</dt>
+                <dd data-testid="sheet-to-ours" className="font-mono tabular-nums">
+                  {toOurs === null ? DASH : formatSigned(toOurs)}
+                </dd>
+              </>
+            )}
             <dt className="text-fg-secondary">{SHEET_FIELD.ours}</dt>
             <dd data-testid="sheet-ours" className="font-mono tabular-nums">
               {ours === null ? DASH : `${formatUnitPrice(ours)} ${priceUnit}`}
@@ -521,6 +650,8 @@ interface WorkComparisonProps {
   data: OurPriceLineView;
   vat: VatView;
   canEdit: boolean;
+  /** Просмотр правила: кнопок цели, «комплект» и «не аналог» нет, поправка скрыта (спека А12 §5 п. 6). */
+  readOnly?: boolean;
 }
 
 /**
@@ -528,7 +659,18 @@ interface WorkComparisonProps {
  * карточки цифр и справка аналогов. «Сделать целью» — у `admin` и только у сравнимой строки:
  * сервер отвечает `422 target_not_applicable` на выбор у остальных.
  */
-function WorkComparison({ tenderId, roundId, offerId, seriesId, line, data, vat, canEdit }: WorkComparisonProps) {
+function WorkComparison({
+  tenderId,
+  roundId,
+  offerId,
+  seriesId,
+  line,
+  data,
+  vat,
+  canEdit: canEditRaw,
+  readOnly = false,
+}: WorkComparisonProps) {
+  const canEdit = canEditRaw && !readOnly;
   const put = usePutTarget(tenderId, roundId, offerId, seriesId);
   const del = useDeleteTarget(tenderId, roundId, offerId);
   const rungNo = line.work_rung;
@@ -596,7 +738,7 @@ function WorkComparison({ tenderId, roundId, offerId, seriesId, line, data, vat,
         busy={put.isPending || del.isPending}
         onChoose={choose}
       />
-      {line.lump !== null && <LumpBlock line={line} canEdit={canEdit} vat={vat} />}
+      {!readOnly && line.lump !== null && <LumpBlock line={line} canEdit={canEdit} vat={vat} />}
       <h4 className="pt-1 text-xs font-semibold uppercase tracking-wide text-fg-secondary">{SHEET_SECTION.analogs}</h4>
       <AnalogsTable
         analogs={data.analogs}
