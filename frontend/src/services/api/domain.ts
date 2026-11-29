@@ -480,7 +480,9 @@ export const tendersApi = {
     offerId: number,
     positionItemId: number,
     rung: { level: RungLevel; scope: RungScope } | null,
-    seriesId: number | null
+    seriesId: number | null,
+    /** Правило пользователя: id главных параметров, которые не учитываются; `null` - правило каталога. */
+    ignore: number[] | null = null
   ): Promise<OurPriceLineView> =>
     api
       .get<OurPriceLineView>(
@@ -489,6 +491,8 @@ export const tendersApi = {
           params: {
             ...(rung === null ? {} : { level: rung.level, scope: rung.scope }),
             ...(seriesId === null ? {} : { inflation_series_id: seriesId }),
+            // Пустая строка - «все главные должны совпасть», не отсутствие параметра.
+            ...(ignore === null ? {} : { ignore: [...ignore].sort((a, b) => a - b).join(",") }),
           },
         }
       )
