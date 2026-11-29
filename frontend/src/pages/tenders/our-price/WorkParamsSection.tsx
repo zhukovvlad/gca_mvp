@@ -120,6 +120,8 @@ function RuleToggle({
         variant="outline"
         size="sm"
         spacing={0}
+        orientation="vertical"
+        className="flex-col items-stretch"
         aria-label={param.name}
         value={[position]}
         onValueChange={(next) => {
@@ -129,10 +131,10 @@ function RuleToggle({
           onToggle?.(param.parameter_id, picked === "ignored");
         }}
       >
-        <ToggleGroupItem value="required" className="h-auto whitespace-normal px-2 py-1 text-xs">
+        <ToggleGroupItem value="required" className="h-auto justify-start whitespace-normal rounded-none px-2 py-1 text-xs first:rounded-t-lg last:rounded-b-lg aria-pressed:bg-primary aria-pressed:text-primary-foreground">
           {PARAMS_COPY.rule.required}
         </ToggleGroupItem>
-        <ToggleGroupItem value="ignored" className="h-auto whitespace-normal px-2 py-1 text-xs">
+        <ToggleGroupItem value="ignored" className="border-t-0 h-auto justify-start whitespace-normal rounded-none px-2 py-1 text-xs first:rounded-t-lg last:rounded-b-lg aria-pressed:bg-primary aria-pressed:text-primary-foreground">
           {PARAMS_COPY.rule.ignored}
         </ToggleGroupItem>
       </ToggleGroup>
