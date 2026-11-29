@@ -97,7 +97,7 @@ LINE_KEYS = {
 }
 PANEL_KEYS = {
     "line", "group_lines", "contracts", "analogs", "excluded", "reference_zones", "reference_links", "parts_reference",
-    "vat_dropped", "comment", "analog_columns", "zone_chain",
+    "vat_dropped", "comment", "analog_columns", "zone_chain", "rule",
 }
 TOLERANCE = D("1e-20")
 

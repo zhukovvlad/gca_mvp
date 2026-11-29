@@ -103,6 +103,7 @@ from services.our_price import (
     ReferenceSnapshot,
     Rung,
     RungChoice,
+    SavedRungs,
     SavedTarget,
     available_rungs,
     evaluate_offer,
@@ -537,9 +538,12 @@ def _kp_work(scene: _Scene, row: KpLineRow, net: Decimal) -> KpWork:
     return kp_work_of(row.line, net, excluded=_excluded_of(scene, row.line))
 
 
-def _evaluate(scene: _Scene, participant: _Participant, choice: RungChoice | None = None) -> OfferEvaluation:
+def _evaluate(
+    scene: _Scene, participant: _Participant, choice: RungChoice | None = None, *, only: KpLine | None = None
+) -> OfferEvaluation:
+    """Расчёт строк участника; `only` — одна строка (просмотр правила подбора, спека А12 §3)."""
     return evaluate_offer(
-        [row.line for row in scene.kp_lines[participant.estimate_id]],
+        [row.line for row in scene.kp_lines[participant.estimate_id]] if only is None else [only],
         scene.index,
         work_history=scene.work_history,
         families=scene.families,
@@ -946,18 +950,25 @@ def nearest_view(params: Sequence[NearestParam]) -> list[NearestView]:
 
 
 def _params_view(
-    row: KpLineRow, result: LineResult, families: Mapping[int, FamilyLadderInfo]
+    row: KpLineRow,
+    result: LineResult,
+    families: Mapping[int, FamilyLadderInfo],
+    catalog_families: Mapping[int, FamilyLadderInfo] | None = None,
 ) -> tuple[str | None, list[dict]]:
     """Параметры строки с правилом «при подборе» (спека параметров варианта §2.3, §2.4): основание
     правила и параметры в порядке `row.params`. Без основания (нет варианта, система без ступени)
     у всех параметров `match` — `None`. `releasable` (ред. 4): главный параметр работы с вариантом, отпускаемый
-    на действующей схеме семьи; у второстепенных, систем и строк без варианта — `False`."""
+    на действующей схеме семьи; у второстепенных, систем и строк без варианта — `False`. `catalog_families` —
+    сведения семей по каталогу, когда `families` подменены правилом пользователя (спека А12 §4.2): флаг
+    `releasable` остаётся по каталогу, правило применения `match` — по `families`."""
     line = row.line
     ladder = result.ladder
     nearest = {p.parameter_id: p for p in ladder.nearest} if ladder is not None else {}
     matched = ladder.matched if ladder is not None else frozenset()
     info = None if line.key is None else families.get(line.key.family_id)
-    released = frozenset() if line.is_system else frozenset(_releasable_ids(info))
+    catalog = families if catalog_families is None else catalog_families
+    catalog_info = None if line.key is None else catalog.get(line.key.family_id)
+    released = frozenset() if line.is_system else frozenset(_releasable_ids(catalog_info))
     rule = params_rule(
         main_ids=[p.parameter_id for p in row.params if p.role == "main"],
         has_variant=line.key is not None,
@@ -973,6 +984,7 @@ def _params_view(
     )
     params = [
         {
+            "parameter_id": p.parameter_id,
             "name": p.name,
             "role": p.role,
             "value": p.value,
@@ -1043,6 +1055,7 @@ def _line_view(
     families: Mapping[int, FamilyLadderInfo],
     steps: Mapping[int, tuple[ChapterStep, ...]],
     unit_labels: Mapping[int, str],
+    catalog_families: Mapping[int, FamilyLadderInfo] | None = None,
 ) -> dict:
     """Строка КП: у работы — на лестнице аналогов, у системы — на ступени, которую выбрало ядро.
 
@@ -1064,7 +1077,7 @@ def _line_view(
         else None
     )
     waiting_admin = _waiting_admin(line, result)
-    params_basis, params = _params_view(row, result, families)
+    params_basis, params = _params_view(row, result, families, catalog_families)
     return {
         "position_item_id": line.position_item_id,
         "context_id": row.context_id,
@@ -2291,6 +2304,106 @@ def _reference_links_view(
     return view
 
 
+#: Код отказа правила подбора пользователя (спека А12 §2): панель не может ответить по присланному `ignore`.
+CODE_RULE_NOT_APPLICABLE = "rule_not_applicable"
+_RULE_UNAVAILABLE = "Для этой строки подбор по своему правилу недоступен."
+_RULE_OLD_SCHEMA = "Строка на прежней версии схемы семьи: переключение доступно после пересчёта варианта."
+_RULE_WITH_RUNG = "Правило подбора и ступень системы не задаются вместе."
+#: Длиннее id параметра быть не может; границей не даём `int()` разбирать сколь угодно длинную строку.
+_MAX_ID_DIGITS = 18
+
+
+def _rule_refusal(text: str) -> DomainError:
+    return DomainError(422, text, code=CODE_RULE_NOT_APPLICABLE)
+
+
+def _rule_info(scene: _Scene, row: KpLineRow, result: LineResult) -> tuple[FamilyLadderInfo | None, str | None]:
+    """Сведения семьи строки, если у неё есть правило подбора, иначе текст отказа (спека А12 §2 отказы 1-2).
+    Нет правила у системы, комплекта, строки без варианта и строки, у которой лестница не строится (в работе,
+    без базы НДС, без цены или веса, без зоны у семьи с флажком — это `result.ladder is None`), и у строки на
+    прежней версии схемы: id параметров её варианта и действующей схемы расходятся."""
+    line = row.line
+    info = None if line.key is None else scene.families.get(line.key.family_id)
+    if line.is_system or line.is_lump or result.ladder is None or info is None:
+        return None, _RULE_UNAVAILABLE
+    if line.schema_id != info.schema_id:
+        return None, _RULE_OLD_SCHEMA
+    return info, None
+
+
+def _parse_ignore(raw: str, info: FamilyLadderInfo) -> frozenset[int]:
+    """Набор id главных параметров из строки `ignore` (спека А12 §2): через запятую, без пробелов; пустая строка —
+    пустой набор. Повторы схлопываются.
+
+    Raises:
+        DomainError 422: `rule_not_applicable`, если в строке не число или id не среди главных параметров семьи.
+    """
+    if raw == "":
+        return frozenset()
+    main = set(info.main_parameter_ids)
+    found: set[int] = set()
+    for token in raw.split(","):
+        if not (token.isascii() and token.isdecimal() and len(token) <= _MAX_ID_DIGITS) or int(token) not in main:
+            raise _rule_refusal(f"Параметр {token} не главный параметр семьи строки.")
+        found.add(int(token))
+    return frozenset(found)
+
+
+def _rule_scene(
+    scene: _Scene, participant: _Participant, family_id: int, info: FamilyLadderInfo, ignored: frozenset[int]
+) -> _Scene:
+    """Сцена просмотра одной строки (спека А12 §3 п. 1, п. 6): своя `WorkHistory` семьи с подменёнными сведениями
+    (`releasable_ids` — правило пользователя, `values_only`) и решения сметы без цели, «согласовано», справочной
+    цели и ступеней систем; комментарии остаются. Общая сцена — возможно из кэша этапа и тогда неизменяемая —
+    не трогается: всё собирается заново."""
+    history = scene.work_history
+    families = {family_id: replace(info, releasable_ids=ignored, values_only=True)}
+    work_history = WorkHistory(
+        history.lines_of(family_id),
+        families,
+        history.contracts,
+        factors=history.factors,
+        zone_required=history.zone_required,
+    )
+    decisions = replace(
+        scene.decisions[participant.estimate_id],
+        agreements={},
+        targets={},
+        references={},
+        rung_meta={},
+        saved=SavedRungs(family={}),
+    )
+    return replace(
+        scene,
+        work_history=work_history,
+        families=families,
+        decisions={**scene.decisions, participant.estimate_id: decisions},
+    )
+
+
+def _rule_view(info: FamilyLadderInfo, ignored: frozenset[int] | None) -> dict:
+    """Поле `rule` ответа панели (спека А12 §4.1, §4.2): правило каталога и, в просмотре, правило пользователя."""
+    preview = None
+    if ignored is not None:
+        preview = {
+            "ignored": [
+                {
+                    "parameter_id": parameter_id,
+                    "name": info.names[parameter_id],
+                    "by": "catalog" if parameter_id in info.releasable_ids else "user",
+                }
+                for parameter_id in info.main_parameter_ids
+                if parameter_id in ignored
+            ],
+            "required_by_user": [
+                {"parameter_id": parameter_id, "name": info.names[parameter_id]}
+                for parameter_id in info.main_parameter_ids
+                if parameter_id in info.releasable_ids and parameter_id not in ignored
+            ],
+        }
+    return {"catalog_ignored": list(_releasable_ids(info)), "preview": preview}
+
+
 def build_line_view(
     db: Session,
     tender_id: int,
@@ -2301,15 +2414,20 @@ def build_line_view(
     level: str | None,
     scope: str | None,
     inflation_series_id: int | None,
+    ignore: str | None = None,
 ) -> dict:
     """Панель строки: строка на выбранной ступени (без `level`/`scope` — авто, и она
     равна строке разбора), строки её группы системы, договоры ступени и договоры
     ключа, выпавшие из-за базы НДС (спека 4а §2.5, §2.12).
 
+    `ignore` — правило подбора пользователя (спека А12 §2): строка отвечает по нему, если оно отличается от
+    правила каталога; решения строки, справочные блоки и группа в просмотре пусты, комментарий и файл
+    подрядчику остаются как в обычном ответе. Ничего не пишется.
+
     Raises:
         DomainError 404: тендера, этапа, оффера или строки этого КП нет (глава — не
             строка), у оффера нет сметы КП или нет ряда ИПЦ.
-        DomainError 422: `unknown_rung` либо отказы приведения по ИПЦ, как у экрана этапа.
+        DomainError 422: `unknown_rung`, `rule_not_applicable` либо отказы приведения по ИПЦ, как у экрана этапа.
     """
     scene, participant, evaluation = _offer_context(
         db,
@@ -2321,24 +2439,48 @@ def build_line_view(
     )
     rows = scene.kp_lines[participant.estimate_id]
     (row,) = (r for r in rows if r.line.position_item_id == position_item_id)
-    choice = _rung_choice(level, scope, position_item_id, evaluation.lines[position_item_id])
-    if choice is not None:
-        evaluation = _evaluate(scene, participant, choice)
-    result = evaluation.lines[position_item_id]
+    auto = evaluation.lines[position_item_id]
+    info, refusal = _rule_info(scene, row, auto)
+    ignored: frozenset[int] | None = None
+    if ignore is not None:
+        if info is None:
+            assert refusal is not None
+            raise _rule_refusal(refusal)
+        parsed = _parse_ignore(ignore, info)
+        if level is not None or scope is not None:
+            raise _rule_refusal(_RULE_WITH_RUNG)
+        # набор, равный правилу каталога, — не просмотр: ответ идёт обычным путём (спека А12 §2)
+        ignored = None if parsed == frozenset(_releasable_ids(info)) else parsed
+
+    # сцена и расчёт строки, по которым строится ответ: обычные либо просмотра
+    view_scene = scene
+    if ignored is not None:
+        assert info is not None and row.line.key is not None
+        view_scene = _rule_scene(scene, participant, row.line.key.family_id, info, ignored)
+        result = _evaluate(view_scene, participant, only=row.line).lines[position_item_id]
+    else:
+        choice = _rung_choice(level, scope, position_item_id, auto)
+        if choice is not None:
+            evaluation = _evaluate(scene, participant, choice)
+        result = evaluation.lines[position_item_id]
+    # обычный расчёт строки: от него идут цель, комментарий и файл подрядчику, которых правило не меняет
+    normal = evaluation.lines[position_item_id]
+    in_preview = ignored is not None
     rate = participant.base
     unit_texts = load_unit_texts(db, participant.estimate_id)
 
     group_rows: list[KpLineRow] = []
-    if result.group_index is not None:
-        family_id = evaluation.groups[result.group_index].family_id
+    if normal.group_index is not None:
+        family_id = evaluation.groups[normal.group_index].family_id
         members = {pid for g in evaluation.groups if g.family_id == family_id for pid in g.lines}
         group_rows = [r for r in rows if r.line.position_item_id in members]
-    reference = _reference_blocks(db, scene, participant, row, result)
+    reference = _reference_blocks(db, scene, participant, row, normal)
+    shown_reference = _ReferenceBlocks() if in_preview else reference
     # след исключённого считается до загрузки деталей: его строки идут в тот же запрос (спека «Не аналог» §3 п. 5)
-    trace = _excluded_trace_of(scene, participant, row, result)
+    trace = _excluded_trace_of(view_scene, participant, row, result)
     trace_ids = [cand.line.position_item_id for cand, _step in trace]
     # пути разделов строки КП, её группы, аналогов и исключённых — одним запросом на ответ
-    analog_details = load_analog_details(db, [*_analog_ids(result), *reference.ids(), *trace_ids])
+    analog_details = load_analog_details(db, [*_analog_ids(result), *shown_reference.ids(), *trace_ids])
     chapter_ids = {r.chapter_item_id for r in [row, *group_rows]} | {d[4] for d in analog_details.values()}
     steps = chapter_steps(db, chapter_ids - {None})
     _, tree = category_tree(db)
@@ -2375,26 +2517,30 @@ def build_line_view(
             }
         )
 
-    vat_dropped = _vat_dropped_view(scene, row, result)
-    analog_columns, released_values = _released_view(db, scene, row, result)
+    vat_dropped = _vat_dropped_view(view_scene, row, result)
+    analog_columns, released_values = _released_view(db, view_scene, row, result)
     ladder = result.ladder
     shown_analogs = [] if ladder is None or ladder.rung_no is None else ladder.analogs
     suspicions = analog_suspicions(db, {a.position_item_id: a.contract_id for a in shown_analogs})
-    analogs = _analogs_view(scene, participant, result, analog_details, released_values, tree, steps, suspicions)
+    analogs = _analogs_view(view_scene, participant, result, analog_details, released_values, tree, steps, suspicions)
     excluded = _excluded_view(
-        scene, participant, row, trace, analog_details, tree, steps, load_price_error_marks(db, trace_ids)
+        view_scene, participant, row, trace, analog_details, tree, steps, load_price_error_marks(db, trace_ids)
     )
-    reference_zones = _reference_zones_view(scene, participant, result, row.unit_id, reference, analog_details, steps)
-    reference_links = _reference_links_view(scene, participant, result, row.unit_id, reference, analog_details, steps)
+    reference_zones = _reference_zones_view(
+        scene, participant, result, row.unit_id, shown_reference, analog_details, steps
+    )
+    reference_links = _reference_links_view(
+        scene, participant, result, row.unit_id, shown_reference, analog_details, steps
+    )
 
-    template = _template_text(scene, participant, row, result, unit_texts[position_item_id], references)
+    template = _template_text(scene, participant, row, normal, unit_texts[position_item_id], references)
     own_comment = scene.decisions[participant.estimate_id].comments.get(position_item_id)
     line = {
-        **_line_view(row, result, rate, scene.index, scene.families, steps, scene.unit_labels),
-        **_decision_fields(scene, participant, row, result, template, references),
-        "file_ours": _file_ours(scene, participant, row, result, unit_texts[position_item_id], references),
+        **_line_view(row, result, rate, scene.index, view_scene.families, steps, scene.unit_labels, scene.families),
+        **_decision_fields(view_scene, participant, row, result, template, None if in_preview else references),
+        "file_ours": _file_ours(scene, participant, row, normal, unit_texts[position_item_id], references),
         "article": article_ref(tree, row.category_id),
-        **_other_zones_field(other_zones(reference.zones)),
+        **_other_zones_field(other_zones(shown_reference.zones)),
     }
     return {
         "line": line,
@@ -2405,7 +2551,7 @@ def build_line_view(
         "analog_columns": analog_columns,
         "reference_zones": reference_zones,
         "reference_links": reference_links,
-        "parts_reference": _parts_reference_view(db, scene, participant, row, result),
+        "parts_reference": [] if in_preview else _parts_reference_view(db, scene, participant, row, result),
         "vat_dropped": vat_dropped,
         "zone_chain": (
             None
@@ -2417,6 +2563,7 @@ def build_line_view(
             "text": own_comment[0] if own_comment is not None else template,
             "template_text": template,
         },
+        "rule": None if info is None else _rule_view(info, ignored),
     }
 
 
