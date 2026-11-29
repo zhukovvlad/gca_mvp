@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
@@ -18,7 +18,7 @@ import {
   zoneChainFixture,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
-import { renderWithProviders } from "@/test/utils";
+import { renderWithProviders, waitForDialogFocus } from "@/test/utils";
 import type { LineRule, OurPriceLine, OurPriceLineView } from "@/types/domain";
 
 import { LineSheet, type LineSheetProps } from "./LineSheet";
@@ -402,25 +402,30 @@ describe("запись закрыта, пока грузится просмот�
     return { writes, stop: () => server.events.removeListener("request:start", onStart) };
   };
 
-  /** Табом идём по странице и жмём Enter на карточке «Самая низкая», если фокус до неё дошёл. */
-  const tabToLowestAndEnter = async () => {
-    const lowest = screen.getByTestId("figure-lowest");
-    let reached = false;
-    for (let i = 0; i < 80 && !reached; i += 1) {
-      await userEvent.tab();
-      reached = lowest.contains(document.activeElement);
-    }
-    if (reached) await userEvent.keyboard("{Enter}");
-    return reached;
+  /**
+   * Клавиатура на карточке «Самая низкая»: фокус на её кнопку и Enter; `false` — фокусировать нечего.
+   * Не обход Tab'ом: ловушка фокуса листа Base UI возвращает фокус со сторожевых элементов в кадре (rAF), и при
+   * запоздалом кадре `userEvent.tab()` ходит по кругу «страж → body → страж», не доходя до карточек (CI
+   * PR #114, воспроизведено растянутым rAF 30-100 мс). Вызывать после `waitForDialogFocus()`: иначе начальный
+   * фокус листа, тоже в кадре, перехватит фокус между `focus()` и Enter (PR #58, класс B).
+   */
+  const focusLowestAndEnter = async () => {
+    const button = within(screen.getByTestId("figure-lowest")).queryByRole("button");
+    if (button === null) return false;
+    act(() => button.focus());
+    expect(button).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    return true;
   };
 
-  it("до: в обычном ответе Tab и Enter на «Самая низкая» шлют запись", async () => {
+  it("до: в обычном ответе фокус и Enter на «Самая низкая» шлют запись", async () => {
     serve({ normal: withTarget });
     renderSheet();
     await screen.findByTestId("figure-lowest");
+    await waitForDialogFocus();
     const spy = watchWrites();
     try {
-      expect(await tabToLowestAndEnter()).toBe(true);
+      expect(await focusLowestAndEnter()).toBe(true);
       await waitFor(() => expect(spy.writes.length).toBeGreaterThan(0));
       expect(spy.writes.some((w) => w.includes("/target"))).toBe(true);
     } finally {
@@ -442,12 +447,14 @@ describe("запись закрыта, пока грузится просмот�
       })
     );
     renderSheet();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    const row = await rowOf("Тип остекления/заполнения");
+    await waitForDialogFocus();
+    await userEvent.click(toggle(row, "не учитывать"));
     await waitFor(() => expect(asked.some((u) => ignoreOf(u) !== null)).toBe(true));
     expect(screen.queryByTestId(BANNER)).not.toBeInTheDocument();
     const spy = watchWrites();
     try {
-      expect(await tabToLowestAndEnter()).toBe(false);
+      expect(await focusLowestAndEnter()).toBe(false);
       expect(within(screen.getByTestId("figure-lowest")).queryByRole("button")).not.toBeInTheDocument();
       expect(screen.queryByTestId("sheet-export")).not.toBeInTheDocument();
       expect(screen.queryByTestId("sheet-reference-search")).not.toBeInTheDocument();
