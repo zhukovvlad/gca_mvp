@@ -68,6 +68,8 @@ interface SuggestionsTabProps {
   target?: SuggestionTarget | null;
   /** Вход по ссылке `?chain=`: очередь «Зоны» с карточкой этой цепочки разделов над ней. */
   chainId?: number | null;
+  /** Вход без цели и цепочки (`?tab=suggestions&queue=`): очередь, с которой открывается вкладка. */
+  initialQueue?: QueueTab;
 }
 
 /**
@@ -78,8 +80,10 @@ interface SuggestionsTabProps {
  * и «Ошибки». Фильтры и подтверждения выполняет сервер; страницы — по группам.
  * Единица фильтрует «Семью из списка», «Смену семьи» и «Новую»; у «Ошибок» её нет.
  */
-export function SuggestionsTab({ onOpenFamily, target = null, chainId = null }: SuggestionsTabProps = {}) {
-  const [queue, setQueue] = useState<QueueTab>(chainId !== null ? "zones" : (target?.queue ?? "list"));
+export function SuggestionsTab({ onOpenFamily, target = null, chainId = null, initialQueue }: SuggestionsTabProps = {}) {
+  const [queue, setQueue] = useState<QueueTab>(
+    chainId !== null ? "zones" : (target?.queue ?? initialQueue ?? "list")
+  );
   const [unitFilter, setUnitFilter] = useState<string>(() => unitSelectValue(target?.unit));
   const [bandFilter, setBandFilter] = useState<string>(ANY);
   const [multiOwner, setMultiOwner] = useState(false);

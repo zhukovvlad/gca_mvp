@@ -29,6 +29,8 @@ export type Entry =
       unit: SuggestionUnitFilter | undefined;
     }
   | { tab: "suggestions"; queue: "zones"; chainId: number }
+  // Вход в очередь без цели и цепочки (спека А13 §5): `?tab=suggestions[&queue=list|new|zones]`.
+  | { tab: "suggestions"; queue: "list" | "new" | "zones"; target: null }
   | { tab: "journal"; entryId: number | null };
 
 /** Параметры адреса, которыми страница принимает вход. */
@@ -54,6 +56,13 @@ export function parseEntry(params: URLSearchParams): Entry | null {
     const queue = params.get("queue") ?? "zones";
     if (chainId === null || queue !== "zones") return null;
     return { tab: "suggestions", queue: "zones", chainId };
+  }
+  // Без `context` и `chain`: вход в очередь, только если нет `unit` (единица без контекста — не вход)
+  // и чужого `entry` (параметр журнала на этой вкладке входом не считается).
+  if (params.get("tab") === "suggestions" && !params.has("context")) {
+    const queue = params.get("queue") ?? "list";
+    if (params.has("unit") || params.has("entry") || (queue !== "list" && queue !== "new" && queue !== "zones")) return null;
+    return { tab: "suggestions", queue, target: null };
   }
   const contextId = parseId(params.get("context"));
   if (contextId === null) return null;
