@@ -1,0 +1,261 @@
+"""Замер к гейту 1 А13 «Почему не с чем сравнить»: из чего сегодня складывается плитка
+«Не с чем сравнить» — по всем офферам с КП, с разбивкой по причинам макета 17.11.2026.
+
+Только чтение: каждое соединение движка открывается с `default_transaction_read_only = on`.
+Запуск из backend/:
+
+    PYTHONIOENCODING=utf-8 uv run python ../docs/superpowers/design/2026-11-30-not-comparable-breakdown/measure_breakdown.py \
+        --out <файл.json> [--probe-offer 76]
+
+Что считает:
+1. Для каждого оффера с КП — ответ разбора участника (`routers/tenders.our_price_offer`, ряд ИПЦ 1, как
+   замеры А12). Строки не «сравнимо» и не «разные единицы» раскладываются по ключу
+   `state` либо `no_history:<причина>`; суммы — `kp.total.net` строки.
+2. Сверка с плиткой: сумма и число строк по ключам равны `totals.not_comparable` участника (по `by_state`
+   и `total`) — иначе разбивка на экране не сойдётся с плиткой.
+3. Кучность: по каждому ключу — семьи и варианты по убыванию суммы (верх списка), доля верхних 5 семей.
+4. `--probe-offer`: у строк этого оффера с причиной `no_params` (работы) — панель строки с правилом А12
+   «все главные параметры не учитываются» (`ignore` = все главные). Находится ли аналог: состояние
+   ответа и число аналогов. Отказ 422 записывается как отказ. Проба пустая по построению: `no_params`
+   значит, что у семьи есть строки истории, и без главных параметров аналог находится всегда
+   (30.11.2026 — 180 из 180).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+from collections import defaultdict
+from decimal import Decimal
+from pathlib import Path
+
+sys.path.insert(0, ".")
+
+import sqlalchemy as sa  # noqa: E402
+from fastapi import HTTPException  # noqa: E402
+from sqlalchemy import event  # noqa: E402
+
+from database import SessionLocal, engine  # noqa: E402
+from routers import tenders  # noqa: E402
+
+SERIES = 1
+NOT_IN_TILE = {"comparable", "unit_mismatch"}
+#: Разведочный макет 17.11.2026 с цифрами оффера 76 (вне гита, `tasks/`); нет файла — сравнения нет.
+MOCKUP = Path(__file__).resolve().parents[4] / "tasks" / "not-comparable-breakdown" / "mockup.html"
+
+
+@event.listens_for(engine, "connect")
+def _read_only(dbapi_connection, _record):
+    cursor = dbapi_connection.cursor()
+    cursor.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+    cursor.close()
+    dbapi_connection.commit()
+
+
+def _call(fn, *args, **kwargs):
+    db = SessionLocal()
+    started = time.perf_counter()
+    try:
+        result = fn(*args, db=db, **kwargs)
+    finally:
+        db.close()
+    body = getattr(result, "body", None)
+    return time.perf_counter() - started, json.loads(body) if body is not None else result
+
+
+def offers() -> list[tuple[int, int, int]]:
+    db = SessionLocal()
+    try:
+        rows = db.execute(
+            sa.text(
+                "SELECT o.tender_id, o.round_id, o.id FROM offers o "
+                "JOIN estimates e ON e.offer_id = o.id ORDER BY o.tender_id, o.round_id, o.id"
+            )
+        ).all()
+    finally:
+        db.close()
+    return [(r[0], r[1], r[2]) for r in rows]
+
+
+def key_of(line: dict) -> str:
+    if line["state"] == "no_history":
+        return f"no_history:{line['no_history_reason']}"
+    return line["state"]
+
+
+def net_of(line: dict) -> Decimal:
+    total = (line.get("kp") or {}).get("total")
+    if total is None or total.get("net") is None:
+        return Decimal(0)
+    return Decimal(str(total["net"]))
+
+
+def breakdown(view: dict) -> dict:
+    participant = view["participants"][0]
+    totals = participant["totals"]
+    keys: dict[str, dict] = defaultdict(lambda: {"lines": 0, "net": Decimal(0), "families": defaultdict(lambda: [0, Decimal(0)]),
+                                                  "variants": defaultdict(lambda: [0, Decimal(0)]), "waiting_admin": 0,
+                                                  "suggestion_queue": defaultdict(int), "systems": 0, "zero": 0})
+    by_state_check: dict[str, list] = defaultdict(lambda: [0, Decimal(0)])
+    for line in view["lines"]:
+        if line["state"] in NOT_IN_TILE:
+            continue
+        key = key_of(line)
+        net = net_of(line)
+        bucket = keys[key]
+        bucket["lines"] += 1
+        bucket["net"] += net
+        if net == 0:
+            bucket["zero"] += 1
+        if line["kind"] == "system":
+            bucket["systems"] += 1
+        if line.get("waiting_admin"):
+            bucket["waiting_admin"] += 1
+        if line.get("suggestion_queue"):
+            bucket["suggestion_queue"][str(line["suggestion_queue"])] += 1
+        family = line.get("family") or "(семья не назначена)"
+        bucket["families"][family][0] += 1
+        bucket["families"][family][1] += net
+        variant = f"{family} · {line.get('variant_label') or '—'}"
+        bucket["variants"][variant][0] += 1
+        bucket["variants"][variant][1] += net
+        by_state_check[line["state"]][0] += 1
+        by_state_check[line["state"]][1] += net
+
+    tile = totals["not_comparable"] if totals else None
+    check = None
+    if tile is not None:
+        tile_total = Decimal(str(tile["total"]["net"])) if tile["total"] else Decimal(0)
+        sum_net = sum((b["net"] for k, b in keys.items() if k != "unknown_vat_base"), Decimal(0))
+        mismatches = []
+        for state, data in tile["by_state"].items():
+            mine = by_state_check.get(state, [0, Decimal(0)])
+            amount = Decimal(str(data["amount"]["net"])) if data["amount"] else None
+            if mine[0] != data["lines"] or (amount is not None and abs(mine[1] - amount) > Decimal("0.05")):
+                mismatches.append({"state": state, "tile": [data["lines"], str(amount)], "lines": [mine[0], str(mine[1])]})
+        extra = sorted(set(by_state_check) - set(tile["by_state"]))
+        check = {
+            "tile_total_net": str(tile_total),
+            "lines_total_net": str(sum_net),
+            "total_ok": abs(tile_total - sum_net) <= Decimal("0.05") * max(1, len(view["lines"])),
+            "by_state_mismatches": mismatches,
+            "states_missing_in_tile": extra,
+        }
+
+    def top(d: dict, n: int) -> list:
+        return [[name, c, str(v)] for name, (c, v) in sorted(d.items(), key=lambda kv: (-kv[1][1], -kv[1][0]))[:n]]
+
+    out = {}
+    for key, b in sorted(keys.items(), key=lambda kv: -kv[1]["net"]):
+        fam_sorted = sorted((v for _, v in b["families"].values()), reverse=True)
+        out[key] = {
+            "lines": b["lines"],
+            "net": str(b["net"]),
+            "zero_lines": b["zero"],
+            "systems": b["systems"],
+            "waiting_admin": b["waiting_admin"],
+            "suggestion_queue": dict(b["suggestion_queue"]),
+            "families_count": len(b["families"]),
+            "top5_families_share": str((sum(fam_sorted[:5], Decimal(0)) / b["net"]).quantize(Decimal("0.001")))
+            if b["net"]
+            else None,
+            "top_families": top(b["families"], 10),
+            "top_variants": top(b["variants"], 10),
+        }
+    return {
+        "participant_state": participant["state"],
+        "contractor": participant["contractor"]["title"],
+        "lines_total": len(view["lines"]),
+        "comparable_lines": totals["comparable_lines"] if totals else None,
+        "unit_mismatch_lines": totals["unit_mismatch_lines"] if totals else None,
+        "check": check,
+        "keys": out,
+    }
+
+
+def mockup_baseline() -> dict:
+    if not MOCKUP.exists():
+        return {}
+    text = MOCKUP.read_text(encoding="utf-8")
+    m = re.search(r"const DATA = (\{.*?\});\n", text, flags=re.S)
+    if m is None:
+        return {}
+    data = json.loads(m.group(1))
+    return {k: {"lines": v["rows"], "net": v["net"], "families": v["families"]} for k, v in data.items()}
+
+
+def probe(tender: int, round_: int, offer: int, view: dict) -> list[dict]:
+    rows = []
+    for line in view["lines"]:
+        if line["state"] != "no_history" or line["no_history_reason"] != "no_params" or line["kind"] != "work":
+            continue
+        pid = line["position_item_id"]
+        record = {"position_item_id": pid, "net": str(net_of(line)), "family": line.get("family"),
+                  "variant": line.get("variant_label")}
+        try:
+            _, plain = _call(tenders.our_price_line, tender, round_, offer, pid, level=None, scope=None,
+                             inflation_series_id=SERIES, ignore=None)
+            mains = [p["parameter_id"] for p in plain["line"]["params"] if p.get("role") == "main"
+                     and p.get("parameter_id") is not None]
+            record["mains"] = len(mains)
+            record["catalog_ignored"] = len((plain.get("rule") or {}).get("catalog_ignored") or [])
+            if not mains or plain.get("rule") is None:
+                record["result"] = "no_rule"
+            else:
+                elapsed, seen = _call(tenders.our_price_line, tender, round_, offer, pid, level=None, scope=None,
+                                      inflation_series_id=SERIES, ignore=",".join(str(p) for p in mains))
+                ln = seen["line"]
+                record["seconds"] = round(elapsed, 2)
+                record["state"] = ln["state"]
+                record["analogs"] = ln.get("analogs_count")
+                record["rung"] = (ln.get("work_rung") or {}).get("no")
+                record["other_class"] = (ln.get("work_rung") or {}).get("other_class")
+                record["result"] = "found" if ln["state"] in ("comparable", "unit_mismatch") else ln["state"]
+        except HTTPException as exc:
+            record["result"] = f"http_{exc.status_code}"
+            record["detail"] = str(exc.detail)[:200]
+        rows.append(record)
+    return rows
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--probe-offer", type=int, default=None)
+    args = parser.parse_args()
+
+    result: dict = {"series": SERIES, "baseline_17_11_offer_76": mockup_baseline(), "offers": {}, "probe": None}
+    probe_view = None
+    for tender, round_, offer in offers():
+        try:
+            seconds, view = _call(tenders.our_price_offer, tender, round_, offer, inflation_series_id=SERIES)
+        except HTTPException as exc:
+            result["offers"][str(offer)] = {"tender": tender, "round": round_, "error": exc.status_code,
+                                            "detail": str(exc.detail)[:200]}
+            print(f"offer {offer}: http {exc.status_code}", flush=True)
+            continue
+        if view["participants"][0]["state"] != "ok":
+            result["offers"][str(offer)] = {"tender": tender, "round": round_,
+                                            "participant_state": view["participants"][0]["state"]}
+            print(f"offer {offer}: state {view['participants'][0]['state']}", flush=True)
+            continue
+        data = breakdown(view)
+        data.update({"tender": tender, "round": round_, "seconds": round(seconds, 2)})
+        result["offers"][str(offer)] = data
+        print(f"offer {offer} (t{tender}/r{round_}): {data['lines_total']} lines, {seconds:.1f}s, "
+              f"check={data['check']['total_ok'] if data['check'] else None}", flush=True)
+        if offer == args.probe_offer:
+            probe_view = (tender, round_, offer, view)
+
+    if probe_view is not None:
+        print(f"probe offer {args.probe_offer} ...", flush=True)
+        result["probe"] = probe(*probe_view)
+
+    Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    print(f"written {args.out}")
+
+
+if __name__ == "__main__":
+    main()
