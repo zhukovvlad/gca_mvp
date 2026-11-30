@@ -93,8 +93,8 @@
 - «Что делать» у причины `excluded` (в макете её нет): «аналоги исключены вручную — вернуть их
   можно в панели строки».
 - Вход без контекста строгий: `unit` без `context` — не вход.
-- Замер «до» снимает оркестратор до задачи 1 на дереве без кода фичи (ветка содержит только
-  документы).
+- Замер «до» снимает оркестратор в задаче 0 — до задачи 1, на дереве без кода фичи (ветка содержит
+  только документы), тем же измерителем и той же командой, что замер «после».
 
 ## Тексты
 
@@ -125,6 +125,31 @@
 `no_family`, `no_zone_match`, `none` «нужен новый договор»; `excluded` — решение плана выше.
 
 ## Задачи
+
+Числа тестов ниже сняты 30.11.2026 на `9b4f5c0` командами: бэкенд —
+`uv run pytest --collect-only -q <файлы> | grep -c "::"` (из `backend/`), фронт —
+`npx vitest list <путь> | grep -c " > "` (из `C:\…\frontend`). «Файла нет» — файл создаётся задачей;
+это не «собрано 0». Исполнитель снимает числа теми же командами до и после и пишет их в отчёт.
+
+### Task 0: измеритель тёплого разбора и замер «до» (оркестратор)
+
+**Files**
+- Edit: `docs/superpowers/design/2026-11-30-not-comparable-breakdown/measure_breakdown.py`
+
+**Что добавить**
+- Ключ `--time-offer <id>` с `--repeat <n>` (по умолчанию 3): в одном процессе один прогревочный
+  вызов `tenders.our_price_offer` этого оффера (собирает и кладёт сцену в кэш этапа, ключ включает
+  `offer_id`), затем `n` измеряемых вызовов того же оффера с теми же параметрами (ряд ИПЦ 1). В
+  результат — `timing: {offer, repeat, seconds: [...], median, cache_ttl_s, cache_size}`, где TTL и
+  размер — значения `settings.STAGE_SCENE_CACHE_TTL_S` и `STAGE_SCENE_CACHE_SIZE` в этом процессе.
+  При `cache_ttl_s == 0` скрипт падает с сообщением: тёплого замера без кэша не бывает.
+- С `--time-offer` без прочих ключей скрипт не обходит остальные офферы (замер не зависит от них).
+
+**Команда** (до и после — одна и та же, из `backend/`):
+`PYTHONIOENCODING=utf-8 uv run python ../docs/superpowers/design/2026-11-30-not-comparable-breakdown/measure_breakdown.py --out ../tasks/not-comparable-breakdown/timing-before.json --time-offer 76 --repeat 3`
+(«после» — `timing-after.json`). Медиана «до» — в журнале SDD и в devlog.
+
+- [ ] Измеритель → прогон «до» (только чтение `gca_dev`) → коммит измерителя.
 
 ### Task 1: ответ — суммы КП, причины, узел семьи строки
 
@@ -185,9 +210,15 @@ def _totals_view(totals: OfferTotals, rate: Decimal | None, kp_total: Decimal | 
 - Прежние наборы: ожидания меняются только добавлением новых ключей.
 
 **Проверка**
-- `cd backend && uv run pytest tests/unit/test_breakdown_totals.py tests/unit/test_analog_totals.py tests/unit/test_our_price_systems.py tests/integration/test_breakdown_api.py` — в итерациях.
-- Один раз в конце: `uv run pytest tests/integration/test_our_price_offer_api.py tests/integration/test_our_price_round_api.py tests/integration/test_stage_cache_api.py`;
-  ДО/ПОСЛЕ — в отчёте. `uv run ruff check .`
+- В итерациях: `cd backend && uv run pytest tests/unit/test_breakdown_totals.py tests/unit/test_analog_totals.py tests/unit/test_our_price_systems.py tests/integration/test_breakdown_api.py`.
+  ДО: `test_breakdown_totals.py` — файла нет, `test_analog_totals.py` — 56, `test_our_price_systems.py`
+  — 38, `test_breakdown_api.py` — файла нет (сбор «до» — только двух существующих файлов: 94).
+  ПОСЛЕ: 56 + 38 без изменений, `test_breakdown_totals.py` — не меньше 7 (критерии 1, 2, 3 — два
+  случая, 4 ядро, 5, отрицательная доп. работа ядра), `test_breakdown_api.py` — не меньше 9
+  (критерии 3–7, статьи, ответ этапа, три случая `breakdown_family`).
+- Один раз в конце: `uv run pytest tests/integration/test_our_price_offer_api.py tests/integration/test_our_price_round_api.py tests/integration/test_stage_cache_api.py`.
+  ДО и ПОСЛЕ — 149 + 73 + 24 = 246 (новых тестов в этих файлах нет, правятся только ожидаемые наборы
+  ключей). `uv run ruff check .`
 
 - [ ] Тесты (красные) → реализация → зелёные → коммит.
 
@@ -222,7 +253,11 @@ initialQueue?: QueueTab  // при null-цели и null-цепочке зада
 
 **Проверка**
 - `cd frontend && npx vitest run src/pages/families/` (запуск из `C:\…` с заглавной буквой диска),
-  `npx tsc -b`, `npx eslint src/pages/families`. Число тестов каталога до и после — в отчёте.
+  `npx tsc -b`, `npx eslint src/pages/families`.
+- ДО: каталог `src/pages/families/` — 1392; `entryParams.test.ts` — файла нет;
+  `FamiliesPage.suggestionLink.test.tsx` — 32. ПОСЛЕ: `entryParams.test.ts` — не меньше 9 (три
+  очереди, `xxx`, `unit` без `context`, четыре прежних входа), `suggestionLink` — не меньше 34;
+  каталог — не меньше 1392 + 11 = 1403, прежние 1392 зелёные.
 
 - [ ] Тесты (красные) → реализация → зелёные → коммит.
 
@@ -256,7 +291,7 @@ export function breakdownGroups(totals: OurPriceTotals): BreakdownGroup[];
 export function stripParts(totals: OurPriceTotals, groups: BreakdownGroup[]): StripPart[];
 export function stripShareMode(kpTotal: MoneyPair, parts: StripPart[], groups: BreakdownGroup[]): ShareMode;
 export function groupShareMode(tile: MoneyPair, groups: BreakdownGroup[]): ShareMode;
-export function shareOf(part: MoneyPair | null, whole: MoneyPair): number;   // по net, 0…100
+export function shareOf(part: MoneyPair | null, whole: MoneyPair): number;   // по net, проценты
 export function lineReasonKey(line: OurPriceLine): ReasonKey | null;
 export function flatLines(lines: OurPriceLine[], reason: ReasonKey): OurPriceLine[];
 export interface VariantNode { id: number | null; labelParts: Array<{ name: string; text: string; warn: boolean }> | null;
@@ -280,8 +315,12 @@ export const BREAKDOWN_COPY: { ... }  // таблица «Тексты»
   `unknown_vat_base` попадает в «вопрос подрядчику» с `amount: null`.
 - Критерий 10: `kp_total = 0` — `list/zero_total`; отрицательная часть, отрицательные
   `outside_lines` — `list/negative`; пример «1 000 / +2 000 / −1 000» — `list/negative`; плитка `≤ 0`
-  или отрицательная группа — `groupShareMode` `list`; положительные — `shares`. `shareOf` при нуле
-  целого — `0`, никогда не `NaN` и не меньше нуля.
+  или отрицательная группа — `groupShareMode` `list`; отрицательная причина при положительных
+  группах (`lump_sum` 200, `no_price` −150, `in_progress` 50: плитка 100, группы по 50) —
+  `groupShareMode` `list/negative`; всё положительное — `shares`.
+- `shareOf` ничего не обрезает: экран зовёт его только в режиме `shares`, где по построению целое
+  `> 0` и все части `≥ 0`, поэтому результат лежит в 0…100. Целое `≤ 0` или часть `null` — `0`;
+  `NaN` не бывает ни при каком входе.
 - Критерий 11: `no_price` с ненулевой суммой — своя доля; с нулевой — `shareOf = 0` (экран пишет
   «без доли»).
 - Критерий 12: две семьи с одним названием и id 11 и 21 — два узла; строка с `breakdown_family`
@@ -296,6 +335,11 @@ export const BREAKDOWN_COPY: { ... }  // таблица «Тексты»
 **Проверка**
 - `cd frontend && npx vitest run src/pages/tenders/our-price/breakdownModel.test.ts src/pages/tenders/our-price/ourPriceCopy.test.ts`,
   `npx tsc -b`, `npx eslint src/pages/tenders/our-price src/types src/test`.
+- ДО: `breakdownModel.test.ts` — файла нет; `ourPriceCopy.test.ts` — 101; каталог
+  `src/pages/tenders/our-price/` — 1193. ПОСЛЕ: `breakdownModel.test.ts` — не меньше 16 (критерии 9,
+  10 — шесть случаев, 11, 12 — четыре случая, строки без суммы, `rowNeedsParams`, `flatLines`),
+  `ourPriceCopy.test.ts` — не меньше 102 (`BREAKDOWN_COPY` дословно); каталог — не меньше 1210, прежние
+  1193 зелёные (фикстуры дополняются новыми полями, ожидания прежних тестов не меняются).
 
 - [ ] Тесты (красные) → реализация → зелёные → коммит.
 
@@ -340,7 +384,11 @@ export function NotComparableBreakdown(props: {
 
 **Проверка**
 - `cd frontend && npx vitest run src/pages/tenders/our-price/` (из `C:\…`), `npx tsc -b`,
-  `npx eslint src/pages/tenders/our-price`. Число тестов каталога до и после — в отчёте.
+  `npx eslint src/pages/tenders/our-price`.
+- ДО: `NotComparableBreakdown.test.tsx` — файла нет; `OurPriceOfferPage.test.tsx` — 86; каталог — число
+  ПОСЛЕ задачи 3 из её отчёта (не меньше 1210). ПОСЛЕ: `NotComparableBreakdown.test.tsx` — не меньше 14
+  (критерии 12–15, пороги, пропавшая причина, `kp_total = null`), `OurPriceOfferPage.test.tsx` — не
+  меньше 88 (критерий 8: появление, уход, сброс); каталог — ДО + не меньше 16.
 
 - [ ] Тесты (красные) → реализация → зелёные → коммит.
 
@@ -358,6 +406,7 @@ export function NotComparableBreakdown(props: {
 | `breakdown_family` из семьи контекста при наличии варианта | задача 1, критерий 7; задача 3, критерий 12 |
 | `stripShareMode` не смотрит группы внутри «пока не умеет» | задача 3, пример «1 000 / +2 000 / −1 000» |
 | `stripShareMode` не смотрит `outside_lines` | задача 3, отрицательные `outside_lines` |
+| `groupShareMode` не смотрит причины | задача 3, пример «200 / −150 / 50» |
 | узел семьи по `title` вместо `id` | задача 3, две семьи с одним названием |
 | ссылки каталога без проверки роли | задача 4, критерий 14 |
 | состояние блока не сбрасывается сменой фильтра | задача 4, критерий 8 |
@@ -365,11 +414,10 @@ export function NotComparableBreakdown(props: {
 
 ## Финал (оркестратор)
 
-- До задачи 1: время тёплого разбора участника на оффере 76, медиана из трёх, скриптом
-  `measure_breakdown.py` дизайна (только чтение) — число «до».
-- После задачи 4: тот же скрипт, дополненный критерием 17 — у всех офферов с итогами
+- Время: команда задачи 0 с `--out …/timing-after.json` — медиана не больше +10 % к «до».
+- После задачи 4: скрипт, дополненный критерием 17, — у всех офферов с итогами
   `kp_total − (comparable_amount + unit_mismatch_amount + not_comparable.total + outside_lines)` —
-  копейки округления, сумма `by_reason` = корзина `no_history`; время — не больше +10 % к «до».
+  копейки округления, сумма `by_reason` = корзина `no_history`.
 - Снимок стенда (Playwright через системный Chrome) у офферов 76, 79, 70 в светлой и тёмной теме
   против макета (критерий 18). Снимки — вне гита (реальные данные).
 - Devlog `docs/devlog/2026-11-30-not-comparable-breakdown.md`; карта — пункт А13 и п. 10 «Если
