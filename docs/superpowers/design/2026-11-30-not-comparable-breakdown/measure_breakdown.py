@@ -6,6 +6,7 @@
 
     PYTHONIOENCODING=utf-8 uv run python ../docs/superpowers/design/2026-11-30-not-comparable-breakdown/measure_breakdown.py \
         --out <файл.json> [--probe-offer 76]
+    PYTHONIOENCODING=utf-8 uv run python ../docs/superpowers/design/2026-11-30-not-comparable-breakdown/measure_breakdown.py         --out <файл.json> --time-offer 76 --repeat 3
 
 Что считает:
 1. Для каждого оффера с КП — ответ разбора участника (`routers/tenders.our_price_offer`, ряд ИПЦ 1, как
@@ -19,12 +20,17 @@
    ответа и число аналогов. Отказ 422 записывается как отказ. Проба пустая по построению: `no_params`
    значит, что у семьи есть строки истории, и без главных параметров аналог находится всегда
    (30.11.2026 — 180 из 180).
+5. `--time-offer` (план А13, задача 0): время тёплого разбора участника. Один прогревочный вызов
+   собирает сцену и кладёт её в кэш этапа (ключ включает `offer_id`), затем `--repeat` измеряемых
+   вызовов того же оффера с теми же параметрами. Без прочих ключей остальные офферы не обходятся.
+   Кэш выключен (`STAGE_SCENE_CACHE_TTL_S == 0`) — отказ: тёплого замера без кэша не бывает.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import re
+import statistics
 import sys
 import time
 from collections import defaultdict
@@ -37,6 +43,7 @@ import sqlalchemy as sa  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 from sqlalchemy import event  # noqa: E402
 
+from config import settings  # noqa: E402
 from database import SessionLocal, engine  # noqa: E402
 from routers import tenders  # noqa: E402
 
@@ -220,13 +227,43 @@ def probe(tender: int, round_: int, offer: int, view: dict) -> list[dict]:
     return rows
 
 
+def timing(offer_id: int, repeat: int) -> dict:
+    ttl = settings.STAGE_SCENE_CACHE_TTL_S
+    if ttl == 0:
+        raise SystemExit("STAGE_SCENE_CACHE_TTL_S == 0: тёплого замера без кэша не бывает")
+    found = [(t, r) for t, r, o in offers() if o == offer_id]
+    if not found:
+        raise SystemExit(f"offer {offer_id}: нет сметы КП")
+    tender, round_ = found[0]
+    warm, _ = _call(tenders.our_price_offer, tender, round_, offer_id, inflation_series_id=SERIES)
+    print(f"offer {offer_id}: warm-up {warm:.2f}s", flush=True)
+    seconds = []
+    for i in range(repeat):
+        elapsed, _ = _call(tenders.our_price_offer, tender, round_, offer_id, inflation_series_id=SERIES)
+        seconds.append(round(elapsed, 3))
+        print(f"offer {offer_id}: run {i + 1} {elapsed:.3f}s", flush=True)
+    return {"offer": offer_id, "repeat": repeat, "warmup": round(warm, 3), "seconds": seconds,
+            "median": statistics.median(seconds), "cache_ttl_s": ttl,
+            "cache_size": settings.STAGE_SCENE_CACHE_SIZE}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
     parser.add_argument("--probe-offer", type=int, default=None)
+    parser.add_argument("--time-offer", type=int, default=None)
+    parser.add_argument("--repeat", type=int, default=3)
     args = parser.parse_args()
 
-    result: dict = {"series": SERIES, "baseline_17_11_offer_76": mockup_baseline(), "offers": {}, "probe": None}
+    timed = timing(args.time_offer, args.repeat) if args.time_offer is not None else None
+    if timed is not None and args.probe_offer is None:
+        Path(args.out).write_text(json.dumps({"series": SERIES, "timing": timed}, ensure_ascii=False, indent=1,
+                                             default=str), encoding="utf-8")
+        print(f"written {args.out}")
+        return
+
+    result: dict = {"series": SERIES, "baseline_17_11_offer_76": mockup_baseline(), "offers": {}, "probe": None,
+                    "timing": timed}
     probe_view = None
     for tender, round_, offer in offers():
         try:
