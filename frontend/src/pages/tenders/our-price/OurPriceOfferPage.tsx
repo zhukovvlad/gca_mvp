@@ -14,6 +14,7 @@ import { qk } from "@/services/queryKeys";
 import { CatalogProgressAlert } from "./CatalogProgressAlert";
 import { InflationRefusalSection } from "./InflationRefusalSection";
 import { LineSheet } from "./LineSheet";
+import { NotComparableBreakdown } from "./NotComparableBreakdown";
 import type { VatView } from "./money";
 import { OfferArticlesTable } from "./OfferArticlesTable";
 import { OfferTiles, type OfferFilter } from "./OfferTiles";
@@ -235,6 +236,15 @@ export default function OurPriceOfferPage() {
       <RecalcOverlay active={offerQ.isPlaceholderData || current === undefined} label={RECALC_LABEL}>
         <div className="space-y-4">
           <OfferTiles offer={data} vat={view} filter={filter} onFilter={setFilter} />
+          {filter === "not_comparable" && participant.totals !== null && (
+            <NotComparableBreakdown
+              key={`${offerId}:${filter}`}
+              offer={data}
+              vat={view}
+              canOpenCatalog={currentUser?.role === "admin"}
+              onOpenLine={setOpenLine}
+            />
+          )}
           <PerSqmStrip offer={data} vat={view} />
           <OfferArticlesTable
             key={`${offerId}:${searchParams.get("article") ?? ""}`}

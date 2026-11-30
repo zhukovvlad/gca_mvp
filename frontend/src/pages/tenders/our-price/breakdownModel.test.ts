@@ -387,6 +387,33 @@ describe("строки без суммы (Review Focus 3)", () => {
   });
 });
 
+describe("порядок корзин без ключа при равных суммах", () => {
+  it("семья null сортируется по «семья не назначена», а не по пустой строке", () => {
+    const tree = familyTree(
+      [
+        line({ position_item_id: 1, total: "10", breakdown_family: { id: 1, title: "Яя" }, variant_id: 5 }),
+        line({ position_item_id: 2, total: "10", breakdown_family: null, variant_id: null }),
+        line({ position_item_id: 3, total: "10", breakdown_family: { id: 2, title: "Аа" }, variant_id: 6 }),
+      ],
+      "no_history:no_params"
+    );
+    expect(tree.map((f) => f.id)).toEqual([2, null, 1]);
+  });
+
+  it("вариант null сортируется по «вариант не определён»", () => {
+    const fam = { id: 1, title: "С" };
+    const tree = familyTree(
+      [
+        line({ position_item_id: 1, total: "10", breakdown_family: fam, variant_id: 5, variant_label: "Яя", params: [] }),
+        line({ position_item_id: 2, total: "10", breakdown_family: fam, variant_id: null, params: [] }),
+        line({ position_item_id: 3, total: "10", breakdown_family: fam, variant_id: 6, variant_label: "Аа", params: [] }),
+      ],
+      "no_history:no_params"
+    );
+    expect(tree[0].variants.map((v) => v.id)).toEqual([6, null, 5]);
+  });
+});
+
 describe("rowNeedsParams", () => {
   const mainOf = (value: string, source: "name" | "stale" | "path_conflict" = "name") =>
     ourPriceParamFixture({ parameter_id: 1, name: "Тип", role: "main", value, source });

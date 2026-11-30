@@ -665,7 +665,23 @@ describe("А13: BREAKDOWN_COPY дословно", () => {
       unit_mismatch: "Разные единицы",
       outside: "Доп. работы — вне строк разбора",
     });
-    expect(c.share(25)).toBe("25 % суммы КП");
+    expect(c.shareOfKp(25)).toBe("25,0 % суммы КП");
+    expect(c.shareOfKp(33.333)).toBe("33,3 % суммы КП");
+    expect(c.shareOfKp(0.05)).toBe("<0,1 % суммы КП");
+    expect(c.shareOfTile(25)).toBe("25,0 % плитки");
+    expect(c.shareOfTile(33.333)).toBe("33,3 % плитки");
+    expect(c.shareOfTile(0.05)).toBe("<0,1 % плитки");
+    expect(c.listSuffix).toEqual({ flat: "по убыванию суммы", tree: "по семьям, сначала дорогие" });
+    expect(c.columns).toEqual({ title: "Наименование", unit: "Ед.", quantity: "Кол-во", total: "Сумма" });
+    expect(c.caption).toEqual({ prefix: "= ", join: " + " });
+    expect(c.noVariantLabel).toBe("—");
+    expect(c.groupsShort).toEqual({
+      waiting: "ждёт разбора",
+      catalog: "каталог",
+      contractor: "подрядчик",
+      object: "данные объекта",
+      no_analog: "аналога нет",
+    });
     expect(c.groupsTitle).toBe("Почему не с чем сравнить");
     expect(c.groups).toEqual({
       waiting: "Ждёт разбора в каталоге",

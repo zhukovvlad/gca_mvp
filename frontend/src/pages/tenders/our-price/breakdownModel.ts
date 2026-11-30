@@ -7,6 +7,7 @@ import { addDecimalStrings, compareDecimalStrings } from "@/lib/decimal";
 import type { MoneyPair, NoHistoryReason, OurPriceLine, OurPriceLineState, OurPriceTotals } from "@/types/domain";
 
 import {
+  BREAKDOWN_COPY,
   compositeNoHistoryLabel,
   LINE_STATE_LABEL,
   NO_HISTORY_REASON_LABEL,
@@ -221,8 +222,9 @@ function linePair(line: OurPriceLine): MoneyPair {
   return line.kp.total ?? ZERO;
 }
 
-/** Текст подписи варианта для порядка: главные параметры либо запасная подпись. */
+/** Текст подписи варианта для порядка: главные параметры, запасная подпись либо подпись корзины «не определён». */
 function variantLabelText(variant: VariantNode): string {
+  if (variant.id === null) return BREAKDOWN_COPY.nodes.noVariant;
   if (variant.labelParts !== null) return variant.labelParts.map((p) => `${p.name}: ${p.text}`).join(" · ");
   return variant.fallbackLabel ?? "";
 }
@@ -298,7 +300,7 @@ export function familyTree(lines: OurPriceLine[], reason: ReasonKey): FamilyNode
   return families.sort(
     (a, b) =>
       -(compareDecimalStrings(a.amount.net, b.amount.net) ?? 0) ||
-      (a.title ?? "").localeCompare(b.title ?? "", "ru") ||
+      (a.title ?? BREAKDOWN_COPY.nodes.noFamily).localeCompare(b.title ?? BREAKDOWN_COPY.nodes.noFamily, "ru") ||
       compareKeys(a.id, b.id)
   );
 }

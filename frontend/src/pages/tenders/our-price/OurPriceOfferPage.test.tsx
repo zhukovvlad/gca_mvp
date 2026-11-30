@@ -448,6 +448,71 @@ describe("плитки-фильтры", () => {
   });
 });
 
+describe("блок «Почему не с чем сравнить»", () => {
+  it("блока нет при «Все строки» и других плитках; есть при «Не с чем сравнить» между плитками и полосой ₽/м²", async () => {
+    serve(filterOffer());
+    renderPage("?article=11");
+    await loaded();
+    expect(screen.queryByTestId("breakdown")).toBeNull();
+    fireEvent.click(screen.getByTestId("tile-above_lowest"));
+    expect(screen.queryByTestId("breakdown")).toBeNull();
+    fireEvent.click(screen.getByTestId("tile-not_comparable"));
+    const block = screen.getByTestId("breakdown");
+    const tiles = screen.getByTestId("tile-per_sqm");
+    const strip = screen.getByTestId("per-sqm-strip");
+    expect(tiles.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(block.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("повторное нажатие плитки и «Все строки» убирают блок; новое нажатие — без выбора и подсветки", async () => {
+    serve(filterOffer());
+    renderPage("?article=11");
+    await loaded();
+    const tile = screen.getByTestId("tile-not_comparable");
+    fireEvent.click(tile);
+    fireEvent.click(screen.getByTestId("reason-no_variant"));
+    fireEvent.click(screen.getByTestId("seg-cannot"));
+    expect(screen.getByTestId("reason-list")).toBeInTheDocument();
+
+    fireEvent.click(tile);
+    expect(screen.queryByTestId("breakdown")).toBeNull();
+    fireEvent.click(tile);
+    expect(screen.getByTestId("reason-no_variant")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByTestId("reason-list")).toBeNull();
+    expect(screen.getByTestId("group-waiting")).toHaveAttribute("data-highlighted", "false");
+
+    fireEvent.click(screen.getByTestId("reason-no_variant"));
+    fireEvent.click(screen.getByTestId("tile-all"));
+    expect(screen.queryByTestId("breakdown")).toBeNull();
+    fireEvent.click(tile);
+    expect(screen.getByTestId("reason-no_variant")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByTestId("reason-list")).toBeNull();
+  });
+
+  it("строка списка причины открывает ту же панель, что и таблица; ссылки каталога — только admin", async () => {
+    serve(filterOffer());
+    const view = renderPage("?article=11", { role: "admin" });
+    await loaded();
+    fireEvent.click(screen.getByTestId("tile-not_comparable"));
+    expect(screen.getByTestId("link-queue-waiting")).toHaveAttribute("href", "/families?tab=suggestions");
+    fireEvent.click(screen.getByTestId("reason-no_variant"));
+    fireEvent.click(screen.getByTestId("family-none"));
+    fireEvent.click(screen.getByTestId("variant-none-none"));
+    const row = screen.getAllByTestId(/^bline-/)[0];
+    const id = row.getAttribute("data-testid")!.replace("bline-", "");
+    fireEvent.click(row.querySelector("button") as HTMLElement);
+    expect(screen.getByTestId("offer-page")).toHaveAttribute("data-open-line", id);
+    view.unmount();
+
+    serve(filterOffer());
+    renderPage("?article=11", { role: "member" });
+    await loaded();
+    fireEvent.click(screen.getByTestId("tile-not_comparable"));
+    expect(screen.getByTestId("group-waiting")).toBeInTheDocument();
+    expect(screen.queryByTestId("link-queue-waiting")).toBeNull();
+  });
+});
+
 describe("полоса ₽/м²", () => {
   it("точки договоров с ₽/м²: класс объекта темнее, договор без ₽/м² — без точки; метка КП", async () => {
     const base = ourPriceOfferFixture();
