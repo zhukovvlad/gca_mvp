@@ -24,6 +24,11 @@
    собирает сцену и кладёт её в кэш этапа (ключ включает `offer_id`), затем `--repeat` измеряемых
    вызовов того же оффера с теми же параметрами. Без прочих ключей остальные офферы не обходятся.
    Кэш выключен (`STAGE_SCENE_CACHE_TTL_S == 0`) — отказ: тёплого замера без кэша не бывает.
+6. Критерий 17 спеки А13 (после задачи 1; на дереве без фичи — `crit17: null`): у оффера с итогами
+   `kp_total − (comparable_amount + unit_mismatch_amount + not_comparable.total + outside_lines)` —
+   не больше копеек округления пар (пять пар по ±0,005); сумма `by_reason` = корзина `no_history`
+   (строки точно, сумма — с той же точностью на число пар). Рядом — валовая сумма доп. работ сметы
+   (`estimate_additional_works`) для сверки с `outside_lines` глазами.
 """
 from __future__ import annotations
 
@@ -97,6 +102,54 @@ def net_of(line: dict) -> Decimal:
     if total is None or total.get("net") is None:
         return Decimal(0)
     return Decimal(str(total["net"]))
+
+
+def _net(pair: dict | None) -> Decimal | None:
+    return None if pair is None or pair.get("net") is None else Decimal(str(pair["net"]))
+
+
+def additional_works() -> dict[int, Decimal]:
+    db = SessionLocal()
+    try:
+        rows = db.execute(
+            sa.text(
+                "SELECT e.offer_id, SUM(aw.total_amount) FROM estimate_additional_works aw "
+                "JOIN proposals p ON p.id = aw.proposal_id JOIN lots l ON l.id = p.lot_id "
+                "JOIN estimates e ON e.id = l.estimate_id WHERE e.offer_id IS NOT NULL GROUP BY e.offer_id"
+            )
+        ).all()
+    finally:
+        db.close()
+    return {r[0]: Decimal(str(r[1])) for r in rows}
+
+
+def crit17(totals: dict, extra_gross: Decimal | None) -> dict | None:
+    """Критерий 17: части = сумма КП, причины = корзина «нет истории» — с точностью округления пар."""
+    if "comparable_amount" not in totals:
+        return None
+    kp, outside = _net(totals.get("kp_total")), _net(totals.get("outside_lines"))
+    nc = totals["not_comparable"]
+    out: dict = {"kp_total": str(kp), "outside_lines": str(outside),
+                 "outside_shown": (totals.get("outside_lines") or {}).get("shown"),
+                 "additional_works_gross": None if extra_gross is None else str(extra_gross)}
+    if kp is None:
+        out["parts_ok"] = None
+    else:
+        parts = (_net(totals["comparable_amount"]) or Decimal(0)) + (_net(totals["unit_mismatch_amount"]) or Decimal(0))             + (_net(nc["total"]) or Decimal(0)) + (outside or Decimal(0))
+        out["parts_diff"] = str(kp - parts)
+        out["parts_ok"] = abs(kp - parts) <= Decimal("0.025")
+    bucket = nc["by_state"].get("no_history")
+    if bucket is None:
+        out["reasons_ok"] = "by_reason" not in str(nc)
+    else:
+        reasons = bucket.get("by_reason") or {}
+        r_lines = sum(r["lines"] for r in reasons.values())
+        r_amount = sum((_net(r["amount"]) or Decimal(0) for r in reasons.values()), Decimal(0))
+        tol = Decimal("0.005") * (len(reasons) + 1)
+        out["reasons"] = {k: [r["lines"], str(_net(r["amount"]))] for k, r in reasons.items()}
+        out["reasons_diff"] = [bucket["lines"] - r_lines, str((_net(bucket["amount"]) or Decimal(0)) - r_amount)]
+        out["reasons_ok"] = r_lines == bucket["lines"] and abs((_net(bucket["amount"]) or Decimal(0)) - r_amount) <= tol
+    return out
 
 
 def breakdown(view: dict) -> dict:
@@ -179,6 +232,7 @@ def breakdown(view: dict) -> dict:
         "unit_mismatch_lines": totals["unit_mismatch_lines"] if totals else None,
         "check": check,
         "keys": out,
+        "crit17": None if totals is None else crit17(totals, EXTRA.get(view.get("_offer_id"))),
     }
 
 
@@ -264,6 +318,7 @@ def main() -> None:
 
     result: dict = {"series": SERIES, "baseline_17_11_offer_76": mockup_baseline(), "offers": {}, "probe": None,
                     "timing": timed}
+    EXTRA.update(additional_works())
     probe_view = None
     for tender, round_, offer in offers():
         try:
@@ -278,11 +333,14 @@ def main() -> None:
                                             "participant_state": view["participants"][0]["state"]}
             print(f"offer {offer}: state {view['participants'][0]['state']}", flush=True)
             continue
+        view["_offer_id"] = offer
         data = breakdown(view)
         data.update({"tender": tender, "round": round_, "seconds": round(seconds, 2)})
         result["offers"][str(offer)] = data
+        c17 = data["crit17"] or {}
         print(f"offer {offer} (t{tender}/r{round_}): {data['lines_total']} lines, {seconds:.1f}s, "
-              f"check={data['check']['total_ok'] if data['check'] else None}", flush=True)
+              f"check={data['check']['total_ok'] if data['check'] else None}, "
+              f"crit17 parts={c17.get('parts_ok')} reasons={c17.get('reasons_ok')}", flush=True)
         if offer == args.probe_offer:
             probe_view = (tender, round_, offer, view)
 
@@ -290,8 +348,22 @@ def main() -> None:
         print(f"probe offer {args.probe_offer} ...", flush=True)
         result["probe"] = probe(*probe_view)
 
+    c17 = [o["crit17"] for o in result["offers"].values() if o.get("crit17")]
+    result["crit17_summary"] = {
+        "offers_with_totals": len(c17),
+        "parts_failed": [k for k, o in result["offers"].items() if (o.get("crit17") or {}).get("parts_ok") is False],
+        "reasons_failed": [k for k, o in result["offers"].items()
+                           if (o.get("crit17") or {}).get("reasons_ok") is False],
+        "kp_total_null": [k for k, o in result["offers"].items()
+                          if o.get("crit17") and o["crit17"].get("parts_ok") is None],
+    }
+    print(f"crit17: {json.dumps(result['crit17_summary'])}", flush=True)
     Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     print(f"written {args.out}")
+
+
+#: Валовая сумма доп. работ по офферу (критерий 17, для сверки с `outside_lines`).
+EXTRA: dict[int, Decimal] = {}
 
 
 if __name__ == "__main__":
