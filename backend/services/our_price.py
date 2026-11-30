@@ -445,6 +445,10 @@ class OfferTotals:
     unit_mismatch_amount: Decimal
     not_comparable_total: Decimal
     not_comparable: dict[LineState, StateBucket]
+    #: Сумма `kp_total_net` сравнимых строк; системные строки групп входят своей суммой (спека А13 §2.1).
+    comparable_amount: Decimal = _ZERO
+    #: Корзина `no_history` по причинам; ключ `None` — строка без причины (системная или без лестницы).
+    no_history_by_reason: dict[str | None, StateBucket] = field(default_factory=dict)
 
 
 # --- индекс истории -------------------------------------------------------------
@@ -1189,11 +1193,15 @@ def _totals(results: Iterable[LineResult], groups: Sequence[GroupResult] | None 
     mismatch_lines = 0
     mismatch_amount = _ZERO
     buckets: dict[LineState, list] = {}
+    comparable_amount = _ZERO
+    reason_buckets: dict[str | None, list] = {}
 
     with localcontext(_CONTEXT):
         for result in results:
             amount = result.kp_total_net
             if result.state is LineState.comparable:
+                if amount is not None:
+                    comparable_amount += amount
                 by_group = groups is not None and result.group_index is not None
                 comparable_lines += 1
                 if result.to_freshest is not None:
@@ -1215,6 +1223,12 @@ def _totals(results: Iterable[LineResult], groups: Sequence[GroupResult] | None 
                 bucket[0] += 1
                 if amount is not None:
                     bucket[1] += amount
+                if result.state is LineState.no_history:
+                    reason = result.ladder.no_history_reason if result.ladder is not None else None
+                    reason_bucket = reason_buckets.setdefault(reason, [0, _ZERO])
+                    reason_bucket[0] += 1
+                    if amount is not None:
+                        reason_bucket[1] += amount
 
         for group in groups or ():
             if group.state is LineState.comparable:
@@ -1248,7 +1262,22 @@ def _totals(results: Iterable[LineResult], groups: Sequence[GroupResult] | None 
         unit_mismatch_amount=mismatch_amount,
         not_comparable_total=total,
         not_comparable=not_comparable,
+        comparable_amount=comparable_amount,
+        no_history_by_reason={
+            reason: StateBucket(lines=count, amount=amount) for reason, (count, amount) in reason_buckets.items()
+        },
     )
+
+
+def outside_amount(totals: OfferTotals, kp_total: Decimal | None) -> Decimal | None:
+    """Дополнительные работы вне строк разбора: сумма КП минус все части итогов (спека А13 §2.2).
+
+    Разность неокруглённых сумм ядра, знак не ограничивается; `None` — сумма КП неизвестна.
+    """
+    if kp_total is None:
+        return None
+    with localcontext(_CONTEXT):
+        return kp_total - (totals.comparable_amount + totals.unit_mismatch_amount + totals.not_comparable_total)
 
 
 def offer_totals(evaluation: OfferEvaluation) -> OfferTotals:
