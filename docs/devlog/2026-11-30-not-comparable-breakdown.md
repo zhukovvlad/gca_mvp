@@ -97,7 +97,11 @@
 | `src/pages/tenders/our-price/` | 1193 | 1250 (`breakdownModel` 25, `NotComparableBreakdown` 28, `OurPriceOfferPage` 86 → 89, `ourPriceCopy` 101 → 102) |
 
 Все сборы — с кодом 0; `tsc -b`, `eslint`, `ruff` — чисто. Полный бэкенд и `just ci` — в GitHub
-Actions.
+Actions. Первый прогон Actions уронил один тест вне наборов задачи:
+`test_analog_scene.py::TestCoverage::test_the_coverage_follows_the_articles` сравнивал итоги
+участника с итогами единственной статьи целиком. Теперь у участника есть `kp_total` и
+`outside_lines`, а у статьи по спеке §2.2 они `null`. Ожидание поправлено: эти два ключа
+проверяются отдельно, остальное сравнивается целиком.
 
 ## Замер (спека §7, критерий 17)
 

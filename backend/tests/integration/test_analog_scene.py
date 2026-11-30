@@ -951,7 +951,13 @@ class TestCoverage:
         (article,) = (a for a in body["articles"] if a["lines_totals"] is not None)
         assert article["lines_totals"]["comparable_lines"] == 1
         assert article["lines_totals"]["freshest_lines"] == 1
-        assert body["participants"][0]["totals"] == article["lines_totals"]
+        # Сумма КП и доп. работы есть только у участника, у статьи — `null` (спека А13 §2.2).
+        participant = dict(body["participants"][0]["totals"])
+        assert participant.pop("kp_total") is not None
+        assert participant.pop("outside_lines") is not None
+        lines_totals = dict(article["lines_totals"])
+        assert lines_totals.pop("kp_total") is None and lines_totals.pop("outside_lines") is None
+        assert participant == lines_totals
 
 
 # ---------------------------------------------------------------------------
