@@ -68,7 +68,7 @@
   `ObjectModel.image_id`. Миграция `models.py` не импортирует; паритет — тест схемы по образцу
   `test_suspicious_schema.py`, роундтрип — `@pytest.mark.migration_roundtrip`.
 - `work_types` и `object_images` входят в `_DOMAIN_TABLES` (`tests/conftest.py`): тесты на засеянные
-  виды не опираются, нужные виды создают фабрикой (`factories.work_type(title=…)`). Засев проверяет
+  виды не опираются, нужные виды создают фабрикой (`factories.WorkTypeFactory(title=…)`; картинки — `factories.ObjectImageFactory`). Засев проверяет
   только тест миграции.
 
 ## 3. API
@@ -220,9 +220,10 @@
      200 символов; пустое — «Картинка»; `uploaded_by` — текущий пользователь) → commit. Любой отказ
      после `save` — `rollback` и удаление обоих ключей; гонка одинаковых файлов —
      `uq_object_images_source_sha256` → ответ п. 5 с существующей записью.
-- Обработка (п. 2–7) — чистая функция `prepare_image(data, settings) -> PreparedImage` в
-  `services/object_images.py`, отказ — исключение с `status`, `code`, `message`; без базы и
-  хранилища, тестируется юнитом.
+- Обработка — две чистые функции в `services/object_images.py` (между ними стоит проверка повтора
+  п. 5, которой нужна база): `inspect_image(data, limits) -> ImageHeader` (п. 2–4, без полного
+  декодирования) и `prepare_image(data, limits) -> PreparedImage` (п. 6–7); отказ — исключение с
+  `status`, `code`, `message`; без базы и хранилища, тестируются юнитом.
 - **Выдача**: `ClosingStreamingResponse(handle, media_type="image/webp", headers={"Cache-Control":
   "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})`; нет записи — 404,
   нет файла — 410, плохой ключ — 500 (как у файла задания импорта).
@@ -440,7 +441,8 @@
 ## 8. Границы и риски сверх дизайна
 
 - Обязательный `work_type_id` в API ломает существующие тесты, создающие тендеры и договоры через API:
-  их полезные нагрузки (`tests/payloads.py`, MSW-фикстуры) получают вид работ — это часть задачи
+  их полезные нагрузки (`_payload` и `contract_payload` в `test_contracts_api.py`, константы тестов тендеров и отметок,
+  вызовы `crud.create_tender`/`create_contract`, MSW-фикстуры) получают вид работ — это часть задачи
   схемы, а не долг.
 - `_read_within_limit` сегодня в `routers/estimates.py`; повторное использование импортом допустимо
   (так уже делает `routers/tenders.py`), вынос — по решению плана.
