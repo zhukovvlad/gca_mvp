@@ -11,6 +11,7 @@ import {
   sampleFailedJob,
   sampleImportJobs,
   sampleRunningJob,
+  sampleObjectImages,
   sampleObjects,
   sampleRateClasses,
   sampleInflationSeries,
@@ -35,6 +36,7 @@ import {
   sampleTenderBasis,
   sampleTenderCard,
   sampleTenders,
+  sampleWorkTypes,
   kpFilePreviewFixture,
   kpSentFilesFixture,
   ourPriceLineViewFixture,
@@ -97,7 +99,9 @@ import type {
   TenderCard,
   JournalItem,
   JournalItemDetail,
+  ObjectImage,
   WorkCategoryPathEntry,
+  WorkType,
   WorkFamily,
 } from "@/types/domain";
 
@@ -2816,6 +2820,7 @@ function removeSuggestionRows(shouldRemove: (suggestionId: number) => boolean) {
 }
 
 export function resetHandlerState() {
+  resetObjectFirstState();
   handlerState.jobStatuses = ["done"];
   handlerState.jobPolls = 0;
   handlerState.uploadOutcome = "created";
@@ -3586,6 +3591,32 @@ const ladderHandlers = [
   }),
 ];
 
+/**
+ * Состояние «сервера» для «Объект первым»: виды работ и библиотека картинок.
+ * Мутируется командами, чтобы перечитанный список показывал уже новое (иначе
+ * обработчик, не меняющий список, прятал бы поведение, зависящее от перечитывания).
+ * Сбрасывается в `resetHandlerState()`.
+ */
+export const objectFirstState: { workTypes: WorkType[]; objectImages: ObjectImage[] } = {
+  workTypes: sampleWorkTypes.map((w) => ({ ...w })),
+  objectImages: sampleObjectImages.map((i) => ({ ...i, objects: [...i.objects] })),
+};
+
+function resetObjectFirstState() {
+  objectFirstState.workTypes = sampleWorkTypes.map((w) => ({ ...w }));
+  objectFirstState.objectImages = sampleObjectImages.map((i) => ({ ...i, objects: [...i.objects] }));
+}
+
+function workTypeRef(id: unknown): { id: number; title: string } | null {
+  const found = objectFirstState.workTypes.find((w) => w.id === Number(id));
+  return found ? { id: found.id, title: found.title } : null;
+}
+
+function imageRef(id: unknown): { id: number; title: string; width: number; height: number } | null {
+  const found = objectFirstState.objectImages.find((i) => i.id === Number(id));
+  return found ? { id: found.id, title: found.title, width: found.width, height: found.height } : null;
+}
+
 export const handlers = [
   ...ladderHandlers,
   http.get("/api/health", () => HttpResponse.json({ status: "ok" })),
@@ -3709,7 +3740,7 @@ export const handlers = [
     return HttpResponse.json(found);
   }),
   http.post("/api/v1/objects", async ({ request }) => {
-    const body = (await request.json()) as { title: string };
+    const body = (await request.json()) as { title: string; image_id?: number | null };
     return HttpResponse.json(
       {
         id: 11,
@@ -3722,6 +3753,9 @@ export const handlers = [
         area_total_sp: null,
         area_useful_sp: null,
         contracts_count: 0,
+        tenders_count: 0,
+        image: body.image_id == null ? null : imageRef(body.image_id),
+        can_delete: true,
         created_at: null,
         updated_at: null,
       },
@@ -3731,7 +3765,131 @@ export const handlers = [
   http.patch("/api/v1/objects/:id", async ({ params, request }) => {
     const body = (await request.json()) as Record<string, unknown>;
     const found = sampleObjects.find((o) => o.id === Number(params.id));
-    return HttpResponse.json({ ...(found ?? sampleObjects[0]), ...body, id: Number(params.id) });
+    const merged: Record<string, unknown> = {
+      ...(found ?? sampleObjects[0]),
+      ...body,
+      id: Number(params.id),
+    };
+    if (Object.prototype.hasOwnProperty.call(body, "image_id")) {
+      merged.image = body.image_id == null ? null : imageRef(body.image_id);
+    }
+    return HttpResponse.json(merged);
+  }),
+  // Карточка объекта (спека «Объект первым» §3.4): запись объекта и по одной строке
+  // тендера и договора, достаточно для проверки формы заголовка и ссылок.
+  http.get("/api/v1/objects/:id/card", ({ params }) => {
+    const found = sampleObjects.find((o) => o.id === Number(params.id));
+    if (!found) {
+      return HttpResponse.json({ detail: `Объект ${params.id} не найден.` }, { status: 404 });
+    }
+    return HttpResponse.json({ object: found, tenders: [], contracts: [] });
+  }),
+  http.delete("/api/v1/objects/:id", ({ params }) => {
+    const found = sampleObjects.find((o) => o.id === Number(params.id));
+    if (found && !found.can_delete) {
+      return HttpResponse.json(
+        {
+          detail: `Объект «${found.title}» удалить нельзя: на него ссылаются договоры (${found.contracts_count}) и тендеры (${found.tenders_count}).`,
+        },
+        { status: 409 }
+      );
+    }
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  // --- Виды работ (спека «Объект первым» §3.1) ---
+  http.get("/api/v1/work-types", () => HttpResponse.json(objectFirstState.workTypes)),
+  http.post("/api/v1/work-types", async ({ request }) => {
+    const body = (await request.json()) as { title: string };
+    const title = body.title.trim();
+    if (objectFirstState.workTypes.some((w) => w.title.toLowerCase() === title.toLowerCase())) {
+      return HttpResponse.json({ detail: "Вид работ с таким названием уже есть." }, { status: 409 });
+    }
+    const created: WorkType = {
+      id: Math.max(0, ...objectFirstState.workTypes.map((w) => w.id)) + 1,
+      title,
+      tenders_count: 0,
+      contracts_count: 0,
+      created_at: "2026-12-01T12:00:00Z",
+      updated_at: "2026-12-01T12:00:00Z",
+    };
+    objectFirstState.workTypes.push(created);
+    return HttpResponse.json(created, { status: 201 });
+  }),
+  http.patch("/api/v1/work-types/:id", async ({ params, request }) => {
+    const body = (await request.json()) as { title: string };
+    const found = objectFirstState.workTypes.find((w) => w.id === Number(params.id));
+    if (!found) {
+      return HttpResponse.json({ detail: `Вид работ ${params.id} не найден.` }, { status: 404 });
+    }
+    found.title = body.title.trim();
+    return HttpResponse.json(found);
+  }),
+  http.delete("/api/v1/work-types/:id", ({ params }) => {
+    const found = objectFirstState.workTypes.find((w) => w.id === Number(params.id));
+    if (!found) {
+      return HttpResponse.json({ detail: `Вид работ ${params.id} не найден.` }, { status: 404 });
+    }
+    if (found.tenders_count > 0 || found.contracts_count > 0) {
+      return HttpResponse.json(
+        {
+          detail: `Вид работ «${found.title}» удалить нельзя: на него ссылаются тендеры (${found.tenders_count}) и договоры (${found.contracts_count}).`,
+        },
+        { status: 409 }
+      );
+    }
+    objectFirstState.workTypes = objectFirstState.workTypes.filter((w) => w.id !== found.id);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  // --- Библиотека картинок объектов (спека «Объект первым» §3.6) ---
+  http.get("/api/v1/object-images", () => HttpResponse.json(objectFirstState.objectImages)),
+  http.post("/api/v1/object-images", async ({ request }) => {
+    // Имя файла из тела не достать: под jsdom `File` не тот, что признаёт undici внутри
+    // msw, и в multipart приходит `filename="blob"` (см. обработчик загрузки сметы).
+    // Сервер при пустом имени называет картинку «Картинка» (спека §3.6, п. 8) — так и здесь.
+    await request.text();
+    const created: ObjectImage = {
+      id: Math.max(0, ...objectFirstState.objectImages.map((i) => i.id)) + 1,
+      title: "Картинка",
+      width: 1600,
+      height: 900,
+      cover_bytes: 150000,
+      uploaded_by_email: "test@example.com",
+      created_at: "2026-12-01T12:00:00Z",
+      objects: [],
+    };
+    objectFirstState.objectImages.push(created);
+    return HttpResponse.json({ image: created, existing: false }, { status: 201 });
+  }),
+  http.patch("/api/v1/object-images/:id", async ({ params, request }) => {
+    const body = (await request.json()) as { title: string };
+    const found = objectFirstState.objectImages.find((i) => i.id === Number(params.id));
+    if (!found) {
+      return HttpResponse.json({ detail: `Картинка ${params.id} не найдена.` }, { status: 404 });
+    }
+    found.title = body.title.trim();
+    return HttpResponse.json(found);
+  }),
+  http.delete("/api/v1/object-images/:id", ({ params }) => {
+    const found = objectFirstState.objectImages.find((i) => i.id === Number(params.id));
+    if (!found) {
+      return HttpResponse.json({ detail: `Картинка ${params.id} не найдена.` }, { status: 404 });
+    }
+    if (found.objects.length > 0) {
+      return HttpResponse.json(
+        {
+          detail: {
+            code: "image_in_use",
+            message: `Картинку используют объекты: ${found.objects.map((o) => o.title).join(", ")}.`,
+            objects: found.objects,
+          },
+        },
+        { status: 409 }
+      );
+    }
+    objectFirstState.objectImages = objectFirstState.objectImages.filter((i) => i.id !== found.id);
+    return new HttpResponse(null, { status: 204 });
   }),
 
   http.get("/api/v1/contractors", ({ request }) => {
@@ -3807,14 +3965,28 @@ export const handlers = [
   http.post("/api/v1/contracts", async ({ request }) => {
     const body = (await request.json()) as Record<string, unknown>;
     return HttpResponse.json(
-      { ...sampleContractCard, id: 102, contract_number: body.contract_number },
+      {
+        ...sampleContractCard,
+        id: 102,
+        contract_number: body.contract_number,
+        work_type: workTypeRef(body.work_type_id),
+      },
       { status: 201 }
     );
   }),
   http.patch("/api/v1/contracts/:id", async ({ request }) => {
     const body = (await request.json()) as Record<string, unknown>;
-    return HttpResponse.json({ ...sampleContractCard, ...body });
+    const merged: Record<string, unknown> = { ...sampleContractCard, ...body };
+    if (body.work_type_id !== undefined) merged.work_type = workTypeRef(body.work_type_id);
+    return HttpResponse.json(merged);
   }),
+  // «Взять смету из КП победителя» (спека «Объект первым» §3.5): 202 с заданием.
+  http.post("/api/v1/contracts/:id/estimate-from-award", ({ params }) =>
+    HttpResponse.json(
+      { job: { ...jobPayload("pending"), id: 513, contract_id: Number(params.id) } },
+      { status: 202 }
+    )
+  ),
   http.delete("/api/v1/contracts/:id", () => new HttpResponse(null, { status: 204 })),
   http.delete("/api/v1/contracts/:id/tender-award", ({ params }) => {
     handlerState.lastUnlinkedContractId = Number(params.id);
@@ -4433,7 +4605,12 @@ export const handlers = [
   http.post("/api/v1/tenders", async ({ request }) => {
     const body = (await request.json()) as Record<string, unknown>;
     return HttpResponse.json(
-      { ...sampleTenderCard, id: 301, tender_number: body.tender_number },
+      {
+        ...sampleTenderCard,
+        id: 301,
+        tender_number: body.tender_number,
+        work_type: workTypeRef(body.work_type_id),
+      },
       { status: 201 }
     );
   }),
@@ -4447,7 +4624,9 @@ export const handlers = [
       return HttpResponse.json({ detail: "Тендер не найден." }, { status: 404 });
     }
     const body = (await request.json()) as Record<string, unknown>;
-    return HttpResponse.json({ ...tenderCardFor(handlerState.tenderRoundState), ...body });
+    const merged: Record<string, unknown> = { ...tenderCardFor(handlerState.tenderRoundState), ...body };
+    if (body.work_type_id !== undefined) merged.work_type = workTypeRef(body.work_type_id);
+    return HttpResponse.json(merged);
   }),
   /**
    * Удаление тендера (`useDeleteTender`). Как и удаление участника, отказывает

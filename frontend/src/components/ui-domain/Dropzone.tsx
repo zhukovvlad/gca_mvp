@@ -4,6 +4,11 @@ import { cn } from "@/lib/utils";
 
 interface DropzoneProps {
   onDrop: (files: File[]) => void;
+  /**
+   * Файлы, не прошедшие `accept` или `multiple`. Без него такие файлы отбрасывались
+   * молча: человек бросал PDF и не видел ни загрузки, ни отказа.
+   */
+  onReject?: (files: File[]) => void;
   accept?: Record<string, string[]>;
   multiple?: boolean;
   disabled?: boolean;
@@ -12,13 +17,20 @@ interface DropzoneProps {
 
 export function Dropzone({
   onDrop,
+  onReject,
   accept,
   multiple = true,
   disabled,
   hint = "PDF, JPG, PNG до 20 МБ",
 }: DropzoneProps) {
   const { getRootProps, getInputProps, isDragActive, isDragReject } =
-    useDropzone({ onDrop, accept, multiple, disabled });
+    useDropzone({
+      onDrop,
+      onDropRejected: onReject ? (rejections) => onReject(rejections.map((r) => r.file)) : undefined,
+      accept,
+      multiple,
+      disabled,
+    });
 
   return (
     <div

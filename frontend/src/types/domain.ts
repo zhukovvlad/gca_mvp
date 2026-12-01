@@ -57,6 +57,12 @@ export interface ObjectItem {
    */
   area_useful_sp: Decimal | null;
   contracts_count: number;
+  /** Тендеры объекта (спека «Объект первым» §3.4). */
+  tenders_count: number;
+  /** Картинка из библиотеки; `null` — не задана. */
+  image: ObjectImageRef | null;
+  /** `contracts_count = 0 AND tenders_count = 0`: иначе удаление объекта отказывает 409. */
+  can_delete: boolean;
   created_at: string | null;
   updated_at: string | null;
 }
@@ -65,6 +71,8 @@ export interface ObjectInput {
   title: string;
   address?: string | null;
   rate_class_id?: number | null;
+  /** `null` в правке снимает картинку; в библиотеке она остаётся. */
+  image_id?: number | null;
   area_aboveground_sp?: Decimal | null;
   area_underground_sp?: Decimal | null;
   area_useful_sp?: Decimal | null;
@@ -103,6 +111,8 @@ export interface ContractRow {
   /** Снимок класса на момент создания договора (§4) — не класс объекта сейчас. */
   rate_class_id: number;
   rate_class_title: string;
+  /** Вид работ (спека «Объект первым» §3.3); `null` — у договора старой записи. */
+  work_type: WorkTypeRef | null;
   signer: string | null;
   signed_date: string;
   total_amount: Decimal | null;
@@ -148,13 +158,21 @@ export interface ContractCard extends ContractRow {
   tender_basis: TenderBasis | null;
   /** Происхождение основной сметы; `null` у договора без основания. */
   estimate_origin: EstimateOrigin | null;
+  /** «Взять смету из КП победителя» доступно (спека «Объект первым» §3.5). */
+  can_take_award_kp: boolean;
 }
 
 /** Поля карточки договора без объекта, подрядчика и класса: их берёт отметка (спека Б2 §2.5). */
 export type ContractFromAwardInput = Omit<
   ContractInput,
-  "object_id" | "contractor_id" | "rate_class_id"
->;
+  "object_id" | "contractor_id" | "rate_class_id" | "work_type_id"
+> & {
+  /**
+   * Нужен только когда у тендера вида работ нет: выбранный вид ставится договору
+   * и тендеру. При виде у тендера не передаётся (спека «Объект первым» §3.3).
+   */
+  work_type_id?: number;
+};
 
 /** Ответ `POST /tenders/{tid}/awards/{aid}/contract` (202). */
 export interface ContractFromAwardResult {
@@ -165,6 +183,8 @@ export interface ContractFromAwardResult {
 export interface ContractInput {
   object_id: number;
   contractor_id: number;
+  /** Обязателен при создании; в правке — только если вид меняется. */
+  work_type_id: number;
   contract_number: string;
   signed_date: string;
   rate_class_id?: number | null;
@@ -257,6 +277,8 @@ export interface TenderRow {
   /** Снимок класса на момент торга (§4) — не класс объекта сейчас. */
   rate_class_id: number;
   rate_class_title: string;
+  /** Вид работ (спека «Объект первым» §3.2); `null` — у тендера старой записи. */
+  work_type: WorkTypeRef | null;
   rounds_count: number;
   participants_count: number;
   created_at: string | null;
@@ -365,6 +387,8 @@ export interface TenderBasis {
 
 export interface TenderInput {
   object_id: number;
+  /** Обязателен при создании; в правке — только если вид меняется (снять нельзя). */
+  work_type_id: number;
   title: string;
   tender_number: string;
   rate_class_id?: number | null;
@@ -4592,4 +4616,104 @@ export interface SuspiciousLinesResponse {
 export interface SuspiciousCounts {
   total: number;
   by_contract: Record<string, number>;
+}
+
+
+// ---------------------------------------------------------------------------
+//  «Объект первым» (спека 2026-12-01-object-first-design.md §3)
+// ---------------------------------------------------------------------------
+
+export interface WorkTypeRef {
+  id: number;
+  title: string;
+}
+
+/** Вид работ из справочника: счётчики тендеров и договоров нужны удалению. */
+export interface WorkType extends WorkTypeRef {
+  tenders_count: number;
+  contracts_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ObjectImageRef {
+  id: number;
+  title: string;
+  width: number;
+  height: number;
+}
+
+/** Запись библиотеки картинок объектов (спека §3.6). */
+export interface ObjectImage extends ObjectImageRef {
+  cover_bytes: number;
+  uploaded_by_email: string;
+  created_at: string;
+  /** Объекты, которые используют картинку. */
+  objects: Array<{ id: number; title: string }>;
+}
+
+/** `201` — новая картинка, `200` с `existing: true` — такой файл в библиотеке уже был. */
+export interface ObjectImageUploadResult {
+  image: ObjectImage;
+  existing: boolean;
+}
+
+export type TenderState = "awarded" | "not_concluded" | "running";
+
+/** Отметка, определившая состояние тендера на карточке объекта (спека §3.4). */
+export interface ObjectCardTenderAward {
+  id: number;
+  stage_no: number;
+  contractor_title: string;
+  awarded_at: string;
+  not_concluded_on: string | null;
+  contract_id: number | null;
+}
+
+/** Прочая закрытая отметка тендера — строка истории. */
+export interface ObjectCardTenderHistoryItem {
+  stage_no: number;
+  contractor_title: string;
+  not_concluded_on: string | null;
+}
+
+export interface ObjectCardTender {
+  id: number;
+  tender_number: string;
+  title: string;
+  work_type: WorkTypeRef | null;
+  rounds_count: number;
+  /** `null` — этапов нет. */
+  last_stage_no: number | null;
+  state: TenderState;
+  /** `null` при `running`. */
+  award: ObjectCardTenderAward | null;
+  history: ObjectCardTenderHistoryItem[];
+  created_at: string;
+}
+
+export interface ObjectCardContract {
+  id: number;
+  contract_number: string;
+  title: string | null;
+  contractor_title: string;
+  total_amount: Decimal | null;
+  rate_class_title: string;
+  signed_date: string;
+  work_type: WorkTypeRef | null;
+  /** Тендер через отметку; `null` — договор без основания. */
+  tender_id: number | null;
+  award_id: number | null;
+  /** Включая допсоглашения. */
+  estimates_count: number;
+  can_take_award_kp: boolean;
+  /** Последнее задание импорта договора без смет; иначе `null`. */
+  import_job: { id: number; status: ImportJobStatus; error_text: string | null } | null;
+}
+
+/** `GET /api/v1/objects/{id}/card` (спека §3.4). */
+export interface ObjectCard {
+  object: ObjectItem;
+  tenders: ObjectCardTender[];
+  contracts: ObjectCardContract[];
 }

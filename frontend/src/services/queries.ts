@@ -16,7 +16,9 @@ import {
   reviewApi,
   semanticApi,
   suspiciousApi,
+  objectImagesApi,
   tendersApi,
+  workTypesApi,
   type ContractListParams,
 } from "./api/domain";
 import {
@@ -320,6 +322,19 @@ export function useObject(id: number | undefined) {
   });
 }
 
+/**
+ * Карточка объекта (спека «Объект первым» §3.4): запись, тендеры и договоры одним
+ * запросом. Ключ лежит под `qk.objects.all`, поэтому инвалидация объектов накрывает
+ * и карточки.
+ */
+export function useObjectCard(id: number | undefined) {
+  return useQuery({
+    queryKey: qk.objects.card(id ?? 0),
+    queryFn: () => referencesApi.getObjectCard(id as number),
+    enabled: id !== undefined,
+  });
+}
+
 export function useCreateObject() {
   const qc = useQueryClient();
   return useMutation({
@@ -338,8 +353,11 @@ export function useUpdateObject() {
   return useMutation({
     mutationFn: ({ id, input }: { id: number; input: Partial<ObjectInput> }) =>
       referencesApi.updateObject(id, input),
-    onSuccess: () => {
+    onSuccess: (_object, { id }) => {
       qc.invalidateQueries({ queryKey: qk.objects.all });
+      // Карточка объекта лежит под тем же корнем; ключ назван явно, чтобы перенос
+      // карточки в другой корень не вывел её из инвалидации молча.
+      qc.invalidateQueries({ queryKey: qk.objects.card(id) });
       qc.invalidateQueries({ queryKey: qk.rateClasses.all });
       // Название объекта денормализовано в договоры, паспорт и колонки матрицы
       // (спека §2.11). Корень, а не карточка: у объекта может быть несколько
@@ -347,6 +365,125 @@ export function useUpdateObject() {
       qc.invalidateQueries({ queryKey: qk.contracts.all });
       qc.invalidateQueries({ queryKey: qk.passport.all });
       qc.invalidateQueries({ queryKey: qk.matrix.all });
+    },
+    onError: toastApiError,
+  });
+}
+
+/**
+ * Удаление объекта (спека §3.4): при договорах или тендерах сервер отвечает 409 с
+ * текстом, его показывает тост. Картинка остаётся в библиотеке, но её счётчик
+ * «используется» меняется — поэтому перечитывается и библиотека.
+ */
+export function useDeleteObject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => referencesApi.deleteObject(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.objects.all });
+      qc.invalidateQueries({ queryKey: qk.rateClasses.all });
+      qc.invalidateQueries({ queryKey: qk.objectImages.all });
+      toast.success("Объект удалён");
+    },
+    onError: toastApiError,
+  });
+}
+
+// ========== Виды работ и библиотека картинок («Объект первым») ==========
+
+export function useWorkTypes() {
+  return useQuery({ queryKey: qk.workTypes.all, queryFn: workTypesApi.list });
+}
+
+/**
+ * Вид работ показан в тендерах, договорах и карточках объектов: его создание,
+ * правка и удаление меняют все четыре семейства ответов (спека §4.8).
+ */
+function invalidateWorkTypeConsumers(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: qk.workTypes.all });
+  qc.invalidateQueries({ queryKey: qk.tenders.all });
+  qc.invalidateQueries({ queryKey: qk.contracts.all });
+  qc.invalidateQueries({ queryKey: qk.objects.all });
+}
+
+export function useCreateWorkType() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (title: string) => workTypesApi.create(title),
+    onSuccess: () => {
+      invalidateWorkTypeConsumers(qc);
+      toast.success("Вид работ создан");
+    },
+    onError: toastApiError,
+  });
+}
+
+export function useUpdateWorkType() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, title }: { id: number; title: string }) => workTypesApi.update(id, title),
+    onSuccess: () => {
+      invalidateWorkTypeConsumers(qc);
+      toast.success("Вид работ обновлён");
+    },
+    onError: toastApiError,
+  });
+}
+
+export function useDeleteWorkType() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => workTypesApi.remove(id),
+    onSuccess: () => {
+      invalidateWorkTypeConsumers(qc);
+      toast.success("Вид работ удалён");
+    },
+    onError: toastApiError,
+  });
+}
+
+export function useObjectImages() {
+  return useQuery({ queryKey: qk.objectImages.all, queryFn: objectImagesApi.list });
+}
+
+/** Картинка показана в библиотеке и на плитках объектов (спека §4.8). */
+function invalidateObjectImageConsumers(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: qk.objectImages.all });
+  qc.invalidateQueries({ queryKey: qk.objects.all });
+}
+
+/**
+ * Загрузка картинки. Отказ сервера (415, 413, 422) **здесь тостом не показывается**:
+ * его текст — ответ на конкретный файл, и окно библиотеки печатает его над сеткой
+ * (`role="alert"`). Показать причину обязан вызывающий (`apiErrorDetail`).
+ */
+export function useUploadObjectImage() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => objectImagesApi.upload(file),
+    onSuccess: () => invalidateObjectImageConsumers(qc),
+  });
+}
+
+export function useRenameObjectImage() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, title }: { id: number; title: string }) => objectImagesApi.rename(id, title),
+    onSuccess: () => {
+      invalidateObjectImageConsumers(qc);
+      toast.success("Картинка переименована");
+    },
+    onError: toastApiError,
+  });
+}
+
+export function useDeleteObjectImage() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => objectImagesApi.remove(id),
+    onSuccess: () => {
+      invalidateObjectImageConsumers(qc);
+      toast.success("Картинка удалена");
     },
     onError: toastApiError,
   });
@@ -510,6 +647,24 @@ export function useCreateContractFromAward(tenderId: number) {
 }
 
 /**
+ * «Взять смету из КП победителя» (спека «Объект первым» §3.5): `202 {job}`. Задание
+ * ждёт карточка объекта через `useImportJob(job.id, { objectId })`. Карточки
+ * объектов лежат под `qk.objects.all`; какой именно объект у договора, хук не знает.
+ */
+export function useTakeAwardKp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (contractId: number) => contractsApi.takeAwardKp(contractId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.contracts.all });
+      qc.invalidateQueries({ queryKey: qk.importJobs.all });
+      qc.invalidateQueries({ queryKey: qk.objects.all });
+    },
+    onError: toastApiError,
+  });
+}
+
+/**
  * «Отвязать от тендера» (спека Б2 §2.6): договор и смета остаются, пропадает
  * основание. Перечитываются карточка договора и карточка тендера основания —
  * у отметки снова нет договора, поэтому `tenderId` приходит вместе с запросом.
@@ -594,12 +749,17 @@ export function useDownloadJobFile() {
   });
 }
 
-/** Чей job поллит {@link useImportJob} — ровно один из двух, никогда оба сразу. */
+/** Чей job поллит {@link useImportJob}: договор, раунд тендера либо карточка объекта. */
 export interface ImportJobOwnerRef {
   contractId?: number;
   tenderId?: number;
   /** Только вместе с `tenderId` — какой раунд инвалидировать в истории загрузок. */
   roundId?: number;
+  /**
+   * Карточка объекта, которая ждёт копию КП договора (спека «Объект первым» §4.8):
+   * на `done` и `error` перечитывается `qk.objects.card(objectId)`.
+   */
+  objectId?: number;
 }
 
 /**
@@ -636,6 +796,9 @@ export function useImportJob(jobId: number | undefined, ownerRef?: ImportJobOwne
       const job = await estimatesApi.getJob(jobId as number);
       const terminal = job.status === "done" || job.status === "error";
       if (terminal) {
+        if (ownerRef?.objectId !== undefined) {
+          qc.invalidateQueries({ queryKey: qk.objects.card(ownerRef.objectId) });
+        }
         if (ownerRef?.contractId !== undefined) {
           qc.invalidateQueries({ queryKey: qk.contracts.card(ownerRef.contractId) });
           qc.invalidateQueries({ queryKey: qk.contracts.importJobs(ownerRef.contractId) });
@@ -654,7 +817,9 @@ export function useImportJob(jobId: number | undefined, ownerRef?: ImportJobOwne
         // прежними до истечения `staleTime`. Общая для ОБОИХ владельцев,
         // не привязана к `contractId`/`tenderId` отдельно.
         qc.invalidateQueries({ queryKey: qk.semanticContexts.all });
-        if (ownerRef?.contractId !== undefined) {
+        // Копия КП договора, которую ждёт карточка объекта, — тот же успешный импорт
+        // договора: смета появилась, очередь и паспорт устарели (спека §4.8).
+        if (ownerRef?.contractId !== undefined || ownerRef?.objectId !== undefined) {
           qc.invalidateQueries({ queryKey: qk.review.all });
           // Успешный импорт МЕНЯЕТ содержимое паспорта целиком: смета появляется
           // или заменяется, а с ней все суммы по статьям. Без этой инвалидации
@@ -1360,7 +1525,12 @@ export function useCreateTender() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: tendersApi.create,
-    onSuccess: () => { qc.invalidateQueries({ queryKey: qk.tenders.all }); toast.success("Тендер создан"); },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.tenders.all });
+      // Новый тендер появляется на карточке объекта (спека «Объект первым» §4.3).
+      qc.invalidateQueries({ queryKey: qk.objects.all });
+      toast.success("Тендер создан");
+    },
     onError: toastApiError,
   });
 }
@@ -1368,8 +1538,19 @@ export function useCreateTender() {
 export function useUpdateTender() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, input }: { id: number; input: Partial<Pick<TenderInput, "title" | "notes">> }) => tendersApi.update(id, input),
-    onSuccess: (card) => invalidateTender(qc, card.id),
+    mutationFn: ({
+      id,
+      input,
+    }: {
+      id: number;
+      input: Partial<Pick<TenderInput, "title" | "notes" | "work_type_id">>;
+    }) => tendersApi.update(id, input),
+    onSuccess: (card) => {
+      invalidateTender(qc, card.id);
+      // Смена вида переносится на привязанные договоры и видна на карточке объекта.
+      qc.invalidateQueries({ queryKey: qk.contracts.all });
+      qc.invalidateQueries({ queryKey: qk.objects.all });
+    },
     onError: toastApiError,
   });
 }

@@ -28,6 +28,7 @@ import type {
   ContractImportJob,
   ContractRow,
   Contractor,
+  ObjectImage,
   ObjectItem,
   RateClass,
   RateStandard,
@@ -83,6 +84,7 @@ import type {
   Direction,
   TenderCard,
   TenderRow,
+  WorkType,
   ZoneChainInfo,
 } from "@/types/domain";
 
@@ -134,6 +136,9 @@ export const sampleObjects: ObjectItem[] = [
     // 75741.00 остаётся суммой пары (спека 2026-08-15 §2.2).
     area_useful_sp: "54210.00",
     contracts_count: 1,
+    tenders_count: 1,
+    image: null,
+    can_delete: false,
     created_at: null,
     updated_at: null,
   },
@@ -150,8 +155,63 @@ export const sampleObjects: ObjectItem[] = [
     area_total_sp: null,
     area_useful_sp: null,
     contracts_count: 0,
+    tenders_count: 0,
+    image: null,
+    can_delete: true,
     created_at: null,
     updated_at: null,
+  },
+];
+
+/** Виды работ справочника «Объект первым» (данные вымышленные). */
+export const sampleWorkTypes: WorkType[] = [
+  {
+    id: 5,
+    title: "Фасады",
+    tenders_count: 1,
+    contracts_count: 1,
+    created_at: "2026-12-01T09:00:00Z",
+    updated_at: "2026-12-01T09:00:00Z",
+  },
+  {
+    id: 6,
+    title: "Кровля",
+    tenders_count: 0,
+    contracts_count: 0,
+    created_at: "2026-12-01T09:05:00Z",
+    updated_at: "2026-12-01T09:05:00Z",
+  },
+  {
+    id: 7,
+    title: "Благоустройство",
+    tenders_count: 0,
+    contracts_count: 0,
+    created_at: "2026-12-01T09:10:00Z",
+    updated_at: "2026-12-01T09:10:00Z",
+  },
+];
+
+/** Библиотека картинок объектов: вторая свободна, первая у «ЖК Северный» (вымышленные записи). */
+export const sampleObjectImages: ObjectImage[] = [
+  {
+    id: 31,
+    title: "Северный парк — вид с бульвара",
+    width: 1600,
+    height: 900,
+    cover_bytes: 219136,
+    uploaded_by_email: "a.petrov@example.com",
+    created_at: "2026-12-01T10:00:00Z",
+    objects: [{ id: 10, title: "ЖК Северный" }],
+  },
+  {
+    id: 32,
+    title: "Башня на набережной — общий вид",
+    width: 1200,
+    height: 800,
+    cover_bytes: 143360,
+    uploaded_by_email: "a.petrov@example.com",
+    created_at: "2026-12-01T10:05:00Z",
+    objects: [],
   },
 ];
 
@@ -189,6 +249,7 @@ export const sampleContracts: ContractRow[] = [
     contractor_title: "ООО СтройПодряд",
     rate_class_id: 1,
     rate_class_title: "Жилые дома",
+    work_type: { id: 5, title: "Фасады" },
     signer: "Иванов И.И.",
     signed_date: "2026-03-01",
     total_amount: "1234567890.12",
@@ -206,6 +267,7 @@ export const sampleContracts: ContractRow[] = [
     contractor_title: "ТОО Монолит",
     rate_class_id: 2,
     rate_class_title: "Промышленные",
+    work_type: null,
     signer: null,
     signed_date: "2026-02-01",
     total_amount: null,
@@ -228,6 +290,7 @@ export const sampleContractCard: ContractCard = {
   retention_note: null,
   tender_basis: null,
   estimate_origin: null,
+  can_take_award_kp: false,
   estimates: [
     {
       id: 500,
@@ -1826,7 +1889,8 @@ export const sampleInflationValues: Record<number, InflationSeriesValue[]> = {
 
 export const sampleTenders: TenderRow[] = [
   { id: 300, tender_number: "Т-2026-001", title: "Генподряд на строительство", object_id: 10, object_title: "ЖК Северный",
-    rate_class_id: 1, rate_class_title: "Жилые дома", rounds_count: 2, participants_count: 2, created_at: "2026-08-01T08:00:00Z" },
+    rate_class_id: 1, rate_class_title: "Жилые дома", work_type: { id: 5, title: "Фасады" },
+    rounds_count: 2, participants_count: 2, created_at: "2026-08-01T08:00:00Z" },
 ];
 
 export const sampleTenderCard: TenderCard = {

@@ -39,6 +39,16 @@ export const qk = {
     list: (params?: { q?: string; page?: number; page_size?: number }) =>
       ["objects", "list", params ?? {}] as const,
     one: (id: number) => ["objects", "one", id] as const,
+    /** Карточка объекта «Объект первым»: лежит под `objects.all`, его инвалидация её накрывает. */
+    card: (id: number) => ["objects", "card", id] as const,
+  },
+
+  workTypes: {
+    all: ["work-types"] as const,
+  },
+
+  objectImages: {
+    all: ["object-images"] as const,
   },
 
   contractors: {
