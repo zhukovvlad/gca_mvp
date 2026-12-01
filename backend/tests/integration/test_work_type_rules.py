@@ -427,6 +427,20 @@ def test_linked_contract_work_type_change_is_refused_with_the_tender_number(scen
     assert _snapshot(scene) == before
 
 
+def test_linked_contract_unknown_work_type_is_404_not_locked(scene):  # noqa: F811
+    wt = _work_type(scene, "Фасады")
+    _set_tender_work_type(scene, wt)
+    contract_id = _contract(scene)
+    _link(scene, contract_id)
+    before = _snapshot(scene)
+    missing = 999_999
+    err = _refusal_of(lambda: _update_contract(scene, contract_id, work_type_id=missing))
+    assert err.status_code == 404
+    assert err.detail == f"Вид работ {missing} не найден."
+    assert _contract_wt(scene, contract_id) == wt
+    assert _snapshot(scene) == before
+
+
 def test_linked_contract_with_the_same_work_type_passes(scene):  # noqa: F811
     wt = _work_type(scene, "Фасады")
     _set_tender_work_type(scene, wt)

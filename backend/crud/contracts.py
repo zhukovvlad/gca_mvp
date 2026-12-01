@@ -640,8 +640,10 @@ def update_contract(
     with rollback_on_domain_error(db):
         _refuse_if_parties_locked(db, contract, object_id=object_id, contractor_id=contractor_id)
         if work_type_id is not UNSET:
-            _refuse_if_work_type_locked(db, contract, work_type_id)
+            # Договор уже взят замком выше; существование вида (404) проверяется
+            # раньше решения «заперт» (409) — но после замка, по перечитанной строке.
             get_work_type(db, work_type_id)
+            _refuse_if_work_type_locked(db, contract, work_type_id)
             contract.work_type_id = work_type_id
         if object_id is not UNSET:
             if db.get(ObjectModel, object_id) is None:
