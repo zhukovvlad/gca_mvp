@@ -172,8 +172,11 @@
   3. отметка закрыта — 409 `award_not_active`;
   4. у договора есть смета (любая, включая допсоглашения) — 409 `contract_has_estimate` «У договора
      уже есть смета — копия КП не нужна.»;
-  5. у договора есть незавершённое задание (`status` не `done` и не `error`) — 409
-     `contract_import_active` (текст и контекст — как у отвязки);
+  5. у договора есть незавершённое задание (`status` не `done` и не `error`) **любого номера ДС**,
+     включая основную смету, — 409 `contract_import_active` (текст и контекст — как у отвязки).
+     Проверка предметная, по всем заданиям договора: индекс `uq_import_jobs_active_pair` различает
+     пары `(contract_id, COALESCE(amendment_no, -1))` и импорт ДС № 1 рядом с копией КП не остановит;
+     `_active_job(db, contract_id, None)` (только основная смета) для неё не годится;
   6. файл этапа — общий с Б2 `_stage_file(award)` (отказ `stage_file_missing`);
   7. `storage.save` копии → `ImportJob(contract_id, amendment_no=None, filename, file_key,
      file_sha256, status='pending', source_award_id=award.id)` → commit; при отказе после `save` —
@@ -182,7 +185,7 @@
 - Общий кусок с `create_contract_from_award` (шаги 6–7) выносится в одну функцию `crud.tender_awards`,
   а не копируется.
 - **`can_take_award_kp`** (карточка договора, строки карточки объекта) — по базе, без хранилища:
-  договор привязан, отметка действующая, смет 0, незавершённых заданий нет, у сметы отметки
+  договор привязан, отметка действующая, смет 0, незавершённых заданий нет (любого номера ДС), у сметы отметки
   (`award.estimate_id`) задание импорта в статусе `done`. Наличие файла — только при нажатии (шаг 6).
 
 ### 3.6. Картинки (`routers/object_images.py`, `crud/object_images.py`, `services/object_images.py`)
