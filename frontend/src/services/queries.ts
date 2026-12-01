@@ -257,6 +257,16 @@ export function useUnits() {
   });
 }
 
+/**
+ * Карточка объекта («Объект первым», спека §3.4) собрана из тендеров с их этапами и отметками,
+ * договоров с сметами и заданиями импорта, названий подрядчиков, классов и видов работ. Мутации
+ * соседних экранов не знают объект наверняка (договор может переехать), поэтому помечают
+ * устаревшими все карточки: список объектов префикс `qk.objects.cards` не задевает.
+ */
+function invalidateObjectCards(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: qk.objects.cards });
+}
+
 export function useCreateRateClass() {
   const qc = useQueryClient();
   return useMutation({
@@ -276,8 +286,9 @@ export function useUpdateRateClass() {
       referencesApi.updateRateClass(id, input),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: qk.rateClasses.all });
-      // Название класса денормализовано в шапку паспорта (`rate_class_title`).
+      // Название класса денормализовано в шапку паспорта (`rate_class_title`) и в договоры карточки объекта.
       qc.invalidateQueries({ queryKey: qk.passport.all });
+      invalidateObjectCards(qc);
       toast.success("Класс объектов обновлён");
     },
     onError: toastApiError,
@@ -521,8 +532,9 @@ export function useUpdateContractor() {
       referencesApi.updateContractor(id, input),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: qk.contractors.all });
-      // Название подрядчика денормализовано в шапку паспорта (`contractor_title`).
+      // Название подрядчика денормализовано в шапку паспорта (`contractor_title`), в договоры и отметки карточки объекта.
       qc.invalidateQueries({ queryKey: qk.passport.all });
+      invalidateObjectCards(qc);
     },
     onError: toastApiError,
   });
@@ -588,6 +600,9 @@ export function useUpdateContract() {
       qc.invalidateQueries({ queryKey: qk.passport.all });
       // Плашка победителя берёт номер и дату договора из карточки тендера.
       qc.invalidateQueries({ queryKey: qk.tenders.cards });
+      // Реквизиты, вид работ и объект договора стоят в карточке объекта; при переносе между
+      // объектами устаревают обе карточки, поэтому префикс.
+      invalidateObjectCards(qc);
       toast.success(`Договор ${contract.contract_number} обновлён`);
     },
     onError: toastApiError,
@@ -684,6 +699,8 @@ export function useUnlinkTenderAward() {
     onSuccess: (contract, { tenderId }) => {
       qc.invalidateQueries({ queryKey: qk.contracts.all });
       qc.invalidateQueries({ queryKey: qk.tenders.card(tenderId) });
+      // У отметки пропал договор, у договора — основание: обе строки карточки объекта.
+      invalidateObjectCards(qc);
       toast.success(`Договор ${contract.contract_number} отвязан от тендера`);
     },
     onError: toastApiError,
@@ -710,6 +727,8 @@ export function useUploadEstimate() {
       if (job.owner_type !== "contract" || job.contract_id === undefined) return;
       qc.invalidateQueries({ queryKey: qk.contracts.card(job.contract_id) });
       qc.invalidateQueries({ queryKey: qk.contracts.importJobs(job.contract_id) });
+      // Задание появилось в строке договора на карточке объекта (`import_job`).
+      invalidateObjectCards(qc);
     },
   });
 }
@@ -763,8 +782,9 @@ export interface ImportJobOwnerRef {
   /** Только вместе с `tenderId` — какой раунд инвалидировать в истории загрузок. */
   roundId?: number;
   /**
-   * Карточка объекта, которая ждёт копию КП договора (спека «Объект первым» §4.8):
-   * на `done` и `error` перечитывается `qk.objects.card(objectId)`.
+   * Карточка объекта, которая ждёт копию КП договора (спека «Объект первым» §4.8). На
+   * `done` и `error` карточки объектов перечитываются при любом владельце, поле лишь
+   * называет, кто ждёт.
    */
   objectId?: number;
 }
@@ -803,9 +823,10 @@ export function useImportJob(jobId: number | undefined, ownerRef?: ImportJobOwne
       const job = await estimatesApi.getJob(jobId as number);
       const terminal = job.status === "done" || job.status === "error";
       if (terminal) {
-        if (ownerRef?.objectId !== undefined) {
-          qc.invalidateQueries({ queryKey: qk.objects.card(ownerRef.objectId) });
-        }
+        // Смета или ошибка задания видны в строке договора на карточке объекта, а владелец
+        // задания может быть любым (договор, раунд тендера, сама карточка): карточки
+        // объектов освежаются на терминальном статусе всегда.
+        invalidateObjectCards(qc);
         if (ownerRef?.contractId !== undefined) {
           qc.invalidateQueries({ queryKey: qk.contracts.card(ownerRef.contractId) });
           qc.invalidateQueries({ queryKey: qk.contracts.importJobs(ownerRef.contractId) });
@@ -1526,6 +1547,9 @@ export function useClearRoundCategoryOverride() {
 function invalidateTender(qc: ReturnType<typeof useQueryClient>, tenderId: number) {
   qc.invalidateQueries({ queryKey: qk.tenders.card(tenderId) });
   qc.invalidateQueries({ queryKey: qk.tenders.all });
+  // Число этапов, состояние, отметка и её договор стоят в строке тендера на карточке объекта
+  // (спека «Объект первым» §3.4); один помощник покрывает команды отметки, привязку, этапы и участников.
+  invalidateObjectCards(qc);
 }
 
 export function useCreateTender() {
@@ -1571,6 +1595,8 @@ export function useDeleteTender() {
       qc.invalidateQueries({ queryKey: qk.importJobs.all });
       qc.invalidateQueries({ queryKey: qk.review.all });
       qc.invalidateQueries({ queryKey: qk.contractors.all });
+      // Строка тендера исчезает с карточки объекта.
+      invalidateObjectCards(qc);
       toast.success("Тендер удалён");
     },
     onError: toastApiError,

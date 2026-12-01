@@ -870,6 +870,53 @@ describe("Ссылки и вид работ (спека «Объект перв�
     expect(posts).toBe(1);
   });
 
+  it("быстрый отказ импорта до первого перечитывания: кнопка снова доступна, повтор уходит", async () => {
+    let posts = 0;
+    let cardReads = 0;
+    let jobReads = 0;
+    const failedJob = {
+      ...sampleImportJobs[0],
+      id: 513,
+      status: "error",
+      is_current: false,
+      estimate_id: null,
+      error_text: "Не удалось разобрать файл.",
+    };
+    server.use(
+      // Карточка ни разу не вернула can_take_award_kp = false: блок не размонтируется.
+      http.get("/api/v1/contracts/:id", () => {
+        cardReads += 1;
+        return HttpResponse.json({ ...linkedContractCard("no_estimate"), can_take_award_kp: true });
+      }),
+      http.get("/api/v1/contracts/:id/import-jobs", () =>
+        HttpResponse.json(posts > 0 ? [failedJob] : [])
+      ),
+      http.get("/api/v1/import-jobs/:id", () => {
+        jobReads += 1;
+        return HttpResponse.json(failedJob);
+      }),
+      http.post("/api/v1/contracts/:id/estimate-from-award", () => {
+        posts += 1;
+        return HttpResponse.json(
+          { job: { ...sampleImportJobs[0], id: 513, status: "pending" } },
+          { status: 202 }
+        );
+      })
+    );
+    const user = userEvent.setup();
+    renderCard();
+
+    const button = await screen.findByRole("button", { name: "Взять смету из КП победителя" });
+    await user.click(button);
+    await waitFor(() => expect(posts).toBe(1));
+    await waitFor(() => expect(jobReads).toBeGreaterThan(0));
+    await waitFor(() => expect(cardReads).toBeGreaterThan(1));
+
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    await waitFor(() => expect(posts).toBe(2));
+  });
+
   it("member на пустой вкладке «Сметы» не видит ни кнопки, ни строки про КП победителя", async () => {
     server.use(
       http.get("/api/v1/contracts/:id", () =>

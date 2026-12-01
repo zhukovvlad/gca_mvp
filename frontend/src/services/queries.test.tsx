@@ -296,8 +296,8 @@ describe("инвалидация паспорта проекта источни�
 
 /**
  * Карточка объекта ждёт копию КП договора (спека «Объект первым» §4.8): `useImportJob`
- * с `objectId` перечитывает карточку на обоих терминальных статусах. Без `objectId`
- * — не трогает: иначе каждый импорт сметы дёргал бы карточки объектов.
+ * с `objectId` перечитывает карточку на обоих терминальных статусах. Карточки объектов
+ * перечитываются и без `objectId`: у договора владелец — карточка договора.
  */
 describe("useImportJob: карточка объекта (спека «Объект первым» §4.8)", () => {
   function jobResponse(id: number, status: "done" | "error") {
@@ -324,7 +324,7 @@ describe("useImportJob: карточка объекта (спека «Объек
 
     await waitFor(() => {
       const keys = spy.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey));
-      expect(keys).toContain(JSON.stringify(qk.objects.card(4)));
+      expect(keys).toContain(JSON.stringify(qk.objects.cards));
     });
     const keys = spy.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey));
     // Только на `done` смета появилась: очередь ревью и паспорт устарели, на `error` — нет.
@@ -332,7 +332,7 @@ describe("useImportJob: карточка объекта (спека «Объек
     expect(keys.includes(JSON.stringify(qk.review.all))).toBe(status === "done");
   });
 
-  it("без objectId карточка объекта не инвалидируется", async () => {
+  it("без objectId карточки объектов всё равно устаревают (владелец — договор)", async () => {
     const queryClient = createTestQueryClient();
     const spy = vi.spyOn(queryClient, "invalidateQueries");
     server.use(http.get("/api/v1/import-jobs/:id", () => jobResponse(92, "done")));
@@ -343,13 +343,13 @@ describe("useImportJob: карточка объекта (спека «Объек
       ),
     });
 
-    // Дожидаемся инвалидации владельца-договора: к этому моменту запрос отработал
-    // целиком, и отсутствие ключа карточки объекта — не «ещё не успели».
     await waitFor(() => expect(result.current.data?.status).toBe("done"));
     const keys = spy.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey));
     expect(keys).toContain(JSON.stringify(qk.contracts.card(12)));
-    expect(keys).not.toContain(JSON.stringify(qk.objects.card(4)));
-    expect(keys.some((key) => key.startsWith('["objects"'))).toBe(false);
+    // Строка договора на карточке объекта несёт смету и задание: префикс всех карточек.
+    expect(keys).toContain(JSON.stringify(qk.objects.cards));
+    // Список и записи объектов импорт не меняет.
+    expect(keys).not.toContain(JSON.stringify(qk.objects.all));
   });
 });
 

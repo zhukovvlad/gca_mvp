@@ -1,3 +1,4 @@
+import { useIsFetching } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AlertTriangle, Download, Link2Off, Pencil, Ruler, Trash2 } from "lucide-react";
@@ -38,10 +39,13 @@ import {
   useContract,
   useContractImportJobs,
   useDownloadJobFile,
+  useImportJob,
   useObject,
   useSuspiciousCounts,
   useTakeAwardKp,
 } from "@/services/queries";
+import { isTerminal } from "@/services/jobPolling";
+import { qk } from "@/services/queryKeys";
 import { CARD_LINK_NOTE, cardLinkLabel } from "./suspiciousCopy";
 import type { ContractImportJob } from "@/types/domain";
 
@@ -429,14 +433,20 @@ function TakeAwardKp({
 }) {
   const take = useTakeAwardKp();
   const inFlight = useRef(false);
-  // После 202 кнопка не возвращается, пока карточка не перечитана: при `can_take_award_kp = false`
-  // этот блок размонтируется сам, до того окно между ответом и перечиткой закрыто.
-  const [sent, setSent] = useState(false);
+  // Id задания из ответа 202. Кнопка недоступна, пока это задание не дошло до `done`/`error` и
+  // карточка после этого не перечитана: при `can_take_award_kp = false` блок размонтируется сам,
+  // а при быстром отказе карточка сразу возвращает `true`, и тогда кнопку освобождает терминальное
+  // задание (его же опрашивает `useImportJob`, на терминальном статусе он перечитывает карточку).
+  const [sentJobId, setSentJobId] = useState<number | undefined>(undefined);
+  const sentJob = useImportJob(sentJobId, { contractId });
+  const cardFetching = useIsFetching({ queryKey: qk.contracts.card(contractId) }) > 0;
+  const waitingForJob =
+    sentJobId !== undefined && !sentJob.isError && !(isTerminal(sentJob.data) && !cardFetching);
   function takeKp() {
-    if (inFlight.current || sent) return;
+    if (inFlight.current || waitingForJob) return;
     inFlight.current = true;
     take.mutate(contractId, {
-      onSuccess: () => setSent(true),
+      onSuccess: ({ job }) => setSentJobId(job.id),
       onSettled: () => {
         inFlight.current = false;
       },
@@ -447,7 +457,7 @@ function TakeAwardKp({
       <p className="text-sm text-fg-secondary">
         или возьмите КП победителя тендера № {tenderNumber} (этап {stageNo})
       </p>
-      <Button disabled={busy || take.isPending || sent} onClick={takeKp}>
+      <Button disabled={busy || take.isPending || waitingForJob} onClick={takeKp}>
         Взять смету из КП победителя
       </Button>
     </div>
