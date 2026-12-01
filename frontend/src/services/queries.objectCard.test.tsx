@@ -67,6 +67,26 @@ describe("инвалидация карточек объектов мутаци�
     expectCardsInvalidated(qc);
   });
 
+  // Перенос договора и удаление тендера меняют `contracts_count`/`tenders_count` и `can_delete`
+  // объекта: плитки списка и запись объекта обязаны перечитаться, не только карточки.
+  it.each([
+    ["useUpdateContract (перенос договора)", "contract"],
+    ["useDeleteTender", "tender"],
+  ] as const)("%s инвалидирует и список, и запись объекта", async (_name, kind) => {
+    const qc = clientWithObjectCards();
+    qc.setQueryData(qk.objects.one(10), { id: 10 });
+    if (kind === "contract") {
+      const { result } = renderHook(() => useUpdateContract(), { wrapper: wrapperFor(qc) });
+      await act(() => result.current.mutateAsync({ id: 100, input: { object_id: 11 } }));
+    } else {
+      const { result } = renderHook(() => useDeleteTender(), { wrapper: wrapperFor(qc) });
+      await act(() => result.current.mutateAsync(300));
+    }
+    expectCardsInvalidated(qc);
+    expect(qc.getQueryState(qk.objects.list())?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(qk.objects.one(10))?.isInvalidated).toBe(true);
+  });
+
   it("useMarkNotConcluded (закрытие отметки)", async () => {
     const qc = clientWithObjectCards();
     const { result } = renderHook(() => useMarkNotConcluded(300), { wrapper: wrapperFor(qc) });

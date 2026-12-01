@@ -600,9 +600,10 @@ export function useUpdateContract() {
       qc.invalidateQueries({ queryKey: qk.passport.all });
       // Плашка победителя берёт номер и дату договора из карточки тендера.
       qc.invalidateQueries({ queryKey: qk.tenders.cards });
-      // Реквизиты, вид работ и объект договора стоят в карточке объекта; при переносе между
-      // объектами устаревают обе карточки, поэтому префикс.
-      invalidateObjectCards(qc);
+      // Реквизиты, вид работ и объект договора стоят в карточке объекта; перенос договора между
+      // объектами меняет ещё и счётчики и `can_delete` в списке и записях обоих объектов —
+      // поэтому общий корень объектов, а не только префикс карточек.
+      qc.invalidateQueries({ queryKey: qk.objects.all });
       toast.success(`Договор ${contract.contract_number} обновлён`);
     },
     onError: toastApiError,
@@ -1595,8 +1596,9 @@ export function useDeleteTender() {
       qc.invalidateQueries({ queryKey: qk.importJobs.all });
       qc.invalidateQueries({ queryKey: qk.review.all });
       qc.invalidateQueries({ queryKey: qk.contractors.all });
-      // Строка тендера исчезает с карточки объекта.
-      invalidateObjectCards(qc);
+      // Строка тендера исчезает с карточки объекта, а у объекта меняются `tenders_count` и
+      // `can_delete` (плитка списка открывает «Удалить») — общий корень объектов.
+      qc.invalidateQueries({ queryKey: qk.objects.all });
       toast.success("Тендер удалён");
     },
     onError: toastApiError,
