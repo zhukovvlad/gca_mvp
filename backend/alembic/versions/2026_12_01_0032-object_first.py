@@ -35,7 +35,9 @@ SEED_WORK_TYPES = (
 )
 GENERAL_CONTRACTING = "Генеральный подряд"
 
-_GENERAL_TITLE = "(title ILIKE '%генподряд%' OR title ILIKE '%генерального подряда%')"
+# «Генподряд…», «генерального подряда», «Генеральный подряд» (на стенде четыре тендера так и
+# названы). Пробел перед «подряд» не даёт поймать «генеральный субподряд».
+_GENERAL_TITLE = "(title ILIKE '%генподряд%' OR title ILIKE '%генеральн% подряд%')"
 
 
 def _now_column(name: str) -> sa.Column:

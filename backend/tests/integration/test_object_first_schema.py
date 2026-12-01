@@ -168,7 +168,9 @@ INSERT INTO contractors (id, title, inn, address, accreditation)
 INSERT INTO tenders (id, object_id, title, tender_number, rate_class_id) VALUES
     (901, 901, 'Генподряд по корпусу 1', 'SCR-T-1', 901),
     (902, 901, 'Договор генерального подряда', 'SCR-T-2', 901),
-    (903, 901, 'Фасады', 'SCR-T-3', 901);
+    (903, 901, 'Фасады', 'SCR-T-3', 901),
+    (904, 901, 'Генеральный подряд', 'SCR-T-4', 901),
+    (905, 901, 'Генеральный субподряд', 'SCR-T-5', 901);
 INSERT INTO tender_rounds (id, tender_id, stage_no) VALUES (901, 901, 1), (903, 903, 1);
 INSERT INTO offer_packages (id, tender_id, contractor_id) VALUES (901, 901, 901), (903, 903, 902);
 INSERT INTO offers (id, tender_id, round_id, package_id) VALUES (901, 901, 901, 901), (903, 903, 903, 903);
@@ -183,7 +185,8 @@ INSERT INTO contracts (id, object_id, contractor_id, rate_class_id, contract_num
     (902, 901, 901, 901, 'SCR-2', '2026-01-01', 'Генподряд, корпус 2', NULL),
     (903, 901, 901, 901, 'SCR-3', '2026-01-01', NULL, NULL),
     (904, 901, 902, 901, 'SCR-4', '2026-01-01', 'Генподряд по фасадам', 903),
-    (905, 901, 901, 901, 'SCR-5', '2026-01-01', 'Отделка корпуса', NULL);
+    (905, 901, 901, 901, 'SCR-5', '2026-01-01', 'Отделка корпуса', NULL),
+    (906, 901, 901, 901, 'SCR-6', '2026-01-01', 'Генеральный подряд, корпус 3', NULL);
 """
 
 _KINDS = """
@@ -221,11 +224,14 @@ class TestMigrationRoundtrip:
                     ("tender", 901): general,
                     ("tender", 902): general,
                     ("tender", 903): None,
+                    ("tender", 904): general,   # «Генеральный подряд» — так названы тендеры стенда
+                    ("tender", 905): None,      # «субподряд» не генподряд
                     ("contract", 901): general,   # привязан к первому тендеру
                     ("contract", 902): general,   # непривязанный, «Генподряд…»
                     ("contract", 903): None,      # непривязанный, без названия
                     ("contract", 904): None,      # привязан к «Фасады» (NULL), хоть название и «Генподряд…»
                     ("contract", 905): None,      # непривязанный, не подошёл
+                    ("contract", 906): general,   # непривязанный, «Генеральный подряд…»
                 }
             finally:
                 engine.dispose()
