@@ -1244,3 +1244,31 @@ class TestVatRateFullPath:
         result = parse_worksheet(ws)
 
         assert _proposal(result)["vat_rate"] == "20"
+
+
+class TestEmbeddedImagesAreNotRead:
+    """Pillow есть в окружении (библиотека картинок объектов), и без правки `parser/estimate.py`
+    openpyxl начал бы читать встроенные картинки сметы: импорт тяжелее и падает на битой ссылке."""
+
+    def test_embedded_picture_is_not_decoded_by_the_import(self, tmp_path, monkeypatch):
+        import io
+
+        import openpyxl
+        import openpyxl.reader.drawings as reader_drawings
+        from openpyxl.drawing.image import Image as XlImage
+        from PIL import Image as PilImage
+
+        buf = io.BytesIO()
+        PilImage.new("RGB", (40, 30), (10, 120, 200)).save(buf, format="PNG")
+        buf.seek(0)
+        wb = openpyxl.load_workbook(FIXTURE_PATH)
+        wb.active.add_image(XlImage(buf), "Z1")
+        path = tmp_path / "with_picture.xlsx"
+        wb.save(path)
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("парсер сметы читает встроенную картинку")
+
+        monkeypatch.setattr(reader_drawings, "Image", forbidden)
+        result = parse_estimate(str(path))
+        assert result.data["lots"]

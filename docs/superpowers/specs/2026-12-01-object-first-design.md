@@ -206,7 +206,8 @@
   1. `_read_within_limit` (общий с загрузкой смет, вынести в `routers/uploads.py` или оставить
      импорт из `estimates`) — 413 «Файл больше 15 МБ.»; пустой файл — 415 ниже;
   2. `Image.open(BytesIO)` (только заголовок); `UnidentifiedImageError` или `format` не из `JPEG`,
-     `PNG`, `WEBP` — 415 `image_not_supported` «Это не картинка JPG, PNG или WebP.»;
+     `PNG`, `WEBP` — 415 `image_not_supported` «Это не картинка JPG, PNG или WebP.»; `MPO` (JPEG
+     телефонов с несколькими кадрами) принимается как JPEG — берётся первый кадр;
   3. `width × height` из заголовка больше предела — 413 `image_too_many_pixels` «Картинка больше
      50 мегапикселей.»; `DecompressionBombError` / `DecompressionBombWarning` Pillow (ловится как
      ошибка) — тот же отказ;
@@ -234,7 +235,9 @@
   контекстом `objects: [{id, title}]`; иначе удаление строки, после коммита
   `purge_files_best_effort(storage, [cover_key, preview_key], context="Картинка объекта")`.
 - `PATCH` — `require_text`, без уникальности названий.
-- Зависимость: `uv add pillow` (`pillow>=11`), версия — в `uv.lock`.
+- Зависимость: `uv add pillow` (`pillow>=11`), версия — в `uv.lock`. С Pillow в окружении openpyxl
+  начинает читать встроенные картинки книг; парсер смет их не читает, как до фичи
+  (`openpyxl.reader.drawings.PILImage = False` в `parser/estimate.py`), — импорт смет не меняется (§1).
 
 ## 4. Экран
 
