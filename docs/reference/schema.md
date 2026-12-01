@@ -897,3 +897,38 @@ not_error_marks                      -- «не ошибка»: админист�
 ```
 
 `UNIQUE NULLS NOT DISTINCT` нужен, потому что у двойника поля выброса `NULL`: без него второй такой же ряд прошёл бы. Семья ушла (слияние, удаление) или сосед удалён — основание уходит каскадом, и строка при новом подозрении снова «не разобрана». Выражения CHECK и имя формы (`CK_NOT_ERROR_SHAPE`) продублированы в `models.py` и миграции, паритет — `test_suspicious_schema.py::TestParityWithMigration`. `downgrade` удаляет таблицу вместе с решениями.
+
+## 16. Виды работ и библиотека картинок объектов
+
+Миграция `0032` ([спека «Объект первым»](../superpowers/specs/2026-12-01-object-first-design.md), раздел 2): два справочника и три ссылки на них; существующие таблицы меняются только новыми `NULL`-колонками. Обе новые таблицы — в `_DOMAIN_TABLES` тестов. Имена ограничений и индексов в миграции — источник истины.
+
+```
+work_types                           -- справочник видов работ
+  id bigint PK, title text NOT NULL, created_at, updated_at timestamptz NOT NULL default now()
+  # CHECK ck_work_types_title_not_blank: btrim(title) <> ''
+  # UNIQUE INDEX uq_work_types_title_ci ON (lower(btrim(title)))   -- сырой SQL, в RAW_SQL_INDEXES (alembic/env.py)
+  # засев: Благоустройство, Генеральный подряд, Инженерные системы, Отделка, Фасады
+
+tenders.work_type_id bigint NULL → work_types ON DELETE RESTRICT     -- fk_tenders_work_type
+  # INDEX ix_tenders_work_type_id (work_type_id)
+contracts.work_type_id bigint NULL → work_types ON DELETE RESTRICT   -- fk_contracts_work_type
+  # INDEX ix_contracts_work_type_id (work_type_id)
+
+object_images                        -- библиотека картинок объектов: одна запись — два файла в хранилище
+  id bigint PK, title text NOT NULL
+  cover_key text NOT NULL, preview_key text NOT NULL     -- непрозрачные ключи обложки (до 1600 px) и превью (до 800 px)
+  width integer NOT NULL, height integer NOT NULL        -- размеры обложки
+  cover_bytes integer NOT NULL, preview_bytes integer NOT NULL
+  source_sha256 text NOT NULL                            -- отпечаток присланного файла
+  uploaded_by integer NOT NULL → users ON DELETE RESTRICT   -- fk_object_images_uploaded_by
+  created_at, updated_at timestamptz NOT NULL default now()
+  # CHECK ck_object_images_title_not_blank: btrim(title) <> ''
+  # CHECK ck_object_images_dims: width > 0 AND height > 0
+  # UNIQUE uq_object_images_cover_key (cover_key), uq_object_images_preview_key (preview_key),
+  #        uq_object_images_source_sha256 (source_sha256)
+
+objects.image_id bigint NULL → object_images ON DELETE RESTRICT      -- fk_objects_image
+  # INDEX ix_objects_image_id (image_id)
+```
+
+Вид работ у тендера и договора необязателен на уровне схемы (`NULL` у старых записей); обязательность при создании держит API. Равенство видов у договора и его тендера составным ключом не держится — это протокол замков строк в коде (спека, раздел 3.3). Разметка в той же миграции, после засева: тендер с «генподряд» или «генеральн… подряд» в названии — «Генеральный подряд»; привязанный договор — вид своего тендера; непривязанный договор с тем же условием на название — «Генеральный подряд»; остальное остаётся `NULL`. Картинка, на которую ссылается объект, не удаляется (`RESTRICT`); файлы стирает приложение после коммита удаления записи, откат миграции файлов не трогает. Паритет моделей и миграции — `test_object_first_schema.py`.
