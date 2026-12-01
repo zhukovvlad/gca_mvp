@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { lumpFixture, lumpLineFixture, ourPriceLineFixture } from "@/test/fixtures";
 import type { NearestParam, WorkRung } from "@/types/domain";
 
-import { formatRatio, linesCount, offerSubtitle, progressCaption, roundSubtitle, priceBasisLabel,VAT_NET_LABEL, VAT_UNKNOWN_LABEL, inflationCaptionOf, KP_NOT_ADJUSTED_NOTE, groupLinesCaption, ratioNote, unitWarnContracts, unitWarnKp, isWaitingAdminLine, LINE_STATE_LABEL, lineStateLabel, periodRu, targetInactiveNote, WAITING_ADMIN_LABEL, workRungCaption, workRungLabel, analogsMore, COMPOSITE_NO_TARGET, EXPORT_SOURCE, TARGET_CARD, TARGET_MARK, targetSameContract, otherZonesLabel, zoneScopeMark, otherZonesWhy, ANY_ZONE_WHY, analogZoneBadge, zoneRequiredNote, zoneRequiredNoZonePrefix, refLinkTitle, refSections, refTruncated, FILTER_HINT, lumpCaption, lumpOverrideNote, lumpUnitGenitive, lumpWhy, NO_HISTORY_REASON_LABEL, TARGET_RESET_REASON, MARK_ACTION, MARK_DIALOG_TITLE, MARK_KIND_LABEL, MARK_CLEAR, markFormLabel, markScopeText, excludedPairLabel, excludedWouldBe, excludedTitle, excludedMovedOn, nearestWhy, sideText } from "./ourPriceCopy";
+import { formatRatio, linesCount, offerSubtitle, progressCaption, roundSubtitle, priceBasisLabel,VAT_NET_LABEL, VAT_UNKNOWN_LABEL, inflationCaptionOf, KP_NOT_ADJUSTED_NOTE, groupLinesCaption, ratioNote, unitWarnContracts, unitWarnKp, isWaitingAdminLine, LINE_STATE_LABEL, lineStateLabel, periodRu, targetInactiveNote, WAITING_ADMIN_LABEL, workRungCaption, workRungLabel, analogsMore, COMPOSITE_NO_TARGET, EXPORT_SOURCE, TARGET_CARD, TARGET_MARK, targetSameContract, otherZonesLabel, zoneScopeMark, otherZonesWhy, ANY_ZONE_WHY, analogZoneBadge, zoneRequiredNote, zoneRequiredNoZonePrefix, refLinkTitle, refSections, refTruncated, FILTER_HINT, lumpCaption, lumpOverrideNote, lumpUnitGenitive, lumpWhy, NO_HISTORY_REASON_LABEL, TARGET_RESET_REASON, MARK_ACTION, MARK_DIALOG_TITLE, MARK_KIND_LABEL, MARK_CLEAR, markFormLabel, markScopeText, excludedPairLabel, excludedWouldBe, excludedTitle, excludedMovedOn, nearestWhy, sideText, BREAKDOWN_COPY } from "./ourPriceCopy";
 
 describe("groupLinesCaption", () => {
   it.each([
@@ -650,5 +650,83 @@ describe("А14: sideText", () => {
   it("выше / ниже, чем в КП", () => {
     expect(sideText("up")).toBe("выше, чем в КП");
     expect(sideText("down")).toBe("ниже, чем в КП");
+  });
+});
+
+describe("А13: BREAKDOWN_COPY дословно", () => {
+  it("заголовки, части, группы, подписи, плашки, действия, «что делать»", () => {
+    const c = BREAKDOWN_COPY;
+    expect(c.stripTitle).toBe("Что система сравнила и что нет");
+    expect(c.stripTotal("1 000 ₽")).toBe("Сумма КП 1 000 ₽");
+    expect(c.parts).toEqual({
+      compared: "Система сравнила",
+      cannot: "Пока не умеет сравнить",
+      ask: "Спросить подрядчика",
+      unit_mismatch: "Разные единицы",
+      outside: "Доп. работы — вне строк разбора",
+    });
+    expect(c.shareOfKp(25)).toBe("25,0 % суммы КП");
+    expect(c.shareOfKp(33.333)).toBe("33,3 % суммы КП");
+    expect(c.shareOfKp(0.05)).toBe("<0,1 % суммы КП");
+    expect(c.shareOfTile(25)).toBe("25,0 % плитки");
+    expect(c.shareOfTile(33.333)).toBe("33,3 % плитки");
+    expect(c.shareOfTile(0.05)).toBe("<0,1 % плитки");
+    expect(c.listSuffix).toEqual({ flat: "по убыванию суммы", tree: "по семьям, сначала дорогие" });
+    expect(c.columns).toEqual({ title: "Наименование", unit: "Ед.", quantity: "Кол-во", total: "Сумма" });
+    expect(c.caption).toEqual({ prefix: "= ", join: " + " });
+    expect(c.noVariantLabel).toBe("—");
+    expect(c.groupsShort).toEqual({
+      waiting: "ждёт разбора",
+      catalog: "каталог",
+      contractor: "подрядчик",
+      object: "данные объекта",
+      no_analog: "аналога нет",
+    });
+    expect(c.groupsTitle).toBe("Почему не с чем сравнить");
+    expect(c.groups).toEqual({
+      waiting: "Ждёт разбора в каталоге",
+      catalog: "Каталог может поправить",
+      contractor: "Вопрос подрядчику",
+      object: "Данные объекта",
+      no_analog: "Аналога честно нет",
+    });
+    expect(c.mover).toEqual({
+      waiting: "Сдвигает: администратор каталога",
+      catalog: "Сдвигает: администратор каталога",
+      contractor: "Сдвигает: менеджер тендера",
+      object: "Сдвигает: заполнение карточки объекта",
+      no_analog: "Никто сейчас: нужен новый договор",
+    });
+    expect(c.plaque).toEqual({
+      zero_total: "Доли не показываются: сумма КП равна нулю.",
+      negative: "Доли не показываются: есть отрицательные суммы.",
+      tile: "Доли не показываются: сумма плитки не положительна.",
+    });
+    expect(c.noShare).toBe("без доли");
+    expect(c.actions).toEqual({
+      openQueue: "Открыть в очереди",
+      inCatalog: "В каталоге",
+      contractorComment: "комментарий подрядчику — в панели строки",
+      fillArea: "заполнить площадь в карточке объекта",
+    });
+    expect(c.listHint).toBe("Нажмите строку — откроется её панель");
+    expect(c.nodes).toEqual({ noFamily: "семья не назначена", noVariant: "вариант не определён" });
+    expect(c.showMore).toBe("Показать ещё");
+    expect(c.todo).toEqual({
+      no_variant: "разобрать семью и вариант в очереди каталога",
+      in_progress: "дождаться разбора или открыть очередь",
+      no_zone: "решить зону раздела",
+      "no_history:no_params": "добавить значение параметра в каталог семьи или разобрать строку",
+      "no_history:composite": "разобрать сборную строку по значениям параметра",
+      "no_history:path_conflict": "свести параметры по разделам сметы",
+      lump_sum: "спросить подрядчика ставку вместо комплекта",
+      no_price: "нет цены или количества — спросить подрядчика",
+      unknown_vat_base: "уточнить у подрядчика базу НДС",
+      no_area: "заполнить площадь объекта",
+      "no_history:no_family": "нужен новый договор",
+      "no_history:no_zone_match": "нужен новый договор",
+      "no_history:none": "нужен новый договор",
+      "no_history:excluded": "аналоги исключены вручную — вернуть их можно в панели строки",
+    });
   });
 });

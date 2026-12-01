@@ -366,6 +366,10 @@ class KpLineRow:
     #: Параметры варианта строки с названиями: главные схемы варианта, затем второстепенные
     #: действующей схемы (спека параметров варианта §2.2); `()` у строки без варианта.
     params: tuple[LineParam, ...] = ()
+    #: Семья узла списка «почему не с чем сравнить»: у строки с вариантом — семья варианта, иначе семья
+    #: каталожного контекста; `None` — ни того, ни другого (спека А13 §2.3).
+    breakdown_family_id: int | None = None
+    breakdown_family_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1002,6 +1006,7 @@ def load_kp_lines(
             PositionItem.chapter_item_id,
             item_position.unit_id,
             PositionItem.unit_id,
+            CatalogContext.work_family_id,
         )
         .select_from(PositionItem)
         .join(Proposal, Proposal.id == PositionItem.proposal_id)
@@ -1062,8 +1067,13 @@ def load_kp_lines(
             chapter_item_id,
             catalog_unit_id,
             form_unit_id,
+            context_family_id,
         ) = row
         info = infos.get(variant_id) if variant_id is not None else None
+        if info is not None:
+            breakdown_family_id, breakdown_family_title = info.family_id, info.family_title
+        else:
+            breakdown_family_id, breakdown_family_title = context_family_id, family_title
         signal = signals.get(item_id, CatalogSignal(False, False))
         is_system = kind == "SYSTEM"
         lump = (
@@ -1128,6 +1138,8 @@ def load_kp_lines(
                 item_number=number,
                 article_root_id=root_of.get(category_id) if category_id is not None else None,
                 family_title=family_title,
+                breakdown_family_id=breakdown_family_id,
+                breakdown_family_title=breakdown_family_title,
                 variant_label=info.label if info is not None else None,
                 category_id=category_id,
                 chapter_item_id=chapter_item_id,

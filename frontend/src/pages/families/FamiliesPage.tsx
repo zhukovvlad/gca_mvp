@@ -14,14 +14,19 @@ import { SuggestionsTab, type SuggestionTarget } from "./SuggestionsTab";
 import { JOURNAL_NEW_LIMIT, useJournalSeen } from "./useJournalSeen";
 
 function suggestionTargetOf(entry: Entry | null): SuggestionTarget | null {
-  return entry?.tab === "suggestions" && entry.queue !== "zones"
+  return entry?.tab === "suggestions" && "contextId" in entry
     ? { contextId: entry.contextId, queue: entry.queue, unit: entry.unit }
     : null;
 }
 
 /** Цепочка разделов из ссылки `?chain=`: карточка над очередью «Зоны». */
 function chainTargetOf(entry: Entry | null): number | null {
-  return entry?.tab === "suggestions" && entry.queue === "zones" ? entry.chainId : null;
+  return entry?.tab === "suggestions" && "chainId" in entry ? entry.chainId : null;
+}
+
+/** Очередь входа без цели и цепочки (`?tab=suggestions[&queue=]`); у остальных входов — `null`. */
+function entryQueueOf(entry: Entry | null): "list" | "new" | "zones" | null {
+  return entry?.tab === "suggestions" && "target" in entry ? entry.queue : null;
 }
 
 /**
@@ -46,6 +51,7 @@ export default function FamiliesPage() {
   // Предложение, к которому привела ссылка: вкладка «Предложения» подсвечивает его.
   const [suggestionTarget, setSuggestionTarget] = useState(() => suggestionTargetOf(parseEntry(searchParams)));
   const [chainTarget, setChainTarget] = useState(() => chainTargetOf(parseEntry(searchParams)));
+  const [entryQueue, setEntryQueue] = useState(() => entryQueueOf(parseEntry(searchParams)));
   // Новые записи журнала с последнего просмотра: число на вкладке, пока она не открыта.
   const { count: journalNew, markSeen: markJournalSeen } = useJournalSeen();
 
@@ -61,6 +67,7 @@ export default function FamiliesPage() {
       setTab(entry.tab);
       setSuggestionTarget(suggestionTargetOf(entry));
       setChainTarget(chainTargetOf(entry));
+      setEntryQueue(entryQueueOf(entry));
     }
   }
 
@@ -71,6 +78,7 @@ export default function FamiliesPage() {
     setTab(next);
     setSuggestionTarget(null);
     setChainTarget(null);
+    setEntryQueue(null);
     if (ENTRY_PARAMS.some((name) => searchParams.has(name))) {
       setSearchParams(
         (prev) => {
@@ -171,7 +179,13 @@ export default function FamiliesPage() {
         </TabsContent>
 
         <TabsContent value="suggestions" className="mt-6">
-          <SuggestionsTab key={chainTarget ?? "none"} onOpenFamily={openFamily} target={suggestionTarget} chainId={chainTarget} />
+          <SuggestionsTab
+            key={`${chainTarget ?? "none"}:${entryQueue ?? "none"}`}
+            onOpenFamily={openFamily}
+            target={suggestionTarget}
+            chainId={chainTarget}
+            initialQueue={entryQueue ?? undefined}
+          />
         </TabsContent>
 
         <TabsContent value="journal" className="mt-6">

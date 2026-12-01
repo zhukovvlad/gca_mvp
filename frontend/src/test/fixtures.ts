@@ -2792,8 +2792,17 @@ function ourPriceTotals(): OurPriceTotals {
     unit_mismatch_amount: pair("5000.00", "6100.00"),
     not_comparable: {
       total: pair("8000.00", "9760.00"),
-      by_state: { no_history: { lines: 2, amount: pair("8000.00", "9760.00") } },
+      by_state: {
+        no_history: {
+          lines: 2,
+          amount: pair("8000.00", "9760.00"),
+          by_reason: { no_family: { lines: 2, amount: pair("8000.00", "9760.00") } },
+        },
+      },
     },
+    comparable_amount: pair("100000.00", "122000.00"),
+    kp_total: pair("113000.00", "137860.00"),
+    outside_lines: pair("0.00", "0.00"),
   };
 }
 
@@ -2990,6 +2999,8 @@ export function ourPriceLineFixture(overrides: Partial<OurPriceLine> = {}): OurP
     section_ref: "1.1",
     family: "Семья 1",
     family_id: null,
+    breakdown_family: null,
+    variant_id: null,
     variant_label: "Семья 1 · Вариант 1",
     // Ступень семьи `v` (ниже): правила подбора описывают фактический подбор, главные - `required`.
     params_basis: "rung",

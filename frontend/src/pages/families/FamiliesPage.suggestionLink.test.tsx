@@ -353,6 +353,30 @@ describe("FamiliesPage: заметка «не найдено» и жизнь ц�
     expect(highlighted()).toHaveLength(0);
   });
 
+  it("вход без контекста: ?tab=suggestions&queue=zones открывает «Зоны» без карточки цепочки", async () => {
+    renderAt("/families?tab=suggestions&queue=zones");
+
+    expect(screen.getByRole("tab", { name: "Предложения" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Зоны/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("zone-entry-card")).not.toBeInTheDocument();
+  });
+
+  it("вход без контекста: смена адреса на queue=new меняет очередь", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <Link to="/families?tab=suggestions&queue=new">в новые</Link>
+        <FamiliesPage />
+      </>,
+      { initialRoute: "/families?tab=suggestions&queue=zones" }
+    );
+    expect(screen.getByRole("tab", { name: /^Зоны/ })).toHaveAttribute("aria-selected", "true");
+
+    await user.click(screen.getByRole("link", { name: "в новые" }));
+
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^Новая/ })).toHaveAttribute("aria-selected", "true"));
+  });
+
   it("ручной уход с вкладки и возврат на «Предложения» — цели больше нет", async () => {
     const user = userEvent.setup();
     renderAt(`/families?tab=suggestions&unit=5&context=${MID_GROUP_CONTEXT}`);

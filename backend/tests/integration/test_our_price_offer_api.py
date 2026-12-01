@@ -55,6 +55,8 @@ LINE_KEYS = {
     "quantity",
     "section_ref",
     "family",
+    "breakdown_family",
+    "variant_id",
     "variant_label",
     "params_basis",
     "params",
@@ -1055,6 +1057,9 @@ class TestTotals:
             "unit_mismatch_lines": 1,
             "unit_mismatch_amount": {"net": "7000.00", "shown": "8400.00"},
             "not_comparable": {"total": {"net": "0.00", "shown": "0.00"}, "by_state": {}},
+            "comparable_amount": {"net": "3300.00", "shown": "3960.00"},
+            "kp_total": {"net": "10300.00", "shown": "12360.00"},
+            "outside_lines": {"net": "0.00", "shown": "0.00"},
         }
 
     def test_lines_totals_of_an_article_sum_the_lines_of_that_article(self, member_client, stage):
@@ -1073,6 +1078,9 @@ class TestTotals:
             "unit_mismatch_lines": 0,
             "unit_mismatch_amount": zero,
             "not_comparable": {"total": zero, "by_state": {}},
+            "comparable_amount": {"net": "2500.00", "shown": "3000.00"},
+            "kp_total": None,
+            "outside_lines": None,
         }
         assert _offer_article(body, stage, "R2")["lines_totals"] == {
             "over_lowest": zero,
@@ -1084,6 +1092,9 @@ class TestTotals:
             "unit_mismatch_lines": 1,
             "unit_mismatch_amount": {"net": "7000.00", "shown": "8400.00"},
             "not_comparable": {"total": zero, "by_state": {}},
+            "comparable_amount": {"net": "800.00", "shown": "960.00"},
+            "kp_total": None,
+            "outside_lines": None,
         }
 
     def test_not_comparable_amounts_are_summed_by_state_in_lines_totals(self, member_client, stage):

@@ -3438,7 +3438,14 @@ export interface OurPriceInflation extends ComparisonInflation {
 
 export interface OurPriceNotComparable {
   total: MoneyPair | null;
-  by_state: Partial<Record<OurPriceLineState, { lines: number; amount: MoneyPair | null }>>;
+  by_state: Partial<Record<OurPriceLineState, { lines: number; amount: MoneyPair | null }>> & {
+    /** Разбивка корзины «нет истории» по причинам (спека А13 §2.2); ключ `none` - строки без причины. */
+    no_history?: {
+      lines: number;
+      amount: MoneyPair | null;
+      by_reason?: Partial<Record<NoHistoryReason | "none", { lines: number; amount: MoneyPair | null }>>;
+    };
+  };
 }
 
 export interface OurPriceTotals {
@@ -3455,6 +3462,12 @@ export interface OurPriceTotals {
   unit_mismatch_lines: number;
   unit_mismatch_amount: MoneyPair | null;
   not_comparable: OurPriceNotComparable;
+  /** Сумма сравнимых строк (спека А13 §2.2). */
+  comparable_amount: MoneyPair | null;
+  /** Сумма КП участника; `null` - корень сметы неизвестен или итоги статьи. */
+  kp_total: MoneyPair | null;
+  /** Доп. работы подрядчика вне строк разбора; знак не ограничен; `null` без `kp_total`. */
+  outside_lines: MoneyPair | null;
 }
 
 export interface OurPriceParticipant {
@@ -3836,6 +3849,10 @@ export interface OurPriceLine {
   family: string | null;
   /** Семья строки КП: сторона `a` связи при «Запомнить для семей» (спека справочных аналогов §2.16). */
   family_id: number | null;
+  /** Семья узла списка «по семьям» (спека А13 §2.3); `null` - «семья не назначена». */
+  breakdown_family: { id: number; title: string } | null;
+  /** Вариант строки; `null` - у строки нет варианта. */
+  variant_id: number | null;
   variant_label: string | null;
   params_basis: ParamsBasis | null;
   params: LineParam[];

@@ -22,6 +22,7 @@ import type {
 
 import { SECTION_ZONES, ZONE_LABEL } from "@/pages/families/labels";
 
+import type { GroupKey, ReasonKey } from "./breakdownModel";
 import type { OfferFilter } from "./offerFilter";
 import type { VatView } from "./money";
 import { lowerFirst } from "./paramsCopy";
@@ -1292,3 +1293,97 @@ export function refExportSource(row: {
   }
   return text;
 }
+
+// ---------------------------------------------------------------------------
+//  А13 «Почему не с чем сравнить»: блок разбора участника (спека А13 §6)
+// ---------------------------------------------------------------------------
+
+/** Число доли для подписей «N % суммы КП» и «N % плитки»: одна запятая, «<0,1» у малой ненулевой. */
+function formatShareNumber(percent: number): string {
+  return percent > 0 && percent < 0.1 ? "<0,1" : percent.toFixed(1).replace(".", ",");
+}
+
+/** Тексты блока «Что система сравнила и что нет» и групп причин; подписи состояний и причин — прежние. */
+export const BREAKDOWN_COPY = {
+  stripTitle: "Что система сравнила и что нет",
+  stripTotal: (kpTotal: string): string => `Сумма КП ${kpTotal}`,
+  parts: {
+    compared: "Система сравнила",
+    cannot: "Пока не умеет сравнить",
+    ask: "Спросить подрядчика",
+    unit_mismatch: "Разные единицы",
+    outside: "Доп. работы — вне строк разбора",
+  },
+  /**
+   * Доля числом: один знак через запятую, ненулевая доля меньше 0,1 — «<0,1». Нулевая часть полосы печатает «0,0 %»;
+   * «без доли» — только у нулевой причины или группы (`noShare`), там эту функцию не зовут.
+   */
+  shareOfKp: (percent: number): string => `${formatShareNumber(percent)}\u00a0% суммы КП`,
+  shareOfTile: (percent: number): string => `${formatShareNumber(percent)}\u00a0% плитки`,
+  groupsTitle: "Почему не с чем сравнить",
+  groups: {
+    waiting: "Ждёт разбора в каталоге",
+    catalog: "Каталог может поправить",
+    contractor: "Вопрос подрядчику",
+    object: "Данные объекта",
+    no_analog: "Аналога честно нет",
+  } satisfies Record<GroupKey, string>,
+  /** Короткие названия групп для подписи «= … + …» под частью «Пока не умеет сравнить». */
+  groupsShort: {
+    waiting: "ждёт разбора",
+    catalog: "каталог",
+    contractor: "подрядчик",
+    object: "данные объекта",
+    no_analog: "аналога нет",
+  } satisfies Record<GroupKey, string>,
+  mover: {
+    waiting: "Сдвигает: администратор каталога",
+    catalog: "Сдвигает: администратор каталога",
+    contractor: "Сдвигает: менеджер тендера",
+    object: "Сдвигает: заполнение карточки объекта",
+    no_analog: "Никто сейчас: нужен новый договор",
+  } satisfies Record<GroupKey, string>,
+  /**
+   * Плашки правила долей. У полосы: `zero_total` — сумма КП равна нулю, `negative` — отрицательные суммы. У групп
+   * `zero_total` модели означает «плитка не положительна», и экран пишет `tile`, а не `zero_total`.
+   */
+  plaque: {
+    zero_total: "Доли не показываются: сумма КП равна нулю.",
+    negative: "Доли не показываются: есть отрицательные суммы.",
+    tile: "Доли не показываются: сумма плитки не положительна.",
+  },
+  noShare: "без доли",
+  actions: {
+    openQueue: "Открыть в очереди",
+    inCatalog: "В каталоге",
+    contractorComment: "комментарий подрядчику — в панели строки",
+    fillArea: "заполнить площадь в карточке объекта",
+  },
+  listHint: "Нажмите строку — откроется её панель",
+  /** Хвост заголовка списка: «<подпись причины> · …». */
+  listSuffix: { flat: "по убыванию суммы", tree: "по семьям, сначала дорогие" },
+  columns: { title: "Наименование", unit: "Ед.", quantity: "Кол-во", total: "Сумма" },
+  /** Подпись «= ждёт разбора + каталог» под частью «Пока не умеет сравнить». */
+  caption: { prefix: "= ", join: " + " },
+  /** Вариант с id без главных параметров и без своей подписи. */
+  noVariantLabel: "—",
+  nodes: { noFamily: "семья не назначена", noVariant: "вариант не определён" },
+  showMore: "Показать ещё",
+  /** «Что делать» у каждой причины. */
+  todo: {
+    no_variant: "разобрать семью и вариант в очереди каталога",
+    in_progress: "дождаться разбора или открыть очередь",
+    no_zone: "решить зону раздела",
+    "no_history:no_params": "добавить значение параметра в каталог семьи или разобрать строку",
+    "no_history:composite": "разобрать сборную строку по значениям параметра",
+    "no_history:path_conflict": "свести параметры по разделам сметы",
+    lump_sum: "спросить подрядчика ставку вместо комплекта",
+    no_price: "нет цены или количества — спросить подрядчика",
+    unknown_vat_base: "уточнить у подрядчика базу НДС",
+    no_area: "заполнить площадь объекта",
+    "no_history:no_family": "нужен новый договор",
+    "no_history:no_zone_match": "нужен новый договор",
+    "no_history:none": "нужен новый договор",
+    "no_history:excluded": "аналоги исключены вручную — вернуть их можно в панели строки",
+  } satisfies Record<ReasonKey, string>,
+} as const;

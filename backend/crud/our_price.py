@@ -110,6 +110,7 @@ from services.our_price import (
     kp_work_of,
     lines_totals,
     offer_totals,
+    outside_amount,
     reference_value,
     resolve_target,
 )
@@ -330,10 +331,25 @@ def _fork_view(fork: tuple[Decimal, Decimal] | None, rate: Decimal | None) -> di
     }
 
 
-def _totals_view(totals: OfferTotals, rate: Decimal | None) -> dict:
+def _totals_view(totals: OfferTotals, rate: Decimal | None, kp_total: Decimal | None = None) -> dict:
+    """Итоги в ответе; `kp_total` — сумма КП (нетто корней сметы), без неё `kp_total` и `outside_lines` — `null`."""
     def pair(value: Decimal | None) -> dict | None:
         return money_pair(value, rate, unit=False)
 
+    no_history_reasons = {
+        ("none" if reason is None else reason): {"lines": bucket.lines, "amount": pair(bucket.amount)}
+        for reason, bucket in totals.no_history_by_reason.items()
+    }
+    by_state = {
+        state.value: {
+            "lines": totals.not_comparable[state].lines,
+            "amount": pair(totals.not_comparable[state].amount),
+        }
+        for state in LineState
+        if state in totals.not_comparable
+    }
+    if LineState.no_history.value in by_state:
+        by_state[LineState.no_history.value]["by_reason"] = no_history_reasons
     return {
         "over_lowest": pair(totals.bargain),
         "over_freshest": pair(totals.over_freshest),
@@ -345,15 +361,11 @@ def _totals_view(totals: OfferTotals, rate: Decimal | None) -> dict:
         "unit_mismatch_amount": pair(totals.unit_mismatch_amount),
         "not_comparable": {
             "total": pair(totals.not_comparable_total),
-            "by_state": {
-                state.value: {
-                    "lines": totals.not_comparable[state].lines,
-                    "amount": pair(totals.not_comparable[state].amount),
-                }
-                for state in LineState
-                if state in totals.not_comparable
-            },
+            "by_state": by_state,
         },
+        "comparable_amount": pair(totals.comparable_amount),
+        "kp_total": pair(kp_total),
+        "outside_lines": pair(outside_amount(totals, kp_total)),
     }
 
 
@@ -588,7 +600,8 @@ def _participant_view(
             view["per_sqm_reason"] = "no_area"
         class_pool = [v for contract_id, v in scene.history.total.items() if contract_id in scene.class_contracts]
         view["class_median_pct"] = pct_str(pct_to_median(kp_value, class_pool))
-        view["totals"] = _totals_view(offer_totals(evaluation), participant.base)
+        totals = offer_totals(evaluation)
+        view["totals"] = _totals_view(totals, participant.base, estimate_net_total(sums))
     elif participant.state == "unknown_vat_base":
         view["per_sqm_reason"] = "unknown_vat_base"
     return view, kp_value
@@ -1091,6 +1104,12 @@ def _line_view(
         "quantity": row.quantity,
         "section_ref": row.section_ref,
         "family": row.family_title,
+        "breakdown_family": (
+            None
+            if row.breakdown_family_id is None
+            else {"id": row.breakdown_family_id, "title": row.breakdown_family_title}
+        ),
+        "variant_id": None if line.key is None else line.key.variant_id,
         "variant_label": row.variant_label,
         "params_basis": params_basis,
         "params": params,
