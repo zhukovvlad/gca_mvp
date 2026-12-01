@@ -60,11 +60,14 @@ class TenderCreate(BaseModel):
     tender_number: str
     rate_class_id: int | None = None
     notes: str | None = None
+    work_type_id: int
 
 
 class TenderUpdate(BaseModel):
     title: str | None = None
     notes: str | None = None
+    #: `null` в правке запрещён (422 в обработчике): вид можно сменить, но не снять.
+    work_type_id: int | None = None
 
 
 class RoundCreate(BaseModel):
@@ -106,6 +109,8 @@ class ContractFromAward(_MoneyMixin, _PercentMixin):
     bank_guarantee_note: str | None = None
     retention_pct: Decimal | None = None
     retention_note: str | None = None
+    #: Нужен только у тендера без вида работ (иначе берётся вид тендера).
+    work_type_id: int | None = None
 
 
 @router.get("")
@@ -456,7 +461,7 @@ def create_tender(body: TenderCreate, db: Session = Depends(get_db), _: User = D
     try:
         card = crud_tenders.create_tender(db, object_id=body.object_id, title=body.title,
                                           tender_number=body.tender_number, rate_class_id=body.rate_class_id,
-                                          notes=body.notes)
+                                          notes=body.notes, work_type_id=body.work_type_id)
     except DomainError as e:
         raise_domain_error(e)
     return decimal_json(card, status.HTTP_201_CREATED)
@@ -465,6 +470,8 @@ def create_tender(body: TenderCreate, db: Session = Depends(get_db), _: User = D
 @router.patch("/{tender_id}")
 def update_tender(tender_id: int, body: TenderUpdate, db: Session = Depends(get_db), _: User = Depends(require_admin)):
     fields = body.model_dump(exclude_unset=True)
+    if "work_type_id" in fields and fields["work_type_id"] is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Поле work_type_id не может быть null.")
     try:
         return decimal_json(crud_tenders.update_tender(db, tender_id, **fields))
     except DomainError as e:

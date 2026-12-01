@@ -29,6 +29,7 @@ from crud import contracts as crud_contracts
 from crud import tenders as crud_tenders
 from crud.common import DomainError, iso, require_text, translating_integrity
 from crud.estimate_totals import estimate_total_including_vat, estimate_totals_including_vat
+from crud.references import get_work_type
 from models import (
     Contract,
     Contractor,
@@ -43,6 +44,7 @@ from models import (
     TenderAward,
     TenderRound,
     User,
+    WorkType,
 )
 from services.round_import import kp_inn_of
 from storage import Storage, StorageFileNotFound, StorageKeyError
@@ -113,6 +115,16 @@ def _stage_file_missing_refusal(stage_no: int) -> tuple[str, str]:
     )
 
 
+def _work_type_mismatch_refusal(contract_title: str, tender_title: str) -> tuple[str, str]:
+    return "work_type_mismatch", (
+        f"Вид работ договора («{contract_title}») не совпадает с видом работ тендера («{tender_title}»)."
+    )
+
+
+def _work_type_required_refusal(tender_number: str) -> tuple[str, str]:
+    return "work_type_required", f"У тендера № {tender_number} не указан вид работ — выберите его."
+
+
 def _plain_text(code: str) -> str:
     """Текст отказа по ключу для кодов расхождения сторон: без номера договора."""
     return {
@@ -124,6 +136,11 @@ def _plain_text(code: str) -> str:
 def _refusal(pair: tuple[str, str]) -> DomainError:
     code, text = pair
     return DomainError(409, text, code=code)
+
+
+def _refusal_status(status_code: int, pair: tuple[str, str]) -> DomainError:
+    code, text = pair
+    return DomainError(status_code, text, code=code)
 
 
 # ---------------------------------------------------------------------------
@@ -272,6 +289,35 @@ def _refuse_if_parties_differ(contract: Contract, award: TenderAward) -> None:
         raise _refusal(pair)
 
 
+def _work_type_title(db: Session, work_type_id: int) -> str:
+    return db.execute(sa.select(WorkType.title).where(WorkType.id == work_type_id)).scalar_one()
+
+
+def _tender_work_type_id(db: Session, tender_id: int) -> int | None:
+    """Вид тендера под уже взятым замком тендера: другая команда его не изменит."""
+    return db.execute(sa.select(Tender.work_type_id).where(Tender.id == tender_id)).scalar_one()
+
+
+def _reconcile_work_types_on_link(db: Session, tender_id: int, contract: Contract) -> None:
+    """Выравнивание видов при привязке (спека «Объект первым» §3.3): оба заданы и
+    различны — отказ `work_type_mismatch`; задан один — пустой получает его (у
+    тендера — с переносом на все его привязанные договоры); пусты оба — как есть.
+
+    Вызывается под замками тендера и договора (`_lock_open_award` и `FOR UPDATE`
+    договора с перечитыванием): оба вида читаются по замкнутым строкам. Пишется
+    только после проверки, отказ ничего не меняет."""
+    tender_wt = _tender_work_type_id(db, tender_id)
+    contract_wt = contract.work_type_id
+    if tender_wt is not None and contract_wt is not None and tender_wt != contract_wt:
+        raise _refusal(_work_type_mismatch_refusal(
+            _work_type_title(db, contract_wt), _work_type_title(db, tender_wt),
+        ))
+    if tender_wt is None and contract_wt is not None:
+        crud_tenders.set_tender_work_type(db, db.get(Tender, tender_id), contract_wt)
+    elif tender_wt is not None and contract_wt is None:
+        contract.work_type_id = tender_wt
+
+
 def _refuse_if_contract_linked(db: Session, contract: Contract) -> None:
     if contract.tender_award_id is None:
         return
@@ -415,6 +461,7 @@ def link_contract(db: Session, tender_id: int, award_id: int, *, contract_id: in
         raise DomainError(404, f"Договор {contract_id} не найден.")
     _refuse_if_contract_linked(db, contract)
     _refuse_if_parties_differ(contract, award)
+    _reconcile_work_types_on_link(db, tender_id, contract)
     # Ключ `fk_contracts_tender_award` по одному имени не различает объект и
     # подрядчика: текст страховки берётся по тому же сравнению, что у проверки.
     key_pair = _parties_refusal(contract, award)
@@ -449,6 +496,8 @@ class ContractFromAwardFields:
     bank_guarantee_note: str | None
     retention_pct: Decimal | None
     retention_note: str | None
+    #: Нужен только у тендера без вида работ (иначе берётся вид тендера).
+    work_type_id: int | None = None
 
 
 def _refuse_if_number_taken(db: Session, number: str) -> None:
@@ -480,6 +529,27 @@ def _stage_file(db: Session, storage: Storage, award: TenderAward) -> tuple[Impo
         raise _refusal(_stage_file_missing_refusal(stage_no)) from exc
 
 
+def _resolve_new_contract_work_type(db: Session, tender_id: int, requested: int | None) -> tuple[int, bool]:
+    """Вид нового договора из КП под замком тендера (спека «Объект первым» §3.3):
+    `(вид, нужно ли поставить его и тендеру)`. У тендера вид есть — поле не
+    передано или равно ему, иначе `work_type_mismatch`; вида нет — поле
+    обязательно (`work_type_required`). Только читает: запись вида тендеру — в
+    транзакции создания, после проверок, не требующих записи."""
+    tender_wt = _tender_work_type_id(db, tender_id)
+    if requested is not None:
+        get_work_type(db, requested)
+    if tender_wt is not None:
+        if requested is not None and requested != tender_wt:
+            raise _refusal(_work_type_mismatch_refusal(
+                _work_type_title(db, requested), _work_type_title(db, tender_wt),
+            ))
+        return tender_wt, False
+    if requested is None:
+        number = db.execute(sa.select(Tender.tender_number).where(Tender.id == tender_id)).scalar_one()
+        raise _refusal_status(422, _work_type_required_refusal(number))
+    return requested, True
+
+
 def _clean(value: str | None) -> str | None:
     return (value or "").strip() or None
 
@@ -498,13 +568,17 @@ def create_contract_from_award(
     rate_class_id = crud_contracts._resolve_snapshot_rate_class(db, obj=obj, rate_class_id=None)
     number = require_text(fields.contract_number, "Номер договора")
     _refuse_if_number_taken(db, number)
+    work_type_id, tender_needs_it = _resolve_new_contract_work_type(db, tender_id, fields.work_type_id)
     stage_job, content = _stage_file(db, storage, award)
 
     new_key = storage.save(content)
     try:
+        if tender_needs_it:
+            crud_tenders.set_tender_work_type(db, db.get(Tender, tender_id), work_type_id)
         contract = Contract(
             object_id=award.object_id, contractor_id=award.contractor_id, rate_class_id=rate_class_id,
-            tender_award_id=award.id, contract_number=number, signed_date=fields.signed_date,
+            tender_award_id=award.id, work_type_id=work_type_id, contract_number=number,
+            signed_date=fields.signed_date,
             title=_clean(fields.title), signer=_clean(fields.signer), total_amount=fields.total_amount,
             notes=_clean(fields.notes), advance_pct=fields.advance_pct, advance_note=_clean(fields.advance_note),
             bank_guarantee_pct=fields.bank_guarantee_pct, bank_guarantee_note=_clean(fields.bank_guarantee_note),

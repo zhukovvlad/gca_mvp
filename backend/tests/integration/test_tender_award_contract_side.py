@@ -43,7 +43,7 @@ OLD_CARD_KEYS = {
     "id", "contract_number", "title", "object_id", "object_title", "contractor_id", "contractor_title",
     "rate_class_id", "rate_class_title", "signer", "signed_date", "total_amount", "estimates_count",
     "created_at", "updated_at", "notes", "advance_pct", "advance_note", "bank_guarantee_pct",
-    "bank_guarantee_note", "retention_pct", "retention_note", "estimates",
+    "bank_guarantee_note", "retention_pct", "retention_note", "estimates", "work_type",
 }
 BASIS_KEYS = {"award_id", "tender_id", "tender_number", "tender_title", "round_id", "stage_no", "offer_id"}
 

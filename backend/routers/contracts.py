@@ -105,6 +105,7 @@ class ContractCreate(_MoneyMixin, _PercentMixin):
     contractor_id: int
     contract_number: str
     signed_date: dt.date
+    work_type_id: int
     #: Не передан — берётся класс объекта (снимок на момент создания, §4).
     rate_class_id: int | None = None
     title: str | None = None
@@ -135,6 +136,7 @@ class ContractUpdate(_MoneyMixin, _PercentMixin):
     bank_guarantee_note: str | None = None
     retention_pct: Decimal | None = None
     retention_note: str | None = None
+    work_type_id: int | None = None
 
 
 #: Поля карточки, для которых `null` в PATCH бессмысленен: колонки NOT NULL.
@@ -144,6 +146,7 @@ _NON_NULLABLE = (
     "rate_class_id",
     "contract_number",
     "signed_date",
+    "work_type_id",
 )
 
 
@@ -205,6 +208,7 @@ def create_contract(
             contractor_id=body.contractor_id,
             contract_number=body.contract_number,
             signed_date=body.signed_date,
+            work_type_id=body.work_type_id,
             rate_class_id=body.rate_class_id,
             title=body.title,
             signer=body.signer,
@@ -249,6 +253,7 @@ def update_contract(
                     "title",
                     "signer",
                     "signed_date",
+                    "work_type_id",
                     "total_amount",
                     "notes",
                     # В `_NON_NULLABLE` их нет намеренно: `null` здесь —

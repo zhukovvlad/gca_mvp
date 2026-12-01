@@ -18,10 +18,20 @@ from sqlalchemy.orm import Session, joinedload
 from config import settings
 from crud import kp_decisions
 from crud import round_unallocated as crud_round_unallocated
-from crud.common import DomainError, clamp_page, iso, paginated, require_text, translating_integrity
+from crud.common import (
+    DomainError,
+    clamp_page,
+    iso,
+    paginated,
+    require_text,
+    rollback_on_domain_error,
+    translating_integrity,
+)
 from crud.estimate_totals import estimate_total_including_vat
+from crud.references import get_work_type, work_type_ref
 from models import (
     TERMINAL_IMPORT_JOB_STATUSES,
+    Contract,
     Contractor,
     Estimate,
     EstimateCategoryOverride,
@@ -37,6 +47,7 @@ from models import (
     Tender,
     TenderAward,
     TenderRound,
+    WorkType,
 )
 from services.maintenance import purge_files_best_effort
 from services.semantic_cost import event_cap_from
@@ -82,9 +93,12 @@ def list_tenders(db: Session, *, q: str | None = None, page: int = 1, page_size:
     rounds_count = sa.select(sa.func.count()).where(TenderRound.tender_id == Tender.id).scalar_subquery()
     participants_count = sa.select(sa.func.count()).where(OfferPackage.tender_id == Tender.id).scalar_subquery()
     stmt = (
-        sa.select(Tender, ObjectModel.title, RateClass.title, rounds_count, participants_count)
+        sa.select(
+            Tender, ObjectModel.title, RateClass.title, rounds_count, participants_count, WorkType.id, WorkType.title,
+        )
         .join(ObjectModel, ObjectModel.id == Tender.object_id)
         .join(RateClass, RateClass.id == Tender.rate_class_id)
+        .outerjoin(WorkType, WorkType.id == Tender.work_type_id)
     )
     if q and q.strip():
         pattern = f"%{q.strip()}%"
@@ -99,9 +113,10 @@ def list_tenders(db: Session, *, q: str | None = None, page: int = 1, page_size:
                 "object_id": t.object_id, "object_title": object_title,
                 "rate_class_id": t.rate_class_id, "rate_class_title": rate_class_title,
                 "rounds_count": rounds, "participants_count": participants,
+                "work_type": None if work_type_id is None else {"id": work_type_id, "title": work_type_title},
                 "created_at": iso(t.created_at),
             }
-            for t, object_title, rate_class_title, rounds, participants in rows
+            for t, object_title, rate_class_title, rounds, participants, work_type_id, work_type_title in rows
         ],
         "total": total, "page": page, "page_size": page_size,
     }
@@ -199,6 +214,7 @@ def get_tender_card(db: Session, tender_id: int) -> dict:
         "id": tender.id, "tender_number": tender.tender_number, "title": tender.title, "notes": tender.notes,
         "object_id": tender.object_id, "object_title": tender.object.title, "object_address": tender.object.address,
         "rate_class_id": tender.rate_class_id, "rate_class_title": tender.rate_class.title,
+        "work_type": work_type_ref(db.get(WorkType, tender.work_type_id) if tender.work_type_id is not None else None),
         "created_at": iso(tender.created_at),
         "rounds": rounds_out,
         "participants": [
@@ -244,10 +260,11 @@ def list_round_import_jobs(db: Session, tender_id: int, round_id: int) -> list[d
 # ---------------------------------------------------------------------------
 
 def create_tender(db: Session, *, object_id: int, title: str, tender_number: str,
-                  rate_class_id: int | None, notes: str | None) -> dict:
+                  rate_class_id: int | None, notes: str | None, work_type_id: int) -> dict:
     obj = db.get(ObjectModel, object_id)
     if obj is None:
         raise DomainError(404, f"Объект {object_id} не найден.")
+    get_work_type(db, work_type_id)
     snapshot_class = rate_class_id if rate_class_id is not None else obj.rate_class_id
     if snapshot_class is None:
         raise DomainError(422, "Класс объектов не задан ни у тендера, ни у объекта.")
@@ -256,7 +273,7 @@ def create_tender(db: Session, *, object_id: int, title: str, tender_number: str
     tender = Tender(
         object_id=object_id, title=require_text(title, "Предмет торга"),
         tender_number=require_text(tender_number, "Номер тендера"),
-        rate_class_id=snapshot_class, notes=(notes or None),
+        rate_class_id=snapshot_class, notes=(notes or None), work_type_id=work_type_id,
     )
     db.add(tender)
     with translating_integrity(db, {"uq_tenders_tender_number": "Тендер с таким номером уже есть."}):
@@ -265,12 +282,37 @@ def create_tender(db: Session, *, object_id: int, title: str, tender_number: str
     return get_tender_card(db, tender.id)
 
 
-def update_tender(db: Session, tender_id: int, *, title=UNSET, notes=UNSET) -> dict:
-    tender = get_tender(db, tender_id)
-    if title is not UNSET:
-        tender.title = require_text(title, "Предмет торга")
-    if notes is not UNSET:
-        tender.notes = notes or None
+def set_tender_work_type(db: Session, tender: Tender, work_type_id: int) -> None:
+    """Вид работ тендера и всех договоров по любой его отметке — одной транзакцией.
+
+    Тендер уже взят `FOR UPDATE` вызывающим; договоры берутся `FOR UPDATE` по `id`
+    (порядок «тендер → договор», спека «Объект первым» §3.3) и перечитываются:
+    договор, отвязанный параллельной командой, после ожидания замка выпадает из
+    выборки и вид не получает. Пишется только после всех замков."""
+    linked = db.execute(
+        sa.select(Contract)
+        .where(Contract.tender_award_id.in_(sa.select(TenderAward.id).where(TenderAward.tender_id == tender.id)))
+        .order_by(Contract.id).with_for_update().execution_options(populate_existing=True)
+    ).scalars().all()
+    tender.work_type_id = work_type_id
+    for contract in linked:
+        contract.work_type_id = work_type_id
+
+
+def update_tender(db: Session, tender_id: int, *, title=UNSET, notes=UNSET, work_type_id=UNSET) -> dict:
+    """Правка предмета, примечания и вида работ. Вид — только со всеми замками:
+    тендер `FOR UPDATE`, затем его привязанные договоры (`set_tender_work_type`);
+    правка без вида замков не берёт, и у тендера без вида (старого) она проходит,
+    вид остаётся пустым."""
+    tender = get_tender(db, tender_id) if work_type_id is UNSET else _lock_tender(db, tender_id, exclusive=True)
+    with rollback_on_domain_error(db):
+        if work_type_id is not UNSET:
+            get_work_type(db, work_type_id)
+            set_tender_work_type(db, tender, work_type_id)
+        if title is not UNSET:
+            tender.title = require_text(title, "Предмет торга")
+        if notes is not UNSET:
+            tender.notes = notes or None
     db.commit()
     return get_tender_card(db, tender_id)
 
