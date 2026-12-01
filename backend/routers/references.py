@@ -53,6 +53,14 @@ class RateClassUpdate(BaseModel):
     description: str | None = None
 
 
+class WorkTypeCreate(BaseModel):
+    title: str
+
+
+class WorkTypeUpdate(BaseModel):
+    title: str
+
+
 class _AreaMixin(BaseModel):
     """Площади: не `float` и не отрицательные (спека §2.4, §2.6).
 
@@ -145,6 +153,55 @@ def _patch_fields(body: BaseModel, *, non_nullable: tuple[str, ...]) -> dict:
 def _unset(fields: dict, name: str):
     """Значение поля либо sentinel UNSET, если поле не передано."""
     return fields.get(name, crud_refs.UNSET)
+
+
+# ---------------------------------------------------------------------------
+#  Виды работ (чтение — любой вошедший, запись — admin)
+# ---------------------------------------------------------------------------
+
+@router.get("/work-types")
+def list_work_types(db: Session = Depends(get_db)):
+    """Все виды работ со счётчиками тендеров и договоров."""
+    return crud_refs.list_work_types(db)
+
+
+@router.post("/work-types", status_code=status.HTTP_201_CREATED)
+def create_work_type(
+    body: WorkTypeCreate,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    try:
+        return crud_refs.create_work_type(db, title=body.title)
+    except DomainError as e:
+        _raise(e)
+
+
+@router.patch("/work-types/{work_type_id}")
+def update_work_type(
+    work_type_id: int,
+    body: WorkTypeUpdate,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    try:
+        return crud_refs.update_work_type(db, work_type_id, title=body.title)
+    except DomainError as e:
+        _raise(e)
+
+
+@router.delete("/work-types/{work_type_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_work_type(
+    work_type_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """Удалить вид. 409, если на него ссылаются тендеры или договоры."""
+    try:
+        crud_refs.delete_work_type(db, work_type_id)
+    except DomainError as e:
+        _raise(e)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ---------------------------------------------------------------------------

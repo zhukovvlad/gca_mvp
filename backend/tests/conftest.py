@@ -423,6 +423,12 @@ def db_engine(worker_id) -> Iterator:
             conn.exec_driver_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
         _migrate_to_head(test_url)
 
+    # Пять видов работ засевает миграция 0032; транзакционные тесты на них не опираются и
+    # заводят нужные виды фабрикой (иначе дубль названия в `uq_work_types_title_ci`),
+    # поэтому справочник на старте пуст. Засев проверяет только тест миграции.
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM work_types")
+
     yield engine
     engine.dispose()
 
@@ -603,6 +609,11 @@ _DOMAIN_TABLES = (
     "objects",
     "contractors",
     "rate_classes",
+    # «Объект первым» (миграция 0032): виды работ и библиотека картинок. Миграция
+    # засеяла пять видов — TRUNCATE их снимает; тесты на засев не опираются и
+    # заводят нужные виды фабрикой (засев проверяет только тест миграции).
+    "work_types",
+    "object_images",
 )
 
 
