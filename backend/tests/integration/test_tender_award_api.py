@@ -1037,7 +1037,7 @@ class TestResponseKeys:
     def test_contract_card_got_exactly_two_keys(self, api, scene):
         contract_id = _contract(scene)
         card = api.get(f"{CONTRACTS}/{contract_id}").json()
-        assert set(card) == CONTRACT_CARD_KEYS_BEFORE | {"tender_basis", "estimate_origin"}
+        assert set(card) == CONTRACT_CARD_KEYS_BEFORE | {"tender_basis", "estimate_origin", "can_take_award_kp"}
         assert card["tender_basis"] is None and card["estimate_origin"] is None
 
     def test_contract_list_keys_are_unchanged(self, api, scene):

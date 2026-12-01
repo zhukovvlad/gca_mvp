@@ -20,6 +20,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
 from auth import require_admin
+from crud import object_card as crud_object_card
 from crud import references as crud_refs
 from crud.common import DomainError
 from database import get_db
@@ -105,6 +106,7 @@ class ObjectCreate(_AreaMixin):
     title: str
     address: str | None = None
     rate_class_id: int | None = None
+    image_id: int | None = None
     area_aboveground_sp: Decimal | None = None
     area_underground_sp: Decimal | None = None
     area_useful_sp: Decimal | None = None
@@ -114,6 +116,8 @@ class ObjectUpdate(_AreaMixin):
     title: str | None = None
     address: str | None = None
     rate_class_id: int | None = None
+    #: `null` снимает картинку; не передано — не меняется.
+    image_id: int | None = None
     area_aboveground_sp: Decimal | None = None
     area_underground_sp: Decimal | None = None
     area_useful_sp: Decimal | None = None
@@ -285,6 +289,16 @@ def get_object(object_id: int, db: Session = Depends(get_db)):
         _raise(e)
 
 
+@router.get("/objects/{object_id}/card")
+def get_object_card(object_id: int, db: Session = Depends(get_db)):
+    """Карточка объекта: запись, тендеры и договоры одним ответом (спека «Объект
+    первым» §3.4). Чтение — любой вошедший."""
+    try:
+        return decimal_json(crud_object_card.get_object_card(db, object_id))
+    except DomainError as e:
+        _raise(e)
+
+
 @router.post("/objects", status_code=status.HTTP_201_CREATED)
 def create_object(
     body: ObjectCreate,
@@ -300,6 +314,7 @@ def create_object(
             title=body.title,
             address=body.address,
             rate_class_id=body.rate_class_id,
+            image_id=body.image_id,
             area_aboveground_sp=body.area_aboveground_sp,
             area_underground_sp=body.area_underground_sp,
             area_useful_sp=body.area_useful_sp,
@@ -324,6 +339,7 @@ def update_object(
             title=_unset(fields, "title"),
             address=_unset(fields, "address"),
             rate_class_id=_unset(fields, "rate_class_id"),
+            image_id=_unset(fields, "image_id"),
             area_aboveground_sp=_unset(fields, "area_aboveground_sp"),
             area_underground_sp=_unset(fields, "area_underground_sp"),
             area_useful_sp=_unset(fields, "area_useful_sp"),

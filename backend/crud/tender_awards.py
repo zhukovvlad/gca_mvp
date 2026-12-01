@@ -18,19 +18,28 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
 import sqlalchemy as sa
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from crud import contracts as crud_contracts
 from crud import tenders as crud_tenders
-from crud.common import DomainError, iso, require_text, translating_integrity
+from crud.common import (
+    DomainError,
+    IntegrityMessage,
+    iso,
+    require_text,
+    rollback_on_domain_error,
+    translating_integrity,
+)
 from crud.estimate_totals import estimate_total_including_vat, estimate_totals_including_vat
 from crud.references import get_work_type
 from models import (
+    TERMINAL_IMPORT_JOB_STATUSES,
     Contract,
     Contractor,
     Estimate,
@@ -569,27 +578,50 @@ def create_contract_from_award(
     number = require_text(fields.contract_number, "Номер договора")
     _refuse_if_number_taken(db, number)
     work_type_id, tender_needs_it = _resolve_new_contract_work_type(db, tender_id, fields.work_type_id)
-    stage_job, content = _stage_file(db, storage, award)
+    contract = Contract(
+        object_id=award.object_id, contractor_id=award.contractor_id, rate_class_id=rate_class_id,
+        tender_award_id=award.id, work_type_id=work_type_id, contract_number=number,
+        signed_date=fields.signed_date,
+        title=_clean(fields.title), signer=_clean(fields.signer), total_amount=fields.total_amount,
+        notes=_clean(fields.notes), advance_pct=fields.advance_pct, advance_note=_clean(fields.advance_note),
+        bank_guarantee_pct=fields.bank_guarantee_pct, bank_guarantee_note=_clean(fields.bank_guarantee_note),
+        retention_pct=fields.retention_pct, retention_note=_clean(fields.retention_note),
+    )
+    if tender_needs_it:
+        crud_tenders.set_tender_work_type(db, db.get(Tender, tender_id), work_type_id)
+    job = _create_copy_job(db, storage, award, contract, key_messages={
+        "uq_contracts_contract_number": crud_contracts._UNIQUE_MESSAGES["uq_contracts_contract_number"],
+        "uq_contracts_tender_award": _has_contract_refusal(),
+        "fk_contracts_tender_award": _not_active_refusal(),
+    })
+    log.info("contract_from_award tender=%s award=%s contract=%s job=%s", tender_id, award_id, contract.id, job.id)
+    return crud_contracts.get_contract_dict(db, contract.id), job
 
+
+def _create_copy_job(
+    db: Session, storage: Storage, award: TenderAward, contract: Contract, *,
+    key_messages: Mapping[str, IntegrityMessage],
+) -> ImportJob:
+    """Общий кусок «Завести договор» и «Взять смету из КП» (спека Б2 §2.5 шаги 6–7):
+    файл этапа (`_stage_file`) → копия под новым ключом → задание
+    `ImportJob(source_award_id=award.id, amendment_no=NULL)` → commit.
+
+    `contract` — либо ещё не добавленный в сессию новый договор (добавляется здесь и
+    пишется одной транзакцией с заданием), либо уже существующий под замком. Любая
+    ошибка до коммита откатывает сессию и удаляет новый ключ (`AGENTS.md` §5, шаг 1);
+    ключи страховки переводятся по `key_messages`. Сессия, вошедшая сюда с
+    незафиксированными записями вызывающей команды, при отказе откатывается целиком.
+    Фоновую задачу импорта ставит роутер."""
+    try:
+        stage_job, content = _stage_file(db, storage, award)
+    except BaseException:
+        db.rollback()
+        raise
     new_key = storage.save(content)
     try:
-        if tender_needs_it:
-            crud_tenders.set_tender_work_type(db, db.get(Tender, tender_id), work_type_id)
-        contract = Contract(
-            object_id=award.object_id, contractor_id=award.contractor_id, rate_class_id=rate_class_id,
-            tender_award_id=award.id, work_type_id=work_type_id, contract_number=number,
-            signed_date=fields.signed_date,
-            title=_clean(fields.title), signer=_clean(fields.signer), total_amount=fields.total_amount,
-            notes=_clean(fields.notes), advance_pct=fields.advance_pct, advance_note=_clean(fields.advance_note),
-            bank_guarantee_pct=fields.bank_guarantee_pct, bank_guarantee_note=_clean(fields.bank_guarantee_note),
-            retention_pct=fields.retention_pct, retention_note=_clean(fields.retention_note),
-        )
-        db.add(contract)
-        with translating_integrity(db, {
-            "uq_contracts_contract_number": crud_contracts._UNIQUE_MESSAGES["uq_contracts_contract_number"],
-            "uq_contracts_tender_award": _has_contract_refusal(),
-            "fk_contracts_tender_award": _not_active_refusal(),
-        }):
+        if contract.id is None:
+            db.add(contract)
+        with translating_integrity(db, key_messages):
             db.flush()
             job = ImportJob(
                 contract_id=contract.id, amendment_no=None, filename=stage_job.filename, file_key=new_key,
@@ -604,8 +636,75 @@ def create_contract_from_award(
         storage.delete(new_key)
         raise
     db.refresh(job)
-    log.info("contract_from_award tender=%s award=%s contract=%s job=%s", tender_id, award_id, contract.id, job.id)
-    return crud_contracts.get_contract_dict(db, contract.id), job
+    return job
+
+
+_ACTIVE_PAIR_KEY = "uq_import_jobs_active_pair"
+_IMPORT_ACTIVE_KEY_TEXT = (
+    "contract_import_active",
+    "Импорт сметы этого договора уже выполняется. Дождитесь завершения и повторите.",
+)
+
+
+def take_award_kp(db: Session, storage: Storage, contract_id: int) -> ImportJob:
+    """«Взять смету из КП победителя» (спека «Объект первым» §3.5): задание импорта
+    копии КП отметки привязанного договора. Договор `FOR UPDATE`, затем отметка
+    `FOR UPDATE`; проверки по порядку спеки, каждая своим кодом; предметная проверка
+    незавершённых заданий — по ВСЕМ заданиям договора (`refuse_if_import_active`),
+    индекс `uq_import_jobs_active_pair` страхует только пару основной сметы.
+    Порядок «договор → отметка» обратен протоколу «тендер → отметка → договор»
+    и безопасен лишь потому, что все пути, берущие отметку первой, идут через
+    `_lock_open_award` и на привязанной отметке отказывают, не ожидая договора;
+    новая команда «отметка, затем её договор» создаст цикл замков.
+    Фоновый импорт ставит роутер."""
+    contract = db.execute(
+        sa.select(Contract).where(Contract.id == contract_id)
+        .with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if contract is None:
+        raise DomainError(404, f"Договор {contract_id} не найден.")
+    with rollback_on_domain_error(db):
+        if contract.tender_award_id is None:
+            raise DomainError(409, "Договор не привязан к тендеру.", code="contract_not_linked")
+        award = db.execute(
+            sa.select(TenderAward).where(TenderAward.id == contract.tender_award_id)
+            .with_for_update().execution_options(populate_existing=True)
+        ).scalar_one()
+        _refuse_if_not_active(award)
+        if db.execute(sa.select(Estimate.id).where(Estimate.contract_id == contract_id).limit(1)).first():
+            raise DomainError(
+                409, "У договора уже есть смета — копия КП не нужна.", code="contract_has_estimate",
+            )
+        crud_contracts.refuse_if_import_active(db, contract_id)
+    job = _create_copy_job(db, storage, award, contract, key_messages={_ACTIVE_PAIR_KEY: _IMPORT_ACTIVE_KEY_TEXT})
+    log.info("award_kp_taken contract=%s award=%s job=%s", contract_id, award.id, job.id)
+    return job
+
+
+def award_kp_available(db: Session, contract_ids: Sequence[int]) -> set[int]:
+    """Какие из договоров можно пополнить копией КП (`can_take_award_kp`, спека §3.5):
+    привязан, отметка действующая, смет нет, незавершённых заданий (любого номера ДС)
+    нет, смета отметки создана заданием в статусе `done`. Одним запросом, без
+    хранилища: наличие файла проверяется только при нажатии."""
+    if not contract_ids:
+        return set()
+    terminal = [st.value for st in TERMINAL_IMPORT_JOB_STATUSES]
+    kp_estimate = aliased(Estimate)
+    stage_job = aliased(ImportJob)
+    rows = db.execute(
+        sa.select(Contract.id)
+        .join(TenderAward, TenderAward.id == Contract.tender_award_id)
+        .join(kp_estimate, kp_estimate.id == TenderAward.estimate_id)
+        .join(stage_job, stage_job.id == kp_estimate.import_job_id)
+        .where(
+            Contract.id.in_(list(contract_ids)),
+            TenderAward.not_concluded_on.is_(None),
+            stage_job.status == ImportJobStatus.done.value,
+            ~sa.exists().where(Estimate.contract_id == Contract.id),
+            ~sa.exists().where(ImportJob.contract_id == Contract.id, ImportJob.status.notin_(terminal)),
+        )
+    ).scalars()
+    return set(rows)
 
 
 # ---------------------------------------------------------------------------

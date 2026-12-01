@@ -408,6 +408,10 @@ def get_contract_dict(db: Session, contract_id: int) -> dict:
     body["estimates"] = _estimates_of(db, contract_id)
     body["tender_basis"] = tender_basis_of(db, row[0])
     body["estimate_origin"] = estimate_origin_of(db, row[0])
+    # Локальный импорт: `crud.tender_awards` сам зависит от этого модуля.
+    from crud.tender_awards import award_kp_available
+
+    body["can_take_award_kp"] = contract_id in award_kp_available(db, [contract_id])
     return body
 
 
@@ -700,6 +704,30 @@ def _refuse_if_estimate_is_copy(db: Session, contract: Contract) -> None:
         raise DomainError(409, _ESTIMATE_IS_COPY_TEXT, code=_ESTIMATE_IS_COPY_CODE)
 
 
+def refuse_if_import_active(db: Session, contract_id: int) -> None:
+    """Незавершённое задание импорта договора ЛЮБОГО номера допсоглашения —
+    `contract_import_active`. Индекс `uq_import_jobs_active_pair` различает пары
+    `(договор, номер ДС)`, поэтому по одному ему задание ДС № 1 рядом с новым
+    заданием основной сметы не остановит: нужна эта предметная проверка по всем
+    заданиям договора (отвязка и «взять смету из КП»)."""
+    active_job_id = db.execute(
+        sa.select(ImportJob.id)
+        .where(
+            ImportJob.contract_id == contract_id,
+            ImportJob.status.notin_([s.value for s in TERMINAL_IMPORT_JOB_STATUSES]),
+        )
+        .order_by(ImportJob.id)
+        .limit(1)
+    ).scalar_one_or_none()
+    if active_job_id is not None:
+        raise DomainError(
+            409,
+            f"Импорт сметы этого договора выполняется (задание {active_job_id}). Дождитесь "
+            "завершения и повторите.",
+            code="contract_import_active",
+        )
+
+
 def unlink_tender_award(db: Session, contract_id: int) -> dict:
     """Отвязать договор от отметки победителя (спека Б2 §2.4); отдаёт карточку.
 
@@ -721,22 +749,7 @@ def unlink_tender_award(db: Session, contract_id: int) -> dict:
     with rollback_on_domain_error(db):
         if contract.tender_award_id is None:
             raise DomainError(409, "Договор не привязан к тендеру.", code="contract_not_linked")
-        active_job_id = db.execute(
-            sa.select(ImportJob.id)
-            .where(
-                ImportJob.contract_id == contract_id,
-                ImportJob.status.notin_([s.value for s in TERMINAL_IMPORT_JOB_STATUSES]),
-            )
-            .order_by(ImportJob.id)
-            .limit(1)
-        ).scalar_one_or_none()
-        if active_job_id is not None:
-            raise DomainError(
-                409,
-                f"Импорт сметы этого договора выполняется (задание {active_job_id}). Дождитесь "
-                "завершения и повторите.",
-                code="contract_import_active",
-            )
+        refuse_if_import_active(db, contract_id)
         _refuse_if_estimate_is_copy(db, contract)
     contract.tender_award_id = None
     with translating_integrity(
