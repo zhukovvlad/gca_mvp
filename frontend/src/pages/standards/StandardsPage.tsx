@@ -3,9 +3,11 @@ import { Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 
 import { Pager } from "@/components/domain/Pager";
 import { InflationSeriesTab } from "@/components/standards/InflationSeriesTab";
+import { ObjectImagesTab } from "@/components/standards/ObjectImagesTab";
 import { RateClassesTab } from "@/components/standards/RateClassesTab";
 import { RateStandardFormDialog } from "@/components/standards/RateStandardFormDialog";
 import { ReapproveDialog } from "@/components/standards/ReapproveDialog";
+import { WorkTypesTab } from "@/components/standards/WorkTypesTab";
 import { EmptyState } from "@/components/ui-domain/EmptyState";
 import { MoneyCell } from "@/components/ui-domain/MoneyCell";
 import { PageHeader } from "@/components/ui-domain/PageHeader";
@@ -59,9 +61,11 @@ function today(): string {
 }
 
 /**
- * Экран «Нормативы» (AGENTS.md §7.3), право `admin` — маршрут обёрнут `RequireAdmin`.
+ * Экран «Справочники» (AGENTS.md §7.3; спека «Объект первым» §4.6), право `admin` —
+ * маршрут обёрнут `RequireAdmin`.
  *
- * Две вкладки: ставки с периодами и классы объектов. Классы живут здесь по
+ * Пять вкладок: нормативы (ставки с периодами; «Новый норматив» — только в ней), классы
+ * объектов, виды работ, картинки объектов и индексы инфляции. Классы живут здесь по
  * решению §6.1 — §7.3 описывает этот экран как «классы, ставки, периоды».
  *
  * Фильтр «действующие на дату» использует тот же полуинтервал `[valid_from,
@@ -99,19 +103,16 @@ export default function StandardsPage() {
     <div className="container-page py-8">
       <PageHeader
         serif
-        title="Нормативы расценок"
-        subtitle="Ставки по классам объектов с историей периодов"
-        actions={
-          <Button onClick={() => setFormOpen(true)}>
-            <Plus className="size-4" /> Новый норматив
-          </Button>
-        }
+        title="Справочники"
+        subtitle="Нормативы расценок, классы объектов, виды работ, картинки объектов и индексы инфляции"
       />
 
       <Tabs defaultValue="rates" className="mt-6">
         <TabsList>
-          <TabsTrigger value="rates">Ставки</TabsTrigger>
+          <TabsTrigger value="rates">Нормативы</TabsTrigger>
           <TabsTrigger value="classes">Классы объектов</TabsTrigger>
+          <TabsTrigger value="work-types">Виды работ</TabsTrigger>
+          <TabsTrigger value="object-images">Картинки объектов</TabsTrigger>
           <TabsTrigger value="inflation">Индексы инфляции</TabsTrigger>
         </TabsList>
 
@@ -172,6 +173,10 @@ export default function StandardsPage() {
                 Только действующие сегодня
               </Label>
             </div>
+
+            <Button className="ml-auto" onClick={() => setFormOpen(true)}>
+              <Plus className="size-4" /> Новый норматив
+            </Button>
           </div>
 
           <div className="mt-4">
@@ -282,6 +287,14 @@ export default function StandardsPage() {
 
         <TabsContent value="classes" className="mt-4">
           <RateClassesTab />
+        </TabsContent>
+
+        <TabsContent value="work-types" className="mt-4">
+          <WorkTypesTab />
+        </TabsContent>
+
+        <TabsContent value="object-images" className="mt-4">
+          <ObjectImagesTab />
         </TabsContent>
 
         {/*

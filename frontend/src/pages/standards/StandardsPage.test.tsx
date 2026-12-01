@@ -45,6 +45,53 @@ describe("Экран «Нормативы» (§7.3)", () => {
   });
 });
 
+describe("Экран «Справочники» (спека «Объект первым» §4.6)", () => {
+  it("заголовок и подзаголовок — тексты спеки", async () => {
+    renderWithProviders(<StandardsPage />);
+
+    expect(screen.getByRole("heading", { name: "Справочники" })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Нормативы расценок, классы объектов, виды работ, картинки объектов и индексы инфляции"
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("вкладки идут в порядке спеки", async () => {
+    renderWithProviders(<StandardsPage />);
+
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Нормативы",
+      "Классы объектов",
+      "Виды работ",
+      "Картинки объектов",
+      "Индексы инфляции",
+    ]);
+  });
+
+  it("«Новый норматив» есть только во вкладке «Нормативы»", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<StandardsPage />);
+
+    expect(screen.getByRole("button", { name: /Новый норматив/ })).toBeInTheDocument();
+    for (const name of ["Классы объектов", "Виды работ", "Картинки объектов", "Индексы инфляции"]) {
+      await user.click(screen.getByRole("tab", { name }));
+      expect(screen.queryByRole("button", { name: /Новый норматив/ })).not.toBeInTheDocument();
+    }
+  });
+
+  it("вкладки «Виды работ» и «Картинки объектов» показывают свои справочники", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<StandardsPage />);
+
+    await user.click(screen.getByRole("tab", { name: "Виды работ" }));
+    expect(await screen.findByText("Фасады")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Картинки объектов" }));
+    expect(await screen.findByText("Северный парк — вид с бульвара")).toBeInTheDocument();
+  });
+});
+
 describe("Диалог переутверждения (§4)", () => {
   async function openReapprove(user: ReturnType<typeof userEvent.setup>) {
     renderWithProviders(<StandardsPage />);

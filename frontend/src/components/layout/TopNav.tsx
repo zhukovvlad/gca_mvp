@@ -1,6 +1,6 @@
 import { NavLink, useLocation } from "react-router-dom";
 import {
-  Home, Users, LogOut, Search, Bell, FileText, Gavel, ListChecks, Ruler, Layers,
+  Home, Users, LogOut, Search, Bell, FileText, Gavel, ListChecks, BookOpen, Layers, Building2,
   type LucideIcon,
 } from "lucide-react";
 import { Logo } from "./Logo";
@@ -21,15 +21,17 @@ import { useCurrentUser, useLogout } from "@/hooks/useAuth";
 // паспорт остаётся из карточки договора.
 const NAV: { to: string; icon: LucideIcon; label: string; end?: boolean; adminOnly?: boolean }[] = [
   { to: "/",            icon: Home,       label: "Главная", end: true },
+  // Объект — начало цепочки «объект → тендер → договор»: пункт виден всем.
+  { to: "/objects",     icon: Building2,  label: "Объекты" },
   { to: "/contracts",   icon: FileText,   label: "Договоры" },
   // Тендер предшествует договору в самом домене (спека контура §2.13) —
   // отсюда порядок пункта: сразу после «Договоры», перед «Ручной матчинг».
   { to: "/tenders",     icon: Gavel,      label: "Тендеры" },
   { to: "/review",      icon: ListChecks, label: "Ручной матчинг" },
   // Семьи и контексты (спека 2026-09-22-catalog-families-design.md §2.10) —
-  // право `admin`, тем же решением, что у «Нормативы» ниже.
+  // право `admin`, тем же решением, что у «Справочники» ниже.
   { to: WIDE_PAGE_ROUTE, icon: Layers,     label: "Семьи",   adminOnly: true },
-  { to: "/standards",   icon: Ruler,      label: "Нормативы", adminOnly: true },
+  { to: "/standards",   icon: BookOpen,   label: "Справочники", adminOnly: true },
   { to: "/admin/users", icon: Users,      label: "Пользователи", adminOnly: true },
 ];
 
