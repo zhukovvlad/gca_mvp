@@ -28,6 +28,7 @@ import type {
   ContractImportJob,
   ContractRow,
   Contractor,
+  ObjectCard,
   ObjectImage,
   ObjectItem,
   RateClass,
@@ -4174,3 +4175,101 @@ export const suspiciousCountsFixture: SuspiciousCounts = {
   total: 2,
   by_contract: { "14": 1, "15": 1 },
 };
+
+/**
+ * Карточка объекта 10 (спека «Объект первым» §3.4): три тендера и два договора в трёх группах видов
+ * работ. Возвращает НОВЫЙ объект — тесты правят его по месту.
+ *
+ * - «Генеральный подряд»: тендер 300 с победителем и договором 100 (смета есть) и строкой истории;
+ * - «Фасады»: тендер 301 с победителем без договора и свободный договор 101 без сметы, КП взять можно;
+ * - «Вид работ не указан»: тендер 302 идёт, без этапов.
+ */
+export function sampleObjectCard(): ObjectCard {
+  return {
+    object: { ...sampleObjects[0] },
+    tenders: [
+      {
+        id: 302,
+        tender_number: "Т-2026-003",
+        title: "Благоустройство территории",
+        work_type: null,
+        rounds_count: 0,
+        last_stage_no: null,
+        state: "running",
+        award: null,
+        history: [],
+        created_at: "2026-05-01T09:00:00Z",
+      },
+      {
+        id: 301,
+        tender_number: "Т-2026-002",
+        title: "Вентилируемый фасад",
+        work_type: { id: 5, title: "Фасады" },
+        rounds_count: 1,
+        last_stage_no: 1,
+        state: "awarded",
+        award: {
+          id: 8,
+          stage_no: 1,
+          contractor_title: "ООО Фасадстрой",
+          awarded_at: "2026-04-20T09:00:00Z",
+          not_concluded_on: null,
+          contract_id: null,
+        },
+        history: [],
+        created_at: "2026-04-01T09:00:00Z",
+      },
+      {
+        id: 300,
+        tender_number: "Т-2026-001",
+        title: "Генподряд на строительство",
+        work_type: { id: 1, title: "Генеральный подряд" },
+        rounds_count: 2,
+        last_stage_no: 2,
+        state: "awarded",
+        award: {
+          id: 7,
+          stage_no: 2,
+          contractor_title: "ООО СтройПодряд",
+          awarded_at: "2026-03-01T09:00:00Z",
+          not_concluded_on: null,
+          contract_id: 100,
+        },
+        history: [{ stage_no: 1, contractor_title: "ОСНОВА", not_concluded_on: "2026-11-12" }],
+        created_at: "2026-02-01T09:00:00Z",
+      },
+    ],
+    contracts: [
+      {
+        id: 101,
+        contract_number: "ГП-2026-002",
+        title: null,
+        contractor_title: "ООО Фасадстрой",
+        total_amount: "98000000.00",
+        rate_class_title: "Жилые дома",
+        signed_date: "2026-06-01",
+        work_type: { id: 5, title: "Фасады" },
+        tender_id: null,
+        award_id: null,
+        estimates_count: 0,
+        can_take_award_kp: true,
+        import_job: null,
+      },
+      {
+        id: 100,
+        contract_number: "ГП-2026-001",
+        title: "Генподряд на ЖК Северный",
+        contractor_title: "ООО СтройПодряд",
+        total_amount: "1234567890.12",
+        rate_class_title: "Жилые дома",
+        signed_date: "2026-03-01",
+        work_type: { id: 1, title: "Генеральный подряд" },
+        tender_id: 300,
+        award_id: 7,
+        estimates_count: 1,
+        can_take_award_kp: false,
+        import_job: null,
+      },
+    ],
+  };
+}

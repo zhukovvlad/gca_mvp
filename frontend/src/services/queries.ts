@@ -296,10 +296,17 @@ export function useDeleteRateClass() {
   });
 }
 
-export function useObjects(params?: { q?: string; page?: number; page_size?: number }) {
+export function useObjects(
+  params?: { q?: string; page?: number; page_size?: number },
+  options?: {
+    /** Прежняя выборка остаётся на экране, пока грузится новая (страница, поиск). */
+    keepPrevious?: boolean;
+  }
+) {
   return useQuery({
     queryKey: qk.objects.list(params),
     queryFn: () => referencesApi.listObjects(params),
+    placeholderData: options?.keepPrevious ? keepPreviousData : undefined,
   });
 }
 

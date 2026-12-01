@@ -27,6 +27,14 @@ describe("Рейтинг объектов", () => {
     );
   });
 
+  it("название объекта — ссылка на карточку объекта", async () => {
+    await renderDashboard();
+
+    const card = screen.getByTestId("rank-card-1");
+    const { title } = sampleDashboard.ranking.find((r) => r.object_id === 1)!;
+    expect(within(card).getByRole("link", { name: title })).toHaveAttribute("href", "/objects/1");
+  });
+
   it("полоса относительной величины — доля от первого объекта", async () => {
     // Рейтинг приходит отсортированным с сервера, эталон — первая карточка.
     // Утверждение парное: 100 % у неё и СТРОГО МЕНЬШЕ у следующей. Без второй

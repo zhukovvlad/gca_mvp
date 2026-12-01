@@ -10,6 +10,7 @@ import {
   linkedContractCard,
   sampleContractCard,
   sampleFailedJob,
+  sampleImportJobs,
   sampleObjects,
 } from "@/test/fixtures";
 import { handlerState } from "@/test/handlers";
@@ -789,5 +790,98 @@ describe("Карточка договора с основанием «по те�
     expect(within(dialog).getByRole("combobox", { name: /Объект/ })).toBeDisabled();
     expect(within(dialog).getByText(/берутся из тендера/)).toBeInTheDocument();
     expect(within(dialog).getByText(/удалите договор/)).toBeInTheDocument();
+  });
+});
+
+describe("Ссылки и вид работ (спека «Объект первым» §4.7)", () => {
+  it("объект в подзаголовке — ссылка на /objects/{id}, подрядчик рядом остаётся текстом", async () => {
+    renderCard();
+
+    const link = await screen.findByRole("link", { name: "ЖК Северный" });
+    expect(link).toHaveAttribute("href", "/objects/10");
+    expect(screen.getByText(/ООО СтройПодряд/)).toBeInTheDocument();
+  });
+
+  it("поле «Вид работ» показывает вид договора", async () => {
+    renderCard();
+
+    await screen.findByRole("heading", { name: "ГП-2026-001" });
+    expect(screen.getByText("Вид работ").nextElementSibling).toHaveTextContent("Фасады");
+  });
+
+  it("пустая вкладка «Сметы» при can_take_award_kp: вторая строка §5 и кнопка (admin)", async () => {
+    let posted = 0;
+    server.use(
+      http.get("/api/v1/contracts/:id", () =>
+        HttpResponse.json({ ...linkedContractCard("no_estimate"), can_take_award_kp: true })
+      ),
+      // Незавершённых заданий нет: кнопка доступна (с активным заданием она отключена).
+      http.get("/api/v1/contracts/:id/import-jobs", () => HttpResponse.json([])),
+      http.post("/api/v1/contracts/:id/estimate-from-award", () => {
+        posted += 1;
+        return HttpResponse.json(
+          { job: { ...sampleImportJobs[0], id: 513, status: "pending" } },
+          { status: 202 }
+        );
+      })
+    );
+    const user = userEvent.setup();
+    renderCard();
+
+    expect(
+      await screen.findByText("или возьмите КП победителя тендера № Т-2026-001 (этап 2)")
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Взять смету из КП победителя" }));
+    await waitFor(() => expect(posted).toBe(1));
+  });
+
+  it("двойное нажатие — один запрос; после 202 кнопка недоступна до перечитанной карточки", async () => {
+    let posts = 0;
+    let cardReads = 0;
+    server.use(
+      http.get("/api/v1/contracts/:id", async () => {
+        cardReads += 1;
+        // Перечитанная карточка приходит с задержкой и всё ещё с can_take_award_kp = true.
+        if (cardReads > 1) await delay(400);
+        return HttpResponse.json({ ...linkedContractCard("no_estimate"), can_take_award_kp: true });
+      }),
+      http.get("/api/v1/contracts/:id/import-jobs", () => HttpResponse.json([])),
+      http.post("/api/v1/contracts/:id/estimate-from-award", async () => {
+        posts += 1;
+        await delay(100);
+        return HttpResponse.json(
+          { job: { ...sampleImportJobs[0], id: 513, status: "pending" } },
+          { status: 202 }
+        );
+      })
+    );
+    const user = userEvent.setup();
+    renderCard();
+
+    const button = await screen.findByRole("button", { name: "Взять смету из КП победителя" });
+    await user.dblClick(button);
+    await waitFor(() => expect(posts).toBe(1));
+    // 202 получен, карточка ещё перечитывается: кнопка недоступна.
+    await waitFor(() => expect(cardReads).toBeGreaterThan(1));
+    expect(button).toBeDisabled();
+    await user.click(button);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    expect(posts).toBe(1);
+  });
+
+  it("member на пустой вкладке «Сметы» не видит ни кнопки, ни строки про КП победителя", async () => {
+    server.use(
+      http.get("/api/v1/contracts/:id", () =>
+        HttpResponse.json({ ...linkedContractCard("no_estimate"), can_take_award_kp: true })
+      )
+    );
+    renderCard({ role: "member" });
+
+    expect(await screen.findByText("Смет пока нет")).toBeInTheDocument();
+    expect(screen.queryByText(/или возьмите КП победителя/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Взять смету из КП победителя" })
+    ).not.toBeInTheDocument();
   });
 });
