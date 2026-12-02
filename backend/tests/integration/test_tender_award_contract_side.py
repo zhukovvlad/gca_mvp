@@ -327,11 +327,9 @@ class TestUpdateLinkedContract:
         assert card["tender_basis"]["award_id"] == award_id
 
     def test_other_fields_of_a_linked_contract_are_editable(self, scene):
+        # Класс — свойство объекта: у договора его больше не правят (спека 2026-12-02 §3.2).
         contract_id, _ = _linked_contract(scene)
-        other_class = scene.f.RateClassFactory.create()
-        scene.db.commit()
-        card = _update(scene, contract_id, rate_class_id=other_class.id, retention_pct=Decimal("5"))
-        assert card["rate_class_id"] == other_class.id
+        card = _update(scene, contract_id, retention_pct=Decimal("5"))
         assert card["retention_pct"] == Decimal("5")
 
     def test_unlinked_contract_changes_object_and_contractor_as_before(self, scene):

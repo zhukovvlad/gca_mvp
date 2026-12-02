@@ -62,15 +62,18 @@ def _chain(
 
     `vat_rate` кладётся на предложение — это заявленная файлом база, вход
     `effective_display_rate`. `obj` позволяет посадить несколько договоров на
-    один объект (нужно объектной лестнице, задача 2), `rate_class` — свести
-    несколько объектов в одну дорожку диаграммы.
+    один объект (нужно объектной лестнице, задача 2), `rate_class` — класс ОБЪЕКТА
+    договора (у договора своего класса нет): им сводят несколько объектов в одну
+    дорожку диаграммы.
     """
     if contract is None:
         kwargs = {}
+        if obj is None and rate_class is not None:
+            obj = factories.ObjectFactory.create(rate_class=rate_class)
+        elif obj is not None and rate_class is not None:
+            obj.rate_class = rate_class
         if obj is not None:
             kwargs["object"] = obj
-        if rate_class is not None:
-            kwargs["rate_class"] = rate_class
         contract = factories.ContractFactory.create(**kwargs)
     estimate = factories.EstimateFactory.create(contract=contract, amendment_no=amendment_no)
     lot = factories.LotFactory.create(estimate=estimate)
@@ -442,28 +445,25 @@ class TestHeadline:
         assert counters["contracts"] == 4
         assert counters["contracts_with_estimate"] == 3
         assert counters["objects"] != counters["contracts"]
-        # Классы считаются по СНИМКУ на договоре (`AGENTS.md` §4) — тем же
-        # признаком, по которому группируют рейтинг и диаграмма этой страницы.
-        # Три из четырёх договоров сидят на одном классе, четвёртый (`без
-        # сметы`) завёл свой — итого два, а не число классов объектов.
-        assert counters["classes"] == 2
+        # Классы — число различных классов ОБЪЕКТОВ с договорами («Класс — свойство
+        # объекта»): оба объекта сидят на одном классе, поэтому он один, сколько
+        # бы договоров на них ни было.
+        assert counters["classes"] == 1
 
     def test_class_counter_matches_the_chart_lanes(self, db_session, factories):
         """Счётчик классов и число дорожек диаграммы обязаны сходиться.
 
-        Замерено браузерным smoke на стенде: счёт по `objects.rate_class_id`
-        давал «в 1 классах», тогда как диаграмма двумя блоками ниже рисовала три
-        дорожки. Два числа об одном и том же на одном экране — дефект, который
-        jsdom не наблюдает, а человек видит сразу.
+        Два числа об одном и том же на одном экране — дефект, который jsdom не
+        наблюдает, а человек видит сразу. Оба берут класс объекта, поэтому три
+        объекта трёх классов дают «3 класса» и три дорожки.
         """
-        shared_object_class = factories.RateClassFactory.create()
         for _ in range(3):
             obj = factories.ObjectFactory.create(
-                rate_class=shared_object_class,
+                rate_class=factories.RateClassFactory.create(),
                 area_aboveground_sp=Decimal("100"),
                 area_underground_sp=Decimal("0"),
             )
-            _priced_contract(factories, obj=obj, rate_class=factories.RateClassFactory.create())
+            _priced_contract(factories, obj=obj)
         db_session.flush()
 
         contracts = crud_dashboard.contract_layer(db_session)

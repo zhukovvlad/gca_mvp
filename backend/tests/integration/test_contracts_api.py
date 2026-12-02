@@ -126,7 +126,9 @@ def test_create_contract_explicit_rate_class_overrides_object_default(client, fa
         "/api/v1/contracts",
         json=_payload(obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id, rate_class_id=explicit.id),
     ).json()
-    assert body["rate_class_title"] == "Класс договора"
+    # Чтение класса идёт от объекта («Класс — свойство объекта»); запись явного класса в договор
+    # снимет задача 3, а до неё ответ показывает класс объекта.
+    assert body["rate_class_title"] == "Дефолт объекта"
 
 
 def test_create_contract_without_any_rate_class_gives_422(client, factories):
@@ -139,8 +141,8 @@ def test_create_contract_without_any_rate_class_gives_422(client, factories):
     assert "класс договора обязателен" in response.json()["detail"]
 
 
-def test_reclassifying_object_does_not_change_existing_contract(client, factories):
-    """Снимок класса защищает прошлое от переклассификации объекта (§4)."""
+def test_reclassifying_object_changes_the_class_of_its_existing_contracts(client, factories):
+    """Класс — свойство объекта: договор показывает класс объекта, смена класса видна сразу."""
     old_class = factories.RateClassFactory.create(title="Старый класс")
     new_class = factories.RateClassFactory.create(title="Новый класс")
     obj = factories.ObjectFactory.create(rate_class=old_class)
@@ -154,9 +156,9 @@ def test_reclassifying_object_does_not_change_existing_contract(client, factorie
         f"/api/v1/objects/{obj.id}", json={"rate_class_id": new_class.id}
     ).status_code == 200
 
-    unchanged = client.get(f"/api/v1/contracts/{contract_id}").json()
-    assert unchanged["rate_class_id"] == old_class.id
-    assert unchanged["rate_class_title"] == "Старый класс"
+    changed = client.get(f"/api/v1/contracts/{contract_id}").json()
+    assert changed["rate_class_id"] == new_class.id
+    assert changed["rate_class_title"] == "Новый класс"
 
 
 def test_create_contract_unknown_object_gives_404(client, factories):

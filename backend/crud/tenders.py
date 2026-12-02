@@ -94,10 +94,10 @@ def list_tenders(db: Session, *, q: str | None = None, page: int = 1, page_size:
     participants_count = sa.select(sa.func.count()).where(OfferPackage.tender_id == Tender.id).scalar_subquery()
     stmt = (
         sa.select(
-            Tender, ObjectModel.title, RateClass.title, rounds_count, participants_count, WorkType.id, WorkType.title,
+            Tender, ObjectModel.title, ObjectModel.rate_class_id, RateClass.title, rounds_count, participants_count, WorkType.id, WorkType.title,
         )
         .join(ObjectModel, ObjectModel.id == Tender.object_id)
-        .join(RateClass, RateClass.id == Tender.rate_class_id)
+        .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         .outerjoin(WorkType, WorkType.id == Tender.work_type_id)
     )
     if q and q.strip():
@@ -111,12 +111,12 @@ def list_tenders(db: Session, *, q: str | None = None, page: int = 1, page_size:
             {
                 "id": t.id, "tender_number": t.tender_number, "title": t.title,
                 "object_id": t.object_id, "object_title": object_title,
-                "rate_class_id": t.rate_class_id, "rate_class_title": rate_class_title,
+                "rate_class_id": rate_class_id, "rate_class_title": rate_class_title,
                 "rounds_count": rounds, "participants_count": participants,
                 "work_type": None if work_type_id is None else {"id": work_type_id, "title": work_type_title},
                 "created_at": iso(t.created_at),
             }
-            for t, object_title, rate_class_title, rounds, participants, work_type_id, work_type_title in rows
+            for t, object_title, rate_class_id, rate_class_title, rounds, participants, work_type_id, work_type_title in rows
         ],
         "total": total, "page": page, "page_size": page_size,
     }
@@ -162,7 +162,7 @@ def active_round_job(db: Session, round_id: int) -> ImportJob | None:
 
 def get_tender_card(db: Session, tender_id: int) -> dict:
     tender = db.execute(
-        sa.select(Tender).options(joinedload(Tender.object), joinedload(Tender.rate_class))
+        sa.select(Tender).options(joinedload(Tender.object).joinedload(ObjectModel.rate_class))
         .where(Tender.id == tender_id)
     ).scalar_one_or_none()
     if tender is None:
@@ -213,7 +213,7 @@ def get_tender_card(db: Session, tender_id: int) -> dict:
     return {
         "id": tender.id, "tender_number": tender.tender_number, "title": tender.title, "notes": tender.notes,
         "object_id": tender.object_id, "object_title": tender.object.title, "object_address": tender.object.address,
-        "rate_class_id": tender.rate_class_id, "rate_class_title": tender.rate_class.title,
+        "rate_class_id": tender.object.rate_class_id, "rate_class_title": tender.object.rate_class.title,
         "work_type": work_type_ref(db.get(WorkType, tender.work_type_id) if tender.work_type_id is not None else None),
         "created_at": iso(tender.created_at),
         "rounds": rounds_out,

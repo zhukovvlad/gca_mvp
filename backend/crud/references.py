@@ -77,6 +77,20 @@ def _count_of(column, parent_id_column) -> sa.ScalarSelect:
 #  Классы объектов
 # ---------------------------------------------------------------------------
 
+def _contracts_of_class_count() -> sa.ScalarSelect:
+    """Число договоров ОБЪЕКТОВ этого класса: у договора своего класса нет.
+
+    Коррелируется с `RateClass` внешнего SELECT.
+    """
+    return (
+        sa.select(sa.func.count())
+        .select_from(Contract)
+        .join(ObjectModel, ObjectModel.id == Contract.object_id)
+        .where(ObjectModel.rate_class_id == RateClass.id)
+        .scalar_subquery()
+    )
+
+
 def _rate_class_dict(rc: RateClass, contracts: int, objects: int, standards: int) -> dict:
     return {
         "id": rc.id,
@@ -99,7 +113,7 @@ def list_rate_classes(db: Session) -> list[dict]:
     rows = db.execute(
         sa.select(
             RateClass,
-            _count_of(Contract.rate_class_id, RateClass.id),
+            _contracts_of_class_count(),
             _count_of(ObjectModel.rate_class_id, RateClass.id),
             _count_of(RateStandard.rate_class_id, RateClass.id),
         ).order_by(RateClass.title)
@@ -146,7 +160,7 @@ def get_rate_class_dict(db: Session, rate_class_id: int) -> dict:
     row = db.execute(
         sa.select(
             RateClass,
-            _count_of(Contract.rate_class_id, RateClass.id),
+            _contracts_of_class_count(),
             _count_of(ObjectModel.rate_class_id, RateClass.id),
             _count_of(RateStandard.rate_class_id, RateClass.id),
         ).where(RateClass.id == rate_class_id)

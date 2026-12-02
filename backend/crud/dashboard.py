@@ -85,7 +85,6 @@ class ContractMoney:
 
     contract_id: int
     object_id: int
-    rate_class_id: int
     reason: str | None
     display_rate: Decimal | None
     amount: Decimal | None
@@ -224,14 +223,14 @@ def contract_layer(db: Session) -> list[ContractMoney]:
     числа смет.
     """
     contracts = db.execute(
-        sa.select(Contract.id, Contract.object_id, Contract.rate_class_id).order_by(Contract.id)
+        sa.select(Contract.id, Contract.object_id).order_by(Contract.id)
     ).all()
     estimates_by_contract = _contract_estimates(db)
     declared_by_estimate = _declared_rates(db)
     totals_by_estimate = _category_totals(db)
 
     layer: list[ContractMoney] = []
-    for contract_id, object_id, rate_class_id in contracts:
+    for contract_id, object_id in contracts:
         estimates = estimates_by_contract.get(contract_id, [])
 
         reason: str | None = None
@@ -273,7 +272,6 @@ def contract_layer(db: Session) -> list[ContractMoney]:
             ContractMoney(
                 contract_id=contract_id,
                 object_id=object_id,
-                rate_class_id=rate_class_id,
                 reason=reason,
                 display_rate=display_rate,
                 amount=amount,
@@ -343,9 +341,8 @@ class ObjectMoney:
     """Объект в рейтинге: место в объектной лестнице, деньги его единственного
     учтённого договора и удельная стоимость.
 
-    Класс берётся с ДОГОВОРА, а не с объекта: `contracts.rate_class_id` — снимок
-    на момент заключения и авторитетен (`AGENTS.md` §4), тогда как
-    `objects.rate_class_id` лишь значение по умолчанию для новых договоров.
+    Класс — класс ОБЪЕКТА (`objects.rate_class_id`): у договора своего класса нет,
+    и смена класса объекта сразу меняет рейтинг и дорожки диаграммы.
     """
 
     object_id: int
@@ -384,19 +381,14 @@ def _contract_meta(db: Session) -> dict[int, dict]:
             Contract.contract_number,
             Contract.signed_date,
             Contractor.title,
-            RateClass.id,
-            RateClass.title,
         )
         .join(Contractor, Contractor.id == Contract.contractor_id)
-        .join(RateClass, RateClass.id == Contract.rate_class_id)
     ).all()
     return {
         row[0]: {
             "contract_number": row[1],
             "signed_date": row[2],
             "contractor_title": row[3],
-            "rate_class_id": row[4],
-            "rate_class_title": row[5],
         }
         for row in rows
     }
@@ -415,7 +407,13 @@ def object_layer(db: Session, contracts: Sequence[ContractMoney]) -> list[Object
             ObjectModel.title,
             ObjectModel.area_total_sp,
             ObjectModel.area_useful_sp,
-        ).order_by(ObjectModel.id)
+            ObjectModel.rate_class_id,
+            RateClass.title,
+        )
+        # Внешний join: объект без класса и без договоров — законная строка слоя
+        # (класс объекта необязателен); у объекта с договором класс есть всегда.
+        .outerjoin(RateClass, RateClass.id == ObjectModel.rate_class_id)
+        .order_by(ObjectModel.id)
     ).all()
 
     by_object: dict[int, list[ContractMoney]] = {}
@@ -425,7 +423,7 @@ def object_layer(db: Session, contracts: Sequence[ContractMoney]) -> list[Object
     meta = _contract_meta(db)
 
     layer: list[ObjectMoney] = []
-    for object_id, title, area_total_sp, area_useful_sp in rows:
+    for object_id, title, area_total_sp, area_useful_sp, object_class_id, object_class_title in rows:
         object_contracts = by_object.get(object_id, [])
         counted = [row for row in object_contracts if row.reason is None]
 
@@ -455,8 +453,8 @@ def object_layer(db: Session, contracts: Sequence[ContractMoney]) -> list[Object
                 contract_number = card["contract_number"]
                 signed_date = card["signed_date"]
                 contractor_title = card["contractor_title"]
-                rate_class_id = card["rate_class_id"]
-                rate_class_title = card["rate_class_title"]
+                rate_class_id = object_class_id
+                rate_class_title = object_class_title
 
         layer.append(
             ObjectMoney(
@@ -640,18 +638,11 @@ def base_counters(db: Session, contracts: Sequence[ContractMoney]) -> dict:
     """Счётчики шапки. Объекты, классы и договоры — РАЗНЫЕ сущности и приезжают
     порознь (решение 9 макета: «5 договоров» и «1 объект» не складываются).
 
-    «Классов» считается по `contracts.rate_class_id`, а НЕ по
-    `objects.rate_class_id` и не по размеру справочника. Три причины, и первая
-    решающая:
-
-    * снимок класса на договоре авторитетен (`AGENTS.md` §4), а класс объекта —
-      лишь значение по умолчанию для новых договоров;
-    * рейтинг и диаграмма этой же страницы группируют по снимку договора, и
-      счётчик обязан считать признак ТОГО ЖЕ РОДА. Замерено браузерным smoke на
-      стенде `gca_dev`: по классу объекта выходило «в 1 классах», тогда как
-      диаграмма двумя блоками ниже рисовала ТРИ дорожки — счётчик обещал МЕНЬШЕ
-      классов, чем видно на экране, и свести это было нечем;
-    * пустой класс справочника на главной ничего не описывает.
+    «Классов» — число РАЗЛИЧНЫХ классов объектов, у которых есть хотя бы один
+    договор (`objects.rate_class_id` через `contracts.object_id`): класс — свойство
+    объекта, у договора своего нет. Не размер справочника: пустой класс справочника
+    на главной ничего не описывает. Рейтинг и диаграмма этой же страницы берут тот же
+    класс объекта, так что счётчик и дорожки считают признак одного рода.
 
     **Счётчик считает ВСЮ базу, диаграмма — свою выборку, и совпадать они не
     обязаны** (уточнение по ревью Codex; прежняя редакция этого докстринга
@@ -667,7 +658,9 @@ def base_counters(db: Session, contracts: Sequence[ContractMoney]) -> dict:
     """
     objects = db.execute(sa.select(sa.func.count()).select_from(ObjectModel)).scalar_one()
     classes = db.execute(
-        sa.select(sa.func.count(sa.distinct(Contract.rate_class_id)))
+        sa.select(sa.func.count(sa.distinct(ObjectModel.rate_class_id)))
+        .select_from(Contract)
+        .join(ObjectModel, ObjectModel.id == Contract.object_id)
     ).scalar_one()
     with_estimate = sum(1 for row in contracts if row.reason != CONTRACT_REASON_NO_ESTIMATE)
     return {

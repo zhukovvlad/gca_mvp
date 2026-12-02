@@ -1635,7 +1635,7 @@ def get_project_passport(db: Session, contract_id: int) -> dict:
         sa.select(Contract, ObjectModel, Contractor.title, RateClass.title)
         .join(ObjectModel, ObjectModel.id == Contract.object_id)
         .join(Contractor, Contractor.id == Contract.contractor_id)
-        .join(RateClass, RateClass.id == Contract.rate_class_id)
+        .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         .where(Contract.id == contract_id)
     ).first()
     if row is None:

@@ -175,18 +175,18 @@ def test_facet_ordered_by_title_stable_and_independent_of_columns(db_session, fa
     assert [entry["title"] for entry in agg2["available_rate_classes"]] == titles
 
 
-def test_rate_class_id_column_is_a_snapshot_from_contract(db_session, factories):
-    """DoD 12: `rate_class_id` колонки — снимок из договора, а не текущий
-    класс объекта.
+def test_rate_class_id_column_follows_the_object_class(db_session, factories):
+    """Критерий 8 «Класс — свойство объекта»: `rate_class_id` колонки — ТЕКУЩИЙ класс
+    объекта договора.
 
-    Проверено переклассификацией: класс объекта меняется ПОСЛЕ создания
-    договора, а колонка обязана остаться в прежнем классе — том, в котором
-    договор подписывали.
+    Заменил тест правила снимка («переклассификация объекта прошлое не меняет»):
+    у договора своего класса больше нет, и класс объекта, сменённый ПОСЛЕ создания
+    договора, сразу виден в колонке.
     """
-    class_at_signing = factories.RateClassFactory.create(title="Класс на подписании")
-    class_after_reclass = factories.RateClassFactory.create(title="Класс после переклассификации")
+    class_before = factories.RateClassFactory.create(title="Класс до переклассификации")
+    class_after = factories.RateClassFactory.create(title="Класс после переклассификации")
 
-    obj = factories.ObjectFactory.create(rate_class=class_at_signing)
+    obj = factories.ObjectFactory.create(rate_class=class_before)
     contract = factories.ContractFactory.create(object=obj)
     estimate = factories.EstimateFactory.create(contract=contract)
     proposal = fx.make_proposal(factories, estimate=estimate)
@@ -196,12 +196,13 @@ def test_rate_class_id_column_is_a_snapshot_from_contract(db_session, factories)
     db_session.flush()
 
     # Переклассификация ОБЪЕКТА — договор при этом не трогаем.
-    obj.rate_class_id = class_after_reclass.id
+    obj.rate_class_id = class_after.id
     db_session.flush()
 
     agg = cmp.build_comparison(db_session, [contract.id], vat_mode="net")
 
-    assert agg["columns"][0]["rate_class_id"] == class_at_signing.id
+    assert agg["columns"][0]["rate_class_id"] == class_after.id
+    assert agg["columns"][0]["rate_class_title"] == class_after.title
 
 
 # ---------------------------------------------------------------------------

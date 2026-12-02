@@ -264,7 +264,7 @@ class TestCardContent:
         by_id = {c["id"]: c for c in card["contracts"]}
         row = by_id[linked.id]
         assert set(row) == {
-            "id", "contract_number", "title", "contractor_title", "total_amount", "rate_class_title",
+            "id", "contract_number", "title", "contractor_title", "total_amount",
             "signed_date", "work_type", "tender_id", "award_id", "estimates_count", "can_take_award_kp",
             "import_job",
         }

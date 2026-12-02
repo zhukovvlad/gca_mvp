@@ -90,6 +90,7 @@ def _contract_row_dict(
     contract: Contract,
     object_title: str,
     contractor_title: str,
+    rate_class_id: int,
     rate_class_title: str,
     estimates_count: int,
     work_type_id: int | None,
@@ -104,7 +105,7 @@ def _contract_row_dict(
         "object_title": object_title,
         "contractor_id": contract.contractor_id,
         "contractor_title": contractor_title,
-        "rate_class_id": contract.rate_class_id,
+        "rate_class_id": rate_class_id,
         "rate_class_title": rate_class_title,
         "signer": contract.signer,
         "signed_date": iso(contract.signed_date),
@@ -119,8 +120,9 @@ def _contract_row_dict(
 def _contracts_select():
     """Договор + названия связанных сущностей + число смет.
 
-    Все три FK объявлены NOT NULL, поэтому join-ы внутренние: договора без
-    объекта, подрядчика или класса не существует. Вид работ необязателен у
+    Класс — класс ОБЪЕКТА договора (`objects.rate_class_id`), у договора своего
+    класса нет. Join-ы внутренние: договор без объекта или подрядчика не существует,
+    а договор объекта без класса не создаётся (инвариант «Класс — свойство объекта»). Вид работ необязателен у
     договоров до фичи «Объект первым» — join внешний.
     """
     estimates_count = (
@@ -130,12 +132,13 @@ def _contracts_select():
     )
     return (
         sa.select(
-            Contract, ObjectModel.title, Contractor.title, RateClass.title, estimates_count,
+            Contract, ObjectModel.title, Contractor.title, ObjectModel.rate_class_id, RateClass.title,
+            estimates_count,
             WorkType.id, WorkType.title,
         )
         .join(ObjectModel, ObjectModel.id == Contract.object_id)
         .join(Contractor, Contractor.id == Contract.contractor_id)
-        .join(RateClass, RateClass.id == Contract.rate_class_id)
+        .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         .outerjoin(WorkType, WorkType.id == Contract.work_type_id)
     )
 
@@ -184,8 +187,9 @@ def apply_contract_filters(
     равенство держалось бы на совпадении, а не на построении, и первая же правка
     фильтра здесь молча развела бы список и сравнение.
 
-    Требует, чтобы `stmt` уже нёс join-ы на `objects` и `contractors`: `q` ищет
-    и по их названиям (`_contracts_select` их даёт).
+    Требует, чтобы `stmt` уже нёс join на `objects` (фильтр класса берёт
+    `objects.rate_class_id`: у договора своего класса нет) и, для `q`, на
+    `contractors` (`_contracts_select` их даёт).
 
     **`rate_class_id` принимает и одиночное значение, и последовательность.**
     Многозначность нужна сравнению договоров: там класс перестал быть ФОРМОЙ
@@ -229,7 +233,7 @@ def apply_contract_filters(
         classes = [rate_class_id] if isinstance(rate_class_id, int) else list(rate_class_id)
         if not classes:
             raise DomainError(400, "Фильтр по классу объекта задан пустым списком.")
-        stmt = stmt.where(Contract.rate_class_id.in_(classes))
+        stmt = stmt.where(ObjectModel.rate_class_id.in_(classes))
     return stmt
 
 
