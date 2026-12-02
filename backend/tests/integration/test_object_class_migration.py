@@ -146,6 +146,86 @@ class TestMigrationRoundtrip:
                 engine.dispose()
 
 
+_COLUMN_EXISTS = (
+    "SELECT table_name FROM information_schema.columns "
+    "WHERE column_name = 'rate_class_id' AND table_name IN ('contracts', 'tenders') "
+    "ORDER BY table_name"
+)
+_COLUMN_NULLABLE = (
+    "SELECT table_name, is_nullable FROM information_schema.columns "
+    "WHERE column_name = 'rate_class_id' AND table_name IN ('contracts', 'tenders') "
+    "ORDER BY table_name"
+)
+_CLASS_KEYS = (
+    "SELECT conname FROM pg_constraint WHERE conname IN "
+    "('contracts_rate_class_id_fkey', 'fk_tenders_rate_class_id') ORDER BY conname"
+)
+_CLASS_INDEXES = (
+    "SELECT indexname FROM pg_indexes WHERE indexname IN "
+    "('ix_contracts_rate_class_id', 'ix_tenders_rate_class_id') ORDER BY indexname"
+)
+_ROW_CLASSES = (
+    "SELECT 'c' AS kind, id, rate_class_id FROM contracts "
+    "UNION ALL SELECT 't', id, rate_class_id FROM tenders ORDER BY 1, 2"
+)
+
+
+@pytest.mark.migration_roundtrip
+class TestDropColumnsMigration0034:
+    def test_upgrade_drops_the_columns_and_downgrade_restores_the_objects_class(self):
+        with _scratch_alembic("0034 roundtrip") as (command, cfg, scratch_url):
+            command.upgrade(cfg, "0032")
+            engine = sa.create_engine(scratch_url)
+            try:
+                with engine.begin() as conn:
+                    _run(conn, _SEED_0032)
+                command.upgrade(cfg, "0034")
+                with engine.connect() as conn:
+                    assert conn.execute(sa.text(_COLUMN_EXISTS)).all() == []
+                    assert conn.execute(sa.text(_CLASS_KEYS)).all() == []
+                    assert conn.execute(sa.text(_CLASS_INDEXES)).all() == []
+                command.downgrade(cfg, "0033")
+                with engine.connect() as conn:
+                    assert [tuple(r) for r in conn.execute(sa.text(_COLUMN_NULLABLE))] == [
+                        ("contracts", "NO"), ("tenders", "NO"),
+                    ]
+                    assert [r[0] for r in conn.execute(sa.text(_CLASS_KEYS))] == [
+                        "contracts_rate_class_id_fkey", "fk_tenders_rate_class_id",
+                    ]
+                    assert [r[0] for r in conn.execute(sa.text(_CLASS_INDEXES))] == [
+                        "ix_contracts_rate_class_id", "ix_tenders_rate_class_id",
+                    ]
+                    # класс объекта: договор 951 — А (951), 952 — В (953); тендеры 952 — В, 953 — Г
+                    assert [tuple(r) for r in conn.execute(sa.text(_ROW_CLASSES))] == [
+                        ("c", 951, 951), ("c", 952, 953), ("t", 952, 953), ("t", 953, 954),
+                    ]
+                command.upgrade(cfg, "0034")
+                with engine.connect() as conn:
+                    assert conn.execute(sa.text(_COLUMN_EXISTS)).all() == []
+            finally:
+                engine.dispose()
+
+    def test_upgrade_keeps_object_classes_view_and_restrict_key(self):
+        with _scratch_alembic("0034 keeps") as (command, cfg, scratch_url):
+            command.upgrade(cfg, "0032")
+            engine = sa.create_engine(scratch_url)
+            try:
+                with engine.begin() as conn:
+                    _run(conn, _SEED_0032)
+                command.upgrade(cfg, "0034")
+                with engine.connect() as conn:
+                    classes = dict(conn.execute(sa.text(_OBJECT_CLASSES)).all())
+                    columns = [r[0] for r in conn.execute(sa.text(_VIEW_COLUMNS))]
+                    viewdef = conn.execute(sa.text(_VIEWDEF)).scalar_one()
+                    fk_action = conn.execute(sa.text(_FK_ACTION)).scalar_one()
+            finally:
+                engine.dispose()
+        assert classes == {951: 951, 952: 953, 953: 954, 954: None}
+        assert columns == list(DECLARED_VIEW_COLUMNS)
+        assert "o.rate_class_id" in viewdef
+        assert fk_action == "r"
+
+
 class TestObjectKeyRestrict:
     def test_class_set_on_an_empty_object_cannot_be_deleted(self, factories, db_session):
         rate_class = factories.RateClassFactory.create()

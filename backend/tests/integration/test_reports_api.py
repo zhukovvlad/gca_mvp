@@ -119,7 +119,7 @@ class TestContractSummary:
         contract, _estimate, proposal = _estimate_with(factories)
         position = factories.CatalogPositionFactory.create(standard_job_title="Кладка кирпичная")
         _position(factories, proposal, position, unit_cost="12000", weight="100")
-        _standard(factories, position, contract.rate_class, "10000")
+        _standard(factories, position, contract.object.rate_class, "10000")
 
         ws = _sheet(
             client.get("/api/v1/reports/contract-summary", params={"contract_id": contract.id})
@@ -149,7 +149,7 @@ class TestContractSummary:
         contract, _estimate, proposal = _estimate_with(factories)
         position = factories.CatalogPositionFactory.create()
         _position(factories, proposal, position, unit_cost="12000.55", weight="100")
-        _standard(factories, position, contract.rate_class, "10000")
+        _standard(factories, position, contract.object.rate_class, "10000")
 
         ws = _sheet(
             client.get("/api/v1/reports/contract-summary", params={"contract_id": contract.id})
@@ -182,7 +182,7 @@ class TestContractSummary:
         contract, _estimate, proposal = _estimate_with(factories)
         position = factories.CatalogPositionFactory.create(standard_job_title="Ровно норматив")
         _position(factories, proposal, position, unit_cost="10000", weight="10")
-        _standard(factories, position, contract.rate_class, "10000")
+        _standard(factories, position, contract.object.rate_class, "10000")
 
         ws = _sheet(
             client.get("/api/v1/reports/contract-summary", params={"contract_id": contract.id})
@@ -828,7 +828,7 @@ def _contract_with_standard(factories, *, unit_cost_total, vat_rate, standard):
     contract, _estimate, proposal = _estimate_with(factories, vat_rate=vat_rate)
     position = factories.CatalogPositionFactory.create(standard_job_title="Работа задачи 8")
     _position(factories, proposal, position, unit_cost=str(unit_cost_total), weight="1")
-    _standard(factories, position, contract.rate_class, str(standard))
+    _standard(factories, position, contract.object.rate_class, str(standard))
     return contract, proposal.lot.estimate
 
 
@@ -839,7 +839,7 @@ def _contract_with_two_proposals(factories, *, vat_rates):
     contract = factories.ContractFactory.create()
     estimate = factories.EstimateFactory.create(contract=contract)
     position = factories.CatalogPositionFactory.create(standard_job_title="Спорная работа")
-    _standard(factories, position, contract.rate_class, "100")
+    _standard(factories, position, contract.object.rate_class, "100")
     for rate in vat_rates:
         lot = factories.LotFactory.create(estimate=estimate)
         proposal = factories.ProposalFactory.create(
@@ -1023,7 +1023,7 @@ def test_contract_summary_amount_and_rate_are_untouched_without_target(factories
     contract, _estimate, proposal = _estimate_with(factories, vat_rate=Decimal("20"))
     position = factories.CatalogPositionFactory.create(standard_job_title="Работа тождества, с нормативом")
     _position(factories, proposal, position, unit_cost="12000.556", weight="1")
-    _standard(factories, position, contract.rate_class, "10000")
+    _standard(factories, position, contract.object.rate_class, "10000")
     db_session.commit()
 
     row = contract_summary(db_session, contract.id)["rows"][0]

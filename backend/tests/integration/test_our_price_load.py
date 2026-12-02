@@ -1861,7 +1861,7 @@ class TestLumpFlagInLoaders:
     ):
         """Сквозной вход: загрузчик строк договора → пул → ступень строки КП (Review Focus 4)."""
         pool_contract, _, family, variant = _lump_world(world, db_session)
-        contract = world.contract(rate_class=pool_contract.rate_class)
+        contract = world.contract(rate_class=pool_contract.object.rate_class)
         _, proposal = world.estimate(contract, vat_rate=D("0"))
         kit = world.line(
             proposal, family=family, variant=variant, unit_cost=D("500"), suggested=D("1"), quantity=D("1")
@@ -1882,7 +1882,7 @@ class TestLumpFlagInLoaders:
                 families=families,
                 kp_vat_base=D("0"),
                 tender_area=None,
-                tender_class_id=pool_contract.rate_class_id,
+                tender_class_id=pool_contract.object.rate_class_id,
                 tender_contractor_id=-1,
                 target_month=None,
                 factors=None,

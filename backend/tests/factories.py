@@ -164,8 +164,6 @@ class ContractFactory(_BaseFactory):
 
     object = factory.SubFactory(ObjectFactory)
     contractor = factory.SubFactory(ContractorFactory)
-    # до 0034: колонка договора жива, её значение — класс объекта
-    rate_class = factory.LazyAttribute(lambda o: o.object.rate_class)
     contract_number = factory.Sequence(lambda n: f"ГП-{n:04d}")
     title = "Договор генподряда"
     signer = "Иванов И.И."
@@ -177,8 +175,6 @@ class TenderFactory(_BaseFactory):
         model = Tender
 
     object = factory.SubFactory(ObjectFactory)
-    # до 0034: колонка тендера жива, её значение — класс объекта
-    rate_class = factory.LazyAttribute(lambda o: o.object.rate_class)
     title = "Генподряд на строительство"
     # "АВТО" — не косметика, а разделение пространств имён: `tender_number`
     # несёт `uq_tenders_tender_number`, и это ГЛОБАЛЬНЫЙ счётчик

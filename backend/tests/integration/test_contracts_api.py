@@ -275,7 +275,7 @@ def test_list_contracts_filters_by_rate_class(client, factories):
     factories.ContractFactory.create()
 
     found = client.get(
-        "/api/v1/contracts", params={"rate_class_id": target.rate_class_id}
+        "/api/v1/contracts", params={"rate_class_id": target.object.rate_class_id}
     ).json()
     assert [item["id"] for item in found["items"]] == [target.id]
 
@@ -445,7 +445,7 @@ def test_delete_contract_removes_the_whole_subtree(client, factories, db_session
         unit_text=None, catalog_position_id=catalog.id, source="manual", expires_at=None,
     )
     standard = factories.RateStandardFactory.create(
-        catalog_position=catalog, rate_class=contract.rate_class
+        catalog_position=catalog, rate_class=contract.object.rate_class
     )
     db_session.add_all([raw, override, extra, cache])
     db_session.flush()
@@ -467,7 +467,7 @@ def test_delete_contract_removes_the_whole_subtree(client, factories, db_session
     cache_key = cache.cache_key
     object_id = contract.object_id
     contractor_id = contract.contractor_id
-    rate_class_id = contract.rate_class_id
+    rate_class_id = contract.object.rate_class_id
 
     assert client.delete(f"/api/v1/contracts/{contract_id}").status_code == 204
 

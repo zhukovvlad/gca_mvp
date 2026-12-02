@@ -116,14 +116,14 @@ def test_rate_class_blank_title_gives_422(client):
 def test_rate_class_counters_reflect_usage(client, factories):
     contract = factories.ContractFactory.create()
     listed = client.get("/api/v1/rate-classes").json()
-    used = next(rc for rc in listed if rc["id"] == contract.rate_class_id)
+    used = next(rc for rc in listed if rc["id"] == contract.object.rate_class_id)
     assert used["contracts_count"] == 1
     assert used["objects_count"] == 1   # объект договора теперь несёт класс (0033)
 
 
 def test_delete_rate_class_refused_while_contract_references_it(client, factories):
     contract = factories.ContractFactory.create()
-    response = client.delete(f"/api/v1/rate-classes/{contract.rate_class_id}")
+    response = client.delete(f"/api/v1/rate-classes/{contract.object.rate_class_id}")
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "rate_class_in_use"
 

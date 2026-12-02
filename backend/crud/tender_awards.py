@@ -582,7 +582,6 @@ def create_contract_from_award(
     work_type_id, tender_needs_it = _resolve_new_contract_work_type(db, tender_id, fields.work_type_id)
     contract = Contract(
         object_id=award.object_id, contractor_id=award.contractor_id,
-        rate_class_id=obj.rate_class_id,  # до 0034
         tender_award_id=award.id, work_type_id=work_type_id, contract_number=number,
         signed_date=fields.signed_date,
         title=_clean(fields.title), signer=_clean(fields.signer), total_amount=fields.total_amount,

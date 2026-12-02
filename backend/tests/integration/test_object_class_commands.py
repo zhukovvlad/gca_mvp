@@ -215,7 +215,7 @@ def test_patch_contract_with_rate_class_id_is_422_and_the_contract_is_unchanged(
     assert response.status_code == 422
     assert _object_class(w, contract.object_id) == cls_before
     with w.sf() as db:
-        assert db.get(Contract, contract.id).rate_class_id == cls_before   # колонку до 0034 тоже не трогаем
+        assert db.get(Contract, contract.id).object.rate_class_id == cls_before
     _no_orphans(w)
 
 
@@ -309,7 +309,7 @@ def test_patch_tender_with_rate_class_id_is_422_and_the_tender_is_unchanged(w):
     assert response.status_code == 422
     assert _object_class(w, tender.object_id) == cls_before
     with w.sf() as db:
-        assert db.get(Tender, tender.id).rate_class_id == cls_before
+        assert db.get(Tender, tender.id).object.rate_class_id == cls_before
     _no_orphans(w)
 
 

@@ -509,7 +509,6 @@ def create_contract(
             contract = Contract(
                 object_id=object_id,
                 contractor_id=contractor_id,
-                rate_class_id=obj.rate_class_id,  # до 0034
                 work_type_id=work_type_id,
                 contract_number=contract_number,
                 title=(title or "").strip() or None,

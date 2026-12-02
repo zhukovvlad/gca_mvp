@@ -1415,14 +1415,6 @@ def _warm_up_useful_insert_form(session) -> None:
         _make_object_with_useful(session, above="100", under=str(i), useful="50")
 
 
-def _make_rate_class_id(session) -> int:
-    """ASCII нарочно — см. довод в докстринге `_make_object`."""
-    return session.execute(
-        sa.text("insert into rate_classes (title) values (:title) returning id"),
-        {"title": f"TEP class {next(_tep_seq)}"},
-    ).scalar_one()
-
-
 def _make_contractor_id(session) -> int:
     """Реквизиты — тот же приём, что у `ContractorFactory` (tests/factories.py);
     ASCII нарочно — см. довод в докстринге `_make_object`."""
@@ -1449,21 +1441,20 @@ def _make_contract(
     retention_note: str | None = None,
 ) -> int:
     """INSERT сырым SQL, как `_make_object`: колонки условий проверяются раньше,
-    чем модель их объявит. Объект/подрядчик/класс — минимальные строки без ТЭП,
+    чем модель их объявит. Объект/подрядчик — минимальные строки без ТЭП,
     реквизиты — тот же приём, что у `ContractFactory`. `contract_number` — ASCII
     нарочно, тот же довод, что у `_make_object`; `*_note` остаются кириллицей
     буквально по плану (домен — комментарий человеком, не служебный идентификатор,
     и участвует только в путях без ожидаемого отказа БД)."""
     object_id = _make_object(session)
     contractor_id = _make_contractor_id(session)
-    rate_class_id = _make_rate_class_id(session)
     return session.execute(
         sa.text(
             "insert into contracts "
-            "(object_id, contractor_id, rate_class_id, contract_number, signed_date, "
+            "(object_id, contractor_id, contract_number, signed_date, "
             " advance_pct, advance_note, bank_guarantee_pct, bank_guarantee_note, "
             " retention_pct, retention_note) "
-            "values (:object_id, :contractor_id, :rate_class_id, :contract_number, :signed_date, "
+            "values (:object_id, :contractor_id, :contract_number, :signed_date, "
             "        :advance_pct, :advance_note, :bank_guarantee_pct, :bank_guarantee_note, "
             "        :retention_pct, :retention_note) "
             "returning id"
@@ -1471,7 +1462,6 @@ def _make_contract(
         {
             "object_id": object_id,
             "contractor_id": contractor_id,
-            "rate_class_id": rate_class_id,
             "contract_number": f"TEP-GP-{next(_tep_seq):06d}",
             "signed_date": dt.date(2025, 3, 1),
             "advance_pct": Decimal(advance_pct) if advance_pct is not None else None,

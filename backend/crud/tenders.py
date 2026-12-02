@@ -278,7 +278,6 @@ def create_tender(db: Session, *, object_id: int, title: str, tender_number: str
             tender = Tender(
                 object_id=object_id, title=require_text(title, "Предмет торга"),
                 tender_number=require_text(tender_number, "Номер тендера"),
-                rate_class_id=obj.rate_class_id,  # до 0034
                 notes=(notes or None), work_type_id=work_type_id,
             )
             db.add(tender)
