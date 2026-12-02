@@ -10,11 +10,11 @@
 `contracts.rate_class_id` и `tenders.rate_class_id` удалены, все пути записи держат инвариант «у объекта
 любого договора и тендера класс есть».
 
-**Architecture:** сначала чтения переводятся на `objects.rate_class_id` при живых колонках (фабрики
-держат класс договора и тендера равным классу объекта), затем команды получают замки объекта и
-класса и новые отказы, затем миграция `0033` переносит классы, пересоздаёт представление и удаляет
-колонки. Фронт: общий блок «Класс объекта» в формах договора и тендера, затем правка объекта, карточки
-и справочник.
+**Architecture:** миграция `0033` переносит классы в объекты, переводит представление на класс объекта и
+ставит `RESTRICT` на ключ объекта — колонки договора и тендера живут. Затем ORM-чтения переходят на
+объект, команды получают замки объекта и класса и новые отказы, и последней миграция `0034` удаляет
+колонки. Фронт: общий блок «Класс объекта» в формах договора и тендера, затем правка объекта, карточки и
+справочник.
 
 **Tech Stack:** FastAPI, SQLAlchemy 2.0, Alembic, PostgreSQL, pytest; React, TanStack Query, shadcn/ui на
 base-ui, MSW, Vitest.
@@ -42,43 +42,46 @@ base-ui, MSW, Vitest.
   наборы из «Проверки» своей задачи и сверяет числа тестов до и после; полный бэкенд и `just ci`
   локально не запускаются — их гоняет GitHub Actions.
 - Ускоренный режим проверок (решения пользователя 28.10 и 10.11.2026) — осознанное отступление от
-  `docs/process/implementation.md`. Отдельное ревью — у задач 1, 2 и 3 (полнота перевода чтений,
-  конкурентность, миграция живых данных): общий агент Opus с узким брифом — критические свойства
-  задачи, по каждому риск, тест, результат; не `task-reviewer`. Задачи 4 и 5 — приёмка оркестратором:
-  тесты, `tsc`, `eslint`, снимок против макета в финале. Снятия — только строки раздела «Снятия», их
-  делает оркестратор лично. Итоговое ревью — Codex.
+  `docs/process/implementation.md`. Отдельное ревью — у задач 1–4 (миграция живых данных, полнота
+  перевода чтений, конкурентность, удаление колонок): общий агент Opus с узким брифом — критические
+  свойства задачи, по каждому риск, тест, результат; не `task-reviewer`. Задачи 5 и 6 — приёмка
+  оркестратором: тесты, `tsc`, `eslint`, снимок против макета в финале. Снятия — только строки раздела
+  «Снятия», их делает оркестратор лично. Итоговое ревью — Codex.
 
 ## Review Focus
 
 1. Объект, созданный «по месту» в форме договора без класса, — форма сразу показывает выбор класса и
-   «Создать договор» недоступна; созданный с классом — строка «Класс объекта: …» — задача 4.
+   «Создать договор» недоступна; созданный с классом — строка «Класс объекта: …» — задача 5.
 2. Склонения предупреждения правки объекта: 1, 2, 5, 11, 21 тендер и договор («у 21 тендера», «у 11
-   тендеров»); у объекта только тендеры — без «и 0 договоров» — задача 5.
-3. Класс в форме объекта сменили и вернули прежний — предупреждения нет — задача 5.
-4. Старый клиент: `PATCH` договора и `PATCH` тендера с `rate_class_id` — 422, данные не меняются — задача 2.
+   тендеров»); у объекта только тендеры — без «и 0 договоров» — задача 6.
+3. Класс в форме объекта сменили и вернули прежний — предупреждения нет — задача 6.
+4. Старый клиент: `PATCH` договора и `PATCH` тендера с `rate_class_id` — 422, данные не меняются — задача 3.
 5. Миграция: бесклассовый объект только с тендерами (без договоров) одного класса получает класс;
-   бесклассовый объект без договоров и тендеров остаётся без класса — задача 3.
+   бесклассовый объект без договоров и тендеров остаётся без класса — задача 1.
 
 ## Структура файлов
 
-- Задача 1 (чтения): `crud/our_price.py`, `crud/our_price_load.py`, `crud/comparison.py`,
+- Задача 1 (`0033`): `alembic/versions/2026_12_02_0033-object_class.py` (новый), `models.py`
+  (`ondelete="RESTRICT"` у `ObjectModel.rate_class_id`), `tests/factories.py`; тест
+  `tests/integration/test_object_class_migration.py` (новый), `test_schema_constraints.py`,
+  `test_deviations_view.py`; вызовы фабрик в существующих тестах.
+- Задача 2 (чтения): `crud/our_price.py`, `crud/our_price_load.py`, `crud/comparison.py`,
   `crud/analytics.py`, `crud/reports.py`, `crud/dashboard.py`, `crud/object_card.py`,
   `crud/project_passport.py`, `crud/contracts.py` (ответы и фильтр), `crud/tenders.py` (ответы),
-  `crud/references.py` (`_rate_class_dict`); `tests/factories.py`, `tests/comparison_fixtures.py`,
-  `tests/golden/comparison_baseline.json`; тест `tests/integration/test_object_class_reads.py` (новый) и
-  правка вызовов фабрик в существующих.
-- Задача 2 (команды): `crud/references.py`, `crud/contracts.py`, `crud/tenders.py`,
+  `crud/references.py` (`_rate_class_dict`); `tests/comparison_fixtures.py`,
+  `tests/golden/comparison_baseline.json`; тест `tests/integration/test_object_class_reads.py` (новый).
+- Задача 3 (команды): `crud/references.py`, `crud/contracts.py`, `crud/tenders.py`,
   `crud/tender_awards.py`, `routers/contracts.py`, `routers/tenders.py`; тесты
   `tests/object_class_helpers.py`, `tests/integration/test_object_class_commands.py`,
   `tests/integration/test_object_class_race.py` (новые) и полезные нагрузки существующих.
-- Задача 3 (схема): `alembic/versions/2026_12_02_0033-object_class.py` (новый), `models.py`,
-  `crud/contracts.py`, `crud/tenders.py` (снятие временной записи), `tests/factories.py`; тесты
-  `tests/integration/test_object_class_migration.py` (новый), `test_schema_constraints.py`,
-  `test_object_first_schema.py`, `test_deviations_view.py`.
-- Задача 4 (формы): `types/domain.ts`, `test/fixtures.ts`, `test/handlers.ts`,
+- Задача 4 (`0034`): `alembic/versions/2026_12_02_0034-drop_contract_class.py` (новый), `models.py`,
+  `crud/contracts.py`, `crud/tenders.py`, `crud/tender_awards.py` (снятие временной записи),
+  `tests/factories.py`; тесты `test_object_class_migration.py`, `test_schema_constraints.py`,
+  `test_object_first_schema.py`.
+- Задача 5 (формы): `types/domain.ts`, `test/fixtures.ts`, `test/handlers.ts`,
   `components/domain/ObjectClassField.tsx` (новый), `components/contracts/ContractFormDialog.tsx`,
   `components/tenders/TenderFormDialog.tsx`.
-- Задача 5 (объект, карточки, справочник): `components/objects/objectClassCopy.ts` (новый),
+- Задача 6 (объект, карточки, справочник): `components/objects/objectClassCopy.ts` (новый),
   `components/objects/ObjectFormDialog.tsx`, `services/queries.ts`, `pages/contracts/ContractCardPage.tsx`,
   `pages/tenders/TenderCardPage.tsx`, `pages/objects/ObjectCardPage.tsx`,
   `pages/objects/ObjectWorksSection.tsx`, `components/standards/RateClassesTab.tsx`.
@@ -87,39 +90,37 @@ base-ui, MSW, Vitest.
 
 ## Решения плана, которых нет в спеке
 
-- **Колонки живут до задачи 3.** Задачи 1 и 2 оставляют `contracts.rate_class_id` и
-  `tenders.rate_class_id` в схеме, но код их не читает; команды создания пишут туда класс объекта
-  (временная строка с комментарием `# до 0033`, снимается задачей 3). Так каждая задача заканчивается
-  зелёным набором.
-- **Фабрики.** `ObjectFactory.rate_class = SubFactory(RateClassFactory)`. До задачи 3
+- **Две ревизии миграции** (спека §2 уточнена тем же коммитом): `0033` — перенос, проверка, журнал,
+  представление, `RESTRICT`; `0034` — удаление колонок. Представление и ключ появляются раньше перевода
+  ORM-чтений и команд (ревью Codex гейта 3).
+- **Колонки живут до задачи 4.** Задачи 1–3 оставляют `contracts.rate_class_id` и `tenders.rate_class_id`
+  `NOT NULL`, но код их не читает. Все три конструктора пишут туда класс объекта временной строкой с
+  комментарием `# до 0034`: `Contract(...)` в `crud/contracts.py::create_contract` и в
+  `crud/tender_awards.py::create_contract_from_award`, `Tender(...)` в `crud/tenders.py::create_tender`.
+  Задача 4 снимает все три.
+- **Фабрики.** `ObjectFactory.rate_class = SubFactory(RateClassFactory)`. До задачи 4
   `ContractFactory.rate_class` и `TenderFactory.rate_class` — `LazyAttribute(lambda o: o.object.rate_class)`;
-  задача 3 их удаляет. Вызовы `ContractFactory(rate_class=X)` / `TenderFactory(rate_class=X)`
+  задача 4 их удаляет. Вызовы `ContractFactory(rate_class=X)` / `TenderFactory(rate_class=X)`
   переписываются на `object__rate_class=X` либо общий `ObjectFactory(rate_class=X)`; объект без класса —
-  `ObjectFactory(rate_class=None)`.
-- **Где живут новые функции.** `lock_object`, `hold_rate_class`, `translating_class_fk` и константы кодов
-  (`OBJECT_CLASS_REQUIRED`, `OBJECT_CLASS_CONFLICT`, `OBJECT_CLASS_IN_USE`, `RATE_CLASS_IN_USE`) — в
-  `crud/references.py`; `crud/contracts.py` и `crud/tenders.py` импортируют оттуда (как `get_work_type`).
-  Общее правило поля `object_rate_class_id` — одна функция `assign_object_class(db, obj, object_rate_class_id)`
-  там же, её зовут создание договора и тендера.
+  `ObjectFactory(rate_class=None)`. Внутренний join прячет договор бесклассового объекта, поэтому тесты,
+  создающие договор или тендер на `ObjectFactory(rate_class=None)`, получают объекту класс — кроме
+  тестов команд создания с отказом «у объекта нет класса»: их переписывает задача 3.
+- **Где живут новые функции.** `lock_object`, `hold_rate_class`, `assign_object_class`,
+  `translating_class_fk` и константы кодов — в `crud/references.py`; `crud/contracts.py` и
+  `crud/tenders.py` импортируют оттуда (как `get_work_type`).
 - **Перевод ключа в 404.** `translating_integrity` отвечает только 409, а назначению нужен 404 «Класс
   объектов {id} не найден.» — поэтому отдельный менеджер `translating_class_fk(db, rate_class_id)`:
   `IntegrityError` с `objects_rate_class_id_fkey` → откат и `DomainError(404, …)`, чужой — пробрасывает.
   Удаление класса пользуется обычным `translating_integrity` с кортежем `(RATE_CLASS_IN_USE, текст)`.
 - **Инвариант в тестах** (критерий 4) — `tests/object_class_helpers.py::orphan_class_rows(db) ->
-  list[tuple[str, int]]`: пары `("contract"|"tender", id)` на объектах без класса. Зовут тесты команд
-  задачи 2 после каждой команды.
-- **Номера `ObjectModel` и `RateClass` в ответах** берутся тем же join-ом, что строит запрос; если у
-  запроса уже есть join на объект (`_contracts_select`, `_load_columns`), второй не добавляется — алиас
-  не заводится.
-- **Фронт: общий блок** `ObjectClassField` для форм договора и тендера (три состояния спеки §4.1: класс
-  есть, класса нет — выбор, объект не выбран — ничего). Склонения — чистая функция
+  list[tuple[str, int]]`: пары `("contract"|"tender", id)` на объектах без класса.
+- **Join на объект не дублируется**: если у запроса он уже есть (`_contracts_select`, `_load_columns`),
+  класс берётся через него, алиас не заводится.
+- **Фронт: общий блок** `ObjectClassField` для форм договора и тендера. Склонения — чистая функция
   `objectClassChangeWarning(tenders: number, contracts: number): string | null` в `objectClassCopy.ts`.
 - **Эталон сравнения** пересобирается штатно: `GCA_GOLDEN_WRITE=1 uv run pytest -n 0
   tests/integration/test_comparison_baseline.py`, затем прогон без переменной; коммит объясняет каждое
   изменённое поле эталона.
-- **Бесклассовые объекты в тестах задачи 1.** Внутренний join прячет договор бесклассового объекта, поэтому
-  в задаче 1 тесты, создающие договор или тендер на `ObjectFactory(rate_class=None)`, получают объекту
-  класс — кроме тестов команд создания с отказом «у объекта нет класса»: их переписывает задача 2.
 
 ## Задачи
 
@@ -132,7 +133,50 @@ base-ui, MSW, Vitest.
 
 «Файла нет» — файл создаётся задачей, это не «собрано 0».
 
-### Task 1: чтения класса — от объекта
+### Task 1: миграция `0033` — классы в объектах, представление, `RESTRICT`
+
+**Files**
+- Create: `backend/alembic/versions/2026_12_02_0033-object_class.py`,
+  `backend/tests/integration/test_object_class_migration.py`
+- Edit: `backend/models.py` (`ObjectModel.rate_class_id` — `ondelete="RESTRICT"`), `backend/tests/factories.py`,
+  `backend/tests/integration/test_schema_constraints.py`, `backend/tests/integration/test_deviations_view.py`;
+  вызовы `ContractFactory(rate_class=…)` / `TenderFactory(rate_class=…)` во всех тестах
+- Test: перечисленные
+
+**Interfaces**
+- Производит: схему спеки §2.1 шаги 1–4 и 6. Имена сверены по `gca_orch_test` (0032):
+  `objects_rate_class_id_fkey` (сейчас `confdeltype = 'n'`); фабрики — «Решения плана».
+
+Основание утверждений: спека §2 (`0033`); критерии 2, 3, 10 (представление); Review Focus 5.
+
+**Утверждения**
+- Критерий 2 (`@pytest.mark.migration_roundtrip`, откат к `0032`, вставка, подъём к `0033`): объект с
+  классом A и договором класса B — остаётся A, в журнале строка `WARNING` с его id; бесклассовый объект с
+  договорами и тендерами одного класса C — получает C; Review Focus 5 — бесклассовый объект только с
+  тендерами класса D получает D, бесклассовый без договоров и тендеров — без класса; бесклассовый объект
+  с договорами классов C и D — `upgrade` падает с `RuntimeError`, в тексте id и название объекта и оба
+  класса; схема осталась на `0032`.
+- Откат `0033 → 0032`: представление — текст 0016 (`rate_class_id` строки снова класс договора), ключ
+  объекта `SET NULL`; классы, перенесённые в объекты, остаются; `alembic check` после `0033` чист.
+- `objects_rate_class_id_fkey` — `confdeltype = 'r'`; прямой `DELETE` класса, заданного у объекта без
+  договоров и тендеров, — `ForeignKeyViolation`.
+- Критерий 3: колонки `v_position_deviation_inputs` и их порядок совпадают с `DECLARED_VIEW_COLUMNS`
+  (`test_analytics_api.py::test_declared_view_columns_match_the_database` зелёный); после `UPDATE
+  objects SET rate_class_id = B` прямой записью `rate_class_id` строк представления — B.
+- Критерий 10 (представление): два класса, у каждого норматив работы на свой интервал дат; смена класса
+  объекта меняет `standard_*` строки на норматив нового класса на ту же дату.
+- Прежние тесты меняются только вызовами фабрик; ни один не удалён.
+
+**Проверка**
+- В итерациях: `cd backend && uv run pytest -n 0 tests/integration/test_object_class_migration.py tests/integration/test_schema_constraints.py tests/integration/test_deviations_view.py`, затем `uv run alembic check` на тестовой базе.
+  ДО: новый — файла нет; 130 + 25. ПОСЛЕ: `test_object_class_migration.py` — не меньше 6, прочие — не
+  меньше прежнего, зелёные.
+- Один раз в конце: все файлы `grep -rl rate_class tests --include="test_*.py"` (52 на `32bb3d3`) — зелёные,
+  число не меньше прежнего; `uv run ruff check .`
+
+- [ ] Тест миграции (красный) → миграция, модель, фабрики → зелёные → коммит.
+
+### Task 2: ORM-чтения класса — от объекта
 
 **Files**
 - Edit: `backend/crud/our_price.py` (`_load_head`), `backend/crud/our_price_load.py` (`load_history`),
@@ -142,31 +186,36 @@ base-ui, MSW, Vitest.
   (`_contract_meta`, `base_counters`, удалить `ContractMoney.rate_class_id`), `backend/crud/object_card.py`
   (`_contracts`), `backend/crud/project_passport.py`, `backend/crud/contracts.py` (`_contract_row_dict`,
   `_contracts_select`, `apply_contract_filters`), `backend/crud/tenders.py` (список, карточка),
-  `backend/crud/references.py` (`_rate_class_dict`), `backend/tests/factories.py`,
-  `backend/tests/comparison_fixtures.py`, `backend/tests/golden/comparison_baseline.json`
-- Test: `backend/tests/integration/test_object_class_reads.py` (новый); вызовы фабрик — в файлах из
-  «Проверки»
+  `backend/crud/references.py` (`_rate_class_dict`), `backend/tests/comparison_fixtures.py`,
+  `backend/tests/golden/comparison_baseline.json`
+- Test: `backend/tests/integration/test_object_class_reads.py` (новый)
 
 **Interfaces**
-- Потребляет: `ObjectModel.rate_class_id` (существует).
+- Потребляет: представление и фабрики задачи 1.
 - Производит: сигнатуры не меняются. `apply_contract_filters(stmt, …)` и `column_scope_filters(…)`
   требуют от вызывающего join на `objects` — сказано в докстроке.
 
-Основание утверждений: спека §3.6, §3.8, §8; критерии 8 (чтения), 9, 10 (`_presence_standards_cte`), 14.
+Основание утверждений: спека §3.6, §3.8, §8; критерии 8 (чтения), 9, 10 (`_presence_standards_cte`), 11, 14.
 
 **Утверждения**
 - Сцена: объект класса A с договором и тендером; `UPDATE objects SET rate_class_id = B` прямой записью —
   после этого класс B в: строке и карточке договора, списке и карточке тендера, `_load_head` и
-  `HistoryContract` сцены «Против нашей цены», колонке сравнения, колонке матрицы, строке отчёта, рейтинге
-  главной, паспорте. Ни одна запись договора и тендера не менялась.
+  `HistoryContract` сцены «Против нашей цены», колонке сравнения, колонке и ставках матрицы (фильтр
+  класса B отдаёт ставки, фильтр A — нет), строке и итогах отчёта «для банка», рейтинге главной,
+  паспорте. Ни одна запись договора и тендера не менялась.
 - Критерий 9: сцена «Против нашей цены» тендера построена (кэш тёплый), класс объекта сменён через
   `update_object` и `commit` — повторный запрос сцены отдаёт новый класс и «наши договоры класса» по нему.
-- Критерий 10 (часть `_presence_standards_cte`): два класса, у каждого норматив работы на свой интервал
-  дат; смена класса объекта меняет найденный норматив на дату сметы.
+- Критерий 10 (`_presence_standards_cte`): два класса, у каждого норматив работы на свой интервал дат;
+  смена класса объекта меняет найденный норматив на дату сметы.
+- Критерий 11 (сцена спеки): история — один договор объекта класса A с аналогом X, тендер на объекте
+  класса A; выбрана цель `analog` X и сохранена ступень семьи `Rung("v", "cls")`. После смены класса
+  тендерного объекта на B: «Договорились», свой комментарий и отправленный файл строки целы (записи
+  `crud/kp_decisions.py`); цель X — `active = true`, лестница `other_class = true`
+  (`services/our_price.py::resolve_target`); ступень семьи — `active = false`, `reset_reason =
+  "rung_empty"` (`_family_manual`); возврат класса A — ступень снова `active`.
 - Критерий 14: фильтры класса в списке договоров, сравнении (включая сужение `?all=1`), матрице и
   отчётах фильтруют по классу объекта; договор объекта класса A не попадает в выборку класса B. Счётчик
-  «Классов» в отчёте «для банка» и на главной — число различных классов объектов (два договора одного
-  объекта — один класс).
+  «Классов» в отчёте «для банка» и на главной — число различных классов объектов.
 - `_rate_class_dict.contracts_count` — число договоров объектов этого класса.
 - Строка договора в `GET /objects/{id}/card` без ключа `rate_class_title`.
 - `comparison_fixtures.contracts_sharing_a_rate_class` строит договоры на разных объектах; эталон
@@ -176,16 +225,15 @@ base-ui, MSW, Vitest.
 
 **Проверка**
 - В итерациях: `cd backend && uv run pytest -n 0 tests/integration/test_object_class_reads.py tests/integration/test_contract_filters.py tests/integration/test_comparison_facet.py tests/integration/test_comparison_baseline.py`.
-  ДО: новый — файла нет; 5 + 10 + 3. ПОСЛЕ: `test_object_class_reads.py` — не меньше 12, прочие — не
+  ДО: новый — файла нет; 5 + 10 + 3. ПОСЛЕ: `test_object_class_reads.py` — не меньше 14, прочие — не
   меньше прежнего, зелёные.
-- Один раз в конце: `uv run pytest -n 0 tests/integration/test_comparison_api.py tests/integration/test_comparison_selection.py tests/integration/test_comparison_excel.py tests/integration/test_analytics_api.py tests/integration/test_reports_api.py tests/integration/test_dashboard_api.py tests/integration/test_contracts_api.py tests/integration/test_tenders_api.py tests/integration/test_object_card_api.py tests/integration/test_our_price_load.py tests/integration/test_our_price_offer_api.py tests/integration/test_our_price_round_api.py tests/integration/test_references_api.py tests/integration/test_deviations_view.py`
-  — ДО 31 + 18 + 22 + 167 + 43 + 43 + 54 + 25 + 26 + 153 + 149 + 73 + 72 + 25 = 901; ПОСЛЕ — не
-  меньше, зелёные. Затем остальные файлы с `rate_class` (список — `grep -rl rate_class tests --include="test_*.py"`,
-  52 файла на `32bb3d3`), `uv run ruff check .`
+- Один раз в конце: `uv run pytest -n 0 tests/integration/test_comparison_api.py tests/integration/test_comparison_selection.py tests/integration/test_comparison_excel.py tests/integration/test_analytics_api.py tests/integration/test_reports_api.py tests/integration/test_dashboard_api.py tests/integration/test_contracts_api.py tests/integration/test_tenders_api.py tests/integration/test_object_card_api.py tests/integration/test_our_price_load.py tests/integration/test_our_price_offer_api.py tests/integration/test_our_price_round_api.py tests/integration/test_references_api.py`
+  — ДО 31 + 18 + 22 + 167 + 43 + 43 + 54 + 25 + 26 + 153 + 149 + 73 + 72 = 876 (сверить после задачи 1);
+  ПОСЛЕ — не меньше, зелёные. `uv run ruff check .`
 
-- [ ] Тесты (красные) → фабрики и чтения → зелёные → эталон → коммит.
+- [ ] Тесты (красные) → чтения → зелёные → эталон → коммит.
 
-### Task 2: команды под инвариантом класса
+### Task 3: команды под инвариантом класса
 
 **Files**
 - Edit: `backend/crud/references.py`, `backend/crud/contracts.py`, `backend/crud/tenders.py`,
@@ -196,7 +244,7 @@ base-ui, MSW, Vitest.
   `test_tender_award_api.py`, `test_tender_award_from_kp.py`, `test_references_api.py`
 
 **Interfaces**
-- Потребляет: фабрики задачи 1.
+- Потребляет: фабрики и ключ `RESTRICT` задачи 1.
 - Производит:
 
 ```python
@@ -222,8 +270,8 @@ def orphan_class_rows(db: Session) -> list[tuple[str, int]]
 
 - Текст переноса («Договор нельзя перенести на объект…») `update_contract` формирует сам;
   `assign_object_class` отдаёт только текст создания §3.1.
-- Временная строка до задачи 3: `Contract(..., rate_class_id=obj.rate_class_id)` и
-  `Tender(..., rate_class_id=obj.rate_class_id)` с комментарием `# до 0033`.
+- Временная строка `rate_class_id=obj.rate_class_id  # до 0034` — во всех трёх конструкторах
+  («Решения плана»).
 
 Основание утверждений: спека §3.1–§3.5, §3.7; критерии 4–8, 12, 13; Review Focus 4.
 
@@ -255,8 +303,10 @@ def orphan_class_rows(db: Session) -> list[tuple[str, int]]
   - назначение остановлено после `hold_rate_class` — удаление ждёт и отвечает `rate_class_in_use`,
     договор создан (а); удаление остановлено после `FOR UPDATE` и подсчёта — назначение отвечает 404,
     договора нет, класс объекту не записан (б); то же (а)–(б) для `update_object`;
-  - (в) без гонки: подмена проверки удаления (без подсчёта) — нарушение ключа даёт `rate_class_in_use`;
-    подмена `hold_rate_class` чтением без замка и удаление класса до записи — 404, договора нет;
+  - (в) без гонки, на объекте без договоров и тендеров (иначе удаление остановит ключ их колонки, а не
+    ключ объекта): подмена проверки удаления (без подсчёта) — нарушение `objects_rate_class_id_fkey`
+    даёт `rate_class_in_use`; подмена `hold_rate_class` чтением без замка и удаление класса до записи —
+    404, договора нет;
   - назначения одного класса двум объектам: первая держит `hold_rate_class` и не коммитит, вторая
     проходит `hold_rate_class` под `SET LOCAL lock_timeout = '2s'` без ожидания.
 - Прежние тесты меняются только полезными нагрузками и вызовами crud.
@@ -266,60 +316,47 @@ def orphan_class_rows(db: Session) -> list[tuple[str, int]]
   ДО: два новых — файлов нет; `test_work_type_race.py` — 5. ПОСЛЕ: `test_object_class_commands.py` — не
   меньше 22, `test_object_class_race.py` — не меньше 10, `test_work_type_race.py` — 5.
 - Один раз в конце: `uv run pytest -n 0 tests/integration/test_contracts_api.py tests/integration/test_tenders_api.py tests/integration/test_references_api.py tests/integration/test_tender_award_api.py tests/integration/test_tender_award_commands.py tests/integration/test_tender_award_contract_side.py tests/integration/test_tender_award_from_kp.py tests/integration/test_work_type_rules.py`
-  — ДО 54 + 25 + 72 + 87 + 67 + 43 + 38 + 26 = 412 (после задачи 1 — сверить заново); ПОСЛЕ — не
-  меньше, зелёные. `uv run ruff check .`
+  — ДО 54 + 25 + 72 + 87 + 67 + 43 + 38 + 26 = 412 (сверить после задачи 2); ПОСЛЕ — не меньше,
+  зелёные. `uv run ruff check .`
 
 - [ ] Тесты (красные) → функции `crud/references.py` → команды → зелёные → коммит.
 
-### Task 3: миграция `0033` и схема
+### Task 4: миграция `0034` — колонки договора и тендера удалены
 
 **Files**
-- Create: `backend/alembic/versions/2026_12_02_0033-object_class.py`,
-  `backend/tests/integration/test_object_class_migration.py`
-- Edit: `backend/models.py`, `backend/crud/contracts.py`, `backend/crud/tenders.py` (снять `# до 0033`),
+- Create: `backend/alembic/versions/2026_12_02_0034-drop_contract_class.py`
+- Edit: `backend/models.py` (`Contract.rate_class_id`, `Contract.rate_class`, `Tender.rate_class_id`,
+  `Tender.rate_class`, два индекса; докстроки «снимок»), `backend/crud/contracts.py`,
+  `backend/crud/tenders.py`, `backend/crud/tender_awards.py` (снять три `# до 0034`),
   `backend/tests/factories.py` (убрать `rate_class` у `ContractFactory`, `TenderFactory`),
-  `backend/tests/integration/test_schema_constraints.py`, `test_object_first_schema.py`,
-  `test_deviations_view.py`
+  `backend/tests/integration/test_object_class_migration.py`, `test_schema_constraints.py`,
+  `test_object_first_schema.py`
 
 **Interfaces**
-- Потребляет: всё задач 1–2.
-- Производит: схема спеки §2. Имена ограничений сверены по `gca_orch_test` (0032):
-  `contracts_rate_class_id_fkey`, `fk_tenders_rate_class_id`, `objects_rate_class_id_fkey`; индексы
-  `ix_contracts_rate_class_id`, `ix_tenders_rate_class_id`.
+- Потребляет: всё задач 1–3.
+- Производит: схему спеки §2.1 шаг 5. Имена сверены по `gca_orch_test`: `contracts_rate_class_id_fkey`,
+  `fk_tenders_rate_class_id`, `ix_contracts_rate_class_id`, `ix_tenders_rate_class_id`.
 
-Основание утверждений: спека §2; критерии 2, 3, 10 (представление), 11; Review Focus 5.
+Основание утверждений: спека §2 (`0034`), §2.2, §2.3; критерий 2 (роундтрип).
 
 **Утверждения**
-- Критерий 2 (`@pytest.mark.migration_roundtrip`, откат к `0032`, вставка, подъём к `0033`): объект с
-  классом A и договором класса B — остаётся A, в журнале миграции строка `WARNING` с его id; бесклассовый
-  объект с договорами и тендерами одного класса C — получает C; Review Focus 5 — бесклассовый объект
-  только с тендерами класса D получает D, бесклассовый без договоров и тендеров — без класса;
-  бесклассовый объект с договорами классов C и D — `upgrade` падает с `RuntimeError`, в тексте id и
-  название объекта и оба класса; схема осталась на `0032`.
-- Роундтрип `0033 → 0032 → 0033`: после отката у договоров и тендеров класс их объекта, `NOT NULL`,
-  ключи и индексы с прежними именами; `alembic check` без расхождений.
-- `objects_rate_class_id_fkey` — `confdeltype = 'r'`; удаление класса прямым `DELETE` при объекте с ним —
-  `ForeignKeyViolation`.
-- Критерий 3: колонки `v_position_deviation_inputs` и их порядок совпадают с `DECLARED_VIEW_COLUMNS`
-  (`test_analytics_api.py::test_declared_view_columns_match_the_database` зелёный); `rate_class_id` строки —
-  класс объекта.
-- Критерий 10 (представление): смена класса объекта меняет `standard_*` строки представления на норматив
-  нового класса на ту же дату.
-- Критерий 11: после смены класса объекта «Договорились», свой комментарий и отправленный файл строки КП
-  целы; выбранная цель и ручная ступень проходят `crud/kp_targets.py` / `crud/kp_family_rungs.py` как
-  при любой смене истории (поведение — по коду этих модулей, тест фиксирует наблюдаемое).
-
-**Проверка**
-- В итерациях: `cd backend && uv run pytest -n 0 tests/integration/test_object_class_migration.py tests/integration/test_schema_constraints.py tests/integration/test_object_first_schema.py tests/integration/test_deviations_view.py`, затем `uv run alembic check` на тестовой базе.
-  ДО: новый — файла нет; 130 + 16 + 25. ПОСЛЕ: `test_object_class_migration.py` — не меньше 6, прочие —
-  не меньше прежнего (тесты на удалённые колонки заменяются тестами на новый ключ), зелёные.
-- Один раз в конце: все 52 файла с `rate_class` плюс новые четыре файла задач 1–3 и
-  `tests/integration/test_analytics_api.py`; `uv run ruff check .`; `grep -rn "Contract.rate_class\|Tender.rate_class\|contracts.rate_class_id\|tenders.rate_class_id" backend --include="*.py"`
+- После `0034` колонок `contracts.rate_class_id` и `tenders.rate_class_id` нет; `alembic check` чист.
+- Роундтрип `0034 → 0033 → 0034`: после отката у договоров и тендеров класс их объекта, `NOT NULL`,
+  ключи и индексы с прежними именами.
+- «Завести договор» из КП, создание договора и тендера работают без временной строки (тесты задачи 3
+  зелёные без правок).
+- `grep -rn "Contract.rate_class\|Tender.rate_class\|contracts.rate_class_id\|tenders.rate_class_id\|# до 0034" backend --include="*.py"`
   — пусто вне `alembic/versions`.
 
-- [ ] Тест миграции (красный) → миграция и модели → зелёные → коммит.
+**Проверка**
+- В итерациях: `cd backend && uv run pytest -n 0 tests/integration/test_object_class_migration.py tests/integration/test_schema_constraints.py tests/integration/test_object_first_schema.py tests/integration/test_object_class_commands.py`, затем `uv run alembic check`.
+  ДО (после задачи 3): сверить сбором. ПОСЛЕ: `test_object_class_migration.py` — на 2 больше, прочие — не
+  меньше прежнего, зелёные.
+- Один раз в конце: все файлы с `rate_class` и новые файлы задач 1–3; `uv run ruff check .`
 
-### Task 4: формы договора и тендера
+- [ ] Тест роундтрипа (красный) → миграция, модели, фабрики → зелёные → коммит.
+
+### Task 5: формы договора и тендера
 
 **Files**
 - Create: `frontend/src/components/domain/ObjectClassField.tsx`
@@ -342,7 +379,7 @@ export function ObjectClassField(props: {
   objectId: number | null
   value: number | null                 // выбранный класс для бесклассового объекта
   onChange: (id: number | null) => void
-  subject: "договор" | "тендер"        // текст «иначе договор не создать» / «иначе тендер не создать»
+  subject: "договор" | "тендер"        // «…иначе договор не создать» / «…иначе тендер не создать»
 }): JSX.Element | null
 export function useObjectClassReady(objectId: number | null, value: number | null): boolean
 ```
@@ -371,7 +408,7 @@ export function useObjectClassReady(objectId: number | null, value: number | nul
 
 - [ ] Тесты (красные) → `ObjectClassField` → формы → зелёные → коммит.
 
-### Task 5: правка объекта, карточки, справочник
+### Task 6: правка объекта, карточки, справочник
 
 **Files**
 - Create: `frontend/src/components/objects/objectClassCopy.ts` и `objectClassCopy.test.ts`
@@ -383,7 +420,7 @@ export function useObjectClassReady(objectId: number | null, value: number | nul
   `src/pages/objects`, `src/components/standards`, `services/queries.test.tsx`
 
 **Interfaces**
-- Потребляет: типы задачи 4.
+- Потребляет: типы задачи 5.
 - Производит: `objectClassChangeWarning(tenders: number, contracts: number): string | null` — `null`,
   если оба ноль.
 
@@ -407,10 +444,9 @@ export function useObjectClassReady(objectId: number | null, value: number | nul
 **Проверка**
 - `cd frontend && npx vitest run src/components/objects src/pages/contracts/ContractCardPage.test.tsx src/pages/tenders/TenderCardPage.test.tsx src/pages/objects src/components/standards src/services/queries.test.tsx`, `npx tsc -b`, `npx eslint src`.
 - ДО: `ObjectFormDialog.test.tsx` — 22, `objectClassCopy.test.ts` — файла нет,
-  `ContractCardPage.test.tsx` — 54 (55 после слияния PR #120), `TenderCardPage.test.tsx` — 41,
-  `src/pages/objects` — 54, `src/components/standards` — 27, `queries.test.tsx` — 29. ПОСЛЕ:
-  `objectClassCopy.test.ts` — не меньше 7, `ObjectFormDialog.test.tsx` — не меньше 26, прочие — не меньше
-  прежнего, зелёные.
+  `ContractCardPage.test.tsx` — 55 (с PR #120), `TenderCardPage.test.tsx` — 41, `src/pages/objects` — 54,
+  `src/components/standards` — 27, `queries.test.tsx` — 29. ПОСЛЕ: `objectClassCopy.test.ts` — не меньше
+  7, `ObjectFormDialog.test.tsx` — не меньше 26, прочие — не меньше прежнего, зелёные.
 
 - [ ] Тесты (красные) → реализация → зелёные → коммит.
 
@@ -420,22 +456,23 @@ export function useObjectClassReady(objectId: number | null, value: number | nul
 
 | Снятие | Падает |
 |---|---|
-| `create_contract` берёт объект `db.get` вместо `lock_object` | задача 2, две формы с разными классами |
-| `update_contract` берёт замок договора только при `work_type_id` | задача 2, пара `PATCH` с видом и без |
-| `hold_rate_class` без `FOR KEY SHARE` (простое чтение) | задача 2, гонка (а) |
-| `hold_rate_class` — `with_for_update(key_share=True)` без `read=True` | задача 2, два назначения одного класса |
-| `delete_rate_class` без `FOR UPDATE` строки класса | задача 2, гонка (б) |
-| `objects_rate_class_id_fkey` убран из перевода удаления | задача 2, (в) |
-| `update_object` без проверки `object_class_in_use` | задача 2, критерий 8 |
-| `apply_contract_filters` снова по `Contract.rate_class_id` (до задачи 3) | задача 1, критерий 14 |
-| миграция без шага 2 (проверки расхождений) | задача 3, отказ на двух классах |
+| миграция `0033` без шага 2 (проверки расхождений) | задача 1, отказ на двух классах |
+| `apply_contract_filters` снова по `Contract.rate_class_id` (колонка жива до задачи 4) | задача 2, критерий 14 |
+| `_presence_standards_cte` снова по классу договора | задача 2, критерий 10 |
+| `create_contract` берёт объект `db.get` вместо `lock_object` | задача 3, две формы с разными классами |
+| `update_contract` берёт замок договора только при `work_type_id` | задача 3, пара `PATCH` с видом и без |
+| `hold_rate_class` без `FOR KEY SHARE` (простое чтение) | задача 3, гонка (а) |
+| `hold_rate_class` — `with_for_update(key_share=True)` без `read=True` | задача 3, два назначения одного класса |
+| `delete_rate_class` без `FOR UPDATE` строки класса | задача 3, гонка (б) |
+| `objects_rate_class_id_fkey` убран из перевода удаления | задача 3, (в) |
+| `update_object` без проверки `object_class_in_use` | задача 3, критерий 8 |
 
 ## Финал (оркестратор)
 
 - Критерий 1: копия `gca_dev` (`pg_dump` в отдельную базу, стенд только читается) → `alembic upgrade
-  0033`: при объекте Б без класса — отказ с его названием, схема на `0032`; классу объекта Б в копии
+  head`: при объекте Б без класса — отказ `0033` с его названием, схема на `0032`; объекту Б в копии
   задаётся класс → подъём проходит; объекты В и Г — «Жилые - бизнес»; объект А — «Офисы - Prime», строка
-  `WARNING` называет расхождение; роундтрип `0032 ↔ 0033`; `alembic check` чист. Выкатка на стенд —
+  `WARNING` называет расхождение; роундтрип `0032 ↔ 0034`; `alembic check` чист. Выкатка на стенд —
   только после того, как пользователь задаст класс объекту Б.
 - Документация по спеке §6: `AGENTS.md` §4 и новая ревизия в шапке, `docs/AGENTS-revisions.md`,
   `docs/reference/schema.md`, `docs/reference/screens.md`. Страж — `cd backend && uv run python
