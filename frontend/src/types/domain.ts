@@ -247,6 +247,11 @@ export interface ImportJob {
    * вместе со сметами, на `done`, а не заранее.
    */
   estimates_created: number | null;
+  /**
+   * Задание — копия КП победителя: файл задания — весь этап, в смету взят только
+   * блок этого участника. `null` у обычного задания и после удаления отметки.
+   */
+  kp_copy?: { participant: string; stage_no: number; tender_number: string } | null;
   created_at: string | null;
   started_at: string | null;
   finished_at: string | null;

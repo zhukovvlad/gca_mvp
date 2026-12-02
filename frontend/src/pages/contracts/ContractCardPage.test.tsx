@@ -932,3 +932,34 @@ describe("Ссылки и вид работ (спека «Объект перв�
     ).not.toBeInTheDocument();
   });
 });
+
+describe("История загрузок: копия КП победителя (02.12.2026)", () => {
+  it("поясняет файл этапа у копии и подписывает кнопку «файл этапа»; у обычного задания — «скачать»", async () => {
+    const copy: ContractImportJob = {
+      ...sampleImportJobs[0],
+      id: 701,
+      filename: "Этап 2 сводная.xlsx",
+      kp_copy: { participant: "ООО Вымысел", stage_no: 2, tender_number: "Т-77" },
+    };
+    const plain: ContractImportJob = { ...sampleImportJobs[0], id: 702, filename: "обычная.xlsx", kp_copy: null };
+    server.use(
+      http.get("/api/v1/contracts/:id/import-jobs", () => HttpResponse.json([copy, plain]))
+    );
+    const user = userEvent.setup();
+    renderCard();
+    await screen.findByRole("heading", { name: "ГП-2026-001" });
+    await user.click(screen.getByRole("tab", { name: /История загрузок/ }));
+
+    const copyRow = (await screen.findByText("Этап 2 сводная.xlsx")).closest("tr") as HTMLElement;
+    const plainRow = screen.getByText("обычная.xlsx").closest("tr") as HTMLElement;
+    expect(
+      within(copyRow).getByText(
+        /Файл всего этапа 2 тендера № Т-77: в смету взят только блок участника «ООО Вымысел»/
+      )
+    ).toBeInTheDocument();
+    expect(within(copyRow).getByRole("button", { name: /файл этапа/ })).toBeInTheDocument();
+    expect(within(copyRow).queryByRole("button", { name: /скачать/ })).toBeNull();
+    expect(within(plainRow).queryByText(/Файл всего этапа/)).toBeNull();
+    expect(within(plainRow).getByRole("button", { name: /скачать/ })).toBeInTheDocument();
+  });
+});

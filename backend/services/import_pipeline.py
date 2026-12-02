@@ -47,6 +47,7 @@ from models import (
     TenderRound,
 )
 from parser import EstimateParseError, parse_estimate
+from parser.layout import column_set_warning_block, is_contractor_count_warning
 from parser.sanitize_text import NormalizationUnavailableError
 from services.category_resolution import CategoryResolver
 from services.context_routing import RoutingError, route_positions
@@ -229,8 +230,11 @@ def load_job_context(db: Session, job_id: int) -> JobContext:
 
 def _award_copy_data(
     db: Session, contract: Contract, context: JobContext, parsed: dict,
-) -> tuple[dict, str]:
-    """Данные сметы-копии КП победителя и доменное предупреждение (спека Б2 §2.5).
+) -> tuple[dict, str, str | None]:
+    """Данные сметы-копии КП победителя, доменное предупреждение и название его блока (спека Б2 §2.5).
+
+    Название блока (`RoundProjection.title`) нужно, чтобы отфильтровать предупреждения
+    разбора о чужих блоках файла этапа (`_own_parse_warnings`).
 
     Отметка, её оферта, этап и подрядчик читаются заново в сессии B. КП участника
     опознаётся по ИНН блока файла, записанному в отметку (`kp_inn`, спека Б2
@@ -260,7 +264,27 @@ def _award_copy_data(
         f"Смета — копия КП участника «{title}» этапа {stage_no} тендера № {tender_number} "
         f"(файл «{context.filename}»)"
     )
-    return projection.data, warning
+    return projection.data, warning, projection.title
+
+
+def _own_parse_warnings(warnings: list[str], winner_title: str | None) -> list[str]:
+    """Предупреждения разбора файла этапа, относящиеся к смете-копии.
+
+    Отбрасываются только предупреждения о чужих блоках: «один подрядчик, найдено N»
+    (в копии ровно один участник) и набор колонок блока, чьё название — не название
+    блока победителя (блок «Расчетная стоимость» тоже чужой). Остальное остаётся.
+    Опознание текстов — в `parser.layout`, рядом с их порождением.
+    """
+    own = (winner_title or "").strip()
+    kept = []
+    for text in warnings:
+        if is_contractor_count_warning(text):
+            continue
+        block = column_set_warning_block(text)
+        if block is not None and block.strip() != own:
+            continue
+        kept.append(text)
+    return kept
 
 
 def run_import_job(
@@ -335,7 +359,12 @@ def _run_import_job(
         # --- Этап 2: парсинг (без БД) ---
         with storage.get(context.file_key) as handle:
             parse_result = parse(handle)
-        status.add_warnings(list(parse_result.warnings))
+        # Задание копии КП победителя: предупреждения разбора всего файла этапа
+        # пишутся в ветке договора уже отфильтрованными (`_own_parse_warnings`).
+        # Если задание упадёт до этой ветки (ошибка разбора, нет КП участника),
+        # их в нём не будет — они есть у задания загрузки этапа.
+        if context.source_award_id is None:
+            status.add_warnings(list(parse_result.warnings))
         status.record_parse(parse_result.data, parse_result.parser_version)
         deadline.check("парсинг")
 
@@ -351,9 +380,13 @@ def _run_import_job(
                     )
                 data = parse_result.data
                 copy_warnings: list[str] = []
+                parse_warnings: list[str] = []
                 if context.source_award_id is not None:
-                    data, copy_warning = _award_copy_data(db, contract, context, parse_result.data)
+                    data, copy_warning, winner_title = _award_copy_data(
+                        db, contract, context, parse_result.data,
+                    )
                     copy_warnings.append(copy_warning)
+                    parse_warnings = _own_parse_warnings(list(parse_result.warnings), winner_title)
                 owner = contract_estimate_owner(
                     contract, context.amendment_no, source_award_id=context.source_award_id,
                 )
@@ -370,7 +403,7 @@ def _run_import_job(
                     category_resolver=category_resolver,
                 )
                 positions_to_match = outcome.positions_to_match
-                domain_warnings = copy_warnings + outcome.warnings
+                domain_warnings = copy_warnings + parse_warnings + outcome.warnings
                 estimates_created = 1
                 estimate_ids = [outcome.estimate_id]
                 replaced_context_ids = set(outcome.replaced_context_ids)

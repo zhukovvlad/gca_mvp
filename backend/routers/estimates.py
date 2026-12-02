@@ -46,6 +46,7 @@ from models import (
     UserRole,
 )
 from services.estimate_import import find_estimate
+from services.import_owners import kp_copy_of
 from services.import_pipeline import run_import_job
 from storage import Storage, get_storage
 
@@ -104,6 +105,8 @@ def job_response(db: Session, job: ImportJob) -> dict:
             "contract_id": job.contract_id, "amendment_no": job.amendment_no,
             # Смета текущей пары, а не «смета этого job» (прежнее правило).
             "estimate_id": estimate.id if estimate else None,
+            # Копия КП победителя: файл — весь этап, в смету взят один блок.
+            "kp_copy": kp_copy_of(db, job),
         }
     rnd = db.get(TenderRound, job.round_id)
     estimate_ids = list(db.execute(

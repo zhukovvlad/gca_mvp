@@ -57,6 +57,7 @@ from models import (
     TenderRound,
     WorkType,
 )
+from services.import_owners import kp_copy_of
 from services.semantic_cost import event_cap_from
 from services.semantic_reconcile import contexts_of_estimates, reconcile_semantic_jobs
 
@@ -451,6 +452,7 @@ def list_contract_import_jobs(db: Session, contract_id: int) -> list[dict]:
             },
             "estimate_id": estimate_id,
             "is_current": estimate_id is not None,
+            "kp_copy": kp_copy_of(db, job),
             "created_at": iso(job.created_at),
             "started_at": iso(job.started_at),
             "finished_at": iso(job.finished_at),
