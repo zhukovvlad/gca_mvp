@@ -116,17 +116,17 @@ def job_response(db: Session, job: ImportJob) -> dict:
     }
 
 
-def _read_within_limit(upload: UploadFile, max_bytes: int) -> bytes:
+def _read_within_limit(upload: UploadFile, max_bytes: int, *, message: str | None = None) -> bytes:
     """Читает файл целиком, отказывая на превышении лимита (§5).
 
     Читается на один байт больше лимита: так превышение видно, не загружая в
-    память весь присланный поток.
+    память весь присланный поток. `message` — свой текст отказа (у картинок свой предел).
     """
     payload = upload.file.read(max_bytes + 1)
     if len(payload) > max_bytes:
         raise HTTPException(
             status.HTTP_413_CONTENT_TOO_LARGE,
-            f"Файл больше допустимых {settings.UPLOAD_MAX_SIZE_MB} МБ.",
+            message or f"Файл больше допустимых {settings.UPLOAD_MAX_SIZE_MB} МБ.",
         )
     return payload
 

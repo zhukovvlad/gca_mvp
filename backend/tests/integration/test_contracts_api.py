@@ -75,7 +75,7 @@ def contract_payload(factories) -> dict:
     """Валидное минимальное тело создания договора (§2.5, коммерческие условия)."""
     obj = factories.ObjectFactory.create(rate_class=factories.RateClassFactory.create())
     contractor = factories.ContractorFactory.create()
-    return _payload(obj.id, contractor.id)
+    return _payload(obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id)
 
 
 @pytest.fixture
@@ -109,7 +109,7 @@ def test_create_contract_takes_rate_class_from_object_by_default(client, factori
     obj = factories.ObjectFactory.create(rate_class=rate_class)
     contractor = factories.ContractorFactory.create()
 
-    response = client.post("/api/v1/contracts", json=_payload(obj.id, contractor.id))
+    response = client.post("/api/v1/contracts", json=_payload(obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id))
     assert response.status_code == 201
     body = response.json()
     assert body["rate_class_id"] == rate_class.id
@@ -124,7 +124,7 @@ def test_create_contract_explicit_rate_class_overrides_object_default(client, fa
 
     body = client.post(
         "/api/v1/contracts",
-        json=_payload(obj.id, contractor.id, rate_class_id=explicit.id),
+        json=_payload(obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id, rate_class_id=explicit.id),
     ).json()
     assert body["rate_class_title"] == "Класс договора"
 
@@ -134,7 +134,7 @@ def test_create_contract_without_any_rate_class_gives_422(client, factories):
     obj = factories.ObjectFactory.create(rate_class=None)
     contractor = factories.ContractorFactory.create()
 
-    response = client.post("/api/v1/contracts", json=_payload(obj.id, contractor.id))
+    response = client.post("/api/v1/contracts", json=_payload(obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id))
     assert response.status_code == 422
     assert "класс договора обязателен" in response.json()["detail"]
 
@@ -147,7 +147,7 @@ def test_reclassifying_object_does_not_change_existing_contract(client, factorie
     contractor = factories.ContractorFactory.create()
 
     contract_id = client.post(
-        "/api/v1/contracts", json=_payload(obj.id, contractor.id)
+        "/api/v1/contracts", json=_payload(obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id)
     ).json()["id"]
 
     assert client.patch(
@@ -161,7 +161,7 @@ def test_reclassifying_object_does_not_change_existing_contract(client, factorie
 
 def test_create_contract_unknown_object_gives_404(client, factories):
     contractor = factories.ContractorFactory.create()
-    response = client.post("/api/v1/contracts", json=_payload(999_999, contractor.id))
+    response = client.post("/api/v1/contracts", json=_payload(999_999, contractor.id, work_type_id=factories.WorkTypeFactory.create().id))
     assert response.status_code == 404
     assert "Объект" in response.json()["detail"]
 
@@ -175,6 +175,7 @@ def test_duplicate_contract_number_gives_409(client, factories):
         json=_payload(
             contract.object_id,
             contract.contractor_id,
+            work_type_id=factories.WorkTypeFactory.create().id,
             contract_number="ГП-ДУБЛЬ",
             rate_class_id=contract.rate_class_id,
         ),
@@ -200,7 +201,7 @@ def test_total_amount_round_trips_as_string_and_stays_exact(client, factories, d
 
     response = client.post(
         "/api/v1/contracts",
-        json=_payload(obj.id, contractor.id, total_amount="1234567890.12"),
+        json=_payload(obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id, total_amount="1234567890.12"),
     )
     body = response.json()
     assert body["total_amount"] == "1234567890.12"
@@ -216,7 +217,7 @@ def test_total_amount_is_a_string_in_list_and_card_too(client, factories):
     obj = factories.ObjectFactory.create(rate_class=factories.RateClassFactory.create())
     contractor = factories.ContractorFactory.create()
     contract_id = client.post(
-        "/api/v1/contracts", json=_payload(obj.id, contractor.id, total_amount="10.05")
+        "/api/v1/contracts", json=_payload(obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id, total_amount="10.05")
     ).json()["id"]
 
     card = client.get(f"/api/v1/contracts/{contract_id}")
@@ -236,7 +237,7 @@ def test_total_amount_as_float_is_rejected(client, factories):
 
     response = client.post(
         "/api/v1/contracts",
-        json=_payload(obj.id, contractor.id, total_amount=1234.56),
+        json=_payload(obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id, total_amount=1234.56),
     )
     assert response.status_code == 422
     assert "float" in response.text
@@ -247,7 +248,7 @@ def test_negative_total_amount_gives_422_not_integrity_error(client, factories):
     contractor = factories.ContractorFactory.create()
 
     response = client.post(
-        "/api/v1/contracts", json=_payload(obj.id, contractor.id, total_amount="-1")
+        "/api/v1/contracts", json=_payload(obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id, total_amount="-1")
     )
     assert response.status_code == 422
 
@@ -564,9 +565,10 @@ def test_rejected_contract_patch_leaves_nothing_behind(client):
     contractor_id = client.post(
         "/api/v1/contractors", json={"title": "Подрядчик", "inn": "222000222000"}
     ).json()["id"]
+    work_type_id = client.post("/api/v1/work-types", json={"title": "Вид для правки"}).json()["id"]
     contract_id = client.post(
         "/api/v1/contracts",
-        json=_payload(object_id, contractor_id, signer="Иванов И.И."),
+        json=_payload(object_id, contractor_id, work_type_id=work_type_id, signer="Иванов И.И."),
     ).json()["id"]
 
     # Объект существует и будет присвоен, а номер договора пустой — отказ приходит

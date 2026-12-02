@@ -47,7 +47,7 @@ pytestmark = pytest.mark.integration
 # Независимые литералы: эталон не вычисляется кодом, который проверяется.
 CARD_KEYS_BEFORE_AWARDS = {
     "id", "tender_number", "title", "notes", "object_id", "object_title", "object_address",
-    "rate_class_id", "rate_class_title", "created_at", "rounds", "participants", "cells",
+    "rate_class_id", "rate_class_title", "created_at", "rounds", "participants", "cells", "work_type",
 }
 AWARD_KEYS = {
     "id", "offer_id", "package_id", "contractor_id", "contractor_title", "contractor_inn", "round_id",

@@ -81,6 +81,7 @@ export function WinnerBanner({ card }: { card: TenderCard }) {
             award,
             objectId: card.object_id,
             objectTitle: card.object_title,
+            workType: card.work_type,
           }}
           onCreated={(contract) => navigate(`/contracts/${contract.id}`)}
         />

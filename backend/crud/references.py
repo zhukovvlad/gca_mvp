@@ -34,13 +34,25 @@ from crud.common import (
     rollback_on_domain_error,
     translating_integrity,
 )
-from models import Contract, Contractor, ObjectModel, OfferPackage, Proposal, RateClass, RateStandard
+from models import (
+    Contract,
+    Contractor,
+    ObjectImage,
+    ObjectModel,
+    OfferPackage,
+    Proposal,
+    RateClass,
+    RateStandard,
+    Tender,
+    WorkType,
+)
 from utils import canonicalize_inn
 
 log = logging.getLogger(__name__)
 
 _UNIQUE_MESSAGES = {
     "uq_rate_classes_title": "Класс объектов с таким названием уже есть.",
+    "uq_work_types_title_ci": "Вид работ с таким названием уже есть.",
     "uq_objects_title": "Объект с таким названием уже есть.",
     "uq_contractors_inn": "Подрядчик с таким БИН/ИНН уже есть.",
 }
@@ -162,10 +174,124 @@ def delete_rate_class(db: Session, rate_class_id: int) -> None:
 
 
 # ---------------------------------------------------------------------------
+#  Виды работ (спека «Объект первым» §3.1)
+# ---------------------------------------------------------------------------
+
+def _work_type_dict(wt: WorkType, tenders: int, contracts: int) -> dict:
+    return {
+        "id": wt.id,
+        "title": wt.title,
+        "tenders_count": tenders,
+        "contracts_count": contracts,
+        "created_at": iso(wt.created_at),
+        "updated_at": iso(wt.updated_at),
+    }
+
+
+def work_type_ref(wt: WorkType | None) -> dict | None:
+    """Короткая ссылка на вид для чужих ответов: `{id, title}` либо `None`."""
+    return None if wt is None else {"id": wt.id, "title": wt.title}
+
+
+def _work_types_with_counts() -> sa.Select:
+    return sa.select(
+        WorkType,
+        _count_of(Tender.work_type_id, WorkType.id),
+        _count_of(Contract.work_type_id, WorkType.id),
+    )
+
+
+def list_work_types(db: Session) -> list[dict]:
+    """Все виды работ по названию без учёта регистра, со счётчиками использования."""
+    rows = db.execute(
+        _work_types_with_counts().order_by(sa.func.lower(WorkType.title), WorkType.id)
+    ).all()
+    return [_work_type_dict(*row) for row in rows]
+
+
+def get_work_type(db: Session, work_type_id: int) -> WorkType:
+    wt = db.get(WorkType, work_type_id)
+    if wt is None:
+        raise DomainError(404, f"Вид работ {work_type_id} не найден.")
+    return wt
+
+
+def _get_work_type_dict(db: Session, work_type_id: int) -> dict:
+    row = db.execute(_work_types_with_counts().where(WorkType.id == work_type_id)).one_or_none()
+    if row is None:
+        raise DomainError(404, f"Вид работ {work_type_id} не найден.")
+    return _work_type_dict(*row)
+
+
+def _check_work_type_title_free(db: Session, title: str, *, own_id: int | None = None) -> None:
+    """Предпроверка дубля по `lower(btrim)`; страховка от гонки — индекс."""
+    query = sa.select(WorkType.id).where(
+        sa.func.lower(sa.func.btrim(WorkType.title)) == sa.func.lower(title)
+    )
+    if own_id is not None:
+        query = query.where(WorkType.id != own_id)
+    if db.execute(query.limit(1)).first() is not None:
+        raise DomainError(409, _UNIQUE_MESSAGES["uq_work_types_title_ci"])
+
+
+def create_work_type(db: Session, *, title: str) -> dict:
+    title = require_text(title, "Название")
+    _check_work_type_title_free(db, title)
+    wt = WorkType(title=title)
+    db.add(wt)
+    with translating_integrity(db, _UNIQUE_MESSAGES):
+        db.commit()
+    log.info("work_type_created id=%s title=%s", wt.id, wt.title)
+    return _get_work_type_dict(db, wt.id)
+
+
+def update_work_type(db: Session, work_type_id: int, *, title: str) -> dict:
+    wt = get_work_type(db, work_type_id)
+    title = require_text(title, "Название")
+    _check_work_type_title_free(db, title, own_id=wt.id)
+    wt.title = title
+    with translating_integrity(db, _UNIQUE_MESSAGES):
+        db.commit()
+    log.info("work_type_updated id=%s", work_type_id)
+    return _get_work_type_dict(db, work_type_id)
+
+
+def delete_work_type(db: Session, work_type_id: int) -> None:
+    """Удалить вид. Отказ, если на него ссылаются тендеры или договоры."""
+    wt = get_work_type(db, work_type_id)
+    tenders = db.query(Tender).filter(Tender.work_type_id == wt.id).count()
+    contracts = db.query(Contract).filter(Contract.work_type_id == wt.id).count()
+    if tenders or contracts:
+        raise DomainError(
+            409,
+            f"Вид работ «{wt.title}» удалить нельзя: на него ссылаются тендеры ({tenders}) "
+            f"и договоры ({contracts}).",
+        )
+    title = wt.title
+    db.delete(wt)
+    # Страховка от гонки: ссылку, появившуюся между проверкой и DELETE, держит FK RESTRICT.
+    with translating_integrity(db, {
+        "fk_tenders_work_type": f"Вид работ «{title}» удалить нельзя: на него уже ссылаются.",
+        "fk_contracts_work_type": f"Вид работ «{title}» удалить нельзя: на него уже ссылаются.",
+    }):
+        db.commit()
+    log.info("work_type_deleted id=%s", work_type_id)
+
+
+# ---------------------------------------------------------------------------
 #  Объекты
 # ---------------------------------------------------------------------------
 
-def _object_dict(obj: ObjectModel, contracts: int, rate_class_title: str | None) -> dict:
+def _object_dict(
+    obj: ObjectModel,
+    contracts: int,
+    tenders: int,
+    rate_class_title: str | None,
+    image_id: int | None,
+    image_title: str | None,
+    image_width: int | None,
+    image_height: int | None,
+) -> dict:
     return {
         "id": obj.id,
         "title": obj.title,
@@ -177,6 +303,12 @@ def _object_dict(obj: ObjectModel, contracts: int, rate_class_title: str | None)
         "area_total_sp": obj.area_total_sp,
         "area_useful_sp": obj.area_useful_sp,
         "contracts_count": contracts,
+        "tenders_count": tenders,
+        "image": None if image_id is None else {
+            "id": image_id, "title": image_title, "width": image_width, "height": image_height,
+        },
+        # Объект с договорами или тендерами не удаляется (спека «Объект первым» §3.4).
+        "can_delete": contracts == 0 and tenders == 0,
         "created_at": iso(obj.created_at),
         "updated_at": iso(obj.updated_at),
     }
@@ -186,8 +318,14 @@ def _objects_select():
     return sa.select(
         ObjectModel,
         _count_of(Contract.object_id, ObjectModel.id),
+        _count_of(Tender.object_id, ObjectModel.id),
         RateClass.title,
-    ).outerjoin(RateClass, RateClass.id == ObjectModel.rate_class_id)
+        ObjectImage.id,
+        ObjectImage.title,
+        ObjectImage.width,
+        ObjectImage.height,
+    ).outerjoin(RateClass, RateClass.id == ObjectModel.rate_class_id
+    ).outerjoin(ObjectImage, ObjectImage.id == ObjectModel.image_id)
 
 
 def list_objects(db: Session, *, q: str | None = None, page: int = 1, page_size: int = 20) -> dict:
@@ -223,6 +361,15 @@ def _resolve_rate_class(db: Session, rate_class_id: int | None) -> int | None:
         return None
     get_rate_class(db, rate_class_id)   # 404, если класса нет
     return rate_class_id
+
+
+def _resolve_image(db: Session, image_id: int | None) -> int | None:
+    """Картинка библиотеки по id: `None` снимает, несуществующая — 404."""
+    if image_id is None:
+        return None
+    if db.get(ObjectImage, image_id) is None:
+        raise DomainError(404, f"Картинка {image_id} не найдена.")
+    return image_id
 
 
 def validate_area_pair(above: Decimal | None, under: Decimal | None) -> None:
@@ -293,11 +440,13 @@ def create_object(
     area_aboveground_sp: Decimal | None = None,
     area_underground_sp: Decimal | None = None,
     area_useful_sp: Decimal | None = None,
+    image_id: int | None = None,
 ) -> dict:
     title = require_text(title, "Название")
     validate_area_pair(area_aboveground_sp, area_underground_sp)
     validate_useful_area(area_aboveground_sp, area_underground_sp, area_useful_sp)
     rate_class_id = _resolve_rate_class(db, rate_class_id)
+    image_id = _resolve_image(db, image_id)
     if db.query(ObjectModel).filter(ObjectModel.title == title).first():
         raise DomainError(409, _UNIQUE_MESSAGES["uq_objects_title"])
 
@@ -307,6 +456,7 @@ def create_object(
         title=title,
         address=(address or "").strip(),
         rate_class_id=rate_class_id,
+        image_id=image_id,
         area_aboveground_sp=area_aboveground_sp,
         area_underground_sp=area_underground_sp,
         area_useful_sp=area_useful_sp,
@@ -329,6 +479,7 @@ def update_object(
     area_aboveground_sp=UNSET,
     area_underground_sp=UNSET,
     area_useful_sp=UNSET,
+    image_id=UNSET,
 ) -> dict:
     obj = db.get(ObjectModel, object_id)
     if obj is None:
@@ -344,6 +495,8 @@ def update_object(
             obj.address = (address or "").strip()
         if rate_class_id is not UNSET:
             obj.rate_class_id = _resolve_rate_class(db, rate_class_id)
+        if image_id is not UNSET:
+            obj.image_id = _resolve_image(db, image_id)
         if area_aboveground_sp is not UNSET:
             obj.area_aboveground_sp = area_aboveground_sp
         if area_underground_sp is not UNSET:
@@ -365,14 +518,21 @@ def delete_object(db: Session, object_id: int) -> None:
     if obj is None:
         raise DomainError(404, f"Объект {object_id} не найден.")
     contracts = db.query(Contract).filter(Contract.object_id == obj.id).count()
-    if contracts:
+    tenders = db.query(Tender).filter(Tender.object_id == obj.id).count()
+    if contracts or tenders:
         raise DomainError(
             409,
-            f"Объект «{obj.title}» удалить нельзя: на него ссылаются договоры "
-            f"({contracts}). Сначала удалите или перенесите договоры.",
+            f"Объект «{obj.title}» удалить нельзя: на него ссылаются договоры ({contracts}) "
+            f"и тендеры ({tenders}).",
         )
     db.delete(obj)
-    db.commit()
+    # Страховка от гонки: договор или тендер, появившийся между проверкой и DELETE,
+    # держит FK RESTRICT; картинка библиотеки объектом не удаляется.
+    with translating_integrity(db, {
+        "contracts_object_id_fkey": f"Объект «{obj.title}» удалить нельзя: на него уже ссылаются.",
+        "tenders_object_id_fkey": f"Объект «{obj.title}» удалить нельзя: на него уже ссылаются.",
+    }):
+        db.commit()
     log.info("object_deleted id=%s", object_id)
 
 

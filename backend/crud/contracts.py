@@ -38,6 +38,7 @@ from crud.common import (
     rollback_on_domain_error,
     translating_integrity,
 )
+from crud.references import get_work_type
 from models import (
     TERMINAL_IMPORT_JOB_STATUSES,
     Contract,
@@ -54,6 +55,7 @@ from models import (
     Tender,
     TenderAward,
     TenderRound,
+    WorkType,
 )
 from services.semantic_cost import event_cap_from
 from services.semantic_reconcile import contexts_of_estimates, reconcile_semantic_jobs
@@ -90,6 +92,8 @@ def _contract_row_dict(
     contractor_title: str,
     rate_class_title: str,
     estimates_count: int,
+    work_type_id: int | None,
+    work_type_title: str | None,
 ) -> dict:
     """Договор для списка: без вложенных сущностей, но с их названиями."""
     return {
@@ -106,6 +110,7 @@ def _contract_row_dict(
         "signed_date": iso(contract.signed_date),
         "total_amount": contract.total_amount,
         "estimates_count": estimates_count,
+        "work_type": None if work_type_id is None else {"id": work_type_id, "title": work_type_title},
         "created_at": iso(contract.created_at),
         "updated_at": iso(contract.updated_at),
     }
@@ -115,7 +120,8 @@ def _contracts_select():
     """Договор + названия связанных сущностей + число смет.
 
     Все три FK объявлены NOT NULL, поэтому join-ы внутренние: договора без
-    объекта, подрядчика или класса не существует.
+    объекта, подрядчика или класса не существует. Вид работ необязателен у
+    договоров до фичи «Объект первым» — join внешний.
     """
     estimates_count = (
         sa.select(sa.func.count())
@@ -123,10 +129,14 @@ def _contracts_select():
         .scalar_subquery()
     )
     return (
-        sa.select(Contract, ObjectModel.title, Contractor.title, RateClass.title, estimates_count)
+        sa.select(
+            Contract, ObjectModel.title, Contractor.title, RateClass.title, estimates_count,
+            WorkType.id, WorkType.title,
+        )
         .join(ObjectModel, ObjectModel.id == Contract.object_id)
         .join(Contractor, Contractor.id == Contract.contractor_id)
         .join(RateClass, RateClass.id == Contract.rate_class_id)
+        .outerjoin(WorkType, WorkType.id == Contract.work_type_id)
     )
 
 
@@ -398,6 +408,10 @@ def get_contract_dict(db: Session, contract_id: int) -> dict:
     body["estimates"] = _estimates_of(db, contract_id)
     body["tender_basis"] = tender_basis_of(db, row[0])
     body["estimate_origin"] = estimate_origin_of(db, row[0])
+    # Локальный импорт: `crud.tender_awards` сам зависит от этого модуля.
+    from crud.tender_awards import award_kp_available
+
+    body["can_take_award_kp"] = contract_id in award_kp_available(db, [contract_id])
     return body
 
 
@@ -470,6 +484,7 @@ def create_contract(
     contractor_id: int,
     contract_number: str,
     signed_date: dt.date,
+    work_type_id: int,
     rate_class_id: int | None = None,
     title: str | None = None,
     signer: str | None = None,
@@ -482,7 +497,8 @@ def create_contract(
     retention_pct: Decimal | None = None,
     retention_note: str | None = None,
 ) -> dict:
-    """Создать договор. `rate_class_id` по умолчанию — класс объекта (§4)."""
+    """Создать договор. `rate_class_id` по умолчанию — класс объекта (§4);
+    вид работ обязателен (спека «Объект первым» §3.3)."""
     contract_number = require_text(contract_number, "Номер договора")
 
     obj = db.get(ObjectModel, object_id)
@@ -490,6 +506,7 @@ def create_contract(
         raise DomainError(404, f"Объект {object_id} не найден.")
     if db.get(Contractor, contractor_id) is None:
         raise DomainError(404, f"Подрядчик {contractor_id} не найден.")
+    get_work_type(db, work_type_id)
     snapshot_class = _resolve_snapshot_rate_class(db, obj=obj, rate_class_id=rate_class_id)
 
     if db.query(Contract).filter(Contract.contract_number == contract_number).first():
@@ -499,6 +516,7 @@ def create_contract(
         object_id=object_id,
         contractor_id=contractor_id,
         rate_class_id=snapshot_class,
+        work_type_id=work_type_id,
         contract_number=contract_number,
         title=(title or "").strip() or None,
         signer=(signer or "").strip() or None,
@@ -555,6 +573,34 @@ def _refuse_if_parties_locked(db: Session, contract: Contract, *, object_id, con
     )
 
 
+def _lock_contract(db: Session, contract_id: int) -> Contract:
+    """Договор `FOR UPDATE` с перечитыванием: identity map отдал бы объект,
+    загруженный ДО замка, и «привязан ли договор» решалось бы по устаревшему."""
+    contract = db.execute(
+        sa.select(Contract).where(Contract.id == contract_id)
+        .with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if contract is None:
+        raise DomainError(404, f"Договор {contract_id} не найден.")
+    return contract
+
+
+def _refuse_if_work_type_locked(db: Session, contract: Contract, work_type_id: int) -> None:
+    """У привязанного договора вид работ меняется в тендере: отказ только на
+    СМЕНУ значения, то же значение проходит (`contract_work_type_locked`)."""
+    if contract.tender_award_id is None or work_type_id == contract.work_type_id:
+        return
+    tender_number = db.execute(
+        sa.select(Tender.tender_number).select_from(TenderAward)
+        .join(Tender, Tender.id == TenderAward.tender_id)
+        .where(TenderAward.id == contract.tender_award_id)
+    ).scalar_one()
+    raise DomainError(
+        409, f"Вид работ договора по тендеру № {tender_number} меняется в тендере.",
+        code="contract_work_type_locked",
+    )
+
+
 def update_contract(
     db: Session,
     contract_id: int,
@@ -574,19 +620,31 @@ def update_contract(
     bank_guarantee_note=UNSET,
     retention_pct=UNSET,
     retention_note=UNSET,
+    work_type_id=UNSET,
 ) -> dict:
     """Правка карточки. Все поля опциональны; непереданные не меняются.
 
     Класс правится намеренно: снимок защищает историю от **переклассификации
     объекта** (§4), а не от исправления опечатки в самой карточке.
+
+    Вид работ — единственное поле, при котором договор берётся `FOR UPDATE` с
+    перечитыванием: решение «привязан ли договор» принимается по свежей строке
+    (спека «Объект первым» §3.3, «Сериализация вида работ пары»). Правка без
+    `work_type_id` замка не берёт — прежний путь не меняется.
     """
-    contract = get_contract(db, contract_id)
+    contract = get_contract(db, contract_id) if work_type_id is UNSET else _lock_contract(db, contract_id)
 
     # Поля применяются по одному, а отказать может любое из последующих —
     # например пустой номер договора после уже присвоенного объекта. Без откага
     # отвергнутая правка оставалась бы видимой в этой сессии.
     with rollback_on_domain_error(db):
         _refuse_if_parties_locked(db, contract, object_id=object_id, contractor_id=contractor_id)
+        if work_type_id is not UNSET:
+            # Договор уже взят замком выше; существование вида (404) проверяется
+            # раньше решения «заперт» (409) — но после замка, по перечитанной строке.
+            get_work_type(db, work_type_id)
+            _refuse_if_work_type_locked(db, contract, work_type_id)
+            contract.work_type_id = work_type_id
         if object_id is not UNSET:
             if db.get(ObjectModel, object_id) is None:
                 raise DomainError(404, f"Объект {object_id} не найден.")
@@ -648,6 +706,30 @@ def _refuse_if_estimate_is_copy(db: Session, contract: Contract) -> None:
         raise DomainError(409, _ESTIMATE_IS_COPY_TEXT, code=_ESTIMATE_IS_COPY_CODE)
 
 
+def refuse_if_import_active(db: Session, contract_id: int) -> None:
+    """Незавершённое задание импорта договора ЛЮБОГО номера допсоглашения —
+    `contract_import_active`. Индекс `uq_import_jobs_active_pair` различает пары
+    `(договор, номер ДС)`, поэтому по одному ему задание ДС № 1 рядом с новым
+    заданием основной сметы не остановит: нужна эта предметная проверка по всем
+    заданиям договора (отвязка и «взять смету из КП»)."""
+    active_job_id = db.execute(
+        sa.select(ImportJob.id)
+        .where(
+            ImportJob.contract_id == contract_id,
+            ImportJob.status.notin_([s.value for s in TERMINAL_IMPORT_JOB_STATUSES]),
+        )
+        .order_by(ImportJob.id)
+        .limit(1)
+    ).scalar_one_or_none()
+    if active_job_id is not None:
+        raise DomainError(
+            409,
+            f"Импорт сметы этого договора выполняется (задание {active_job_id}). Дождитесь "
+            "завершения и повторите.",
+            code="contract_import_active",
+        )
+
+
 def unlink_tender_award(db: Session, contract_id: int) -> dict:
     """Отвязать договор от отметки победителя (спека Б2 §2.4); отдаёт карточку.
 
@@ -669,22 +751,7 @@ def unlink_tender_award(db: Session, contract_id: int) -> dict:
     with rollback_on_domain_error(db):
         if contract.tender_award_id is None:
             raise DomainError(409, "Договор не привязан к тендеру.", code="contract_not_linked")
-        active_job_id = db.execute(
-            sa.select(ImportJob.id)
-            .where(
-                ImportJob.contract_id == contract_id,
-                ImportJob.status.notin_([s.value for s in TERMINAL_IMPORT_JOB_STATUSES]),
-            )
-            .order_by(ImportJob.id)
-            .limit(1)
-        ).scalar_one_or_none()
-        if active_job_id is not None:
-            raise DomainError(
-                409,
-                f"Импорт сметы этого договора выполняется (задание {active_job_id}). Дождитесь "
-                "завершения и повторите.",
-                code="contract_import_active",
-            )
+        refuse_if_import_active(db, contract_id)
         _refuse_if_estimate_is_copy(db, contract)
     contract.tender_award_id = None
     with translating_integrity(

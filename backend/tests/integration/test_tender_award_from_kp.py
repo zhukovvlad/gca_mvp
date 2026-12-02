@@ -121,6 +121,7 @@ def scene(committing_db, committing_factories, committing_session_factory, tmp_s
         replace=False, unit_resolver=UnitResolver(db), category_resolver=CategoryResolver.from_db(db),
     )
     user = f.UserFactory.create(role=UserRole.admin)
+    work_type = f.WorkTypeFactory.create()
     db.commit()
 
     def offer_id(inn):
@@ -137,7 +138,7 @@ def scene(committing_db, committing_factories, committing_session_factory, tmp_s
         sf=committing_session_factory, db=db, f=f, storage=tmp_storage, payload=payload,
         tender_id=tender.id, tender_number=tender.tender_number, object_id=tender.object_id,
         tender_class_id=tender.rate_class_id, object_class_id=class_b.id, round_id=rnd.id,
-        stage_job_id=stage_job.id, stage_key=key, user_id=user.id,
+        stage_job_id=stage_job.id, stage_key=key, user_id=user.id, work_type_id=work_type.id,
         offer_a=offer_id(INN_A), offer_b=offer_id(INN_B), offer_c=offer_id(INN_C),
         contractor_a=contractor_id(INN_A), contractor_b=contractor_id(INN_B),
         contractor_c=contractor_id(INN_C),
@@ -171,6 +172,8 @@ def _fields(number="ГП-КП-1", **overrides) -> crud_awards.ContractFromAwardF
 
 def _create(s, award_id=None, **field_overrides):
     award = award_id if award_id is not None else _award(s)
+    # Тендер сцены без вида работ: «Завести договор» требует его в поле (спека «Объект первым» §3.3).
+    field_overrides.setdefault("work_type_id", s.work_type_id)
     with s.sf() as db:
         return crud_awards.create_contract_from_award(
             db, s.storage, s.tender_id, award, fields=_fields(**field_overrides),

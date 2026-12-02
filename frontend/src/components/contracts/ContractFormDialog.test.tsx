@@ -15,6 +15,12 @@ import { handlerState } from "@/test/handlers";
 import { server } from "@/test/server";
 import { createTestQueryClient, renderWithProviders, waitForDialogFocus } from "@/test/utils";
 
+/** Вид работ выбирается из справочника (MSW: «Фасады» — id 5, «Кровля» — id 6). */
+async function pickWorkType(user: ReturnType<typeof userEvent.setup>, name: RegExp = /Фасады/) {
+  await user.click(screen.getByRole("combobox", { name: /Вид работ/ }));
+  await user.click(await screen.findByRole("option", { name }));
+}
+
 /**
  * Поиск в комбобоксе объекта/подрядчика (разбор внешнего ревью).
  *
@@ -289,6 +295,7 @@ describe("Форма договора: объект заводится черн�
     await user.click(await screen.findByText("ООО СтройПодряд"));
     await user.type(screen.getByLabelText("Номер договора"), "ГП-2026-777");
     await user.type(screen.getByLabelText("Дата подписания"), "2026-05-01");
+    await pickWorkType(user);
     await user.click(screen.getByRole("button", { name: "Создать договор" }));
 
     await waitFor(() => expect(body).toBeDefined());
@@ -401,7 +408,47 @@ describe("Форма договора: класс как снимок (§4)", ()
     expect(submit).toBeDisabled();
 
     await user.type(screen.getByLabelText("Дата подписания"), "2026-05-01");
+    // Всё заполнено, кроме вида работ: он обязателен при создании (спека §4.4).
+    expect(submit).toBeDisabled();
+
+    await pickWorkType(user);
     await waitFor(() => expect(submit).toBeEnabled());
+  });
+
+  it("создание без вида работ недоступно, и условие названо у поля", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
+    await waitForDialogFocus();
+
+    expect(await screen.findByText("Без вида работ договор не создать")).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: /Вид работ/ }));
+    await user.click(await screen.findByRole("option", { name: /Кровля/ }));
+    expect(screen.queryByText("Без вида работ договор не создать")).not.toBeInTheDocument();
+  });
+
+  it("выбранный вид уходит в POST своим id", async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.post("/api/v1/contracts", async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ id: 7 }, { status: 201 });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
+    await waitForDialogFocus();
+
+    await user.click(await screen.findByRole("combobox", { name: /Объект/ }));
+    await user.click(await screen.findByText("ЖК Северный"));
+    await user.click(screen.getByRole("combobox", { name: /Подрядчик/ }));
+    await user.click(await screen.findByText("ООО СтройПодряд"));
+    await user.type(screen.getByLabelText("Номер договора"), "ГП-2026-004");
+    await user.type(screen.getByLabelText("Дата подписания"), "2026-05-01");
+    await pickWorkType(user, /Кровля/);
+    await user.click(screen.getByRole("button", { name: "Создать договор" }));
+
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body!.work_type_id).toBe(6);
   });
 });
 
@@ -500,6 +547,7 @@ describe("Форма договора: класса ещё нет в систе�
     await user.click(await screen.findByText("ООО СтройПодряд"));
     await user.type(screen.getByLabelText("Номер договора"), "ПМ-1-СМР");
     await user.type(screen.getByLabelText("Дата подписания"), "2025-02-20");
+    await pickWorkType(user);
 
     // Всё заполнено, но класс взять негде — форма говорит об этом сама, а не
     // отправляет запрос ради 422.
@@ -536,6 +584,7 @@ describe("Форма договора: класса ещё нет в систе�
     await user.click(await screen.findByText("ООО СтройПодряд"));
     await user.type(screen.getByLabelText("Номер договора"), "ПМ-2-СМР");
     await user.type(screen.getByLabelText("Дата подписания"), "2025-02-20");
+    await pickWorkType(user);
 
     await createClassViaDraft(user, "Административные");
 
@@ -791,6 +840,8 @@ describe("Форма договора: коммерческие условия (
     await userEvent.click(await screen.findByText("ООО СтройПодряд"));
     await userEvent.type(screen.getByLabelText("Номер договора"), "ГП-2026-003");
     await userEvent.type(screen.getByLabelText("Дата подписания"), "2026-05-01");
+    await userEvent.click(screen.getByRole("combobox", { name: /Вид работ/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /Фасады/ }));
   }
 
   it("секция условий свёрнута по умолчанию", async () => {
@@ -866,6 +917,8 @@ describe("Форма договора: из отметки победителя 
     award: sampleTenderAward,
     objectId: 11,
     objectTitle: "ЖК Южный",
+    // У тендера вид есть: договор получает его, поле заперто (спека §4.4).
+    workType: { id: 5, title: "Фасады" },
   };
 
   async function fillNumberAndDate(user: ReturnType<typeof userEvent.setup>) {
@@ -1161,5 +1214,199 @@ describe("Форма договора: запертые стороны связ�
     expect(await screen.findByRole("combobox", { name: /Объект/ })).toBeEnabled();
     expect(screen.getByRole("combobox", { name: /Подрядчик/ })).toBeEnabled();
     expect(screen.queryByText(/берутся из тендера/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Форма договора: вид работ при заведении по отметке (спека «Объект первым» §4.4)", () => {
+  const withType = {
+    tenderId: 300,
+    tenderNumber: "Т-2026-001",
+    award: sampleTenderAward,
+    objectId: 11,
+    objectTitle: "ЖК Южный",
+    workType: { id: 5, title: "Фасады" },
+  };
+  const withoutType = { ...withType, workType: null };
+
+  async function fillNumberAndDate(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByLabelText("Номер договора"), "45/2026-ГП");
+    await user.type(screen.getByLabelText("Дата подписания"), "2026-06-26");
+  }
+
+  it("при виде у тендера — LockedField «{вид} · по тендеру № {n}», work_type_id не уходит", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} fromAward={withType} />);
+    await waitForDialogFocus();
+    await waitFor(() =>
+      expect(screen.getByTestId("locked-class")).toHaveTextContent("Промышленные")
+    );
+
+    expect(screen.getByTestId("locked-work-type")).toHaveTextContent(
+      "Фасады · по тендеру № Т-2026-001"
+    );
+    expect(screen.queryByRole("combobox", { name: /Вид работ/ })).not.toBeInTheDocument();
+
+    await fillNumberAndDate(user);
+    await user.click(screen.getByRole("button", { name: "Создать договор" }));
+
+    await waitFor(() => expect(handlerState.lastAwardContract).not.toBeNull());
+    expect(Object.keys(handlerState.lastAwardContract?.body ?? {})).not.toContain("work_type_id");
+  });
+
+  it("без вида у тендера — обязательный выбор, уходит выбранный", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ContractFormDialog open onOpenChange={() => {}} fromAward={withoutType} />
+    );
+    await waitForDialogFocus();
+    await waitFor(() =>
+      expect(screen.getByTestId("locked-class")).toHaveTextContent("Промышленные")
+    );
+    await fillNumberAndDate(user);
+
+    // Реквизиты и класс есть, вида нет — отправка закрыта, причина названа текстом §3.3.
+    const submit = screen.getByRole("button", { name: "Создать договор" });
+    expect(submit).toBeDisabled();
+    expect(screen.queryByTestId("locked-work-type")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("У тендера № Т-2026-001 не указан вид работ — выберите его.")
+    ).toBeInTheDocument();
+
+    await pickWorkType(user, /Кровля/);
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
+
+    await waitFor(() => expect(handlerState.lastAwardContract).not.toBeNull());
+    expect(handlerState.lastAwardContract?.body.work_type_id).toBe(6);
+  });
+});
+
+describe("Форма договора: вид работ в правке (спека «Объект первым» §4.4)", () => {
+  it("привязанный договор — LockedField с номером тендера, выбора нет и work_type_id не уходит", async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.patch("/api/v1/contracts/:id", async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(linkedContractCard("uploaded_separately"));
+      })
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ContractFormDialog
+        open
+        onOpenChange={() => {}}
+        contract={linkedContractCard("uploaded_separately")}
+        lockedParties={{ hint: "Объект и подрядчик берутся из тендера." }}
+      />
+    );
+    await waitForDialogFocus();
+
+    expect(await screen.findByTestId("locked-work-type")).toHaveTextContent(
+      "Фасады · по тендеру № Т-2026-001"
+    );
+    expect(screen.queryByRole("combobox", { name: /Вид работ/ })).not.toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText("Подписант"));
+    await user.type(screen.getByLabelText("Подписант"), "Петров П.П.");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(body).toBeDefined());
+    expect(Object.keys(body!)).not.toContain("work_type_id");
+  });
+
+  it("непривязанный договор — вид показан, смена уходит в запрос", async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.patch("/api/v1/contracts/:id", async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(sampleContractCard);
+      })
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ContractFormDialog open onOpenChange={() => {}} contract={sampleContractCard} />
+    );
+    await waitForDialogFocus();
+
+    const field = await screen.findByRole("combobox", { name: /Вид работ/ });
+    expect(field).toHaveTextContent("Фасады");
+    expect(screen.queryByTestId("locked-work-type")).not.toBeInTheDocument();
+    // Снять нельзя: пункта «без вида» нет.
+    await user.click(field);
+    await screen.findByRole("option", { name: /Кровля/ });
+    expect(screen.queryByRole("option", { name: /без вида|не указан/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("option", { name: /Кровля/ }));
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body!.work_type_id).toBe(6);
+  });
+
+  it("непривязанный договор без смены вида не шлёт work_type_id: правка без замка", async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.patch("/api/v1/contracts/:id", async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(sampleContractCard);
+      })
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ContractFormDialog open onOpenChange={() => {}} contract={sampleContractCard} />
+    );
+    await waitForDialogFocus();
+
+    await user.clear(await screen.findByLabelText("Подписант"));
+    await user.type(screen.getByLabelText("Подписант"), "Петров П.П.");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(body).toBeDefined());
+    expect(Object.keys(body!)).not.toContain("work_type_id");
+  });
+});
+
+describe("Форма договора: запертый объект (спека «Объект первым» §4.4)", () => {
+  const lockedObject = { id: 10, title: "ЖК Северный" };
+
+  it("поле объекта — LockedField, выбора объекта нет", async () => {
+    renderWithProviders(
+      <ContractFormDialog open onOpenChange={() => {}} lockedObject={lockedObject} />
+    );
+
+    expect(await screen.findByTestId("locked-object")).toHaveTextContent("ЖК Северный");
+    expect(screen.queryByRole("combobox", { name: /Объект/ })).not.toBeInTheDocument();
+    // Подрядчик остаётся выбором: заперт только объект.
+    expect(screen.getByRole("combobox", { name: /Подрядчик/ })).toBeEnabled();
+  });
+
+  it("в запросе — id запертого объекта, класс берётся у объекта", async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.post("/api/v1/contracts", async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ id: 7 }, { status: 201 });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ContractFormDialog open onOpenChange={() => {}} lockedObject={lockedObject} />
+    );
+    await waitForDialogFocus();
+
+    await user.click(await screen.findByRole("combobox", { name: /Подрядчик/ }));
+    await user.click(await screen.findByText("ООО СтройПодряд"));
+    await user.type(screen.getByLabelText("Номер договора"), "ГП-2026-005");
+    await user.type(screen.getByLabelText("Дата подписания"), "2026-05-01");
+    await pickWorkType(user);
+
+    // Класс «ЖК Северный» (id 1) приходит из `useObject`: пока он не пришёл, отправки нет.
+    const submit = screen.getByRole("button", { name: "Создать договор" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
+
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body!.object_id).toBe(10);
+    expect(body!.work_type_id).toBe(5);
   });
 });

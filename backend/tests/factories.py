@@ -10,6 +10,7 @@ from functools import cache
 import factory
 from factory.alchemy import SQLAlchemyModelFactory
 
+import storage
 from models import (
     CatalogKind,
     CatalogPosition,
@@ -21,6 +22,7 @@ from models import (
     ImportJob,
     ImportJobStatus,
     Lot,
+    ObjectImage,
     ObjectModel,
     Offer,
     OfferPackage,
@@ -33,6 +35,7 @@ from models import (
     UnitOfMeasure,
     User,
     UserRole,
+    WorkType,
 )
 from security import hash_password
 
@@ -109,6 +112,31 @@ class RateClassFactory(_BaseFactory):
         model = RateClass
 
     title = factory.Sequence(lambda n: f"Класс {n}")
+
+
+class WorkTypeFactory(_BaseFactory):
+    class Meta:
+        model = WorkType
+
+    title = factory.Sequence(lambda n: f"Вид работ {n}")
+
+
+class ObjectImageFactory(_BaseFactory):
+    """Запись библиотеки картинок без файлов в хранилище: ключи — просто непрозрачные строки."""
+
+    class Meta:
+        model = ObjectImage
+
+    title = factory.Sequence(lambda n: f"Картинка {n}")
+    cover_key = factory.LazyFunction(storage.new_key)
+    preview_key = factory.LazyFunction(storage.new_key)
+    width = 1600
+    height = 900
+    cover_bytes = 120_000
+    preview_bytes = 40_000
+    source_sha256 = factory.Sequence(lambda n: f"{n:064x}")
+    # Колонка — id пользователя, а не связь: SubFactory подставил бы объект.
+    uploaded_by = factory.LazyFunction(lambda: UserFactory.create().id)
 
 
 class ObjectFactory(_BaseFactory):

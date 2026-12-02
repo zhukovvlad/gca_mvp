@@ -46,6 +46,15 @@ class Settings(BaseSettings):
     STORAGE_DIR: str = str(Path(__file__).parent.parent / "storage")
     # Лимит размера загружаемого XLSX, МБ (AGENTS.md §5)
     UPLOAD_MAX_SIZE_MB: int = 25
+    # Библиотека картинок объектов (спека «Объект первым» §3.6): предел файла, МБ; предел
+    # пикселей заголовка; минимум обложки; длинные стороны обложки и превью, px; качество WebP.
+    OBJECT_IMAGE_MAX_SIZE_MB: int = Field(15, ge=1)
+    OBJECT_IMAGE_MAX_PIXELS: int = Field(50_000_000, ge=1)
+    OBJECT_IMAGE_MIN_WIDTH: int = Field(600, ge=1)
+    OBJECT_IMAGE_MIN_HEIGHT: int = Field(300, ge=1)
+    OBJECT_IMAGE_COVER_MAX: int = Field(1600, ge=1)
+    OBJECT_IMAGE_PREVIEW_MAX: int = Field(800, ge=1)
+    OBJECT_IMAGE_WEBP_QUALITY: int = Field(80, ge=1, le=100)
     # Мягкий таймаут пайплайна импорта, минут (AGENTS.md §3, §5)
     IMPORT_SOFT_TIMEOUT_MINUTES: int = 10
     # Ретенция файлов error-jobs, дней (AGENTS.md §8)

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useIsFetching } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AlertTriangle, Download, Link2Off, Pencil, Ruler, Trash2 } from "lucide-react";
 
@@ -38,9 +39,13 @@ import {
   useContract,
   useContractImportJobs,
   useDownloadJobFile,
+  useImportJob,
   useObject,
   useSuspiciousCounts,
+  useTakeAwardKp,
 } from "@/services/queries";
+import { isTerminal } from "@/services/jobPolling";
+import { qk } from "@/services/queryKeys";
 import { CARD_LINK_NOTE, cardLinkLabel } from "./suspiciousCopy";
 import type { ContractImportJob } from "@/types/domain";
 
@@ -127,7 +132,17 @@ export default function ContractCardPage() {
         <PageHeader
           serif
           title={contract.contract_number}
-          subtitle={`${contract.object_title} · ${contract.contractor_title}`}
+          subtitle={
+            <>
+              <Link
+                to={`/objects/${contract.object_id}`}
+                className="text-accent-text hover:underline"
+              >
+                {contract.object_title}
+              </Link>
+              {` · ${contract.contractor_title}`}
+            </>
+          }
           actions={
             <>
               {/*
@@ -175,6 +190,7 @@ export default function ContractCardPage() {
           <Field label="Класс объектов">
             <Badge variant="secondary">{contract.rate_class_title}</Badge>
           </Field>
+          <Field label="Вид работ">{contract.work_type?.title ?? "—"}</Field>
           <Field label="Подписант">{contract.signer ?? "—"}</Field>
           <Field label="Дата подписания">{formatDate(contract.signed_date)}</Field>
           <Field label="Сумма договора">
@@ -315,6 +331,16 @@ export default function ContractCardPage() {
             <EmptyState
               title="Смет пока нет"
               description="Загрузите XLSX на вкладке «Загрузка» — задание выполнится в фоне."
+              action={
+                isAdmin && contract.can_take_award_kp && contract.tender_basis ? (
+                  <TakeAwardKp
+                    contractId={contract.id}
+                    tenderNumber={contract.tender_basis.tender_number}
+                    stageNo={contract.tender_basis.stage_no}
+                    busy={activeImport !== undefined}
+                  />
+                ) : undefined
+              }
             />
           ) : (
             <Surface padding="none" className="overflow-x-auto">
@@ -385,6 +411,55 @@ export default function ContractCardPage() {
         onOpenChange={() => setDeleteOpen(false)}
         onDeleted={() => navigate("/contracts")}
       />
+    </div>
+  );
+}
+
+/**
+ * Вторая строка пустой вкладки «Сметы» и кнопка «Взять смету из КП победителя» (спека «Объект
+ * первым» §4.7, §5). Копию после 202 ждёт карточка по заданию из истории загрузок, пока оно идёт,
+ * кнопка недоступна; второе нажатие не уходит, пока команда в полёте.
+ */
+function TakeAwardKp({
+  contractId,
+  tenderNumber,
+  stageNo,
+  busy,
+}: {
+  contractId: number;
+  tenderNumber: string;
+  stageNo: number;
+  busy: boolean;
+}) {
+  const take = useTakeAwardKp();
+  const inFlight = useRef(false);
+  // Id задания из ответа 202. Кнопка недоступна, пока это задание не дошло до `done`/`error` и
+  // карточка после этого не перечитана: при `can_take_award_kp = false` блок размонтируется сам,
+  // а при быстром отказе карточка сразу возвращает `true`, и тогда кнопку освобождает терминальное
+  // задание (его же опрашивает `useImportJob`, на терминальном статусе он перечитывает карточку).
+  const [sentJobId, setSentJobId] = useState<number | undefined>(undefined);
+  const sentJob = useImportJob(sentJobId, { contractId });
+  const cardFetching = useIsFetching({ queryKey: qk.contracts.card(contractId) }) > 0;
+  const waitingForJob =
+    sentJobId !== undefined && !sentJob.isError && !(isTerminal(sentJob.data) && !cardFetching);
+  function takeKp() {
+    if (inFlight.current || waitingForJob) return;
+    inFlight.current = true;
+    take.mutate(contractId, {
+      onSuccess: ({ job }) => setSentJobId(job.id),
+      onSettled: () => {
+        inFlight.current = false;
+      },
+    });
+  }
+  return (
+    <div className="flex flex-col items-center gap-3">
+      <p className="text-sm text-fg-secondary">
+        или возьмите КП победителя тендера № {tenderNumber} (этап {stageNo})
+      </p>
+      <Button disabled={busy || take.isPending || waitingForJob} onClick={takeKp}>
+        Взять смету из КП победителя
+      </Button>
     </div>
   );
 }

@@ -892,3 +892,17 @@ describe("Победитель тендера на карточке (Б2)", () =
     expect(screen.getByText("Победитель — ТОО Монолит")).toBeInTheDocument();
   });
 });
+
+describe("Ссылки и вид работ (спека «Объект первым» §4.7)", () => {
+  it("поле «Объект» — ссылка на карточку объекта, поле «Вид работ» показывает вид", async () => {
+    renderCard();
+
+    const field = (await screen.findByText("Объект", { selector: "dt" })).parentElement as HTMLElement;
+    expect(within(field).getByRole("link", { name: "ЖК Северный" })).toHaveAttribute(
+      "href",
+      "/objects/10"
+    );
+    const workType = screen.getByText("Вид работ", { selector: "dt" }).parentElement as HTMLElement;
+    expect(workType).toHaveTextContent("Фасады");
+  });
+});

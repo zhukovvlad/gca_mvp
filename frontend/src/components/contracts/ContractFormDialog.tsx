@@ -2,6 +2,8 @@ import { useState } from "react";
 import { ChevronDownIcon } from "lucide-react";
 
 import { EntityCombobox } from "@/components/domain/EntityCombobox";
+import { LockedField } from "@/components/domain/LockedField";
+import { WorkTypeCombobox } from "@/components/domain/WorkTypeCombobox";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
@@ -35,7 +37,12 @@ import {
 import { normalizeDecimalInput } from "@/lib/decimal";
 import { formatMillionsVat } from "@/lib/format";
 import { useDebounce } from "@/lib/useDebounce";
-import type { ContractCard, ContractInput, TenderAward } from "@/types/domain";
+import type {
+  ContractCard,
+  ContractInput,
+  TenderAward,
+  WorkTypeRef,
+} from "@/types/domain";
 
 interface ContractFormDialogProps {
   open: boolean;
@@ -54,7 +61,18 @@ interface ContractFormDialogProps {
     award: TenderAward;
     objectId: number;
     objectTitle: string;
+    /**
+     * Вид работ тендера. Есть — договор получает его, поле заперто; `null` — у тендера
+     * вида нет, и выбор обязателен: сервер поставит его договору и тендеру (§3.3).
+     */
+    workType: WorkTypeRef | null;
   };
+  /**
+   * Договор заводится с карточки объекта: объект известен и не выбирается — поле
+   * показано запертым (спека «Объект первым» §4.4). Подрядчик и класс выбираются как
+   * обычно.
+   */
+  lockedObject?: { id: number; title: string };
   /**
    * Объект и подрядчик недоступны для правки; `hint` называет причину и выход.
    * Тот же механизм, что у запертых сторон в режиме «из отметки»: связанный с
@@ -69,6 +87,8 @@ interface FormState {
   object_id: number | null;
   contractor_id: number | null;
   rate_class_id: number | null;
+  /** Вид работ: обязателен при создании; в правке уходит, только если сменён. */
+  work_type_id: number | null;
   contract_number: string;
   signed_date: string;
   title: string;
@@ -92,6 +112,7 @@ const EMPTY: FormState = {
   object_id: null,
   contractor_id: null,
   rate_class_id: null,
+  work_type_id: null,
   contract_number: "",
   signed_date: "",
   title: "",
@@ -111,6 +132,7 @@ function fromContract(contract: ContractCard): FormState {
     object_id: contract.object_id,
     contractor_id: contract.contractor_id,
     rate_class_id: contract.rate_class_id,
+    work_type_id: contract.work_type?.id ?? null,
     contract_number: contract.contract_number,
     signed_date: contract.signed_date,
     title: contract.title ?? "",
@@ -143,6 +165,13 @@ function fromContract(contract: ContractCard): FormState {
  *
  * Сумма — текстовое поле, и уходит на сервер **строкой**: §3 запрещает float, а
  * `<input type="number">` отдал бы именно его.
+ *
+ * **Вид работ** (спека «Объект первым» §4.4): обязателен при создании. В режиме «из
+ * отметки» у тендера вид есть — поле заперто (`LockedField` «{вид} · по тендеру № {n}»),
+ * `work_type_id` не уходит; вида нет — выбор обязателен, и он уйдёт в команду отметки.
+ * В правке привязанного договора поле тоже заперто: вид меняется в тендере (сервер
+ * отказывает 409 `contract_work_type_locked`). У непривязанного вид правится выбором, без
+ * снятия; `work_type_id` уходит, только если вид сменён, — правка без него замков не берёт.
  */
 export function ContractFormDialog({
   open,
@@ -150,6 +179,7 @@ export function ContractFormDialog({
   contract,
   onCreated,
   fromAward,
+  lockedObject,
   lockedParties,
 }: ContractFormDialogProps) {
   return (
@@ -168,6 +198,7 @@ export function ContractFormDialog({
             onOpenChange={onOpenChange}
             onCreated={onCreated}
             fromAward={fromAward}
+            lockedObject={lockedObject}
             lockedParties={lockedParties}
           />
         )}
@@ -176,44 +207,25 @@ export function ContractFormDialog({
   );
 }
 
-/** Значение, взятое из отметки победителя: показано, но не редактируется. */
-function LockedField({
-  testId,
-  label,
-  children,
-}: {
-  testId: string;
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="grid gap-2">
-      <Label>{label}</Label>
-      <div
-        data-testid={testId}
-        className="rounded-md border border-border-subtle bg-neutral-soft px-3 py-2 text-sm text-fg"
-      >
-        {children}
-      </div>
-    </div>
-  );
-}
-
 function ContractForm({
   contract,
   onOpenChange,
   onCreated,
   fromAward,
+  lockedObject,
   lockedParties,
 }: {
   contract?: ContractCard;
   onOpenChange: (open: boolean) => void;
   onCreated?: (contract: ContractCard) => void;
   fromAward?: FromAward;
+  lockedObject?: { id: number; title: string };
   lockedParties?: { hint: string };
 }) {
   const isEdit = contract !== undefined;
-  const [form, setForm] = useState<FormState>(contract ? fromContract(contract) : EMPTY);
+  const [form, setForm] = useState<FormState>(
+    contract ? fromContract(contract) : { ...EMPTY, object_id: lockedObject?.id ?? null }
+  );
   /**
    * Черновик нового подрядчика. Отдельный шаг, а не создание одним нажатием:
    * БИН/ИНН обязателен и уникален (`uq_contractors_inn`), и подставить туда
@@ -259,7 +271,9 @@ function ContractForm({
    * подменилась бы плейсхолдером. В режиме правки начальные подписи берутся из
    * карточки — там есть названия объекта и подрядчика.
    */
-  const [objectLabel, setObjectLabel] = useState(contract?.object_title ?? "");
+  const [objectLabel, setObjectLabel] = useState(
+    contract?.object_title ?? lockedObject?.title ?? ""
+  );
   const [contractorLabel, setContractorLabel] = useState(contract?.contractor_title ?? "");
   const [classLabel, setClassLabel] = useState(contract?.rate_class_title ?? "");
 
@@ -302,6 +316,17 @@ function ContractForm({
   const awardClassKnown =
     awardObjectQ.isSuccess && awardObjectQ.data.rate_class_id !== null;
   const awardClassMissing = awardObjectQ.isSuccess && !awardClassKnown;
+  /**
+   * Запертый объект: его класс (дефолт класса договора) в списке не выбирался, поэтому
+   * берётся запросом, как в режиме «из отметки». Пока запрос не ответил, класс «не
+   * определён», но предупреждение «класс не задан» не показывается (см. ниже).
+   */
+  const lockedObjectQ = useObject(lockedObject?.id);
+  const lockedObjectClass =
+    lockedObjectQ.data?.rate_class_id != null && lockedObjectQ.data.rate_class_title != null
+      ? { id: lockedObjectQ.data.rate_class_id, title: lockedObjectQ.data.rate_class_title }
+      : null;
+  const effectiveObjectClass = lockedObject ? lockedObjectClass : objectClass;
 
   function patch(fields: Partial<FormState>) {
     setForm((prev) => ({ ...prev, ...fields }));
@@ -384,16 +409,33 @@ function ContractForm({
    * Класс договора определён: либо выбран здесь, либо его даст объект. Пустой
    * класс сервер отвергает (§4), и знать это до отправки — работа формы.
    */
-  const classResolved = form.rate_class_id !== null || objectClass !== null;
+  const classResolved = form.rate_class_id !== null || effectiveObjectClass !== null;
+
+  /**
+   * Вид работ заперт: в режиме «из отметки» — когда он есть у тендера, в правке —
+   * когда договор привязан к тендеру (вид меняется там).
+   */
+  const awardWorkType = fromAward?.workType ?? null;
+  const basis = contract?.tender_basis ?? null;
+  const workTypeLocked = fromAward ? awardWorkType !== null : basis !== null;
+  // Вид сменён выбором (правка непривязанного): только тогда он уходит в запрос.
+  const workTypeChanged =
+    isEdit &&
+    !workTypeLocked &&
+    form.work_type_id !== null &&
+    form.work_type_id !== (contract?.work_type?.id ?? null);
+  // Обязателен выбор там, где вид не задан и не взят у тендера: создание и «из отметки» без вида.
+  const workTypeRequiredButMissing = !isEdit && !workTypeLocked && form.work_type_id === null;
 
   const requisitesFilled =
     form.contract_number.trim().length > 0 && form.signed_date.length > 0;
   const canSubmit = fromAward
-    ? requisitesFilled && awardClassKnown
+    ? requisitesFilled && awardClassKnown && !workTypeRequiredButMissing
     : form.object_id !== null &&
       form.contractor_id !== null &&
       requisitesFilled &&
-      classResolved;
+      classResolved &&
+      !workTypeRequiredButMissing;
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -416,7 +458,7 @@ function ContractForm({
       retention_pct: normalizeDecimalInput(form.retention_pct) || null,
       retention_note: form.retention_note.trim() || null,
     };
-    const payload: ContractInput = {
+    const payload: Omit<ContractInput, "work_type_id"> = {
       object_id: form.object_id as number,
       contractor_id: form.contractor_id as number,
       rate_class_id: form.rate_class_id,
@@ -425,16 +467,27 @@ function ContractForm({
 
     try {
       if (fromAward) {
-        // Объект, подрядчик и класс берёт отметка: в запрос они не уходят.
+        // Объект, подрядчик и класс берёт отметка: в запрос они не уходят. Вид работ
+        // уходит, только когда у тендера его нет, — выбранный ставится договору и тендеру.
         const { contract: created } = await createFromAward.mutateAsync({
           awardId: fromAward.award.id,
-          input: requisites,
+          input: awardWorkType
+            ? requisites
+            : { ...requisites, work_type_id: form.work_type_id as number },
         });
         onCreated?.(created);
       } else if (isEdit) {
-        await updateContract.mutateAsync({ id: contract.id, input: payload });
+        await updateContract.mutateAsync({
+          id: contract.id,
+          input: workTypeChanged
+            ? { ...payload, work_type_id: form.work_type_id as number }
+            : payload,
+        });
       } else {
-        const created = await createContract.mutateAsync(payload);
+        const created = await createContract.mutateAsync({
+          ...payload,
+          work_type_id: form.work_type_id as number,
+        });
         onCreated?.(created);
       }
       onOpenChange(false);
@@ -472,6 +525,11 @@ function ContractForm({
           </>
         ) : (
           <>
+        {lockedObject ? (
+          <LockedField testId="locked-object" label="Объект">
+            {lockedObject.title}
+          </LockedField>
+        ) : (
         <div className="grid gap-2">
           <Label htmlFor="contract-object">Объект</Label>
           <EntityCombobox
@@ -556,6 +614,7 @@ function ContractForm({
             </div>
           )}
         </div>
+        )}
 
         <div className="grid gap-2">
           <Label htmlFor="contract-contractor">Подрядчик</Label>
@@ -686,7 +745,9 @@ function ContractForm({
             getLabel={(item) => item.title}
             getHint={(item) => item.description ?? undefined}
             placeholder={
-              objectClass ? `Как у объекта: ${objectClass.title}` : "Как у объекта"
+              effectiveObjectClass
+                ? `Как у объекта: ${effectiveObjectClass.title}`
+                : "Как у объекта"
             }
             searchPlaceholder="Название класса"
             emptyText={
@@ -772,7 +833,9 @@ function ContractForm({
               </div>
             </div>
           )}
-          {form.object_id !== null && !classResolved && (
+          {form.object_id !== null &&
+            !classResolved &&
+            (!lockedObject || lockedObjectQ.isSuccess) && (
             <p role="alert" className="text-xs text-danger-text">
               У объекта «{objectLabel}» класс не задан, а класс договора обязателен:
               он фиксируется снимком и по нему сравниваются нормативы.{" "}
@@ -786,6 +849,33 @@ function ContractForm({
             позже переклассификация объекта не изменит отклонения этой сметы.
           </p>
         </div>
+        )}
+
+        {workTypeLocked ? (
+          <LockedField testId="locked-work-type" label="Вид работ">
+            {fromAward ? awardWorkType?.title : (contract?.work_type?.title ?? "не указан")}{" "}
+            <span className="text-fg-tertiary">
+              · по тендеру № {fromAward ? fromAward.tenderNumber : basis?.tender_number}
+            </span>
+          </LockedField>
+        ) : (
+          <div className="grid gap-2">
+            <Label htmlFor="contract-work-type">Вид работ</Label>
+            <WorkTypeCombobox
+              id="contract-work-type"
+              value={form.work_type_id}
+              onChange={(id) => patch({ work_type_id: id })}
+              selectedLabel={contract?.work_type?.title}
+            />
+            {fromAward && form.work_type_id === null && (
+              <p className="text-xs text-fg-tertiary">
+                У тендера № {fromAward.tenderNumber} не указан вид работ — выберите его.
+              </p>
+            )}
+            {!fromAward && !isEdit && form.work_type_id === null && (
+              <p className="text-xs text-fg-tertiary">Без вида работ договор не создать</p>
+            )}
+          </div>
         )}
 
         <div className="grid gap-2 sm:grid-cols-2 sm:gap-4">

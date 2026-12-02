@@ -1,6 +1,8 @@
 import { useState } from "react";
 
 import { EntityCombobox } from "@/components/domain/EntityCombobox";
+import { LockedField } from "@/components/domain/LockedField";
+import { WorkTypeCombobox } from "@/components/domain/WorkTypeCombobox";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,6 +25,11 @@ interface TenderFormDialogProps {
   /** Задан — правка карточки, иначе создание. */
   tender?: TenderCard;
   onCreated?: (tender: TenderCard) => void;
+  /**
+   * Тендер заводится с карточки объекта: объект известен и не выбирается — поле
+   * показано запертым (спека «Объект первым» §4.4). В правке не используется.
+   */
+  lockedObject?: { id: number; title: string };
 }
 
 /**
@@ -32,13 +39,31 @@ interface TenderFormDialogProps {
  * торга (§4) — `useUpdateTender` принимает только `title`/`notes`, поэтому в
  * режиме правки эти поля не редактируются вовсе, а не просто задизейблены:
  * задизейбленное поле подразумевало бы, что сервер его всё же примет.
+ *
+ * **Вид работ** (спека «Объект первым» §4.4) обязателен при создании. В правке поле
+ * есть: заменить вид можно, снять нельзя (пункта «без вида» нет), а у старого тендера
+ * без вида пустое поле допустимо до выбора. `work_type_id` уходит в правку, только если
+ * вид выбран и отличается от прежнего: смена вида берёт замки на тендер и его договоры
+ * (§3.3), и правка одного предмета их брать не должна.
  */
-export function TenderFormDialog({ open, onOpenChange, tender, onCreated }: TenderFormDialogProps) {
+export function TenderFormDialog({
+  open,
+  onOpenChange,
+  tender,
+  onCreated,
+  lockedObject,
+}: TenderFormDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl">
         {open && (
-          <TenderForm key={tender?.id ?? "new"} tender={tender} onOpenChange={onOpenChange} onCreated={onCreated} />
+          <TenderForm
+            key={tender?.id ?? "new"}
+            tender={tender}
+            onOpenChange={onOpenChange}
+            onCreated={onCreated}
+            lockedObject={lockedObject}
+          />
         )}
       </DialogContent>
     </Dialog>
@@ -47,6 +72,7 @@ export function TenderFormDialog({ open, onOpenChange, tender, onCreated }: Tend
 
 interface FormState {
   object_id: number | null;
+  work_type_id: number | null;
   rate_class_id: number | null;
   tender_number: string;
   title: string;
@@ -55,6 +81,7 @@ interface FormState {
 
 const EMPTY: FormState = {
   object_id: null,
+  work_type_id: null,
   rate_class_id: null,
   tender_number: "",
   title: "",
@@ -64,6 +91,7 @@ const EMPTY: FormState = {
 function fromTender(tender: TenderCard): FormState {
   return {
     object_id: tender.object_id,
+    work_type_id: tender.work_type?.id ?? null,
     rate_class_id: tender.rate_class_id,
     tender_number: tender.tender_number,
     title: tender.title,
@@ -75,13 +103,17 @@ function TenderForm({
   tender,
   onOpenChange,
   onCreated,
+  lockedObject,
 }: {
   tender?: TenderCard;
   onOpenChange: (open: boolean) => void;
   onCreated?: (tender: TenderCard) => void;
+  lockedObject?: { id: number; title: string };
 }) {
   const isEdit = tender !== undefined;
-  const [form, setForm] = useState<FormState>(tender ? fromTender(tender) : EMPTY);
+  const [form, setForm] = useState<FormState>(
+    tender ? fromTender(tender) : { ...EMPTY, object_id: lockedObject?.id ?? null }
+  );
 
   const [objectQuery, setObjectQuery] = useState("");
   const objectSearch = useDebounce(objectQuery, 300);
@@ -106,9 +138,16 @@ function TenderForm({
     (rateClass) => !classNeedle || rateClass.title.toLowerCase().includes(classNeedle)
   );
 
+  // Вид выбран и отличается от прежнего (у тендера без вида — любой выбранный).
+  const workTypeChanged =
+    form.work_type_id !== null && form.work_type_id !== (tender?.work_type?.id ?? null);
+
   const canSubmit = isEdit
     ? form.title.trim().length > 0
-    : form.object_id !== null && form.tender_number.trim().length > 0 && form.title.trim().length > 0;
+    : form.object_id !== null &&
+      form.work_type_id !== null &&
+      form.tender_number.trim().length > 0 &&
+      form.title.trim().length > 0;
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -118,11 +157,16 @@ function TenderForm({
       if (isEdit) {
         await updateTender.mutateAsync({
           id: tender.id,
-          input: { title: form.title.trim(), notes: form.notes.trim() || null },
+          input: {
+            title: form.title.trim(),
+            notes: form.notes.trim() || null,
+            ...(workTypeChanged ? { work_type_id: form.work_type_id as number } : {}),
+          },
         });
       } else {
         const payload: TenderInput = {
           object_id: form.object_id as number,
+          work_type_id: form.work_type_id as number,
           title: form.title.trim(),
           tender_number: form.tender_number.trim(),
           rate_class_id: form.rate_class_id,
@@ -146,7 +190,7 @@ function TenderForm({
         <DialogTitle>{isEdit ? "Правка тендера" : "Новый тендер"}</DialogTitle>
         <DialogDescription>
           {isEdit
-            ? "Меняются только предмет и примечания — объект, номер и класс зафиксированы при заведении и не меняются."
+            ? "Меняются предмет, вид работ и примечания — объект, номер и класс зафиксированы при заведении и не меняются."
             : "Объект, номер тендера и класс фиксируются при заведении и позже не меняются."}
         </DialogDescription>
       </DialogHeader>
@@ -154,6 +198,11 @@ function TenderForm({
       <form onSubmit={handleSubmit} className="grid gap-4">
         {!isEdit && (
           <>
+            {lockedObject ? (
+              <LockedField testId="locked-object" label="Объект">
+                {lockedObject.title}
+              </LockedField>
+            ) : (
             <div className="grid gap-2">
               <Label htmlFor="tender-object">Объект</Label>
               <EntityCombobox
@@ -174,6 +223,7 @@ function TenderForm({
                 loading={objectsQ.isFetching}
               />
             </div>
+            )}
 
             <div className="grid gap-2">
               <Label htmlFor="tender-number">Номер тендера</Label>
@@ -183,6 +233,18 @@ function TenderForm({
                 onChange={(e) => patch({ tender_number: e.target.value })}
                 required
               />
+            </div>
+
+            <div className="grid gap-2">
+              <Label htmlFor="tender-work-type">Вид работ</Label>
+              <WorkTypeCombobox
+                id="tender-work-type"
+                value={form.work_type_id}
+                onChange={(id) => patch({ work_type_id: id })}
+              />
+              {form.work_type_id === null && (
+                <p className="text-xs text-fg-tertiary">Без вида работ тендер не создать</p>
+              )}
             </div>
 
             <div className="grid gap-2">
@@ -210,6 +272,18 @@ function TenderForm({
               </p>
             </div>
           </>
+        )}
+
+        {isEdit && (
+          <div className="grid gap-2">
+            <Label htmlFor="tender-work-type">Вид работ</Label>
+            <WorkTypeCombobox
+              id="tender-work-type"
+              value={form.work_type_id}
+              onChange={(id) => patch({ work_type_id: id })}
+              selectedLabel={tender?.work_type?.title}
+            />
+          </div>
         )}
 
         <div className="grid gap-2">

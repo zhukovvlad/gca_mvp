@@ -258,6 +258,51 @@ class RateClass(Base):
     __table_args__ = (UniqueConstraint("title", name="uq_rate_classes_title"),)
 
 
+class WorkType(Base):
+    """Вид работ тендера и договора («Генеральный подряд», «Фасады»…): справочник
+    администратора. Название уникально без учёта регистра и крайних пробелов —
+    сырой индекс `uq_work_types_title_ci` на `lower(btrim(title))` (миграция 0032;
+    имя в `RAW_SQL_INDEXES`, `alembic/env.py`); в метаданных его нет."""
+    __tablename__ = "work_types"
+
+    id = Column(BigInteger, primary_key=True)
+    title = Column(Text, nullable=False)
+    created_at = _created_at()
+    updated_at = _updated_at()
+
+    __table_args__ = (
+        CheckConstraint("btrim(title) <> ''", name="ck_work_types_title_not_blank"),
+    )
+
+
+class ObjectImage(Base):
+    """Картинка библиотеки для карточки объекта: обложка и превью лежат в хранилище
+    под непрозрачными ключами; `width`/`height` — размеры обложки; `source_sha256` —
+    отпечаток присланного файла (повтор не принимается)."""
+    __tablename__ = "object_images"
+
+    id = Column(BigInteger, primary_key=True)
+    title = Column(Text, nullable=False)
+    cover_key = Column(Text, nullable=False)
+    preview_key = Column(Text, nullable=False)
+    width = Column(Integer, nullable=False)
+    height = Column(Integer, nullable=False)
+    cover_bytes = Column(Integer, nullable=False)
+    preview_bytes = Column(Integer, nullable=False)
+    source_sha256 = Column(Text, nullable=False)
+    uploaded_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at = _created_at()
+    updated_at = _updated_at()
+
+    __table_args__ = (
+        UniqueConstraint("cover_key", name="uq_object_images_cover_key"),
+        UniqueConstraint("preview_key", name="uq_object_images_preview_key"),
+        UniqueConstraint("source_sha256", name="uq_object_images_source_sha256"),
+        CheckConstraint("btrim(title) <> ''", name="ck_object_images_title_not_blank"),
+        CheckConstraint("width > 0 AND height > 0", name="ck_object_images_dims"),
+    )
+
+
 class ObjectModel(Base):
     """Строительный объект. Класс здесь — значение ПО УМОЛЧАНИЮ для новых договоров;
     авторитетен снимок в contracts.rate_class_id (§4)."""
@@ -268,6 +313,11 @@ class ObjectModel(Base):
     address = Column(String, nullable=False)
     rate_class_id = Column(
         BigInteger, ForeignKey("rate_classes.id", ondelete="SET NULL"), nullable=True
+    )
+    image_id = Column(
+        BigInteger,
+        ForeignKey("object_images.id", ondelete="RESTRICT", name="fk_objects_image"),
+        nullable=True,
     )
     # ТЭП объекта (спека Ф5 §2.2): две вводимые площади, третья — вычисляемая.
     # Обе или ни одной (§2.3 п. 3); ноль в части законен и отличим от NULL
@@ -292,6 +342,7 @@ class ObjectModel(Base):
     __table_args__ = (
         UniqueConstraint("title", name="uq_objects_title"),
         Index("ix_objects_rate_class_id", "rate_class_id"),
+        Index("ix_objects_image_id", "image_id"),
         CheckConstraint(
             "area_aboveground_sp IS NULL OR area_aboveground_sp >= 0",
             name="ck_objects_area_aboveground_sp_non_negative",
@@ -384,6 +435,11 @@ class Contract(Base):
     # СНИМОК класса на момент создания договора: переклассификация объекта
     # не меняет отклонения прошлых смет (§4).
     rate_class_id = Column(BigInteger, ForeignKey("rate_classes.id"), nullable=False)
+    work_type_id = Column(
+        BigInteger,
+        ForeignKey("work_types.id", ondelete="RESTRICT", name="fk_contracts_work_type"),
+        nullable=True,
+    )
 
     contract_number = Column(String, nullable=False)
     title = Column(String, nullable=True)
@@ -417,6 +473,7 @@ class Contract(Base):
 
     __table_args__ = (
         UniqueConstraint("contract_number", name="uq_contracts_contract_number"),
+        Index("ix_contracts_work_type_id", "work_type_id"),
         UniqueConstraint("tender_award_id", name="uq_contracts_tender_award"),
         UniqueConstraint("id", "tender_award_id", name="uq_contracts_id_tender_award"),
         # use_alter: два цикла метаданных — contracts → tender_awards → estimates →
@@ -481,6 +538,11 @@ class Tender(Base):
     title = Column(Text, nullable=False)
     tender_number = Column(Text, nullable=False)
     rate_class_id = Column(BigInteger, ForeignKey("rate_classes.id"), nullable=False)
+    work_type_id = Column(
+        BigInteger,
+        ForeignKey("work_types.id", ondelete="RESTRICT", name="fk_tenders_work_type"),
+        nullable=True,
+    )
     notes = Column(Text, nullable=True)
     created_at = _created_at()
     updated_at = _updated_at()
@@ -501,6 +563,7 @@ class Tender(Base):
         CheckConstraint(TENDER_NUMBER_NOT_BLANK, name="ck_tenders_number_not_blank"),
         Index("ix_tenders_object_id", "object_id"),
         Index("ix_tenders_rate_class_id", "rate_class_id"),
+        Index("ix_tenders_work_type_id", "work_type_id"),
     )
 
 

@@ -56,22 +56,22 @@ STAGE_FILENAME = "Этап 2 сводная.xlsx"
 # Независимые литералы: эталон не вычисляется кодом, который проверяется.
 TENDER_LIST_KEYS = {
     "id", "tender_number", "title", "object_id", "object_title", "rate_class_id", "rate_class_title",
-    "rounds_count", "participants_count", "created_at",
+    "rounds_count", "participants_count", "created_at", "work_type",
 }
 TENDER_CARD_KEYS_BEFORE = {
     "id", "tender_number", "title", "notes", "object_id", "object_title", "object_address",
-    "rate_class_id", "rate_class_title", "created_at", "rounds", "participants", "cells",
+    "rate_class_id", "rate_class_title", "created_at", "rounds", "participants", "cells", "work_type",
 }
 CONTRACT_CARD_KEYS_BEFORE = {
     "id", "contract_number", "title", "object_id", "object_title", "contractor_id", "contractor_title",
     "rate_class_id", "rate_class_title", "signer", "signed_date", "total_amount", "estimates_count",
     "created_at", "updated_at", "notes", "advance_pct", "advance_note", "bank_guarantee_pct",
-    "bank_guarantee_note", "retention_pct", "retention_note", "estimates",
+    "bank_guarantee_note", "retention_pct", "retention_note", "estimates", "work_type",
 }
 CONTRACT_LIST_KEYS = {
     "id", "contract_number", "title", "object_id", "object_title", "contractor_id", "contractor_title",
     "rate_class_id", "rate_class_title", "signer", "signed_date", "total_amount", "estimates_count",
-    "created_at", "updated_at",
+    "created_at", "updated_at", "work_type",
 }
 AWARD_KEYS = {
     "id", "offer_id", "package_id", "contractor_id", "contractor_title", "contractor_inn", "round_id",
@@ -162,6 +162,7 @@ def scene(committing_db, committing_factories, committing_session_factory, tmp_s
     offer_d = f.OfferFactory.create(round=r2, package=package_d)
     admin = f.UserFactory.create(role=UserRole.admin)
     member = f.UserFactory.create(role=UserRole.member)
+    work_type = f.WorkTypeFactory.create()
     db.commit()
 
     def offer_id(round_id, inn):
@@ -184,7 +185,7 @@ def scene(committing_db, committing_factories, committing_session_factory, tmp_s
         sf=committing_session_factory, db=db, f=f, storage=tmp_storage, payload=payload2,
         tender_id=tender.id, tender_number=tender.tender_number, object_id=tender.object_id,
         r1_id=r1.id, r2_id=r2.id, foreign_id=foreign.id, other_object_id=other_object.id,
-        stage_key=key, stage_job_id=stage_job.id,
+        stage_key=key, stage_job_id=stage_job.id, work_type_id=work_type.id,
         offer_a=offer_id(r2.id, INN_A), offer_b=offer_id(r2.id, INN_B), offer_v1=offer_id(r1.id, INN_V),
         offer_a1=offer_id(r1.id, INN_A), offer_d=offer_d.id, foreign_offer=offer_id(foreign_round.id, "7700000009"),
         contractor_a=contractor_id(INN_A), contractor_b=contractor_id(INN_B),
@@ -315,6 +316,8 @@ def _from_kp_body(number="ГП-КП-1", **overrides) -> dict:
 
 
 def _create_from_kp(api, s, award_id, **overrides):
+    # Тендер сцены без вида работ: «Завести договор» требует его в теле (спека «Объект первым» §3.3).
+    overrides.setdefault("work_type_id", s.work_type_id)
     return api.post(f"{_t(s)}/awards/{award_id}/contract", json=_from_kp_body(**overrides))
 
 
@@ -1034,7 +1037,7 @@ class TestResponseKeys:
     def test_contract_card_got_exactly_two_keys(self, api, scene):
         contract_id = _contract(scene)
         card = api.get(f"{CONTRACTS}/{contract_id}").json()
-        assert set(card) == CONTRACT_CARD_KEYS_BEFORE | {"tender_basis", "estimate_origin"}
+        assert set(card) == CONTRACT_CARD_KEYS_BEFORE | {"tender_basis", "estimate_origin", "can_take_award_kp"}
         assert card["tender_basis"] is None and card["estimate_origin"] is None
 
     def test_contract_list_keys_are_unchanged(self, api, scene):

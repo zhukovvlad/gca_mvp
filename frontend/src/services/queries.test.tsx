@@ -295,6 +295,65 @@ describe("инвалидация паспорта проекта источни�
 });
 
 /**
+ * Карточка объекта ждёт копию КП договора (спека «Объект первым» §4.8): `useImportJob`
+ * с `objectId` перечитывает карточку на обоих терминальных статусах. Карточки объектов
+ * перечитываются и без `objectId`: у договора владелец — карточка договора.
+ */
+describe("useImportJob: карточка объекта (спека «Объект первым» §4.8)", () => {
+  function jobResponse(id: number, status: "done" | "error") {
+    return HttpResponse.json({
+      ...sampleImportJobs[0],
+      id,
+      contract_id: 12,
+      status,
+      estimate_id: status === "done" ? 500 : null,
+      error_text: status === "error" ? "Не удалось разобрать файл." : null,
+    });
+  }
+
+  it.each(["done", "error"] as const)("на %s инвалидируется карточка объекта", async (status) => {
+    const queryClient = createTestQueryClient();
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+    server.use(http.get("/api/v1/import-jobs/:id", () => jobResponse(91, status)));
+
+    renderHook(() => useImportJob(91, { objectId: 4 }), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    });
+
+    await waitFor(() => {
+      const keys = spy.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey));
+      expect(keys).toContain(JSON.stringify(qk.objects.cards));
+    });
+    const keys = spy.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey));
+    // Только на `done` смета появилась: очередь ревью и паспорт устарели, на `error` — нет.
+    expect(keys.includes(JSON.stringify(qk.passport.all))).toBe(status === "done");
+    expect(keys.includes(JSON.stringify(qk.review.all))).toBe(status === "done");
+  });
+
+  it("без objectId карточки объектов всё равно устаревают (владелец — договор)", async () => {
+    const queryClient = createTestQueryClient();
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+    server.use(http.get("/api/v1/import-jobs/:id", () => jobResponse(92, "done")));
+
+    const { result } = renderHook(() => useImportJob(92, { contractId: 12 }), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    });
+
+    await waitFor(() => expect(result.current.data?.status).toBe("done"));
+    const keys = spy.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey));
+    expect(keys).toContain(JSON.stringify(qk.contracts.card(12)));
+    // Строка договора на карточке объекта несёт смету и задание: префикс всех карточек.
+    expect(keys).toContain(JSON.stringify(qk.objects.cards));
+    // Список и записи объектов импорт не меняет.
+    expect(keys).not.toContain(JSON.stringify(qk.objects.all));
+  });
+});
+
+/**
  * `useDeleteContract` (спека каскадного удаления §2.7): каскад уносит сметы и
  * позиции договора, поэтому устаревает всё, где договор виден или посчитан —
  * не только `contracts`/`passport` (которые хук уже инвалидировал), но и семь

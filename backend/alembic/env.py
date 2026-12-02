@@ -94,6 +94,8 @@ RAW_SQL_INDEXES = {
     # merged_into_id IS NULL AND retired_at IS NULL — 0025, одно действующее
     # составное значение на (параметр, вид, состав).
     "uq_family_parameter_values_composite_key",
+    # UNIQUE (lower(btrim(title))) — 0032, справочник видов работ.
+    "uq_work_types_title_ci",
 }
 
 

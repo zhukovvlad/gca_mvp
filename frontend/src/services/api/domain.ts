@@ -97,6 +97,9 @@ import type {
   MergeResult,
   MoveMembersInput,
   MoveMembersResult,
+  ObjectCard,
+  ObjectImage,
+  ObjectImageUploadResult,
   ObjectItem,
   ObjectInput,
   Paginated,
@@ -140,6 +143,7 @@ import type {
   UploadEstimateInput,
   UploadRoundInput,
   Unit,
+  WorkType,
   WorkFamily,
   WorkFamilyInput,
   WorkFamilyPatch,
@@ -168,11 +172,19 @@ export const referencesApi = {
   getObject: (id: number): Promise<ObjectItem> =>
     api.get<ObjectItem>(`/v1/objects/${id}`).then((r) => r.data),
 
+  /** Карточка объекта: запись, тендеры и договоры одним запросом (спека «Объект первым» §3.4). */
+  getObjectCard: (id: number): Promise<ObjectCard> =>
+    api.get<ObjectCard>(`/v1/objects/${id}/card`).then((r) => r.data),
+
   createObject: (input: ObjectInput): Promise<ObjectItem> =>
     api.post<ObjectItem>("/v1/objects", input).then((r) => r.data),
 
   updateObject: (id: number, input: Partial<ObjectInput>): Promise<ObjectItem> =>
     api.patch<ObjectItem>(`/v1/objects/${id}`, input).then((r) => r.data),
+
+  /** `409` при договорах или тендерах — текст отказа показывает вызывающий. */
+  deleteObject: (id: number): Promise<void> =>
+    api.delete(`/v1/objects/${id}`).then(() => undefined),
 
   listContractors: (params?: { q?: string; page?: number; page_size?: number }): Promise<Paginated<Contractor>> =>
     api.get<Paginated<Contractor>>("/v1/contractors", { params }).then((r) => r.data),
@@ -221,7 +233,51 @@ export const contractsApi = {
   /** Снять основание «по тендеру»: договор и смета остаются (спека Б2 §2.6). */
   unlinkTenderAward: (id: number): Promise<ContractCard> =>
     api.delete<ContractCard>(`/v1/contracts/${id}/tender-award`).then((r) => r.data),
+
+  /**
+   * «Взять смету из КП победителя» (спека «Объект первым» §3.5): `202` с заданием
+   * импорта; смета появится, когда оно завершится.
+   */
+  takeAwardKp: (id: number): Promise<{ job: ImportJob }> =>
+    api.post<{ job: ImportJob }>(`/v1/contracts/${id}/estimate-from-award`).then((r) => r.data),
 };
+
+// ---------------------------------------------------------------------------
+//  «Объект первым»: виды работ и библиотека картинок (спека §3.1, §3.6)
+// ---------------------------------------------------------------------------
+
+export const workTypesApi = {
+  list: (): Promise<WorkType[]> => api.get<WorkType[]>("/v1/work-types").then((r) => r.data),
+  create: (title: string): Promise<WorkType> =>
+    api.post<WorkType>("/v1/work-types", { title }).then((r) => r.data),
+  update: (id: number, title: string): Promise<WorkType> =>
+    api.patch<WorkType>(`/v1/work-types/${id}`, { title }).then((r) => r.data),
+  remove: (id: number): Promise<void> =>
+    api.delete(`/v1/work-types/${id}`).then(() => undefined),
+};
+
+export const objectImagesApi = {
+  list: (): Promise<ObjectImage[]> =>
+    api.get<ObjectImage[]>("/v1/object-images").then((r) => r.data),
+  /** Загрузка — `multipart` с полем `file`, как у `estimatesApi.upload`. */
+  upload: (file: File): Promise<ObjectImageUploadResult> => {
+    const form = new FormData();
+    form.append("file", file);
+    return api.post<ObjectImageUploadResult>("/v1/object-images", form).then((r) => r.data);
+  },
+  rename: (id: number, title: string): Promise<ObjectImage> =>
+    api.patch<ObjectImage>(`/v1/object-images/${id}`, { title }).then((r) => r.data),
+  remove: (id: number): Promise<void> =>
+    api.delete(`/v1/object-images/${id}`).then(() => undefined),
+};
+
+/**
+ * Адрес файла картинки. `<img>` идёт мимо axios, поэтому адрес собирается строкой
+ * от того же `/api`, что у `baseURL` клиента: файл отдаёт `GET /v1/object-images/{id}/{kind}`.
+ */
+export function objectImageUrl(id: number, kind: "cover" | "preview"): string {
+  return `/api/v1/object-images/${id}/${kind}`;
+}
 
 // ---------------------------------------------------------------------------
 //  Загрузка смет и задания импорта (контракты фазы 4)
@@ -379,7 +435,10 @@ export const tendersApi = {
     api.get<TenderCard>(`/v1/tenders/${id}`).then((r) => r.data),
   create: (input: TenderInput): Promise<TenderCard> =>
     api.post<TenderCard>("/v1/tenders", input).then((r) => r.data),
-  update: (id: number, input: Partial<Pick<TenderInput, "title" | "notes">>): Promise<TenderCard> =>
+  update: (
+    id: number,
+    input: Partial<Pick<TenderInput, "title" | "notes" | "work_type_id">>
+  ): Promise<TenderCard> =>
     api.patch<TenderCard>(`/v1/tenders/${id}`, input).then((r) => r.data),
   remove: (id: number): Promise<void> => api.delete(`/v1/tenders/${id}`).then(() => undefined),
   /** 202: договор создан, копия КП импортируется фоном (спека Б2 §2.5, §2.6). */

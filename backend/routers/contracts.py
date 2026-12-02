@@ -13,17 +13,20 @@ from __future__ import annotations
 import datetime as dt
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
 from auth import require_admin
 from crud import contracts as crud_contracts
+from crud import tender_awards as crud_tender_awards
 from crud.common import DomainError
-from database import get_db
+from database import get_db, get_session_factory
 from models import User
 from responses import decimal_json
 from routers.domain_errors import raise_domain_error
+from routers.estimates import job_response
+from services.import_pipeline import run_import_job
 from services.maintenance import purge_files_best_effort
 from services.status_cache import suspicion_cache
 from storage import Storage, get_storage
@@ -105,6 +108,7 @@ class ContractCreate(_MoneyMixin, _PercentMixin):
     contractor_id: int
     contract_number: str
     signed_date: dt.date
+    work_type_id: int
     #: Не передан — берётся класс объекта (снимок на момент создания, §4).
     rate_class_id: int | None = None
     title: str | None = None
@@ -135,6 +139,7 @@ class ContractUpdate(_MoneyMixin, _PercentMixin):
     bank_guarantee_note: str | None = None
     retention_pct: Decimal | None = None
     retention_note: str | None = None
+    work_type_id: int | None = None
 
 
 #: Поля карточки, для которых `null` в PATCH бессмысленен: колонки NOT NULL.
@@ -144,6 +149,7 @@ _NON_NULLABLE = (
     "rate_class_id",
     "contract_number",
     "signed_date",
+    "work_type_id",
 )
 
 
@@ -205,6 +211,7 @@ def create_contract(
             contractor_id=body.contractor_id,
             contract_number=body.contract_number,
             signed_date=body.signed_date,
+            work_type_id=body.work_type_id,
             rate_class_id=body.rate_class_id,
             title=body.title,
             signer=body.signer,
@@ -249,6 +256,7 @@ def update_contract(
                     "title",
                     "signer",
                     "signed_date",
+                    "work_type_id",
                     "total_amount",
                     "notes",
                     # В `_NON_NULLABLE` их нет намеренно: `null` здесь —
@@ -266,6 +274,25 @@ def update_contract(
     except DomainError as e:
         _raise(e)
     return decimal_json(updated)
+
+
+@router.post("/{contract_id}/estimate-from-award", status_code=status.HTTP_202_ACCEPTED)
+def take_award_kp(
+    contract_id: int,
+    background: BackgroundTasks,
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+    session_factory=Depends(get_session_factory),
+    _: User = Depends(require_admin),
+):
+    """«Взять смету из КП победителя»: задание импорта копии КП привязанного договора
+    (спека «Объект первым» §3.5); импорт идёт фоном, как у «Завести договор»."""
+    try:
+        job = crud_tender_awards.take_award_kp(db, storage, contract_id)
+    except DomainError as e:
+        _raise(e)
+    background.add_task(run_import_job, job.id, session_factory=session_factory, storage=storage, replace=False)
+    return decimal_json({"job": job_response(db, job)}, status.HTTP_202_ACCEPTED)
 
 
 @router.delete("/{contract_id}/tender-award")

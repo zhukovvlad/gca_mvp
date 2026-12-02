@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import IO, Any
 
 import openpyxl
+import openpyxl.reader.drawings
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -35,6 +36,12 @@ from .read_headers import read_headers
 from .read_lots_and_boundaries import find_lot_starts, read_lots_and_boundaries
 from .resolve_contractor import resolve_contractor
 from .sheet import normalized_cell_text
+
+# Парсер встроенные картинки сметы не читает. Без Pillow openpyxl сам их пропускает
+# (`find_images` выходит до чтения картинок), но Pillow теперь стоит в окружении (библиотека
+# картинок объектов), и импорт начал бы декодировать картинки сметы: тяжелее и падает на битой
+# ссылке или картинке больше 179 Мп. Спека «Объект первым»: импорт смет не меняется.
+openpyxl.reader.drawings.PILImage = False
 
 log = logging.getLogger(__name__)
 

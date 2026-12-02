@@ -73,15 +73,15 @@ describe("TopNav", () => {
     expect(screen.queryByText("Настройки")).not.toBeInTheDocument();
   });
 
-  it("в навигации есть «Главная», «Договоры», «Ручной матчинг», «Нормативы», «Пользователи»", () => {
-    // Нормативы и Пользователи — adminOnly: видны благодаря дефолтному
+  it("в навигации есть «Главная», «Договоры», «Ручной матчинг», «Справочники», «Пользователи»", () => {
+    // Справочники и Пользователи — adminOnly: видны благодаря дефолтному
     // тестовому пользователю (admin) из renderWithProviders.
     renderWithProviders(<TopNav />);
 
     expect(screen.getByText("Главная")).toBeInTheDocument();
     expect(screen.getByText("Договоры")).toBeInTheDocument();
     expect(screen.getByText("Ручной матчинг")).toBeInTheDocument();
-    expect(screen.getByText("Нормативы")).toBeInTheDocument();
+    expect(screen.getByText("Справочники")).toBeInTheDocument();
     expect(screen.getByText("Пользователи")).toBeInTheDocument();
   });
 
@@ -101,5 +101,25 @@ describe("TopNav", () => {
 
     expect(tendersIdx).toBeGreaterThan(contractsIdx);
     expect(tendersIdx).toBeLessThan(reviewIdx);
+  });
+
+  it("admin видит «Объекты» вторым, после «Главная», и «Справочники» вместо «Нормативы»", () => {
+    renderWithProviders(<TopNav />);
+
+    const labels = screen.getAllByRole("link").map((link) => link.textContent);
+    expect(labels.indexOf("Объекты")).toBe(labels.indexOf("Главная") + 1);
+    expect(screen.getByRole("link", { name: "Объекты" })).toHaveAttribute("href", "/objects");
+    expect(screen.getByRole("link", { name: "Справочники" })).toHaveAttribute("href", "/standards");
+    expect(screen.queryByText("Нормативы")).not.toBeInTheDocument();
+  });
+
+  it("member видит «Объекты» и не видит «Справочники»", () => {
+    renderWithProviders(<TopNav />, {
+      initialUser: { id: 2, email: "member@example.com", role: "member" },
+    });
+
+    expect(screen.getByRole("link", { name: "Объекты" })).toBeInTheDocument();
+    expect(screen.queryByText("Справочники")).not.toBeInTheDocument();
+    expect(screen.queryByText("Пользователи")).not.toBeInTheDocument();
   });
 });

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { EntityCombobox } from "@/components/domain/EntityCombobox";
+import { ObjectImageField } from "@/components/objects/ObjectImageField";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,13 +15,21 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { addDecimalStrings, normalizeDecimalInput } from "@/lib/decimal";
-import { useObject, useRateClasses, useUpdateObject } from "@/services/queries";
-import type { ObjectInput, ObjectItem } from "@/types/domain";
+import {
+  useCreateObject,
+  useObject,
+  useRateClasses,
+  useUpdateObject,
+} from "@/services/queries";
+import type { ObjectImageRef, ObjectInput, ObjectItem } from "@/types/domain";
 
 interface ObjectFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  objectId: number;
+  /** Задан — правка объекта, иначе режим создания («Новый объект»). */
+  objectId?: number;
+  /** Режим создания: объект создан, диалог сейчас закроется. */
+  onCreated?: (object: ObjectItem) => void;
 }
 
 /**
@@ -35,18 +44,33 @@ interface ObjectFormDialogProps {
  * уже есть `rate_class_id` — снимок договора, и класс объекта рядом с ним дал
  * бы два поля с одним именем и разным смыслом.
  */
-export function ObjectFormDialog({ open, onOpenChange, objectId }: ObjectFormDialogProps) {
+export function ObjectFormDialog({
+  open,
+  onOpenChange,
+  objectId,
+  onCreated,
+}: ObjectFormDialogProps) {
   const objectQ = useObject(objectId);
+  const isCreate = objectId === undefined;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
-        {objectQ.isPending && (
+        {/*
+          Создание объекта не ждёт данных: запрос `useObject` без `objectId` отключён и
+          навсегда остаётся в `pending`, поэтому ветки загрузки и ошибки — только для правки.
+          Тело монтируется только на открытом окне, чтобы на каждое открытие поля были
+          пустыми (начальные значения задаёт `useState`, без эффекта).
+        */}
+        {isCreate && open && (
+          <ObjectForm key="new" onOpenChange={onOpenChange} onCreated={onCreated} />
+        )}
+        {!isCreate && objectQ.isPending && (
           <div role="status" className="flex items-center gap-2 p-6 text-sm text-fg-secondary">
             <Loader2 className="size-4 animate-spin" /> Загрузка объекта…
           </div>
         )}
-        {objectQ.isError && (
+        {!isCreate && objectQ.isError && (
           <p role="alert" className="p-6 text-sm text-danger-text">
             Не удалось загрузить объект.
           </p>
@@ -61,7 +85,7 @@ export function ObjectFormDialog({ open, onOpenChange, objectId }: ObjectFormDia
           в этой конструкции нет. `key` пересоздаёт состояние формы, если
           объект сменился.
         */}
-        {objectQ.data && (
+        {!isCreate && objectQ.data && (
           <ObjectForm key={objectQ.data.id} object={objectQ.data} onOpenChange={onOpenChange} />
         )}
       </DialogContent>
@@ -76,7 +100,19 @@ interface FormState {
   area_aboveground_sp: string;
   area_underground_sp: string;
   area_useful_sp: string;
+  /** Картинка из библиотеки целиком (`id` + название и размер для превью); `null` — нет. */
+  image: ObjectImageRef | null;
 }
+
+const EMPTY: FormState = {
+  title: "",
+  address: "",
+  rate_class_id: null,
+  area_aboveground_sp: "",
+  area_underground_sp: "",
+  area_useful_sp: "",
+  image: null,
+};
 
 function fromObject(object: ObjectItem): FormState {
   return {
@@ -86,21 +122,27 @@ function fromObject(object: ObjectItem): FormState {
     area_aboveground_sp: object.area_aboveground_sp ?? "",
     area_underground_sp: object.area_underground_sp ?? "",
     area_useful_sp: object.area_useful_sp ?? "",
+    image: object.image,
   };
 }
 
 function ObjectForm({
   object,
   onOpenChange,
+  onCreated,
 }: {
-  object: ObjectItem;
+  /** Не задан — создание. */
+  object?: ObjectItem;
   onOpenChange: (open: boolean) => void;
+  onCreated?: (object: ObjectItem) => void;
 }) {
-  const [form, setForm] = useState<FormState>(fromObject(object));
-  const [classLabel, setClassLabel] = useState(object.rate_class_title ?? "");
+  const isEdit = object !== undefined;
+  const [form, setForm] = useState<FormState>(object ? fromObject(object) : EMPTY);
+  const [classLabel, setClassLabel] = useState(object?.rate_class_title ?? "");
   const [classQuery, setClassQuery] = useState("");
 
   const classesQ = useRateClasses();
+  const createObject = useCreateObject();
   const updateObject = useUpdateObject();
 
   function patch(fields: Partial<FormState>) {
@@ -130,7 +172,7 @@ function ObjectForm({
   );
 
   const canSubmit = form.title.trim().length > 0;
-  const pending = updateObject.isPending;
+  const pending = updateObject.isPending || createObject.isPending;
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -138,17 +180,24 @@ function ObjectForm({
 
     // Площади — строками, а не через <input type="number">: последний отдал
     // бы float, а площадь идёт в знаменатель руб/м² (спека §2.10).
-    const payload: Partial<ObjectInput> = {
+    const payload: ObjectInput = {
       title: form.title.trim(),
       address: form.address.trim() || null,
       rate_class_id: form.rate_class_id,
       area_aboveground_sp: normalizeDecimalInput(form.area_aboveground_sp) || null,
       area_underground_sp: normalizeDecimalInput(form.area_underground_sp) || null,
       area_useful_sp: normalizeDecimalInput(form.area_useful_sp) || null,
+      // `null` в правке снимает картинку; в POST — «картинки нет».
+      image_id: form.image?.id ?? null,
     };
 
     try {
-      await updateObject.mutateAsync({ id: object.id, input: payload });
+      if (isEdit) {
+        await updateObject.mutateAsync({ id: object.id, input: payload });
+      } else {
+        const created = await createObject.mutateAsync(payload);
+        onCreated?.(created);
+      }
       onOpenChange(false);
     } catch {
       // Причина отказа уже показана тостом (toastApiError) — диалог остаётся
@@ -159,7 +208,7 @@ function ObjectForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Правка объекта</DialogTitle>
+        <DialogTitle>{isEdit ? "Правка объекта" : "Новый объект"}</DialogTitle>
         <DialogDescription>
           Площади — единственная сверка с порталом СУИП: заводящий сверяет
           вычисленную общую с тем, что перед ним на экране.
@@ -260,12 +309,14 @@ function ObjectForm({
           </p>
         )}
 
+        <ObjectImageField value={form.image} onChange={(image) => patch({ image })} />
+
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Отмена
           </Button>
           <Button type="submit" disabled={!canSubmit || pending}>
-            Сохранить
+            {isEdit ? "Сохранить" : "Создать"}
           </Button>
         </DialogFooter>
       </form>

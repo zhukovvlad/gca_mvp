@@ -27,6 +27,7 @@ from routers import import_jobs as import_jobs_router
 from routers import inflation_series as inflation_series_router
 from routers import lump_sum as lump_sum_router
 from routers import not_analog as not_analog_router
+from routers import object_images as object_images_router
 from routers import rate_standards as rate_standards_router
 from routers import references as references_router
 from routers import reports as reports_router
@@ -221,6 +222,8 @@ app.include_router(estimate_vat_router.router, dependencies=_auth_dep)
 # аутентифицированному, изменение — под require_admin внутри роутера (§6.2).
 app.include_router(references_router.router, dependencies=_auth_dep)
 app.include_router(contracts_router.router, dependencies=_auth_dep)
+# Библиотека картинок объектов (спека «Объект первым» §3.6): чтение — любому вошедшему, запись — require_admin.
+app.include_router(object_images_router.router, dependencies=_auth_dep)
 app.include_router(catalog_router.router, dependencies=_auth_dep)
 # Нормативы — изменение под admin по букве §3, не по решению фазы 5.
 app.include_router(rate_standards_router.router, dependencies=_auth_dep)

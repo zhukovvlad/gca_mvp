@@ -20,6 +20,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
 from auth import require_admin
+from crud import object_card as crud_object_card
 from crud import references as crud_refs
 from crud.common import DomainError
 from database import get_db
@@ -51,6 +52,14 @@ class RateClassUpdate(BaseModel):
     """
     title: str | None = None
     description: str | None = None
+
+
+class WorkTypeCreate(BaseModel):
+    title: str
+
+
+class WorkTypeUpdate(BaseModel):
+    title: str
 
 
 class _AreaMixin(BaseModel):
@@ -97,6 +106,7 @@ class ObjectCreate(_AreaMixin):
     title: str
     address: str | None = None
     rate_class_id: int | None = None
+    image_id: int | None = None
     area_aboveground_sp: Decimal | None = None
     area_underground_sp: Decimal | None = None
     area_useful_sp: Decimal | None = None
@@ -106,6 +116,8 @@ class ObjectUpdate(_AreaMixin):
     title: str | None = None
     address: str | None = None
     rate_class_id: int | None = None
+    #: `null` снимает картинку; не передано — не меняется.
+    image_id: int | None = None
     area_aboveground_sp: Decimal | None = None
     area_underground_sp: Decimal | None = None
     area_useful_sp: Decimal | None = None
@@ -145,6 +157,55 @@ def _patch_fields(body: BaseModel, *, non_nullable: tuple[str, ...]) -> dict:
 def _unset(fields: dict, name: str):
     """Значение поля либо sentinel UNSET, если поле не передано."""
     return fields.get(name, crud_refs.UNSET)
+
+
+# ---------------------------------------------------------------------------
+#  Виды работ (чтение — любой вошедший, запись — admin)
+# ---------------------------------------------------------------------------
+
+@router.get("/work-types")
+def list_work_types(db: Session = Depends(get_db)):
+    """Все виды работ со счётчиками тендеров и договоров."""
+    return crud_refs.list_work_types(db)
+
+
+@router.post("/work-types", status_code=status.HTTP_201_CREATED)
+def create_work_type(
+    body: WorkTypeCreate,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    try:
+        return crud_refs.create_work_type(db, title=body.title)
+    except DomainError as e:
+        _raise(e)
+
+
+@router.patch("/work-types/{work_type_id}")
+def update_work_type(
+    work_type_id: int,
+    body: WorkTypeUpdate,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    try:
+        return crud_refs.update_work_type(db, work_type_id, title=body.title)
+    except DomainError as e:
+        _raise(e)
+
+
+@router.delete("/work-types/{work_type_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_work_type(
+    work_type_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """Удалить вид. 409, если на него ссылаются тендеры или договоры."""
+    try:
+        crud_refs.delete_work_type(db, work_type_id)
+    except DomainError as e:
+        _raise(e)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ---------------------------------------------------------------------------
@@ -228,6 +289,16 @@ def get_object(object_id: int, db: Session = Depends(get_db)):
         _raise(e)
 
 
+@router.get("/objects/{object_id}/card")
+def get_object_card(object_id: int, db: Session = Depends(get_db)):
+    """Карточка объекта: запись, тендеры и договоры одним ответом (спека «Объект
+    первым» §3.4). Чтение — любой вошедший."""
+    try:
+        return decimal_json(crud_object_card.get_object_card(db, object_id))
+    except DomainError as e:
+        _raise(e)
+
+
 @router.post("/objects", status_code=status.HTTP_201_CREATED)
 def create_object(
     body: ObjectCreate,
@@ -243,6 +314,7 @@ def create_object(
             title=body.title,
             address=body.address,
             rate_class_id=body.rate_class_id,
+            image_id=body.image_id,
             area_aboveground_sp=body.area_aboveground_sp,
             area_underground_sp=body.area_underground_sp,
             area_useful_sp=body.area_useful_sp,
@@ -267,6 +339,7 @@ def update_object(
             title=_unset(fields, "title"),
             address=_unset(fields, "address"),
             rate_class_id=_unset(fields, "rate_class_id"),
+            image_id=_unset(fields, "image_id"),
             area_aboveground_sp=_unset(fields, "area_aboveground_sp"),
             area_underground_sp=_unset(fields, "area_underground_sp"),
             area_useful_sp=_unset(fields, "area_useful_sp"),

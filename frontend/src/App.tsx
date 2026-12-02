@@ -14,6 +14,8 @@ import ComparePage from "@/pages/compare/ComparePage";
 import ContractCardPage from "@/pages/contracts/ContractCardPage";
 import ContractsPage from "@/pages/contracts/ContractsPage";
 import FamiliesPage from "@/pages/families/FamiliesPage";
+import ObjectCardPage from "@/pages/objects/ObjectCardPage";
+import ObjectsPage from "@/pages/objects/ObjectsPage";
 import { WIDE_PAGE_ROUTE } from "@/lib/pageWidth";
 import MatrixPage from "@/pages/matrix/MatrixPage";
 import ProjectPassportPage from "@/pages/passport/ProjectPassportPage";
@@ -80,6 +82,12 @@ export default function App() {
                   заведение карточек проверяет сервер, а экран лишь не рисует
                   кнопок, которых у member нет (решение §6.2).
                 */}
+                {/*
+                  Объекты («Объект первым», спека §4.1) — чтение доступно и `member`: карточка
+                  и список без кнопок записи, запись — право `admin`, его проверяет сервер.
+                */}
+                <Route path="/objects" element={<ObjectsPage />} />
+                <Route path="/objects/:objectId" element={<ObjectCardPage />} />
                 <Route path="/contracts" element={<ContractsPage />} />
                 <Route path="/contracts/:contractId" element={<ContractCardPage />} />
                 {/*

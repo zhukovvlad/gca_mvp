@@ -28,6 +28,8 @@ import type {
   ContractImportJob,
   ContractRow,
   Contractor,
+  ObjectCard,
+  ObjectImage,
   ObjectItem,
   RateClass,
   RateStandard,
@@ -83,6 +85,7 @@ import type {
   Direction,
   TenderCard,
   TenderRow,
+  WorkType,
   ZoneChainInfo,
 } from "@/types/domain";
 
@@ -134,6 +137,9 @@ export const sampleObjects: ObjectItem[] = [
     // 75741.00 остаётся суммой пары (спека 2026-08-15 §2.2).
     area_useful_sp: "54210.00",
     contracts_count: 1,
+    tenders_count: 1,
+    image: null,
+    can_delete: false,
     created_at: null,
     updated_at: null,
   },
@@ -150,8 +156,63 @@ export const sampleObjects: ObjectItem[] = [
     area_total_sp: null,
     area_useful_sp: null,
     contracts_count: 0,
+    tenders_count: 0,
+    image: null,
+    can_delete: true,
     created_at: null,
     updated_at: null,
+  },
+];
+
+/** Виды работ справочника «Объект первым» (данные вымышленные). */
+export const sampleWorkTypes: WorkType[] = [
+  {
+    id: 5,
+    title: "Фасады",
+    tenders_count: 1,
+    contracts_count: 1,
+    created_at: "2026-12-01T09:00:00Z",
+    updated_at: "2026-12-01T09:00:00Z",
+  },
+  {
+    id: 6,
+    title: "Кровля",
+    tenders_count: 0,
+    contracts_count: 0,
+    created_at: "2026-12-01T09:05:00Z",
+    updated_at: "2026-12-01T09:05:00Z",
+  },
+  {
+    id: 7,
+    title: "Благоустройство",
+    tenders_count: 0,
+    contracts_count: 0,
+    created_at: "2026-12-01T09:10:00Z",
+    updated_at: "2026-12-01T09:10:00Z",
+  },
+];
+
+/** Библиотека картинок объектов: вторая свободна, первая у «ЖК Северный» (вымышленные записи). */
+export const sampleObjectImages: ObjectImage[] = [
+  {
+    id: 31,
+    title: "Северный парк — вид с бульвара",
+    width: 1600,
+    height: 900,
+    cover_bytes: 219136,
+    uploaded_by_email: "a.petrov@example.com",
+    created_at: "2026-12-01T10:00:00Z",
+    objects: [{ id: 10, title: "ЖК Северный" }],
+  },
+  {
+    id: 32,
+    title: "Башня на набережной — общий вид",
+    width: 1200,
+    height: 800,
+    cover_bytes: 143360,
+    uploaded_by_email: "a.petrov@example.com",
+    created_at: "2026-12-01T10:05:00Z",
+    objects: [],
   },
 ];
 
@@ -189,6 +250,7 @@ export const sampleContracts: ContractRow[] = [
     contractor_title: "ООО СтройПодряд",
     rate_class_id: 1,
     rate_class_title: "Жилые дома",
+    work_type: { id: 5, title: "Фасады" },
     signer: "Иванов И.И.",
     signed_date: "2026-03-01",
     total_amount: "1234567890.12",
@@ -206,6 +268,7 @@ export const sampleContracts: ContractRow[] = [
     contractor_title: "ТОО Монолит",
     rate_class_id: 2,
     rate_class_title: "Промышленные",
+    work_type: null,
     signer: null,
     signed_date: "2026-02-01",
     total_amount: null,
@@ -228,6 +291,7 @@ export const sampleContractCard: ContractCard = {
   retention_note: null,
   tender_basis: null,
   estimate_origin: null,
+  can_take_award_kp: false,
   estimates: [
     {
       id: 500,
@@ -1826,7 +1890,8 @@ export const sampleInflationValues: Record<number, InflationSeriesValue[]> = {
 
 export const sampleTenders: TenderRow[] = [
   { id: 300, tender_number: "Т-2026-001", title: "Генподряд на строительство", object_id: 10, object_title: "ЖК Северный",
-    rate_class_id: 1, rate_class_title: "Жилые дома", rounds_count: 2, participants_count: 2, created_at: "2026-08-01T08:00:00Z" },
+    rate_class_id: 1, rate_class_title: "Жилые дома", work_type: { id: 5, title: "Фасады" },
+    rounds_count: 2, participants_count: 2, created_at: "2026-08-01T08:00:00Z" },
 ];
 
 export const sampleTenderCard: TenderCard = {
@@ -4110,3 +4175,101 @@ export const suspiciousCountsFixture: SuspiciousCounts = {
   total: 2,
   by_contract: { "14": 1, "15": 1 },
 };
+
+/**
+ * Карточка объекта 10 (спека «Объект первым» §3.4): три тендера и два договора в трёх группах видов
+ * работ. Возвращает НОВЫЙ объект — тесты правят его по месту.
+ *
+ * - «Генеральный подряд»: тендер 300 с победителем и договором 100 (смета есть) и строкой истории;
+ * - «Фасады»: тендер 301 с победителем без договора и свободный договор 101 без сметы, КП взять можно;
+ * - «Вид работ не указан»: тендер 302 идёт, без этапов.
+ */
+export function sampleObjectCard(): ObjectCard {
+  return {
+    object: { ...sampleObjects[0] },
+    tenders: [
+      {
+        id: 302,
+        tender_number: "Т-2026-003",
+        title: "Благоустройство территории",
+        work_type: null,
+        rounds_count: 0,
+        last_stage_no: null,
+        state: "running",
+        award: null,
+        history: [],
+        created_at: "2026-05-01T09:00:00Z",
+      },
+      {
+        id: 301,
+        tender_number: "Т-2026-002",
+        title: "Вентилируемый фасад",
+        work_type: { id: 5, title: "Фасады" },
+        rounds_count: 1,
+        last_stage_no: 1,
+        state: "awarded",
+        award: {
+          id: 8,
+          stage_no: 1,
+          contractor_title: "ООО Фасадстрой",
+          awarded_at: "2026-04-20T09:00:00Z",
+          not_concluded_on: null,
+          contract_id: null,
+        },
+        history: [],
+        created_at: "2026-04-01T09:00:00Z",
+      },
+      {
+        id: 300,
+        tender_number: "Т-2026-001",
+        title: "Генподряд на строительство",
+        work_type: { id: 1, title: "Генеральный подряд" },
+        rounds_count: 2,
+        last_stage_no: 2,
+        state: "awarded",
+        award: {
+          id: 7,
+          stage_no: 2,
+          contractor_title: "ООО СтройПодряд",
+          awarded_at: "2026-03-01T09:00:00Z",
+          not_concluded_on: null,
+          contract_id: 100,
+        },
+        history: [{ stage_no: 1, contractor_title: "ОСНОВА", not_concluded_on: "2026-11-12" }],
+        created_at: "2026-02-01T09:00:00Z",
+      },
+    ],
+    contracts: [
+      {
+        id: 101,
+        contract_number: "ГП-2026-002",
+        title: null,
+        contractor_title: "ООО Фасадстрой",
+        total_amount: "98000000.00",
+        rate_class_title: "Жилые дома",
+        signed_date: "2026-06-01",
+        work_type: { id: 5, title: "Фасады" },
+        tender_id: null,
+        award_id: null,
+        estimates_count: 0,
+        can_take_award_kp: true,
+        import_job: null,
+      },
+      {
+        id: 100,
+        contract_number: "ГП-2026-001",
+        title: "Генподряд на ЖК Северный",
+        contractor_title: "ООО СтройПодряд",
+        total_amount: "1234567890.12",
+        rate_class_title: "Жилые дома",
+        signed_date: "2026-03-01",
+        work_type: { id: 1, title: "Генеральный подряд" },
+        tender_id: 300,
+        award_id: 7,
+        estimates_count: 1,
+        can_take_award_kp: false,
+        import_job: null,
+      },
+    ],
+  };
+}

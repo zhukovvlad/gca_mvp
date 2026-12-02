@@ -315,7 +315,12 @@ export default function TenderCardPage() {
           <Field label="Класс объектов">
             <Badge variant="secondary">{card.rate_class_title}</Badge>
           </Field>
-          <Field label="Объект">{card.object_title}</Field>
+          <Field label="Объект">
+            <Link to={`/objects/${card.object_id}`} className="text-accent-text hover:underline">
+              {card.object_title}
+            </Link>
+          </Field>
+          <Field label="Вид работ">{card.work_type?.title ?? "—"}</Field>
           {card.object_address && <Field label="Адрес объекта">{card.object_address}</Field>}
           {card.notes && <Field label="Примечания">{card.notes}</Field>}
         </dl>
