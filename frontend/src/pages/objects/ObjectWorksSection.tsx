@@ -233,7 +233,6 @@ function ContractRow({
       <span className="min-w-0 flex-1 text-sm text-fg-secondary">{contract.contractor_title}</span>
       {contract.estimates_count === 0 && <StatusPill tone="warning" label="сметы нет" />}
       <MoneyCell value={contract.total_amount} />
-      <span className="text-xs text-fg-tertiary">{contract.rate_class_title}</span>
       <span className="text-xs text-fg-tertiary tabular-nums">{formatDate(contract.signed_date)}</span>
       <Link
         to={`/contracts/${contract.id}`}

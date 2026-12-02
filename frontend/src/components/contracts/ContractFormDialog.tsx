@@ -3,6 +3,8 @@ import { ChevronDownIcon } from "lucide-react";
 
 import { EntityCombobox } from "@/components/domain/EntityCombobox";
 import { LockedField } from "@/components/domain/LockedField";
+import { ObjectClassField } from "@/components/domain/ObjectClassField";
+import { useObjectClassReady } from "@/components/domain/useObjectClassReady";
 import { WorkTypeCombobox } from "@/components/domain/WorkTypeCombobox";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,19 +23,20 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { useCurrentUser } from "@/hooks/useAuth";
+import { useQueryClient } from "@tanstack/react-query";
+
 import {
+  apiErrorCode,
   useContractors,
   useCreateContract,
   useCreateContractFromAward,
   useCreateContractor,
   useCreateObject,
-  useCreateRateClass,
   useObject,
   useObjects,
-  useRateClasses,
   useUpdateContract,
 } from "@/services/queries";
+import { qk } from "@/services/queryKeys";
 import { normalizeDecimalInput } from "@/lib/decimal";
 import { formatMillionsVat } from "@/lib/format";
 import { useDebounce } from "@/lib/useDebounce";
@@ -86,7 +89,8 @@ type FromAward = NonNullable<ContractFormDialogProps["fromAward"]>;
 interface FormState {
   object_id: number | null;
   contractor_id: number | null;
-  rate_class_id: number | null;
+  /** Класс для объекта без класса: запишется объекту, у договора своего класса нет. */
+  object_rate_class_id: number | null;
   /** Вид работ: обязателен при создании; в правке уходит, только если сменён. */
   work_type_id: number | null;
   contract_number: string;
@@ -111,7 +115,7 @@ interface FormState {
 const EMPTY: FormState = {
   object_id: null,
   contractor_id: null,
-  rate_class_id: null,
+  object_rate_class_id: null,
   work_type_id: null,
   contract_number: "",
   signed_date: "",
@@ -131,7 +135,7 @@ function fromContract(contract: ContractCard): FormState {
   return {
     object_id: contract.object_id,
     contractor_id: contract.contractor_id,
-    rate_class_id: contract.rate_class_id,
+    object_rate_class_id: null,
     work_type_id: contract.work_type?.id ?? null,
     contract_number: contract.contract_number,
     signed_date: contract.signed_date,
@@ -151,17 +155,13 @@ function fromContract(contract: ContractCard): FormState {
 /**
  * Форма договора (§7.1).
  *
- * Объект, подрядчик и класс выбираются или **создаются по месту** — решение §6.1.
- * Класс договора можно не указывать: сервер подставит класс объекта, потому что
- * это снимок на момент создания (§4), а `objects.rate_class_id` для того и
- * существует. Подсказка об этом стоит рядом с полем.
+ * Объект и подрядчик выбираются или **создаются по месту** — решение §6.1.
  *
- * **Класс заводится здесь же, а не только на экране «Нормативы».** Найденный в
- * работе тупик: на чистой базе классов нет ни одного, у объекта класса тоже нет —
- * и выбирать было нечего. Список открывался пустым, кнопка отправки оставалась
- * активной, а отказ приходил с сервера (§4: колонка NOT NULL, `NULL` недопустим)
- * уже после заполнения всей формы. Поэтому: создание класса по месту (право
- * `admin` — §3), явное предупреждение вместо пустого списка и проверка на клиенте.
+ * **Класс — свойство объекта** (спека «Класс — свойство объекта» §4.1): у договора
+ * своего поля класса нет. Под объектом показан его класс; у объекта без класса класс
+ * выбирается здесь же (создание по месту — право `admin`) и запишется объекту —
+ * `ObjectClassField`. Пока класса нет, отправка закрыта, и сервер не получает запрос
+ * ради отказа `object_class_required`. Правка класс не несёт никогда.
  *
  * Сумма — текстовое поле, и уходит на сервер **строкой**: §3 запрещает float, а
  * `<input type="number">` отдал бы именно его.
@@ -246,16 +246,6 @@ function ContractForm({
   const [objectDraft, setObjectDraft] = useState<{ title: string; address: string } | null>(
     null
   );
-  /**
-   * Черновик нового класса — тем же приёмом, что подрядчик, и по той же причине:
-   * одним нажатием класс не заводится. Прежний обработчик брал название из поля
-   * поиска, а при пустом поле **выходил молча** — и вместе со списком исчезало
-   * поле, в которое надо было вводить название (замер §1 спеки: 0 запросов).
-   * Черновик даёт и то, чего не было вовсе: описание класса.
-   */
-  const [classDraft, setClassDraft] = useState<{ title: string; description: string } | null>(
-    null
-  );
 
   // Запросы поиска уходят на сервер как `q`: клиентской фильтрации мало, потому
   // что записи за пределами страницы выдачи иначе недостижимы (дефект, найденный
@@ -275,41 +265,19 @@ function ContractForm({
     contract?.object_title ?? lockedObject?.title ?? ""
   );
   const [contractorLabel, setContractorLabel] = useState(contract?.contractor_title ?? "");
-  const [classLabel, setClassLabel] = useState(contract?.rate_class_title ?? "");
-
-  /**
-   * Класс выбранного объекта — то самое значение по умолчанию, которое подставит
-   * сервер. Форма держит его у себя, чтобы знать, определён ли класс договора,
-   * **не отправляя запрос**: иначе единственным способом это выяснить остаётся
-   * отказ 422. В режиме правки не нужен — там класс уже зафиксирован снимком.
-   */
-  const [objectClass, setObjectClass] = useState<{ id: number; title: string } | null>(null);
-
-  /**
-   * Классы приходят одним списком, без пагинации (`GET /v1/rate-classes`), поэтому
-   * поиск фильтрует локально: серверный `q`, которого требует `EntityCombobox`,
-   * нужен лишь пагинированной выдаче — там записи за пределами страницы иначе
-   * недостижимы, а здесь страницы нет.
-   */
-  const [classQuery, setClassQuery] = useState("");
+  const qc = useQueryClient();
 
   const objectsQ = useObjects({ q: objectSearch || undefined, page_size: 20 });
   const contractorsQ = useContractors({ q: contractorSearch || undefined, page_size: 20 });
-  const classesQ = useRateClasses();
-
-  const { data: user } = useCurrentUser();
-  const isAdmin = user?.role === "admin";
 
   const createObject = useCreateObject();
   const createContractor = useCreateContractor();
-  const createRateClass = useCreateRateClass();
   const createContract = useCreateContract();
   const updateContract = useUpdateContract();
   const createFromAward = useCreateContractFromAward(fromAward?.tenderId ?? 0);
   /**
-   * Класс режима «из отметки» — ТЕКУЩИЙ класс объекта (`useObject`), а не снимок
-   * класса тендера: команда §2.5 берёт текущий класс объекта, и форма показывает
-   * то же, что получит договор. Без `fromAward` запрос не уходит.
+   * Класс режима «из отметки» — класс объекта (`useObject`): команда берёт его же, и
+   * форма показывает то, что получит договор. Без `fromAward` запрос не уходит.
    */
   const awardObjectQ = useObject(fromAward?.objectId);
   const awardClassTitle = awardObjectQ.data?.rate_class_title ?? null;
@@ -317,16 +285,13 @@ function ContractForm({
     awardObjectQ.isSuccess && awardObjectQ.data.rate_class_id !== null;
   const awardClassMissing = awardObjectQ.isSuccess && !awardClassKnown;
   /**
-   * Запертый объект: его класс (дефолт класса договора) в списке не выбирался, поэтому
-   * берётся запросом, как в режиме «из отметки». Пока запрос не ответил, класс «не
-   * определён», но предупреждение «класс не задан» не показывается (см. ниже).
+   * Выбранный объект (любой: из списка, запертый, созданный по месту). Нужен, чтобы
+   * знать, есть ли у него класс: от этого зависят отправка и состав тела запроса.
+   * Тот же ключ, что у `ObjectClassField`, — запрос один.
    */
-  const lockedObjectQ = useObject(lockedObject?.id);
-  const lockedObjectClass =
-    lockedObjectQ.data?.rate_class_id != null && lockedObjectQ.data.rate_class_title != null
-      ? { id: lockedObjectQ.data.rate_class_id, title: lockedObjectQ.data.rate_class_title }
-      : null;
-  const effectiveObjectClass = lockedObject ? lockedObjectClass : objectClass;
+  const selectedObjectQ = useObject(form.object_id ?? undefined);
+  const selectedObjectClassless =
+    selectedObjectQ.data !== undefined && selectedObjectQ.data.rate_class_id === null;
 
   function patch(fields: Partial<FormState>) {
     setForm((prev) => ({ ...prev, ...fields }));
@@ -346,32 +311,11 @@ function ContractForm({
         address: objectDraft.address.trim() || null,
       });
       setObjectLabel(created.title);
-      // У нового объекта класса нет — его дефолт задаётся отдельно, а класс
-      // договора придётся выбрать здесь.
-      setObjectClass(null);
-      patch({ object_id: created.id });
+      // У нового объекта класса нет: ответ создания кладётся в кэш, и поле класса
+      // сразу показывает состояние «класса нет», без запроса (Review Focus 1).
+      qc.setQueryData(qk.objects.one(created.id), created);
+      patch({ object_id: created.id, object_rate_class_id: null });
       setObjectDraft(null);
-    } catch {
-      // Причина уже в тосте (чаще всего — название занято); черновик оставляем.
-    }
-  }
-
-  async function handleSaveClassDraft() {
-    if (!classDraft) return;
-    const title = classDraft.title.trim();
-    if (!title) return;
-    try {
-      const created = await createRateClass.mutateAsync({
-        // Края описания режет фронт — так уже сделано на экране «Нормативы»
-        // (`RateClassesTab`), и второй конвенции на то же поле быть не должно.
-        // Пробельное описание обязано уйти `null`: `create_rate_class` края не
-        // обрезает, и «   » легло бы в базу как есть (спека §2.1).
-        title,
-        description: classDraft.description.trim() || null,
-      });
-      setClassLabel(created.title);
-      patch({ rate_class_id: created.id });
-      setClassDraft(null);
     } catch {
       // Причина уже в тосте (чаще всего — название занято); черновик оставляем.
     }
@@ -400,16 +344,18 @@ function ContractForm({
    */
   const [termsOpen, setTermsOpen] = useState(false);
 
-  const classNeedle = classQuery.trim().toLowerCase();
-  const visibleClasses = (classesQ.data ?? []).filter(
-    (rateClass) => !classNeedle || rateClass.title.toLowerCase().includes(classNeedle)
-  );
-
   /**
-   * Класс договора определён: либо выбран здесь, либо его даст объект. Пустой
-   * класс сервер отвергает (§4), и знать это до отправки — работа формы.
+   * Класс определён: он есть у объекта либо выбран здесь (объект без класса). Пустой
+   * класс сервер отвергает (`object_class_required`), и знать это до отправки — работа
+   * формы.
    */
-  const classResolved = form.rate_class_id !== null || effectiveObjectClass !== null;
+  const classReady = useObjectClassReady(form.object_id, form.object_rate_class_id);
+  /**
+   * Правка: договор на объект без класса не перенести. Проверка только для СМЕНЫ объекта —
+   * объект самого договора класс имеет по инварианту.
+   */
+  const editBlockedByClass =
+    isEdit && form.object_id !== contract.object_id && selectedObjectClassless;
 
   /**
    * Вид работ заперт: в режиме «из отметки» — когда он есть у тендера, в правке —
@@ -434,7 +380,7 @@ function ContractForm({
     : form.object_id !== null &&
       form.contractor_id !== null &&
       requisitesFilled &&
-      classResolved &&
+      (isEdit ? !editBlockedByClass : classReady) &&
       !workTypeRequiredButMissing;
 
   async function handleSubmit(event: React.FormEvent) {
@@ -458,10 +404,9 @@ function ContractForm({
       retention_pct: normalizeDecimalInput(form.retention_pct) || null,
       retention_note: form.retention_note.trim() || null,
     };
-    const payload: Omit<ContractInput, "work_type_id"> = {
+    const payload: Omit<ContractInput, "work_type_id" | "object_rate_class_id"> = {
       object_id: form.object_id as number,
       contractor_id: form.contractor_id as number,
-      rate_class_id: form.rate_class_id,
       ...requisites,
     };
 
@@ -487,13 +432,21 @@ function ContractForm({
         const created = await createContract.mutateAsync({
           ...payload,
           work_type_id: form.work_type_id as number,
+          // Класс уходит, только когда у объекта его нет: выбранный запишется объекту.
+          ...(selectedObjectClassless && form.object_rate_class_id !== null
+            ? { object_rate_class_id: form.object_rate_class_id }
+            : {}),
         });
         onCreated?.(created);
       }
       onOpenChange(false);
-    } catch {
+    } catch (err) {
       // Текст отказа уже показан тостом (`toastApiError`); диалог оставляем
       // открытым, чтобы человек исправил введённое, а не набирал заново.
+      // Класс объекта успели задать иначе — форма перечитывает объект и показывает его.
+      if (apiErrorCode(err) === "object_class_conflict" && form.object_id !== null) {
+        void qc.invalidateQueries({ queryKey: qk.objects.one(form.object_id) });
+      }
     }
   }
 
@@ -538,12 +491,7 @@ function ContractForm({
             value={form.object_id}
             onChange={(item) => {
               setObjectLabel(item?.title ?? "");
-              setObjectClass(
-                item?.rate_class_id != null && item.rate_class_title != null
-                  ? { id: item.rate_class_id, title: item.rate_class_title }
-                  : null
-              );
-              patch({ object_id: item?.id ?? null });
+              patch({ object_id: item?.id ?? null, object_rate_class_id: null });
             }}
             getLabel={(item) => item.title}
             getHint={(item) => item.rate_class_title ?? undefined}
@@ -716,15 +664,10 @@ function ContractForm({
         </div>
 
         {fromAward ? (
-          <LockedField testId="locked-class" label="Класс объектов">
+          <LockedField testId="locked-class" label="Класс объекта">
             {awardObjectQ.isPending && "Загрузка…"}
             {awardObjectQ.isError && "Не удалось загрузить класс объекта"}
-            {awardClassKnown && (
-              <>
-                {awardClassTitle}{" "}
-                <span className="text-fg-tertiary">· класс объекта на дату создания договора</span>
-              </>
-            )}
+            {awardClassKnown && awardClassTitle}
             {awardClassMissing && (
               <span role="alert" className="text-danger-text">
                 у объекта не задан класс — договор создать нельзя, задайте класс объекту
@@ -732,123 +675,20 @@ function ContractForm({
             )}
           </LockedField>
         ) : (
-        <div className="grid gap-2">
-          <Label htmlFor="contract-rate-class">Класс объектов</Label>
-          <EntityCombobox
-            id="contract-rate-class"
-            items={visibleClasses}
-            value={form.rate_class_id}
-            onChange={(item) => {
-              setClassLabel(item?.title ?? "");
-              patch({ rate_class_id: item?.id ?? null });
-            }}
-            getLabel={(item) => item.title}
-            getHint={(item) => item.description ?? undefined}
-            placeholder={
-              effectiveObjectClass
-                ? `Как у объекта: ${effectiveObjectClass.title}`
-                : "Как у объекта"
-            }
-            searchPlaceholder="Название класса"
-            emptyText={
-              isAdmin
-                ? "Класс не найден — его можно создать"
-                : "Класс не найден. Классы заводит администратор на экране «Нормативы»."
-            }
-            onQueryChange={setClassQuery}
-            selectedLabel={classLabel}
-            loading={classesQ.isFetching}
-            // Классы — право `admin` (§3), у member кнопки создания нет вовсе:
-            // сервер всё равно ответит 403, и предлагать действие бессмысленно.
-            onCreateRequest={
-              isAdmin
-                ? (query) => setClassDraft({ title: query.trim(), description: "" })
-                : undefined
-            }
-            createLabel="Создать класс"
-            disabled={createRateClass.isPending}
-          />
-          {classDraft && (
-            <div className="grid gap-2 rounded-md border border-border-subtle p-3">
-              <p className="text-xs text-fg-secondary">
-                Новый класс объектов. По нему сравниваются нормативы, а в договоре
-                класс фиксируется снимком.
+          <>
+            <ObjectClassField
+              objectId={form.object_id}
+              value={form.object_rate_class_id}
+              onChange={(id) => patch({ object_rate_class_id: id })}
+              subject="договор"
+              readOnly={isEdit}
+            />
+            {editBlockedByClass && (
+              <p role="alert" className="text-xs text-danger-text">
+                У объекта «{objectLabel}» не задан класс — договор на него не перенести
               </p>
-              <div className="grid gap-2">
-                <Label htmlFor="contract-rate-class-draft-title">
-                  Название класса (обязательно)
-                </Label>
-                <Input
-                  id="contract-rate-class-draft-title"
-                  value={classDraft.title}
-                  onChange={(e) => setClassDraft({ ...classDraft, title: e.target.value })}
-                  required
-                  aria-describedby="contract-rate-class-draft-title-hint"
-                />
-                {/*
-                  Условие названо у ПОЛЯ, а не у кнопки: `disabled` у кнопки
-                  нативный, он убирает её из tab-порядка, и `aria-describedby` на
-                  ней клавиатурный пользователь не получил бы вовсе. Механизм тот
-                  же, что у `passport-top-n` в `SettingsPage`, — второй конвенции
-                  на то же правило в проекте быть не должно. Подпись статичная:
-                  появляющийся текст пришлось бы делать живой областью, а сказать
-                  он должен то же самое.
-                */}
-                <p
-                  id="contract-rate-class-draft-title-hint"
-                  className="text-xs text-fg-tertiary"
-                >
-                  Например: Жилые дома. Без названия класс не добавить
-                </p>
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="contract-rate-class-draft-description">Описание класса</Label>
-                <Input
-                  id="contract-rate-class-draft-description"
-                  value={classDraft.description}
-                  onChange={(e) =>
-                    setClassDraft({ ...classDraft, description: e.target.value })
-                  }
-                />
-              </div>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={handleSaveClassDraft}
-                  // `isPending` здесь не украшение: второй клик отправил бы второй
-                  // POST на то же название и получил 409 вместо класса.
-                  disabled={!classDraft.title.trim() || createRateClass.isPending}
-                >
-                  Сохранить класс
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setClassDraft(null)}
-                >
-                  Отмена
-                </Button>
-              </div>
-            </div>
-          )}
-          {form.object_id !== null &&
-            !classResolved &&
-            (!lockedObject || lockedObjectQ.isSuccess) && (
-            <p role="alert" className="text-xs text-danger-text">
-              У объекта «{objectLabel}» класс не задан, а класс договора обязателен:
-              он фиксируется снимком и по нему сравниваются нормативы.{" "}
-              {isAdmin
-                ? "Выберите класс выше или создайте его здесь же."
-                : "Класс заводит администратор на экране «Нормативы»."}
-            </p>
-          )}
-          <p className="text-xs text-fg-tertiary">
-            Не выбран — возьмётся класс объекта. Класс договора фиксируется снимком:
-            позже переклассификация объекта не изменит отклонения этой сметы.
-          </p>
-        </div>
+            )}
+          </>
         )}
 
         {workTypeLocked ? (
