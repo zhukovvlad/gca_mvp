@@ -360,8 +360,9 @@ def test_object_class_key_gives_rate_class_in_use_when_the_delete_check_is_bypas
 
 def test_assignment_over_a_class_deleted_before_the_write_is_404_with_autoflush(s, monkeypatch):
     """`hold_rate_class` подменён чтением без замка, а класс удаляется до записи: ключ
-    нарушается уже при сбросе (autoflush сессии приложения), и область перевода обязана его
-    охватывать — 404, договора нет, класс объекту не записан."""
+    нарушается при сбросе сессии (здесь — autoflush тестовой сессии; в приложении он выключен,
+    `autoflush=False` в database.py, и сброс идёт при commit), и область перевода
+    обязана его охватывать — 404, договора нет, класс объекту не записан."""
     obj = _classless(s)
     cls = s.f.RateClassFactory.create()
     s.db.commit()
@@ -377,7 +378,7 @@ def test_assignment_over_a_class_deleted_before_the_write_is_404_with_autoflush(
     monkeypatch.setattr(crud_refs, "hold_rate_class", plain_read_then_concurrent_delete)
     out: dict[str, str] = {}
 
-    with Session(bind=s.engine) as ses:   # autoflush включён, как у сессии приложения
+    with Session(bind=s.engine) as ses:   # autoflush включён по умолчанию (в приложении выключен — database.py)
         _outcome(lambda: _new_contract(ses, s, obj.id, "ГП-НАЗ-9", object_rate_class_id=cls_id), out, "assign")
 
     assert out == {"assign": "404"}
