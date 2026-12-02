@@ -118,7 +118,7 @@ def test_rate_class_counters_reflect_usage(client, factories):
     listed = client.get("/api/v1/rate-classes").json()
     used = next(rc for rc in listed if rc["id"] == contract.rate_class_id)
     assert used["contracts_count"] == 1
-    assert used["objects_count"] == 0
+    assert used["objects_count"] == 1   # объект договора теперь несёт класс (0033)
 
 
 def test_delete_rate_class_refused_while_contract_references_it(client, factories):
@@ -141,6 +141,11 @@ def test_delete_unused_rate_class_succeeds(client, factories):
     assert client.delete(f"/api/v1/rate-classes/{rate_class.id}").status_code == 404
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="0033: ключ объекта RESTRICT; ответ `rate_class_in_use` вместо очистки класса — "
+    "задача 3 (спека §3.7), там тест переписывается",
+)
 def test_delete_rate_class_used_only_as_object_default_clears_the_default(client, factories):
     """`objects.rate_class_id` — ON DELETE SET NULL по схеме (§4).
 
@@ -678,8 +683,8 @@ def test_rate_class_counters_are_per_row_not_global(client, factories):
     """Три счётчика класса — договоры, объекты, нормативы — каждый по своей строке."""
     used = factories.RateClassFactory.create(title="Класс используемый")
     unused = factories.RateClassFactory.create(title="Класс свободный")
-    factories.ObjectFactory.create(rate_class=used)
-    factories.ContractFactory.create(rate_class=used)
+    obj = factories.ObjectFactory.create(rate_class=used)
+    factories.ContractFactory.create(object=obj)
     factories.RateStandardFactory.create(rate_class=used)
 
     items = {item["title"]: item for item in client.get("/api/v1/rate-classes").json()}

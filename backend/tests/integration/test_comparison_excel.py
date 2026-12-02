@@ -497,9 +497,9 @@ class TestComparisonReportEndpoint:
         class_a = factories.RateClassFactory.create()
         class_b = factories.RateClassFactory.create()
         other_class = factories.RateClassFactory.create()
-        kept_a = factories.ContractFactory.create(rate_class=class_a)
-        kept_b = factories.ContractFactory.create(rate_class=class_b)
-        excluded = factories.ContractFactory.create(rate_class=other_class)
+        kept_a = factories.ContractFactory.create(object__rate_class=class_a)
+        kept_b = factories.ContractFactory.create(object__rate_class=class_b)
+        excluded = factories.ContractFactory.create(object__rate_class=other_class)
         db_session.commit()
 
         query = (

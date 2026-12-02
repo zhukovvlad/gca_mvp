@@ -96,7 +96,7 @@ def test_facet_computed_after_other_filters(db_session, factories):
 
     def make(contractor, rate_class, number):
         contract = factories.ContractFactory.create(
-            contractor=contractor, rate_class=rate_class, contract_number=number,
+            contractor=contractor, object__rate_class=rate_class, contract_number=number,
         )
         estimate = factories.EstimateFactory.create(contract=contract)
         proposal = fx.make_proposal(factories, estimate=estimate)
@@ -149,7 +149,7 @@ def test_facet_ordered_by_title_stable_and_independent_of_columns(db_session, fa
 
     def make(rate_class, signed_date, number):
         contract = factories.ContractFactory.create(
-            rate_class=rate_class, signed_date=signed_date, contract_number=number,
+            object__rate_class=rate_class, signed_date=signed_date, contract_number=number,
         )
         estimate = factories.EstimateFactory.create(contract=contract)
         proposal = fx.make_proposal(factories, estimate=estimate)
@@ -186,8 +186,8 @@ def test_rate_class_id_column_is_a_snapshot_from_contract(db_session, factories)
     class_at_signing = factories.RateClassFactory.create(title="Класс на подписании")
     class_after_reclass = factories.RateClassFactory.create(title="Класс после переклассификации")
 
-    obj = factories.ObjectFactory.create(rate_class_id=class_at_signing.id)
-    contract = factories.ContractFactory.create(object=obj, rate_class=class_at_signing)
+    obj = factories.ObjectFactory.create(rate_class=class_at_signing)
+    contract = factories.ContractFactory.create(object=obj)
     estimate = factories.EstimateFactory.create(contract=contract)
     proposal = fx.make_proposal(factories, estimate=estimate)
     fx.seed_chapter_with_positions(

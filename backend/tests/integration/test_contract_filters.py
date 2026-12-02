@@ -28,9 +28,9 @@ def test_single_rate_class_id_selects_only_that_class(db_session, factories):
     class2 = factories.RateClassFactory.create()
     class3 = factories.RateClassFactory.create()
 
-    factories.ContractFactory.create(rate_class=class1)
-    contract2 = factories.ContractFactory.create(rate_class=class2)
-    factories.ContractFactory.create(rate_class=class3)
+    factories.ContractFactory.create(object__rate_class=class1)
+    contract2 = factories.ContractFactory.create(object__rate_class=class2)
+    factories.ContractFactory.create(object__rate_class=class3)
 
     result = crud_contracts.filtered_contract_ids(db_session, rate_class_id=class2.id)
 
@@ -51,9 +51,9 @@ def test_list_of_rate_class_ids_selects_union(db_session, factories):
     # прошёл бы вакуумно (`docs/insights/false-test-premises.md`).
     assert len({class1.id, class2.id, class3.id}) == 3
 
-    contract1 = factories.ContractFactory.create(rate_class=class1)
-    contract2 = factories.ContractFactory.create(rate_class=class2)
-    factories.ContractFactory.create(rate_class=class3)
+    contract1 = factories.ContractFactory.create(object__rate_class=class1)
+    contract2 = factories.ContractFactory.create(object__rate_class=class2)
+    factories.ContractFactory.create(object__rate_class=class3)
 
     result = crud_contracts.filtered_contract_ids(db_session, rate_class_id=[class1.id, class2.id])
 

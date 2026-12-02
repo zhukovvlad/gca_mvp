@@ -699,8 +699,8 @@ class TestMatrixColumnsAndPaging:
     def test_class_filter_narrows_both_rows_and_columns(self, client, factories):
         kept = factories.RateClassFactory.create(title="Оставляемый класс")
         dropped = factories.RateClassFactory.create(title="Отбрасываемый класс")
-        kept_contract = factories.ContractFactory.create(rate_class=kept)
-        dropped_contract = factories.ContractFactory.create(rate_class=dropped)
+        kept_contract = factories.ContractFactory.create(object__rate_class=kept)
+        dropped_contract = factories.ContractFactory.create(object__rate_class=dropped)
         _c1, _e1, p1 = _estimate_with(factories, contract=kept_contract)
         _c2, _e2, p2 = _estimate_with(factories, contract=dropped_contract)
         shared = factories.CatalogPositionFactory.create()
@@ -958,7 +958,7 @@ class TestPendingReviewIsExplained:
         равно не видит, — и «разберите очередь» не изменило бы для него ничего.
         """
         kept_class = factories.RateClassFactory.create(title="Класс выборки")
-        kept = factories.ContractFactory.create(rate_class=kept_class)
+        kept = factories.ContractFactory.create(object__rate_class=kept_class)
         _c1, _e1, kept_proposal = _estimate_with(factories, contract=kept)
         reviewed = factories.CatalogPositionFactory.create(kind=CatalogKind.POSITION.value)
         _position(factories, kept_proposal, reviewed, unit_cost="100", weight="10")
@@ -2697,7 +2697,7 @@ class TestMatrixPresenceStandardBoundary:
         self, factories, *, estimate_date, standard, valid_from, valid_to, rate_class=None
     ):
         contract = (
-            factories.ContractFactory.create(rate_class=rate_class)
+            factories.ContractFactory.create(object__rate_class=rate_class)
             if rate_class is not None
             else factories.ContractFactory.create()
         )

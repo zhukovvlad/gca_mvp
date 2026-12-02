@@ -56,7 +56,7 @@ def _deviation_rows(session, item_id: int) -> list[sa.RowMapping]:
 
 def _priced_item(factories, *, rate_class=None, estimate_date=dt.date(2025, 4, 1), **item_kwargs):
     """Полная цепочка договор → смета → лот → предложение → позиция."""
-    contract_kwargs = {"rate_class": rate_class} if rate_class is not None else {}
+    contract_kwargs = {"object__rate_class": rate_class} if rate_class is not None else {}
     contract = factories.ContractFactory.create(**contract_kwargs)
     estimate = factories.EstimateFactory.create(
         contract=contract, data_prepared_on_date=estimate_date
@@ -110,6 +110,26 @@ def _op_bound_to(connection):
     context = MigrationContext.configure(connection)
     with Operations.context(context):
         yield
+
+
+def _migration_0033():
+    """Файл миграции 0033 модулем — тот же приём, что `_migration_0016()`."""
+    path = next(
+        Path(__file__).resolve().parents[2].glob("alembic/versions/*0033-object_class.py")
+    )
+    spec = importlib.util.spec_from_file_location("_migration_0033", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _rewind_to_0032(connection) -> None:
+    """Возвращает схему транзакции теста к `0032`: вызывает `downgrade()` новых ревизий в
+    обратном порядке (сейчас — одна, `0033`). Исторические тесты ниже исполняют настоящую `0016`,
+    а текст 0012 читает `c.rate_class_id` — на схеме после «Класс — свойство объекта» этого
+    представления уже нет. Откат транзакции теста снимает всё."""
+    with _op_bound_to(connection):
+        _migration_0033().downgrade()
 
 
 class TestDeviationValue:
@@ -350,6 +370,7 @@ class TestViewColumnsSurviveTheMigration:
         ).scalar_one()
 
     def test_columns_before_and_after_the_migration_match(self, db_session):
+        _rewind_to_0032(db_session.connection())
         after = self._columns(db_session)
         after_def = self._viewdef(db_session)
         assert after == list(DECLARED_VIEW_COLUMNS), (
@@ -400,6 +421,7 @@ class TestDowngradeRestores0012Behavior:
     """
 
     def test_downgrade_makes_zero_price_visible_again(self, db_session, factories):
+        _rewind_to_0032(db_session.connection())
         item = _priced_item(factories, unit_cost_total=Decimal("0"))
         db_session.flush()
         assert _deviation_rows(db_session, item.id) == [], (
@@ -437,6 +459,7 @@ class TestDowngradeRestores0012Behavior:
         отличающий «откат правда произошёл» от «откат — no-op». Подтверждено
         мутацией `downgrade()` → `pass`: с ней падает именно проверка нулевой
         цены (`assert len(zero_rows) == 1`), не пустой — см. отчёт задачи."""
+        _rewind_to_0032(db_session.connection())
         empty_item = _priced_item(factories, unit_cost_total=None)
         zero_item = _priced_item(factories, unit_cost_total=Decimal("0"))
         db_session.flush()

@@ -490,7 +490,7 @@ class TestHeadline:
         _priced_contract(
             factories, obj=counted_object, rate_class=factories.RateClassFactory.create()
         )
-        factories.ContractFactory.create(rate_class=factories.RateClassFactory.create())
+        factories.ContractFactory.create(object__rate_class=factories.RateClassFactory.create())
         db_session.flush()
 
         contracts = crud_dashboard.contract_layer(db_session)

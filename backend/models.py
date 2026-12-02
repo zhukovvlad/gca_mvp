@@ -312,7 +312,7 @@ class ObjectModel(Base):
     title = Column(String, nullable=False)
     address = Column(String, nullable=False)
     rate_class_id = Column(
-        BigInteger, ForeignKey("rate_classes.id", ondelete="SET NULL"), nullable=True
+        BigInteger, ForeignKey("rate_classes.id", ondelete="RESTRICT"), nullable=True
     )
     image_id = Column(
         BigInteger,

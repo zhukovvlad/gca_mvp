@@ -275,13 +275,13 @@ class TestBankComparison:
         first_class = factories.RateClassFactory.create(title="Жилые дома")
         second_class = factories.RateClassFactory.create(title="Административные")
 
-        first = factories.ContractFactory.create(rate_class=first_class)
+        first = factories.ContractFactory.create(object__rate_class=first_class)
         _c1, _e1, p1 = _estimate_with(factories, contract=first)
         work_a = factories.CatalogPositionFactory.create(standard_job_title="Кладка кирпичная")
         _position(factories, p1, work_a, unit_cost="12000", weight="100")
         _standard(factories, work_a, first_class, "10000")
 
-        second = factories.ContractFactory.create(rate_class=second_class)
+        second = factories.ContractFactory.create(object__rate_class=second_class)
         _c2, _e2, p2 = _estimate_with(factories, contract=second)
         work_b = factories.CatalogPositionFactory.create(standard_job_title="Стяжка пола")
         _position(factories, p2, work_b, unit_cost="900", weight="1000")
@@ -338,13 +338,13 @@ class TestBankComparison:
         """
         rate_class = factories.RateClassFactory.create(title="Класс с реальным НДС")
 
-        contract20 = factories.ContractFactory.create(rate_class=rate_class)
+        contract20 = factories.ContractFactory.create(object__rate_class=rate_class)
         _c1, _e1, p20 = _estimate_with(factories, contract=contract20, vat_rate=Decimal("20"))
         work20 = factories.CatalogPositionFactory.create(standard_job_title="Ставка 20")
         _position(factories, p20, work20, unit_cost="120", weight="10")
         _standard(factories, work20, rate_class, "100")
 
-        contract12 = factories.ContractFactory.create(rate_class=rate_class)
+        contract12 = factories.ContractFactory.create(object__rate_class=rate_class)
         _c2, _e2, p12 = _estimate_with(factories, contract=contract12, vat_rate=Decimal("12"))
         work12 = factories.CatalogPositionFactory.create(standard_job_title="Ставка 12")
         _position(factories, p12, work12, unit_cost="112", weight="10")
@@ -407,7 +407,7 @@ class TestBankComparison:
         неверной формуле.
         """
         rate_class = factories.RateClassFactory.create(title="Взвешенный класс")
-        contract = factories.ContractFactory.create(rate_class=rate_class)
+        contract = factories.ContractFactory.create(object__rate_class=rate_class)
         _c, _e, proposal = _estimate_with(factories, contract=contract)
 
         big = factories.CatalogPositionFactory.create(standard_job_title="Крупная работа")
@@ -433,7 +433,7 @@ class TestBankComparison:
     def test_positions_without_standard_are_excluded_and_counted(self, client, factories):
         """Прямое требование пользователя: не в расчёт, но отдельным счётчиком."""
         rate_class = factories.RateClassFactory.create(title="Класс со счётчиком")
-        contract = factories.ContractFactory.create(rate_class=rate_class)
+        contract = factories.ContractFactory.create(object__rate_class=rate_class)
         _c, _e, proposal = _estimate_with(factories, contract=contract)
 
         compared = factories.CatalogPositionFactory.create(standard_job_title="Сравнимая работа")
@@ -466,7 +466,7 @@ class TestBankComparison:
         Процент и рубли обязаны пустеть вместе.
         """
         rate_class = factories.RateClassFactory.create(title="Класс без нормативов")
-        contract = factories.ContractFactory.create(rate_class=rate_class)
+        contract = factories.ContractFactory.create(object__rate_class=rate_class)
         _c, _e, proposal = _estimate_with(factories, contract=contract)
         work = factories.CatalogPositionFactory.create(standard_job_title="Работа без норматива")
         _position(factories, proposal, work, unit_cost="1000", weight="10")
@@ -506,7 +506,7 @@ class TestBankComparison:
         каждому классу и общий».
         """
         ghost_class = factories.RateClassFactory.create(title="Класс из призраков")
-        contract = factories.ContractFactory.create(rate_class=ghost_class)
+        contract = factories.ContractFactory.create(object__rate_class=ghost_class)
         _c, _e, proposal = _estimate_with(factories, contract=contract)
         ghost = factories.CatalogPositionFactory.create(standard_job_title="Только без объёма")
         factories.PositionItemFactory.create(
@@ -546,7 +546,7 @@ class TestBankComparison:
         норматив ей не помог бы.
         """
         rate_class = factories.RateClassFactory.create(title="Класс разбиения")
-        contract = factories.ContractFactory.create(rate_class=rate_class)
+        contract = factories.ContractFactory.create(object__rate_class=rate_class)
         _c, _e, proposal = _estimate_with(factories, contract=contract)
         compared = factories.CatalogPositionFactory.create(standard_job_title="Сравнимая")
         _position(factories, proposal, compared, unit_cost="100", weight="10")
@@ -595,7 +595,7 @@ class TestBankComparison:
         сложением трёх напечатанных чисел.
         """
         rate_class = factories.RateClassFactory.create(title="Класс арифметики")
-        contract = factories.ContractFactory.create(rate_class=rate_class)
+        contract = factories.ContractFactory.create(object__rate_class=rate_class)
         _c, _e, proposal = _estimate_with(factories, contract=contract)
 
         # Работа с ДВУМЯ сравнимыми позициями — пример из замечания: одна строка в файле.
@@ -640,7 +640,7 @@ class TestBankComparison:
         объёмом и базой но без норматива, сравнимая.
         """
         rate_class = factories.RateClassFactory.create(title="Класс всех четырёх")
-        contract = factories.ContractFactory.create(rate_class=rate_class)
+        contract = factories.ContractFactory.create(object__rate_class=rate_class)
         _c, estimate, proposal = _estimate_with(factories, contract=contract)
 
         comparable = factories.CatalogPositionFactory.create(standard_job_title="Сравнимая")
@@ -692,7 +692,7 @@ class TestBankComparison:
         база НДС) без объёма не помог бы ничем.
         """
         rate_class = factories.RateClassFactory.create(title="Класс приоритета базы")
-        contract = factories.ContractFactory.create(rate_class=rate_class)
+        contract = factories.ContractFactory.create(object__rate_class=rate_class)
         _c, _e, proposal = _estimate_with(factories, contract=contract, vat_rate=None)
         ghost = factories.CatalogPositionFactory.create(standard_job_title="Без объёма и без базы")
         factories.PositionItemFactory.create(
@@ -715,7 +715,7 @@ class TestBankComparison:
     def test_bank_counts_priced_positions_without_volume(self, client, factories):
         """Счётчик «без объёма» работает и в отчёте «для банка», по выборке."""
         rate_class = factories.RateClassFactory.create(title="Класс с призраком")
-        contract = factories.ContractFactory.create(rate_class=rate_class)
+        contract = factories.ContractFactory.create(object__rate_class=rate_class)
         _c, _e, proposal = _estimate_with(factories, contract=contract)
         normal = factories.CatalogPositionFactory.create(standard_job_title="Нормальная работа")
         _position(factories, proposal, normal, unit_cost="100", weight="10")
@@ -741,7 +741,7 @@ class TestBankComparison:
     def test_only_latest_estimate_participates(self, client, factories):
         """§6 и в файле: исходная смета вытесняется допсоглашением."""
         rate_class = factories.RateClassFactory.create(title="Класс последней сметы")
-        contract = factories.ContractFactory.create(rate_class=rate_class)
+        contract = factories.ContractFactory.create(object__rate_class=rate_class)
         _c1, _initial, initial_proposal = _estimate_with(
             factories, contract=contract, amendment_no=None
         )
@@ -760,7 +760,7 @@ class TestBankComparison:
     def test_non_position_catalog_rows_never_reach_the_report(self, client, factories):
         """Каталожные строки не-POSITION с нормативами не сравниваются (§4)."""
         rate_class = factories.RateClassFactory.create(title="Класс без заголовков")
-        contract = factories.ContractFactory.create(rate_class=rate_class)
+        contract = factories.ContractFactory.create(object__rate_class=rate_class)
         _c, _e, proposal = _estimate_with(factories, contract=contract)
         header = factories.CatalogPositionFactory.create(
             standard_job_title="Заголовок раздела", kind=CatalogKind.HEADER.value
@@ -774,7 +774,7 @@ class TestBankComparison:
 
     def test_period_filter_narrows_the_report(self, client, factories):
         rate_class = factories.RateClassFactory.create(title="Класс периода")
-        contract = factories.ContractFactory.create(rate_class=rate_class)
+        contract = factories.ContractFactory.create(object__rate_class=rate_class)
         _c, _e, proposal = _estimate_with(
             factories, contract=contract, estimate_date=dt.date(2026, 5, 1)
         )
@@ -1182,7 +1182,7 @@ def test_bank_report_survives_nan_comparable_amount_in_sort_key(client, factorie
     ZERO)` без группировки по конечности — подтверждено снятием ПОСЛЕ миграции
     0016 (см. отчёт задачи)."""
     rate_class = factories.RateClassFactory.create(title="Класс с порченой суммой")
-    contract = factories.ContractFactory.create(rate_class=rate_class)
+    contract = factories.ContractFactory.create(object__rate_class=rate_class)
     _c, _e, proposal = _estimate_with(factories, contract=contract)
 
     normal = factories.CatalogPositionFactory.create(standard_job_title="Обычная работа")
