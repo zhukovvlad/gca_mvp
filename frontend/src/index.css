@@ -366,15 +366,22 @@
     color: var(--color-accent-text);
   }
 
-  /* Hairline 0.5px по умолчанию */
-  .border, .border-t, .border-r, .border-b, .border-l, .border-x, .border-y {
-    border-style: solid;
-    border-width: 0.5px;
+  /* Hairline 0.5px по умолчанию. Односторонний класс рисует только свою сторону:
+     общий `border-width` на `.border-b` и соседях давал рамку со всех четырёх сторон,
+     и линия-разделитель становилась коробкой с текстом вплотную к краю. */
+  .border { border-style: solid; border-width: 0.5px; }
+  .border-t { border-top-style: solid; border-top-width: 0.5px; }
+  .border-r { border-right-style: solid; border-right-width: 0.5px; }
+  .border-b { border-bottom-style: solid; border-bottom-width: 0.5px; }
+  .border-l { border-left-style: solid; border-left-width: 0.5px; }
+  .border-x {
+    border-left-style: solid; border-left-width: 0.5px;
+    border-right-style: solid; border-right-width: 0.5px;
   }
-  .border-t { border-top-width: 0.5px; }
-  .border-r { border-right-width: 0.5px; }
-  .border-b { border-bottom-width: 0.5px; }
-  .border-l { border-left-width: 0.5px; }
+  .border-y {
+    border-top-style: solid; border-top-width: 0.5px;
+    border-bottom-style: solid; border-bottom-width: 0.5px;
+  }
 
   .border-2 { border-width: 2px !important; }
   .border-0 { border-width: 0 !important; }
