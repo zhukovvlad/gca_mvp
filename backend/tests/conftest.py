@@ -62,6 +62,15 @@ os.environ["RUN_SEMANTIC_WORKER"] = "false"
 _ALLOWED_SKIPS = (
     ("tests/test_auth_coverage.py", "Публичный endpoint — auth не требуется"),
     ("tests/unit/parser/test_estimate.py", "Каталог samples/ пуст или отсутствует"),
+    # ВРЕМЕННО, фича «Класс — свойство объекта»: после 0033 (ключ объекта RESTRICT)
+    # удаление класса, заданного только объекту, до задачи 3 плана падает на ключе —
+    # тест помечен xfail(strict=True). Задача 3 (спека §3.7) переписывает тест под
+    # `rate_class_in_use` и удаляет эту строку вместе с xfail.
+    (
+        "tests/integration/test_references_api.py::"
+        "test_delete_rate_class_used_only_as_object_default_clears_the_default",
+        "objects_rate_class_id_fkey",
+    ),
 )
 
 
