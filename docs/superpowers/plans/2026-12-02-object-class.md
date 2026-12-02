@@ -77,7 +77,7 @@ base-ui, MSW, Vitest.
 - Задача 4 (`0034`): `alembic/versions/2026_12_02_0034-drop_contract_class.py` (новый), `models.py`,
   `crud/contracts.py`, `crud/tenders.py`, `crud/tender_awards.py` (снятие временной записи),
   `tests/factories.py`; тесты `test_object_class_migration.py`, `test_schema_constraints.py`,
-  `test_object_first_schema.py`.
+  `test_object_first_schema.py`, `test_deviations_view.py`.
 - Задача 5 (формы): `types/domain.ts`, `test/fixtures.ts`, `test/handlers.ts`,
   `components/domain/ObjectClassField.tsx` (новый), `components/contracts/ContractFormDialog.tsx`,
   `components/tenders/TenderFormDialog.tsx`.
@@ -118,6 +118,16 @@ base-ui, MSW, Vitest.
   класс берётся через него, алиас не заводится.
 - **Фронт: общий блок** `ObjectClassField` для форм договора и тендера. Склонения — чистая функция
   `objectClassChangeWarning(tenders: number, contracts: number): string | null` в `objectClassCopy.ts`.
+- **Исторические тесты представления** (`test_deviations_view.py`:
+  `TestViewColumnsSurviveTheMigration::test_columns_before_and_after_the_migration_match` и оба теста
+  `TestDowngradeRestores0012Behavior`) вызывают `0016.downgrade()` / `upgrade()` на текущей схеме, а текст
+  0012 читает `c.rate_class_id`. Они получают хелпер `_rewind_to_0032(connection)` в том же файле: в
+  транзакции теста, через `_op_bound_to`, вызывает `downgrade()` новых ревизий в обратном порядке —
+  задача 1 заводит его с `0033`, задача 4 добавляет `0034` первой. Схема в транзакции возвращается к
+  `0032`, тест исполняет настоящую `0016`, откат транзакции всё снимает. Утверждения тестов и
+  замороженные миграции не меняются (ревью Codex гейта 3). Другие тесты, грузящие файлы миграций,
+  проверены: колонки класса договора и тендера читают только `0002`, `0012`, `0015`, `0016`;
+  `test_tenders_schema.py` берёт из `0015` лишь константы и `_canonicalize_existing_inns`.
 - **Эталон сравнения** пересобирается штатно: `GCA_GOLDEN_WRITE=1 uv run pytest -n 0
   tests/integration/test_comparison_baseline.py`, затем прогон без переменной; коммит объясняет каждое
   изменённое поле эталона.
@@ -165,7 +175,9 @@ base-ui, MSW, Vitest.
   objects SET rate_class_id = B` прямой записью `rate_class_id` строк представления — B.
 - Критерий 10 (представление): два класса, у каждого норматив работы на свой интервал дат; смена класса
   объекта меняет `standard_*` строки на норматив нового класса на ту же дату.
-- Прежние тесты меняются только вызовами фабрик; ни один не удалён.
+- Три исторических теста `test_deviations_view.py` («Решения плана») исполняются после
+  `_rewind_to_0032` с откатом `0033`; их утверждения не меняются, зелёные.
+- Прежние тесты меняются только вызовами фабрик и этим хелпером; ни один не удалён.
 
 **Проверка**
 - В итерациях: `cd backend && uv run pytest -n 0 tests/integration/test_object_class_migration.py tests/integration/test_schema_constraints.py tests/integration/test_deviations_view.py`, затем `uv run alembic check` на тестовой базе.
@@ -330,7 +342,7 @@ def orphan_class_rows(db: Session) -> list[tuple[str, int]]
   `backend/crud/tenders.py`, `backend/crud/tender_awards.py` (снять три `# до 0034`),
   `backend/tests/factories.py` (убрать `rate_class` у `ContractFactory`, `TenderFactory`),
   `backend/tests/integration/test_object_class_migration.py`, `test_schema_constraints.py`,
-  `test_object_first_schema.py`
+  `test_object_first_schema.py`, `test_deviations_view.py` (`_rewind_to_0032` += `0034`)
 
 **Interfaces**
 - Потребляет: всё задач 1–3.
@@ -345,11 +357,13 @@ def orphan_class_rows(db: Session) -> list[tuple[str, int]]
   ключи и индексы с прежними именами.
 - «Завести договор» из КП, создание договора и тендера работают без временной строки (тесты задачи 3
   зелёные без правок).
+- Три исторических теста `test_deviations_view.py` после `0034` зелёные: `_rewind_to_0032` откатывает
+  `0034`, затем `0033`; без отката `0034` они падают с `UndefinedColumn` (проверить один раз).
 - `grep -rn "Contract.rate_class\|Tender.rate_class\|contracts.rate_class_id\|tenders.rate_class_id\|# до 0034" backend --include="*.py"`
   — пусто вне `alembic/versions`.
 
 **Проверка**
-- В итерациях: `cd backend && uv run pytest -n 0 tests/integration/test_object_class_migration.py tests/integration/test_schema_constraints.py tests/integration/test_object_first_schema.py tests/integration/test_object_class_commands.py`, затем `uv run alembic check`.
+- В итерациях: `cd backend && uv run pytest -n 0 tests/integration/test_object_class_migration.py tests/integration/test_schema_constraints.py tests/integration/test_object_first_schema.py tests/integration/test_deviations_view.py tests/integration/test_object_class_commands.py`, затем `uv run alembic check`.
   ДО (после задачи 3): сверить сбором. ПОСЛЕ: `test_object_class_migration.py` — на 2 больше, прочие — не
   меньше прежнего, зелёные.
 - Один раз в конце: все файлы с `rate_class` и новые файлы задач 1–3; `uv run ruff check .`
