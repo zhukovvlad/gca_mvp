@@ -160,9 +160,7 @@ def _update_contract(s, contract_id: int, **fields):
 
 def _tender_body(factories, **extra) -> dict:
     obj = factories.ObjectFactory.create()
-    rate_class = factories.RateClassFactory.create()
-    return {"object_id": obj.id, "title": "Генподряд", "tender_number": "Т-ВР-1", "rate_class_id": rate_class.id,
-            **extra}
+    return {"object_id": obj.id, "title": "Генподряд", "tender_number": "Т-ВР-1", **extra}
 
 
 def _contract_body(factories, **extra) -> dict:

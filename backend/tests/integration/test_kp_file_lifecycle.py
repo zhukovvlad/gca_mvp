@@ -64,13 +64,12 @@ def stage(world, db_session, factories):
 @pytest.fixture
 def tender(committing_client, committing_factories, committing_db):
     obj = committing_factories.ObjectFactory.create()
-    rc = committing_factories.RateClassFactory.create()
     wt = committing_factories.WorkTypeFactory.create()
     committing_db.commit()
     created = committing_client.post(
         TENDERS,
         json={
-            "object_id": obj.id, "title": "Тендер Т", "tender_number": "Т-0001", "rate_class_id": rc.id,
+            "object_id": obj.id, "title": "Тендер Т", "tender_number": "Т-0001",
             "work_type_id": wt.id,
         },
     )

@@ -4,11 +4,9 @@
 реквизиты не апсертятся из XLSX, а берутся отсюда. Поэтому здесь же живут два
 смысловых правила, которых нет в схеме:
 
-* **`rate_class_id` — снимок класса на момент создания договора** (§4). Если он не
-  передан, подставляется класс объекта: это ровно то значение по умолчанию, для
-  которого `objects.rate_class_id` и существует. Если его нет ни там, ни в
-  запросе — отказ, а не `NULL`: колонка NOT NULL, а переклассификация объекта не
-  должна менять отклонения прошлых смет.
+* **Класс договора — класс его объекта** (спека «Класс — свойство объекта»): у договора
+  своего класса нет. Создание договора может задать класс бесклассовому объекту
+  (`object_rate_class_id`); замки — «договор → объект → класс» (`crud/references.py`).
 * **Удаление договора каскадное и необратимое** (спека 2026-08-16): вместе с
   договором уходят его сметы, задания импорта и файлы. Прежнее правило «задания
   импорта не удаляются никогда» сужено: аудит защищает от подмены сметы в живом
@@ -38,7 +36,13 @@ from crud.common import (
     rollback_on_domain_error,
     translating_integrity,
 )
-from crud.references import get_work_type
+from crud.references import (
+    OBJECT_CLASS_REQUIRED,
+    assign_object_class,
+    get_work_type,
+    lock_object,
+    translating_class_fk,
+)
 from models import (
     TERMINAL_IMPORT_JOB_STATUSES,
     Contract,
@@ -463,24 +467,6 @@ def list_contract_import_jobs(db: Session, contract_id: int) -> list[dict]:
     ]
 
 
-def _resolve_snapshot_rate_class(
-    db: Session, *, obj: ObjectModel, rate_class_id: int | None
-) -> int:
-    """Класс договора: переданный либо дефолт объекта. NULL недопустим (§4)."""
-    if rate_class_id is not None:
-        if db.get(RateClass, rate_class_id) is None:
-            raise DomainError(404, f"Класс объектов {rate_class_id} не найден.")
-        return rate_class_id
-    if obj.rate_class_id is not None:
-        return obj.rate_class_id
-    raise DomainError(
-        422,
-        f"У объекта «{obj.title}» не задан класс, а класс договора обязателен: он "
-        "фиксируется снимком на момент подписания и по нему сравниваются нормативы. "
-        "Укажите rate_class_id в запросе либо задайте класс объекту.",
-    )
-
-
 def create_contract(
     db: Session,
     *,
@@ -489,7 +475,7 @@ def create_contract(
     contract_number: str,
     signed_date: dt.date,
     work_type_id: int,
-    rate_class_id: int | None = None,
+    object_rate_class_id: int | None = None,
     title: str | None = None,
     signer: str | None = None,
     total_amount: Decimal | None = None,
@@ -501,49 +487,53 @@ def create_contract(
     retention_pct: Decimal | None = None,
     retention_note: str | None = None,
 ) -> dict:
-    """Создать договор. `rate_class_id` по умолчанию — класс объекта (§4);
-    вид работ обязателен (спека «Объект первым» §3.3)."""
+    """Создать договор. Объект берётся `FOR UPDATE` (`lock_object`); `object_rate_class_id`
+    задаёт класс бесклассовому объекту, у объекта с классом он обязан совпасть
+    (`assign_object_class`, спека «Класс — свойство объекта» §3.2). Всё — одной
+    транзакцией: отказ вставки договора откатывает и класс объекта. Вид работ обязателен
+    (спека «Объект первым» §3.3)."""
     contract_number = require_text(contract_number, "Номер договора")
 
-    obj = db.get(ObjectModel, object_id)
-    if obj is None:
-        raise DomainError(404, f"Объект {object_id} не найден.")
-    if db.get(Contractor, contractor_id) is None:
-        raise DomainError(404, f"Подрядчик {contractor_id} не найден.")
-    get_work_type(db, work_type_id)
-    snapshot_class = _resolve_snapshot_rate_class(db, obj=obj, rate_class_id=rate_class_id)
+    with rollback_on_domain_error(db):
+        obj = lock_object(db, object_id)
+        if db.get(Contractor, contractor_id) is None:
+            raise DomainError(404, f"Подрядчик {contractor_id} не найден.")
+        get_work_type(db, work_type_id)
+        # Перевод ключа охватывает и сброс до коммита: класс могли удалить параллельно.
+        with translating_class_fk(db, object_rate_class_id):
+            assign_object_class(db, obj, object_rate_class_id)
 
-    if db.query(Contract).filter(Contract.contract_number == contract_number).first():
-        raise DomainError(409, _UNIQUE_MESSAGES["uq_contracts_contract_number"])
+            if db.query(Contract).filter(Contract.contract_number == contract_number).first():
+                raise DomainError(409, _UNIQUE_MESSAGES["uq_contracts_contract_number"])
 
-    contract = Contract(
-        object_id=object_id,
-        contractor_id=contractor_id,
-        rate_class_id=snapshot_class,
-        work_type_id=work_type_id,
-        contract_number=contract_number,
-        title=(title or "").strip() or None,
-        signer=(signer or "").strip() or None,
-        signed_date=signed_date,
-        total_amount=total_amount,
-        notes=(notes or "").strip() or None,
-        advance_pct=advance_pct,
-        advance_note=(advance_note or "").strip() or None,
-        bank_guarantee_pct=bank_guarantee_pct,
-        bank_guarantee_note=(bank_guarantee_note or "").strip() or None,
-        retention_pct=retention_pct,
-        retention_note=(retention_note or "").strip() or None,
-    )
-    db.add(contract)
-    with translating_integrity(db, _UNIQUE_MESSAGES):
-        db.commit()
+            contract = Contract(
+                object_id=object_id,
+                contractor_id=contractor_id,
+                rate_class_id=obj.rate_class_id,  # до 0034
+                work_type_id=work_type_id,
+                contract_number=contract_number,
+                title=(title or "").strip() or None,
+                signer=(signer or "").strip() or None,
+                signed_date=signed_date,
+                total_amount=total_amount,
+                notes=(notes or "").strip() or None,
+                advance_pct=advance_pct,
+                advance_note=(advance_note or "").strip() or None,
+                bank_guarantee_pct=bank_guarantee_pct,
+                bank_guarantee_note=(bank_guarantee_note or "").strip() or None,
+                retention_pct=retention_pct,
+                retention_note=(retention_note or "").strip() or None,
+            )
+            db.add(contract)
+            with translating_integrity(db, _UNIQUE_MESSAGES):
+                db.commit()
     db.refresh(contract)
     log.info(
         "contract_created id=%s number=%s object=%s rate_class=%s",
         contract.id,
         contract.contract_number,
         object_id,
-        snapshot_class,
+        obj.rate_class_id,
     )
     return get_contract_dict(db, contract.id)
 
@@ -611,7 +601,6 @@ def update_contract(
     *,
     object_id=UNSET,
     contractor_id=UNSET,
-    rate_class_id=UNSET,
     contract_number=UNSET,
     title=UNSET,
     signer=UNSET,
@@ -626,17 +615,16 @@ def update_contract(
     retention_note=UNSET,
     work_type_id=UNSET,
 ) -> dict:
-    """Правка карточки. Все поля опциональны; непереданные не меняются.
+    """Правка карточки. Все поля опциональны; непереданные не меняются. Класса у договора
+    нет — он класс объекта (спека «Класс — свойство объекта»), поэтому поля класса здесь нет.
 
-    Класс правится намеренно: снимок защищает историю от **переклассификации
-    объекта** (§4), а не от исправления опечатки в самой карточке.
-
-    Вид работ — единственное поле, при котором договор берётся `FOR UPDATE` с
-    перечитыванием: решение «привязан ли договор» принимается по свежей строке
-    (спека «Объект первым» §3.3, «Сериализация вида работ пары»). Правка без
-    `work_type_id` замка не берёт — прежний путь не меняется.
+    Договор берётся `FOR UPDATE` с перечитыванием, если в правке есть `work_type_id` ИЛИ
+    `object_id`: решение «привязан ли договор» принимается по свежей строке (спека «Объект
+    первым» §3.3), а перенос берёт целевой объект `lock_object` СТРОГО после договора —
+    порядок «договор → объект → класс». Правка без этих полей замка не берёт.
     """
-    contract = get_contract(db, contract_id) if work_type_id is UNSET else _lock_contract(db, contract_id)
+    needs_lock = work_type_id is not UNSET or object_id is not UNSET
+    contract = _lock_contract(db, contract_id) if needs_lock else get_contract(db, contract_id)
 
     # Поля применяются по одному, а отказать может любое из последующих —
     # например пустой номер договора после уже присвоенного объекта. Без откага
@@ -650,17 +638,18 @@ def update_contract(
             _refuse_if_work_type_locked(db, contract, work_type_id)
             contract.work_type_id = work_type_id
         if object_id is not UNSET:
-            if db.get(ObjectModel, object_id) is None:
-                raise DomainError(404, f"Объект {object_id} не найден.")
+            target = lock_object(db, object_id)
+            if target.rate_class_id is None:
+                raise DomainError(
+                    409,
+                    f"Договор нельзя перенести на объект «{target.title}»: у него не задан класс.",
+                    code=OBJECT_CLASS_REQUIRED,
+                )
             contract.object_id = object_id
         if contractor_id is not UNSET:
             if db.get(Contractor, contractor_id) is None:
                 raise DomainError(404, f"Подрядчик {contractor_id} не найден.")
             contract.contractor_id = contractor_id
-        if rate_class_id is not UNSET:
-            if db.get(RateClass, rate_class_id) is None:
-                raise DomainError(404, f"Класс объектов {rate_class_id} не найден.")
-            contract.rate_class_id = rate_class_id
         if contract_number is not UNSET:
             contract.contract_number = require_text(contract_number, "Номер договора")
         if title is not UNSET:

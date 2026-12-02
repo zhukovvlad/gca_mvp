@@ -14,7 +14,7 @@ import datetime as dt
 from decimal import Decimal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy.orm import Session
 
 from auth import require_admin
@@ -104,13 +104,16 @@ class _PercentMixin(BaseModel):
 
 
 class ContractCreate(_MoneyMixin, _PercentMixin):
+    #: Старый `rate_class_id` присылать нельзя — 422: класс принадлежит объекту.
+    model_config = ConfigDict(extra="forbid")
+
     object_id: int
     contractor_id: int
     contract_number: str
     signed_date: dt.date
     work_type_id: int
-    #: Не передан — берётся класс объекта (снимок на момент создания, §4).
-    rate_class_id: int | None = None
+    #: Класс объекта: бесклассовому объекту задаёт его, у объекта с классом обязан совпасть.
+    object_rate_class_id: int | None = None
     title: str | None = None
     signer: str | None = None
     total_amount: Decimal | None = None
@@ -124,9 +127,10 @@ class ContractCreate(_MoneyMixin, _PercentMixin):
 
 
 class ContractUpdate(_MoneyMixin, _PercentMixin):
+    model_config = ConfigDict(extra="forbid")
+
     object_id: int | None = None
     contractor_id: int | None = None
-    rate_class_id: int | None = None
     contract_number: str | None = None
     signed_date: dt.date | None = None
     title: str | None = None
@@ -146,7 +150,6 @@ class ContractUpdate(_MoneyMixin, _PercentMixin):
 _NON_NULLABLE = (
     "object_id",
     "contractor_id",
-    "rate_class_id",
     "contract_number",
     "signed_date",
     "work_type_id",
@@ -212,7 +215,7 @@ def create_contract(
             contract_number=body.contract_number,
             signed_date=body.signed_date,
             work_type_id=body.work_type_id,
-            rate_class_id=body.rate_class_id,
+            object_rate_class_id=body.object_rate_class_id,
             title=body.title,
             signer=body.signer,
             total_amount=body.total_amount,
@@ -251,7 +254,6 @@ def update_contract(
                 for name in (
                     "object_id",
                     "contractor_id",
-                    "rate_class_id",
                     "contract_number",
                     "title",
                     "signer",

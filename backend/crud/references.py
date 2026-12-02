@@ -8,21 +8,25 @@
 зависимостью `require_admin`; здесь только домен.
 
 **Удаление отказывается, а не каскадит.** У `contracts.object_id`,
-`contracts.contractor_id`, `contracts.rate_class_id` и `proposals.contractor_id`
-FK объявлены без каскада — БД и сама не пустит. Но 500 из `IntegrityError` не
-объясняет человеку, что произошло, поэтому зависимости проверяются заранее и
-отказ приходит как 409 с числом мешающих записей. Исключение одно:
-`objects.rate_class_id` объявлен `ON DELETE SET NULL` намеренно (класс объекта —
-лишь значение по умолчанию для новых договоров, §4), поэтому класс, который
-используется только как дефолт объекта, удалить можно — объект потеряет дефолт,
-а не историю.
+`contracts.contractor_id` и `proposals.contractor_id` FK объявлены без каскада —
+БД и сама не пустит. Но 500 из `IntegrityError` не объясняет человеку, что
+произошло, поэтому зависимости проверяются заранее и отказ приходит как 409 с
+числом мешающих записей. Класс объектов — свойство ОБЪЕКТА (спека «Класс —
+свойство объекта»): `objects.rate_class_id` объявлен `ON DELETE RESTRICT`, класс,
+заданный хоть одному объекту, не удаляется (§3.7).
+
+**Порядок замков: договор → объект → класс** (§3.1). `lock_object` и
+`hold_rate_class` ниже — единственные способы взять объект и класс под назначение.
 """
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
 
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from crud.common import (
@@ -60,6 +64,14 @@ _UNIQUE_MESSAGES = {
 #: Sentinel «поле не передано» — отличает PATCH без поля от PATCH с null.
 UNSET = object()
 
+#: Коды отказов инварианта «у объекта с договором или тендером есть класс» (спека §3.1).
+OBJECT_CLASS_REQUIRED = "object_class_required"
+OBJECT_CLASS_CONFLICT = "object_class_conflict"
+OBJECT_CLASS_IN_USE = "object_class_in_use"
+RATE_CLASS_IN_USE = "rate_class_in_use"
+
+_OBJECT_CLASS_FKEY = "objects_rate_class_id_fkey"
+
 
 def _count_of(column, parent_id_column) -> sa.ScalarSelect:
     """Коррелированный подзапрос «сколько строк ссылается на эту запись».
@@ -71,6 +83,85 @@ def _count_of(column, parent_id_column) -> sa.ScalarSelect:
     SQLAlchemy убирает её из FROM подзапроса, оставляя таблицу-потомка.
     """
     return sa.select(sa.func.count()).where(column == parent_id_column).scalar_subquery()
+
+
+# ---------------------------------------------------------------------------
+#  Замки класса объекта (спека «Класс — свойство объекта» §3.1, §3.7)
+# ---------------------------------------------------------------------------
+
+def lock_object(db: Session, object_id: int) -> ObjectModel:
+    """Объект `FOR UPDATE` с перечитыванием: identity map отдал бы строку, загруженную
+    ДО замка, и «есть ли у объекта класс» решалось бы по устаревшему.
+
+    Берут все команды, которые могут оставить договор или тендер на объекте без класса.
+    Порядок замков — договор → объект → класс, ни одна команда не берёт их в обратном."""
+    obj = db.execute(
+        sa.select(ObjectModel).where(ObjectModel.id == object_id)
+        .with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if obj is None:
+        raise DomainError(404, f"Объект {object_id} не найден.")
+    return obj
+
+
+def hold_rate_class(db: Session, rate_class_id: int) -> RateClass:
+    """Класс `FOR KEY SHARE`: держит строку до коммита назначающей команды.
+
+    `read=True, key_share=True` — это именно `FOR KEY SHARE`: совместим сам с собой
+    (назначения одного класса разным объектам друг друга не ждут), несовместим с
+    `FOR UPDATE` удаления класса. Одно `key_share=True` дало бы `FOR NO KEY UPDATE`,
+    несовместимый сам с собой (`docs/pitfalls/db.md`)."""
+    rc = db.execute(
+        sa.select(RateClass).where(RateClass.id == rate_class_id)
+        .with_for_update(read=True, key_share=True).execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if rc is None:
+        raise DomainError(404, f"Класс объектов {rate_class_id} не найден.")
+    return rc
+
+
+def object_class_required_error(obj: ObjectModel) -> DomainError:
+    """Отказ «у объекта нет класса» при создании договора или тендера (спека §3.1)."""
+    return DomainError(
+        409, f"У объекта «{obj.title}» не задан класс — задайте его.", code=OBJECT_CLASS_REQUIRED
+    )
+
+
+def assign_object_class(db: Session, obj: ObjectModel, object_rate_class_id: int | None) -> None:
+    """Правила поля `object_rate_class_id` при создании договора и тендера (спека §3.2).
+
+    `obj` уже взят `lock_object`. Класса нет и поле есть — `hold_rate_class` (404 для
+    несуществующего) и присвоение; класса нет и поля нет — `object_class_required`;
+    класс есть и поле совпадает — ничего; расходится — `object_class_conflict`.
+    Откат при отказе — на вызывающем."""
+    if obj.rate_class_id is None:
+        if object_rate_class_id is None:
+            raise object_class_required_error(obj)
+        hold_rate_class(db, object_rate_class_id)
+        obj.rate_class_id = object_rate_class_id
+        return
+    if object_rate_class_id is not None and object_rate_class_id != obj.rate_class_id:
+        current = db.get(RateClass, obj.rate_class_id)
+        raise DomainError(
+            409,
+            f"Класс объекта «{obj.title}» уже задан: «{current.title}». Обновите форму.",
+            code=OBJECT_CLASS_CONFLICT,
+        )
+
+
+@contextmanager
+def translating_class_fk(db: Session, rate_class_id: int | None) -> Iterator[None]:
+    """Нарушение `objects_rate_class_id_fkey` (класс удалён параллельно) → 404
+    «Класс объектов {id} не найден.»; чужой `IntegrityError` пропускается.
+
+    Область перевода должна охватывать и сброс (autoflush) до коммита, и сам коммит."""
+    try:
+        yield
+    except IntegrityError as exc:
+        if _OBJECT_CLASS_FKEY not in str(exc.orig):
+            raise
+        db.rollback()
+        raise DomainError(404, f"Класс объектов {rate_class_id} не найден.") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -170,20 +261,50 @@ def get_rate_class_dict(db: Session, rate_class_id: int) -> dict:
     return _rate_class_dict(*row)
 
 
+def _rate_class_usage(db: Session, rate_class_id: int) -> tuple[int, int]:
+    """Сколько объектов и нормативов ссылаются на класс."""
+    objects = db.execute(
+        sa.select(sa.func.count()).select_from(ObjectModel)
+        .where(ObjectModel.rate_class_id == rate_class_id)
+    ).scalar_one()
+    standards = db.execute(
+        sa.select(sa.func.count()).select_from(RateStandard)
+        .where(RateStandard.rate_class_id == rate_class_id)
+    ).scalar_one()
+    return objects, standards
+
+
+def _rate_class_in_use_error(objects: int, standards: int) -> DomainError:
+    return DomainError(
+        409,
+        f"Класс задан у объектов ({objects}) и нормативов ({standards}) — удалить нельзя.",
+        code=RATE_CLASS_IN_USE,
+    )
+
+
 def delete_rate_class(db: Session, rate_class_id: int) -> None:
-    """Удалить класс. Отказ, если на него ссылаются договоры или нормативы."""
-    rc = get_rate_class(db, rate_class_id)
-    contracts = db.query(Contract).filter(Contract.rate_class_id == rc.id).count()
-    standards = db.query(RateStandard).filter(RateStandard.rate_class_id == rc.id).count()
-    if contracts or standards:
-        raise DomainError(
-            409,
-            f"Класс «{rc.title}» удалить нельзя: на него ссылаются договоры "
-            f"({contracts}) и нормативы ({standards}). Класс в договоре — это снимок "
-            "на момент подписания, он и держит историю отклонений.",
-        )
+    """Удалить класс. Строка класса берётся `FOR UPDATE` (спека §3.7): назначение,
+    державшее `FOR KEY SHARE`, уже закоммитилось и видно подсчёту, а следующее
+    ждёт в `hold_rate_class` и после удаления отвечает 404. Отказ, если класс задан
+    объектам или нормативам."""
+    rc = db.execute(
+        sa.select(RateClass).where(RateClass.id == rate_class_id)
+        .with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if rc is None:
+        raise DomainError(404, f"Класс объектов {rate_class_id} не найден.")
+    objects, standards = _rate_class_usage(db, rate_class_id)
+    if objects or standards:
+        raise _rate_class_in_use_error(objects, standards)
     db.delete(rc)
-    db.commit()
+    # Последняя страховка пути, забывшего замок: ключ объекта `RESTRICT`.
+    try:
+        with translating_integrity(db, {_OBJECT_CLASS_FKEY: (RATE_CLASS_IN_USE, "")}):
+            db.commit()
+    except DomainError as exc:
+        if exc.code != RATE_CLASS_IN_USE:
+            raise
+        raise _rate_class_in_use_error(*_rate_class_usage(db, rate_class_id)) from exc
     log.info("rate_class_deleted id=%s", rate_class_id)
 
 
@@ -370,13 +491,6 @@ def get_object_dict(db: Session, object_id: int) -> dict:
     return _object_dict(*row)
 
 
-def _resolve_rate_class(db: Session, rate_class_id: int | None) -> int | None:
-    if rate_class_id is None:
-        return None
-    get_rate_class(db, rate_class_id)   # 404, если класса нет
-    return rate_class_id
-
-
 def _resolve_image(db: Session, image_id: int | None) -> int | None:
     """Картинка библиотеки по id: `None` снимает, несуществующая — 404."""
     if image_id is None:
@@ -459,10 +573,13 @@ def create_object(
     title = require_text(title, "Название")
     validate_area_pair(area_aboveground_sp, area_underground_sp)
     validate_useful_area(area_aboveground_sp, area_underground_sp, area_useful_sp)
-    rate_class_id = _resolve_rate_class(db, rate_class_id)
     image_id = _resolve_image(db, image_id)
     if db.query(ObjectModel).filter(ObjectModel.title == title).first():
         raise DomainError(409, _UNIQUE_MESSAGES["uq_objects_title"])
+    if rate_class_id is not None:
+        # Замок класса до вставки: параллельно удалённый класс даёт 404, а не ключ (§3.5).
+        with rollback_on_domain_error(db):
+            hold_rate_class(db, rate_class_id)
 
     # address NOT NULL без дефолта в схеме; пустая строка допустима — адрес
     # уточняют позже, а объект нужен уже сейчас, чтобы завести договор.
@@ -476,11 +593,29 @@ def create_object(
         area_useful_sp=area_useful_sp,
     )
     db.add(obj)
-    with translating_integrity(db, _UNIQUE_MESSAGES):
+    with translating_class_fk(db, rate_class_id), translating_integrity(db, _UNIQUE_MESSAGES):
         db.commit()
     db.refresh(obj)
     log.info("object_created id=%s title=%s", obj.id, obj.title)
     return get_object_dict(db, obj.id)
+
+
+def _refuse_to_clear_class(db: Session, obj: ObjectModel) -> None:
+    """Класс можно сменить, но не убрать, пока у объекта есть тендеры или договоры
+    (спека §3.5). Счёт — под замком объекта, замков не берёт."""
+    tenders = db.execute(
+        sa.select(sa.func.count()).select_from(Tender).where(Tender.object_id == obj.id)
+    ).scalar_one()
+    contracts = db.execute(
+        sa.select(sa.func.count()).select_from(Contract).where(Contract.object_id == obj.id)
+    ).scalar_one()
+    if tenders or contracts:
+        raise DomainError(
+            409,
+            f"У объекта есть тендеры ({tenders}) и договоры ({contracts}) — класс можно "
+            "сменить, но не убрать.",
+            code=OBJECT_CLASS_IN_USE,
+        )
 
 
 def update_object(
@@ -495,10 +630,10 @@ def update_object(
     area_useful_sp=UNSET,
     image_id=UNSET,
 ) -> dict:
-    obj = db.get(ObjectModel, object_id)
-    if obj is None:
-        raise DomainError(404, f"Объект {object_id} не найден.")
-    # Откат обязателен: `_resolve_rate_class` отвергает неизвестный класс уже
+    # Замок объекта вместо `db.get` (спека §3.5): решение «есть ли тендеры и договоры»
+    # принимается под замком, а создание договора и тендера ждёт на нём же.
+    obj = lock_object(db, object_id)
+    # Откат обязателен: `hold_rate_class` отвергает неизвестный класс уже
     # после того, как название и адрес присвоены, и без отката следующее чтение в
     # этой же сессии увидело бы отвергнутую правку. Проверка пары площадей живёт
     # в этом же блоке и по той же причине: она судит СЛИТОЕ состояние `obj`.
@@ -508,7 +643,11 @@ def update_object(
         if address is not UNSET:
             obj.address = (address or "").strip()
         if rate_class_id is not UNSET:
-            obj.rate_class_id = _resolve_rate_class(db, rate_class_id)
+            if rate_class_id is None:
+                _refuse_to_clear_class(db, obj)
+            else:
+                hold_rate_class(db, rate_class_id)
+            obj.rate_class_id = rate_class_id
         if image_id is not UNSET:
             obj.image_id = _resolve_image(db, image_id)
         if area_aboveground_sp is not UNSET:
@@ -521,7 +660,10 @@ def update_object(
         validate_useful_area(
             obj.area_aboveground_sp, obj.area_underground_sp, obj.area_useful_sp
         )
-    with translating_integrity(db, _UNIQUE_MESSAGES):
+    with (
+        translating_class_fk(db, None if rate_class_id is UNSET else rate_class_id),
+        translating_integrity(db, _UNIQUE_MESSAGES),
+    ):
         db.commit()
     log.info("object_updated id=%s", object_id)
     return get_object_dict(db, object_id)

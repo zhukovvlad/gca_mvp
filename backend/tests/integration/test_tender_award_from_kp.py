@@ -411,12 +411,8 @@ class TestCreateRefusals:
             db.get(ObjectModel, scene.object_id).rate_class_id = None
             db.commit()
             title = db.get(ObjectModel, scene.object_id).title
-        error = _refused(scene, None, status=422)
-        assert error.detail == (
-            f"У объекта «{title}» не задан класс, а класс договора обязателен: он фиксируется снимком на "
-            "момент подписания и по нему сравниваются нормативы. Укажите rate_class_id в запросе либо "
-            "задайте класс объекту."
-        )
+        error = _refused(scene, "object_class_required")
+        assert error.detail == f"У объекта «{title}» не задан класс — задайте его."
 
     def test_contract_number_is_taken(self, scene):
         _award(scene)
