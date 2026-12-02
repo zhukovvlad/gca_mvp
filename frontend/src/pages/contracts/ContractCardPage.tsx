@@ -76,8 +76,8 @@ export default function ContractCardPage() {
   const contract = contractQ.data;
   /**
    * ТЭП объекта — ОТДЕЛЬНЫМ запросом (спека §2.9), не полями, подмешанными в
-   * карточку договора: `rate_class_id` в карточке — снимок договора, и класс
-   * объекта рядом с ним дал бы два поля с одним именем и разным смыслом.
+   * карточку договора. `rate_class_id` в карточке — класс объекта: своего класса у
+   * договора нет (спека «Класс — свойство объекта»).
    *
    * Идентификатор передаётся КАК ЕСТЬ, включая `undefined`: хук вызывается до
    * ранних `return`, и пока карточка договора не загружена, объекта ещё нет.
@@ -187,8 +187,13 @@ export default function ContractCardPage() {
 
       <Surface className="mt-6">
         <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Класс объектов">
-            <Badge variant="secondary">{contract.rate_class_title}</Badge>
+          <Field label="Класс объекта">
+            <Link
+              to={`/objects/${contract.object_id}`}
+              className="text-accent-text hover:underline"
+            >
+              {contract.rate_class_title}
+            </Link>
           </Field>
           <Field label="Вид работ">{contract.work_type?.title ?? "—"}</Field>
           <Field label="Подписант">{contract.signer ?? "—"}</Field>

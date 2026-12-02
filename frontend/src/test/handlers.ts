@@ -3712,10 +3712,13 @@ export const handlers = [
   }),
   http.delete("/api/v1/rate-classes/:id", ({ params }) => {
     const rateClass = sampleRateClasses.find((c) => c.id === Number(params.id));
-    if (rateClass && (rateClass.contracts_count > 0 || rateClass.standards_count > 0)) {
+    if (rateClass && (rateClass.objects_count > 0 || rateClass.standards_count > 0)) {
       return HttpResponse.json(
         {
-          detail: `Класс «${rateClass.title}» удалить нельзя: на него ссылаются договоры (${rateClass.contracts_count}) и нормативы (${rateClass.standards_count}).`,
+          detail: {
+            code: "rate_class_in_use",
+            message: `Класс задан у объектов (${rateClass.objects_count}) и нормативов (${rateClass.standards_count}) — удалить нельзя.`,
+          },
         },
         { status: 409 }
       );

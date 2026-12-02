@@ -1,12 +1,12 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ObjectFormDialog } from "./ObjectFormDialog";
 import { sampleObjects } from "@/test/fixtures";
 import { server } from "@/test/server";
-import { renderWithProviders, waitForDialogFocus } from "@/test/utils";
+import { createTestQueryClient, renderWithProviders, waitForDialogFocus } from "@/test/utils";
 
 /**
  * `sampleObjects[0]` (id={@link OBJECT_WITH_AREAS}) несёт заполненную пару
@@ -414,5 +414,132 @@ describe("Диалог объекта: поле «Картинка» (спека
     await user.click(screen.getByRole("button", { name: /сохранить/i }));
     await waitFor(() => expect(body).toBeDefined());
     expect(body!.image_id).toBe(31);
+  });
+});
+
+// --- Класс объекта: смена и очистка (спека «Класс — свойство объекта» §4.3) ---
+
+const WARNING =
+  "Класс сменится у 1 тендера и 1 договора объекта — их сравнения пересчитаются по новому классу";
+const NO_CLEAR =
+  "Убрать класс нельзя: у объекта есть тендеры и договоры. Класс можно только сменить";
+
+async function pickClass(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
+  await user.click(screen.getByRole("combobox", { name: /класс объекта/i }));
+  await user.click(await screen.findByRole("option", { name }));
+}
+
+describe("Диалог правки объекта: смена класса (спека «Класс — свойство объекта» §4.3)", () => {
+  it("у объекта с тендерами и договорами смена класса — предупреждение", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ObjectFormDialog open objectId={OBJECT_WITH_AREAS} onOpenChange={() => {}} />
+    );
+    await waitForDialogFocus();
+    await screen.findByLabelText(/название/i);
+    expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
+
+    await pickClass(user, /Промышленные/);
+    expect(await screen.findByText(WARNING)).toBeInTheDocument();
+  });
+
+  it("смена и возврат прежнего класса — предупреждения нет", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ObjectFormDialog open objectId={OBJECT_WITH_AREAS} onOpenChange={() => {}} />
+    );
+    await waitForDialogFocus();
+    await screen.findByLabelText(/название/i);
+
+    await pickClass(user, /Промышленные/);
+    await screen.findByText(WARNING);
+    await pickClass(user, /Жилые дома/);
+    await waitFor(() => expect(screen.queryByText(WARNING)).not.toBeInTheDocument());
+  });
+
+  it("у объекта без тендеров и договоров смена класса — без предупреждения", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ObjectFormDialog open objectId={OBJECT_WITHOUT_AREAS} onOpenChange={() => {}} />
+    );
+    await waitForDialogFocus();
+    await screen.findByLabelText(/название/i);
+
+    await pickClass(user, /Жилые дома/);
+    expect(screen.queryByText(/Класс сменится/)).not.toBeInTheDocument();
+    expect(screen.queryByText(NO_CLEAR)).not.toBeInTheDocument();
+  });
+
+  it("под полем у объекта с тендерами и договорами — «Убрать класс нельзя»", async () => {
+    renderWithProviders(
+      <ObjectFormDialog open objectId={OBJECT_WITH_AREAS} onOpenChange={() => {}} />
+    );
+    expect(await screen.findByText(NO_CLEAR)).toBeInTheDocument();
+  });
+
+  it("предупреждение — тона warning", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ObjectFormDialog open objectId={OBJECT_WITH_AREAS} onOpenChange={() => {}} />
+    );
+    await waitForDialogFocus();
+    await screen.findByLabelText(/название/i);
+    await pickClass(user, /Промышленные/);
+    expect((await screen.findByText(WARNING)).closest("[data-slot='alert']")).toHaveClass(
+      "text-warning-text"
+    );
+  });
+
+  it("после правки со сменой класса сбрасывается весь кэш, без ключа", async () => {
+    const queryClient = createTestQueryClient();
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ObjectFormDialog open objectId={OBJECT_WITH_AREAS} onOpenChange={() => {}} />,
+      { queryClient }
+    );
+    await waitForDialogFocus();
+    await screen.findByLabelText(/название/i);
+    await pickClass(user, /Промышленные/);
+    await user.click(screen.getByRole("button", { name: /сохранить/i }));
+
+    await waitFor(() =>
+      expect(spy.mock.calls.some((call) => call[0]?.queryKey === undefined)).toBe(true)
+    );
+  });
+
+  it("правка без смены класса — прежняя инвалидация, целиком кэш не сбрасывается", async () => {
+    const queryClient = createTestQueryClient();
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ObjectFormDialog open objectId={OBJECT_WITH_AREAS} onOpenChange={() => {}} />,
+      { queryClient }
+    );
+    await waitForDialogFocus();
+    await screen.findByLabelText(/название/i);
+    await user.click(screen.getByRole("button", { name: /сохранить/i }));
+
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy.mock.calls.every((call) => call[0]?.queryKey !== undefined)).toBe(true);
+  });
+
+  it("отказ object_class_in_use показан текстом сервера", async () => {
+    server.use(
+      http.patch("/api/v1/objects/:id", () =>
+        HttpResponse.json(
+          { detail: { code: "object_class_in_use", message: "Класс у объекта убрать нельзя." } },
+          { status: 409 }
+        )
+      )
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ObjectFormDialog open objectId={OBJECT_WITH_AREAS} onOpenChange={() => {}} />
+    );
+    await waitForDialogFocus();
+    await screen.findByLabelText(/название/i);
+    await user.click(screen.getByRole("button", { name: /сохранить/i }));
+    expect(await screen.findByText("Класс у объекта убрать нельзя.")).toBeInTheDocument();
   });
 });

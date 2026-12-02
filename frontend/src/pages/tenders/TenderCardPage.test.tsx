@@ -60,6 +60,17 @@ describe("Карточка тендера (§2.13, §2.14)", () => {
     expect(betaCells[2]).toHaveTextContent("нет сметы");
   });
 
+  it("«Класс объекта» — ссылка на объект, без бейджа (спека «Класс — свойство объекта» §4.4)", async () => {
+    renderCard();
+
+    await screen.findByText("ООО Альфа");
+    const field = screen.getByText("Класс объекта").parentElement as HTMLElement;
+    const link = within(field).getByRole("link", { name: "Жилые дома" });
+    expect(link).toHaveAttribute("href", expect.stringMatching(/^\/objects\/\d+$/));
+    expect(field.querySelector("[data-slot='badge']")).toBeNull();
+    expect(screen.queryByText("Класс объектов")).not.toBeInTheDocument();
+  });
+
   it("без ?round выбран последний по stage_no этап", async () => {
     renderCard();
     // Заголовок панели этапа — `<h2>`, отдельно от кнопки выбора раунда в

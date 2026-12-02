@@ -124,6 +124,17 @@ describe("Карточка договора (§7.1)", () => {
     expect(screen.getByText(/1\s234\s567\s890,12/)).toBeInTheDocument();
   });
 
+  it("«Класс объекта» — ссылка на объект, без бейджа (спека «Класс — свойство объекта» §4.4)", async () => {
+    renderCard();
+
+    await screen.findByRole("heading", { name: "ГП-2026-001" });
+    const field = screen.getByText("Класс объекта").parentElement as HTMLElement;
+    const link = within(field).getByRole("link", { name: "Жилые дома" });
+    expect(link).toHaveAttribute("href", `/objects/${sampleContractCard.object_id}`);
+    expect(field.querySelector("[data-slot='badge']")).toBeNull();
+    expect(screen.queryByText("Класс объектов")).not.toBeInTheDocument();
+  });
+
   it("показывает загруженную смету", async () => {
     renderCard();
     expect(await screen.findByText("Исходная смета")).toBeInTheDocument();

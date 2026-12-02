@@ -74,6 +74,14 @@ describe("Карточка объекта: шапка и данные (спек�
     expect(screen.getByText("Не удалось получить объект.")).toBeInTheDocument();
   });
 
+  it("подписи «Договор хранит класс на момент своего создания» нет, класс показан", async () => {
+    server.use(cardHandler(sampleObjectCard));
+    renderCard();
+
+    expect(await screen.findByText("Жилые дома")).toBeInTheDocument();
+    expect(screen.queryByText(/Договор хранит класс/)).not.toBeInTheDocument();
+  });
+
   it("название, адрес и хлебные крошки", async () => {
     server.use(cardHandler(sampleObjectCard));
     renderCard();

@@ -36,9 +36,8 @@ import type { RateClass } from "@/types/domain";
  * экрану источником истины. Классов мало, меняются они редко, право — `admin`,
  * ровно как у нормативов.
  *
- * Удаление показывает, чем класс занят: сервер отказывает, если на него ссылаются
- * договоры или нормативы, потому что класс договора — снимок, держащий историю
- * отклонений.
+ * Удаление показывает, чем класс занят: сервер отказывает (`rate_class_in_use`), если класс
+ * задан объектам или нормативам, и текст отказа показывает тост как есть.
  */
 export function RateClassesTab() {
   const [title, setTitle] = useState("");
@@ -104,7 +103,7 @@ export function RateClassesTab() {
       {classesQ.data?.length === 0 && (
         <EmptyState
           title="Классов нет"
-          description="Класс нужен договору: по нему сравниваются нормативы."
+          description="Класс задаётся объекту: по нему сравниваются нормативы."
         />
       )}
 
@@ -159,9 +158,9 @@ export function RateClassesTab() {
           <AlertDialogHeader>
             <AlertDialogTitle>Удалить класс «{toDelete?.title}»?</AlertDialogTitle>
             <AlertDialogDescription>
-              {toDelete && (toDelete.contracts_count > 0 || toDelete.standards_count > 0)
-                ? `Класс используется: договоров — ${toDelete.contracts_count}, нормативов — ${toDelete.standards_count}. Сервер откажет: класс в договоре это снимок, который держит историю отклонений.`
-                : "Объекты, у которых этот класс стоит значением по умолчанию, потеряют дефолт. История договоров не изменится — в них класс зафиксирован снимком."}
+              {toDelete && (toDelete.objects_count > 0 || toDelete.standards_count > 0)
+                ? `Класс задан у объектов (${toDelete.objects_count}) и нормативов (${toDelete.standards_count}) — сервер откажет в удалении.`
+                : "Класс ни у одного объекта и норматива не задан — его можно удалить."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

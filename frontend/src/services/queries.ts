@@ -369,9 +369,23 @@ export function useCreateObject() {
 export function useUpdateObject() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, input }: { id: number; input: Partial<ObjectInput> }) =>
-      referencesApi.updateObject(id, input),
-    onSuccess: (_object, { id }) => {
+    mutationFn: ({
+      id,
+      input,
+    }: {
+      id: number;
+      input: Partial<ObjectInput>;
+      /** Класс объекта сменён этой правкой: сбрасывается весь кэш (см. ниже). */
+      classChanged?: boolean;
+    }) => referencesApi.updateObject(id, input),
+    onSuccess: (_object, { id, classChanged }) => {
+      // Класс объекта стоит в ответах договоров, тендеров, главной, сравнения, матрицы,
+      // отчётов и «Против нашей цены»; действие редкое, перечень ключей разъехался бы
+      // (спека «Класс — свойство объекта» §4.3) — сбрасывается всё.
+      if (classChanged) {
+        qc.invalidateQueries();
+        return;
+      }
       qc.invalidateQueries({ queryKey: qk.objects.all });
       // Карточка объекта лежит под тем же корнем; ключ назван явно, чтобы перенос
       // карточки в другой корень не вывел её из инвалидации молча.
