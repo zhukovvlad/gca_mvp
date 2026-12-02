@@ -205,6 +205,28 @@ class TestDropColumnsMigration0034:
             finally:
                 engine.dispose()
 
+    def test_downgrade_refuses_a_contract_on_a_classless_object_and_schema_stays(self):
+        """Спека §2.2: договор на объекте без класса (по инварианту невозможен) —
+        `RuntimeError` с перечнем, откат не проходит, схема остаётся на `0034`."""
+        with _scratch_alembic("0034 refuse") as (command, cfg, scratch_url):
+            command.upgrade(cfg, "0032")
+            engine = sa.create_engine(scratch_url)
+            try:
+                with engine.begin() as conn:
+                    _run(conn, _SEED_0032)
+                command.upgrade(cfg, "0034")
+                with engine.begin() as conn:
+                    conn.execute(sa.text("UPDATE objects SET rate_class_id = NULL WHERE id = 951"))
+                with pytest.raises(RuntimeError) as exc:
+                    command.downgrade(cfg, "0033")
+                assert "contracts 951" in str(exc.value) and "объект 951" in str(exc.value)
+                with engine.connect() as conn:
+                    version = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
+                    assert conn.execute(sa.text(_COLUMN_EXISTS)).all() == []
+                assert version == "0034"
+            finally:
+                engine.dispose()
+
     def test_upgrade_keeps_object_classes_view_and_restrict_key(self):
         with _scratch_alembic("0034 keeps") as (command, cfg, scratch_url):
             command.upgrade(cfg, "0032")

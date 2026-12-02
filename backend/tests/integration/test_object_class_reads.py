@@ -96,16 +96,18 @@ def scene(db_session, factories):
 
 
 def test_the_scene_rewrites_no_contract_or_tender_record(scene, db_session):
-    """Предпосылка сцены: после `UPDATE objects` договор и тендер хранят прежнее значение колонки."""
+    """Предпосылка сцены: `UPDATE objects` не трогает ни одного поля строк договора и тендера
+    (после `0034` своего класса у них нет — сравниваются строки целиком)."""
+    rows = sa.text(
+        "SELECT (SELECT to_jsonb(c) FROM contracts c WHERE id = :c), "
+        "(SELECT to_jsonb(t) FROM tenders t WHERE id = :t)"
+    )
+    ids = {"c": scene.contract.id, "t": scene.tender.id}
+    before = tuple(db_session.execute(rows, ids).one())
+
     scene.reclass(scene.cls_b)
 
-    stored = db_session.execute(
-        sa.text("SELECT (SELECT rate_class_id FROM contracts WHERE id = :c), "
-                "(SELECT rate_class_id FROM tenders WHERE id = :t)"),
-        {"c": scene.contract.id, "t": scene.tender.id},
-    ).one()
-
-    assert tuple(stored) == (scene.cls_a.id, scene.cls_a.id)
+    assert tuple(db_session.execute(rows, ids).one()) == before
 
 
 # ---------------------------------------------------------------------------
