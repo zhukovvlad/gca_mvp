@@ -9,10 +9,11 @@ import pytest
 import sqlalchemy as sa
 
 from crud import contracts as crud_contracts
-from models import ImportJob
+from models import ImportJob, TenderAward
 from parser.layout import column_set_warning, contractor_count_warning
 from routers.estimates import job_response
 from services import import_pipeline
+from services.estimate_import import EstimateImportError
 from tests.integration.test_import_pipeline import fake_parse
 from tests.integration.test_take_award_kp import _linked_contract, _take
 from tests.integration.test_take_award_kp import from_kp_scene as _from_kp_scene  # noqa: F401
@@ -36,17 +37,49 @@ def _run_with(s, job_id, warnings):
         return db.get(ImportJob, job_id)
 
 
-def test_copy_job_keeps_only_own_parse_warnings_after_the_copy_warning(scene):
+def test_copy_job_keeps_only_own_parse_warnings_before_the_copy_warning(scene):
     _award(scene)
     _, job = _create(scene)
 
     done = _run_with(scene, job.id, [COUNT, OTHER_BLOCKS[0], PLAIN, OTHER_BLOCKS[1], WINNER_BLOCK, OTHER_BLOCKS[2]])
 
     assert done.status == "done", done.error_text
-    assert done.warnings[0].startswith("Смета — копия КП участника «ООО Б»")
-    assert done.warnings[1:3] == [PLAIN, WINNER_BLOCK]
+    # Разбор пишет сессия A, доменное предупреждение сессия B дописывает после него.
+    assert done.warnings[:2] == [PLAIN, WINNER_BLOCK]
+    assert done.warnings[2].startswith("Смета — копия КП участника «ООО Б»")
     for dropped in [COUNT, *OTHER_BLOCKS]:
         assert dropped not in done.warnings
+
+
+def test_copy_job_parse_warnings_survive_the_domain_failure(scene, monkeypatch):
+    # Предупреждения парсера пишет сессия A: откат домена в сессии B их не трогает.
+    _award(scene)
+    _, job = _create(scene)
+
+    def failing(db, contract, context, parsed):
+        raise EstimateImportError("доменный отказ")
+
+    monkeypatch.setattr(import_pipeline, "_award_copy_data", failing)
+
+    failed = _run_with(scene, job.id, [COUNT, OTHER_BLOCKS[0], PLAIN, WINNER_BLOCK, OTHER_BLOCKS[1]])
+
+    assert failed.status == "error"
+    assert failed.warnings == [PLAIN, WINNER_BLOCK]
+
+
+def test_copy_job_with_unrecognised_winner_keeps_the_whole_parse_warnings(scene):
+    _award(scene)
+    _, job = _create(scene)
+    with scene.sf() as db:
+        db.execute(sa.update(TenderAward).values(kp_inn="7700000404"))
+        db.commit()
+    all_warnings = [COUNT, OTHER_BLOCKS[0], PLAIN, WINNER_BLOCK]
+
+    failed = _run_with(scene, job.id, all_warnings)
+
+    assert failed.status == "error"
+    assert "нет КП участника" in failed.error_text
+    assert failed.warnings == all_warnings
 
 
 def test_round_job_keeps_all_parse_warnings(scene):

@@ -230,11 +230,8 @@ def load_job_context(db: Session, job_id: int) -> JobContext:
 
 def _award_copy_data(
     db: Session, contract: Contract, context: JobContext, parsed: dict,
-) -> tuple[dict, str, str | None]:
-    """Данные сметы-копии КП победителя, доменное предупреждение и название его блока (спека Б2 §2.5).
-
-    Название блока (`RoundProjection.title`) нужно, чтобы отфильтровать предупреждения
-    разбора о чужих блоках файла этапа (`_own_parse_warnings`).
+) -> tuple[dict, str]:
+    """Данные сметы-копии КП победителя и доменное предупреждение (спека Б2 §2.5).
 
     Отметка, её оферта, этап и подрядчик читаются заново в сессии B. КП участника
     опознаётся по ИНН блока файла, записанному в отметку (`kp_inn`, спека Б2
@@ -264,7 +261,29 @@ def _award_copy_data(
         f"Смета — копия КП участника «{title}» этапа {stage_no} тендера № {tender_number} "
         f"(файл «{context.filename}»)"
     )
-    return projection.data, warning, projection.title
+    return projection.data, warning
+
+
+def _winner_block_title(session_factory: Callable[[], Session], context: JobContext, parsed: dict) -> str | None:
+    """Название блока победителя в файле этапа для задания копии КП; `None` — не опознан.
+
+    Читается до доменной транзакции короткой отдельной сессией: нужно только для
+    фильтра предупреждений разбора, которые пишет сессия A. Победитель не опознан,
+    если отметки нет, в ней нет `kp_inn`, в файле нет блока с этим ИНН либо разрез
+    файла отказывает (`EstimateImportError`) — тогда задание всё равно упадёт в
+    сессии B с понятной ошибкой.
+    """
+    with session_factory() as db:
+        kp_inn = db.execute(
+            sa.select(TenderAward.kp_inn).where(TenderAward.id == context.source_award_id)
+        ).scalar_one_or_none()
+    if not kp_inn:
+        return None
+    try:
+        projection = projection_for_inn(parsed, kp_inn)
+    except EstimateImportError:
+        return None
+    return None if projection is None else projection.title
 
 
 def _own_parse_warnings(warnings: list[str], winner_title: str | None) -> list[str]:
@@ -359,12 +378,17 @@ def _run_import_job(
         # --- Этап 2: парсинг (без БД) ---
         with storage.get(context.file_key) as handle:
             parse_result = parse(handle)
-        # Задание копии КП победителя: предупреждения разбора всего файла этапа
-        # пишутся в ветке договора уже отфильтрованными (`_own_parse_warnings`).
-        # Если задание упадёт до этой ветки (ошибка разбора, нет КП участника),
-        # их в нём не будет — они есть у задания загрузки этапа.
-        if context.source_award_id is None:
-            status.add_warnings(list(parse_result.warnings))
+        # Предупреждение парсера относится к файлу и обязано пережить откат домена
+        # (AGENTS.md §5), поэтому его пишет сессия A. У задания копии КП победителя
+        # файл — весь этап: отфильтровываются предупреждения о чужих блоках
+        # (`_own_parse_warnings`). Победитель не опознан — пишется весь список:
+        # задание упадёт в сессии B, прятать нечего.
+        warnings = list(parse_result.warnings)
+        if context.source_award_id is not None:
+            title = _winner_block_title(session_factory, context, parse_result.data)
+            if title is not None:
+                warnings = _own_parse_warnings(warnings, title)
+        status.add_warnings(warnings)
         status.record_parse(parse_result.data, parse_result.parser_version)
         deadline.check("парсинг")
 
@@ -380,13 +404,11 @@ def _run_import_job(
                     )
                 data = parse_result.data
                 copy_warnings: list[str] = []
-                parse_warnings: list[str] = []
                 if context.source_award_id is not None:
-                    data, copy_warning, winner_title = _award_copy_data(
+                    data, copy_warning = _award_copy_data(
                         db, contract, context, parse_result.data,
                     )
                     copy_warnings.append(copy_warning)
-                    parse_warnings = _own_parse_warnings(list(parse_result.warnings), winner_title)
                 owner = contract_estimate_owner(
                     contract, context.amendment_no, source_award_id=context.source_award_id,
                 )
@@ -403,7 +425,7 @@ def _run_import_job(
                     category_resolver=category_resolver,
                 )
                 positions_to_match = outcome.positions_to_match
-                domain_warnings = copy_warnings + parse_warnings + outcome.warnings
+                domain_warnings = copy_warnings + outcome.warnings
                 estimates_created = 1
                 estimate_ids = [outcome.estimate_id]
                 replaced_context_ids = set(outcome.replaced_context_ids)
