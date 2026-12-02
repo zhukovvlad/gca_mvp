@@ -565,6 +565,12 @@ function ImportHistory({
                 <TableCell className="tabular-nums">{job.id}</TableCell>
                 <TableCell>
                   <div className="max-w-xs truncate">{job.filename}</div>
+                  {job.kp_copy && (
+                    <p className="mt-0.5 text-2xs text-fg-secondary">
+                      Файл всего этапа {job.kp_copy.stage_no} тендера № {job.kp_copy.tender_number}:
+                      в смету взят только блок участника «{job.kp_copy.participant}»
+                    </p>
+                  )}
                   {/*
                     Тексты предупреждений, а не только их число: панель загрузки
                     живёт до перезагрузки страницы, и без этого DoD «в карточке
@@ -633,7 +639,7 @@ function ImportHistory({
                       download.mutate({ jobId: job.id, filename: job.filename })
                     }
                   >
-                    <Download className="size-3.5" /> скачать
+                    <Download className="size-3.5" /> {job.kp_copy ? "файл этапа" : "скачать"}
                   </Button>
                 </TableCell>
               </TableRow>

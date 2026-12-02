@@ -42,6 +42,44 @@ GP_EXPECTED_KEYS = frozenset(REQUIRED_COLUMN_KEYS) | {
 }
 
 
+def contractor_count_warning(found: int) -> str:
+    """Предупреждение «подрядчиков не один»; опознаётся `is_contractor_count_warning`."""
+    return (
+        f"В смете ГП ожидается один подрядчик, найдено {found}. "
+        "Разобраны все найденные блоки — проверьте файл."
+    )
+
+
+def is_contractor_count_warning(text: str) -> bool:
+    """Текст — предупреждение `contractor_count_warning` (с любым числом блоков)."""
+    return text.startswith(_CONTRACTOR_COUNT_PREFIX)
+
+
+def column_set_warning(title: object, parts: list[str]) -> str:
+    """Предупреждение о наборе колонок блока `title`; опознаётся `column_set_warning_block`."""
+    return (
+        f"{_COLUMN_SET_PREFIX}{title}{_COLUMN_SET_INFIX}"
+        f"для сметы ГП — {'; '.join(parts)}. Файл разобран по фактическим "
+        "подписям шапки; вес позиции в сквозной матрице берётся из "
+        f"«{TABLE_PARSE_SUGGESTED_QUANTITY}», проверьте файл."
+    )
+
+
+def column_set_warning_block(text: str) -> str | None:
+    """Название блока из предупреждения `column_set_warning` либо `None`, если текст — другой."""
+    if not text.startswith(_COLUMN_SET_PREFIX):
+        return None
+    end = text.find(_COLUMN_SET_INFIX, len(_COLUMN_SET_PREFIX))
+    if end < 0:
+        return None
+    return text[len(_COLUMN_SET_PREFIX):end]
+
+
+_CONTRACTOR_COUNT_PREFIX = "В смете ГП ожидается один подрядчик, найдено "
+_COLUMN_SET_PREFIX = "Набор колонок блока подрядчика «"
+_COLUMN_SET_INFIX = "» не совпадает с ожидаемым "
+
+
 def check_estimate_layout(
     contractors: Sequence[ResolvedContractor],
     lot_starts: list[dict[str, Any]],
@@ -56,10 +94,7 @@ def check_estimate_layout(
     warnings: list[str] = []
 
     if len(contractors) != 1:
-        warnings.append(
-            f"В смете ГП ожидается один подрядчик, найдено {len(contractors)}. "
-            "Разобраны все найденные блоки — проверьте файл."
-        )
+        warnings.append(contractor_count_warning(len(contractors)))
     if len(lot_starts) != 1:
         warnings.append(
             f"В смете ожидается один лот, найдено {len(lot_starts)}. Проверьте файл."
@@ -77,10 +112,5 @@ def check_estimate_layout(
         if extra:
             parts.append(f"лишние: {', '.join(extra)}")
         title = resolved.geometry.get("value")
-        warnings.append(
-            f"Набор колонок блока подрядчика «{title}» не совпадает с ожидаемым "
-            f"для сметы ГП — {'; '.join(parts)}. Файл разобран по фактическим "
-            "подписям шапки; вес позиции в сквозной матрице берётся из "
-            f"«{TABLE_PARSE_SUGGESTED_QUANTITY}», проверьте файл."
-        )
+        warnings.append(column_set_warning(title, parts))
     return warnings

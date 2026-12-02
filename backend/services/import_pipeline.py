@@ -47,6 +47,7 @@ from models import (
     TenderRound,
 )
 from parser import EstimateParseError, parse_estimate
+from parser.layout import column_set_warning_block, is_contractor_count_warning
 from parser.sanitize_text import NormalizationUnavailableError
 from services.category_resolution import CategoryResolver
 from services.context_routing import RoutingError, route_positions
@@ -263,6 +264,48 @@ def _award_copy_data(
     return projection.data, warning
 
 
+def _winner_block_title(session_factory: Callable[[], Session], context: JobContext, parsed: dict) -> str | None:
+    """Название блока победителя в файле этапа для задания копии КП; `None` — не опознан.
+
+    Читается до доменной транзакции короткой отдельной сессией: нужно только для
+    фильтра предупреждений разбора, которые пишет сессия A. Победитель не опознан,
+    если отметки нет, в ней нет `kp_inn`, в файле нет блока с этим ИНН либо разрез
+    файла отказывает (`EstimateImportError`) — тогда задание всё равно упадёт в
+    сессии B с понятной ошибкой.
+    """
+    with session_factory() as db:
+        kp_inn = db.execute(
+            sa.select(TenderAward.kp_inn).where(TenderAward.id == context.source_award_id)
+        ).scalar_one_or_none()
+    if not kp_inn:
+        return None
+    try:
+        projection = projection_for_inn(parsed, kp_inn)
+    except EstimateImportError:
+        return None
+    return None if projection is None else projection.title
+
+
+def _own_parse_warnings(warnings: list[str], winner_title: str | None) -> list[str]:
+    """Предупреждения разбора файла этапа, относящиеся к смете-копии.
+
+    Отбрасываются только предупреждения о чужих блоках: «один подрядчик, найдено N»
+    (в копии ровно один участник) и набор колонок блока, чьё название — не название
+    блока победителя (блок «Расчетная стоимость» тоже чужой). Остальное остаётся.
+    Опознание текстов — в `parser.layout`, рядом с их порождением.
+    """
+    own = (winner_title or "").strip()
+    kept = []
+    for text in warnings:
+        if is_contractor_count_warning(text):
+            continue
+        block = column_set_warning_block(text)
+        if block is not None and block.strip() != own:
+            continue
+        kept.append(text)
+    return kept
+
+
 def run_import_job(
     job_id: int,
     *,
@@ -335,7 +378,17 @@ def _run_import_job(
         # --- Этап 2: парсинг (без БД) ---
         with storage.get(context.file_key) as handle:
             parse_result = parse(handle)
-        status.add_warnings(list(parse_result.warnings))
+        # Предупреждение парсера относится к файлу и обязано пережить откат домена
+        # (AGENTS.md §5), поэтому его пишет сессия A. У задания копии КП победителя
+        # файл — весь этап: отфильтровываются предупреждения о чужих блоках
+        # (`_own_parse_warnings`). Победитель не опознан — пишется весь список:
+        # задание упадёт в сессии B, прятать нечего.
+        warnings = list(parse_result.warnings)
+        if context.source_award_id is not None:
+            title = _winner_block_title(session_factory, context, parse_result.data)
+            if title is not None:
+                warnings = _own_parse_warnings(warnings, title)
+        status.add_warnings(warnings)
         status.record_parse(parse_result.data, parse_result.parser_version)
         deadline.check("парсинг")
 
@@ -352,7 +405,9 @@ def _run_import_job(
                 data = parse_result.data
                 copy_warnings: list[str] = []
                 if context.source_award_id is not None:
-                    data, copy_warning = _award_copy_data(db, contract, context, parse_result.data)
+                    data, copy_warning = _award_copy_data(
+                        db, contract, context, parse_result.data,
+                    )
                     copy_warnings.append(copy_warning)
                 owner = contract_estimate_owner(
                     contract, context.amendment_no, source_award_id=context.source_award_id,

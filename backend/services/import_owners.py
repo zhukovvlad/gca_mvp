@@ -16,7 +16,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from models import Contract, Contractor, Offer, Tender, TenderRound
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
+
+from models import Contract, Contractor, ImportJob, Offer, Tender, TenderAward, TenderRound
 
 OwnerKind = Literal["contract", "offer", "baseline"]
 
@@ -148,3 +151,28 @@ def baseline_estimate_owner(tender_round: TenderRound, tender: Tender) -> Estima
             contractor_accreditation=None,
         ),
     )
+
+
+def kp_copy_of(db: Session, job: ImportJob) -> dict | None:
+    """Пометка задания-копии КП победителя для ответа API (02.12.2026).
+
+    Файл такого задания — копия файла всего этапа, а в смету взят только блок
+    участника отметки. Читается так же, как `_award_copy_data`: отметка → оферта →
+    этап, тендер, подрядчик. `None`, если задание не копия либо отметку удалили
+    (ссылка `source_award_id` обнулилась — аудит остаётся в доменном
+    предупреждении задания).
+    """
+    if job.source_award_id is None:
+        return None
+    row = db.execute(
+        sa.select(Contractor.title, TenderRound.stage_no, Tender.tender_number)
+        .select_from(TenderAward)
+        .join(Contractor, Contractor.id == TenderAward.contractor_id)
+        .join(Offer, Offer.id == TenderAward.offer_id)
+        .join(TenderRound, TenderRound.id == Offer.round_id)
+        .join(Tender, Tender.id == TenderAward.tender_id)
+        .where(TenderAward.id == job.source_award_id)
+    ).one_or_none()
+    if row is None:
+        return None
+    return {"participant": row[0], "stage_no": row[1], "tender_number": row[2]}
