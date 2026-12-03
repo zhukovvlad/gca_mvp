@@ -345,6 +345,24 @@ def test_amount_with_other_fields_is_refused_whole(client, factories, db_session
     assert _row(db_session, scene.contract_id) == before
 
 
+def test_amount_check_comes_before_the_other_fields(client, factories, db_session):
+    """Проверка суммы — ДО прочих полей (спека §3.4): при несуществующем виде работ отказ —
+    409 суммы, а не 404 вида. Откат правки сравнение строк этого не различает."""
+    scene = _scene(db_session, factories)
+    before = _row(db_session, scene.contract_id)
+    missing_work_type_id = db_session.execute(
+        sa.text("SELECT COALESCE(MAX(id), 0) + 1000 FROM work_types")
+    ).scalar_one()
+
+    response = client.patch(
+        f"/api/v1/contracts/{scene.contract_id}",
+        json={"total_amount": "999.00", "work_type_id": missing_work_type_id},
+    )
+
+    _refusal(response)
+    assert _row(db_session, scene.contract_id) == before
+
+
 def test_manual_amount_is_allowed_without_an_estimate(client, factories, db_session):
     contract = factories.ContractFactory.create(total_amount=Decimal("10.00"))
     db_session.commit()
