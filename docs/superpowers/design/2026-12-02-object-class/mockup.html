@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="ru" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Класс — свойство объекта, макет v1</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root,[data-theme="light"]{
+--bg-page:#F4F2EC;--bg-surface:#FFFFFF;--bg-surface-sunken:#F7F6F2;--bg-surface-hover:#FAFAF7;
+--text-primary:#1F2128;--text-secondary:#5A5D66;--text-tertiary:#8E8B82;--text-muted:#B5B2A8;
+--border-subtle:rgba(0,0,0,.08);--border-default:rgba(0,0,0,.14);--border-strong:rgba(0,0,0,.22);
+--accent-primary:#5F8568;--accent-primary-soft:#E8F0EA;--accent-primary-border:#C9D9CD;--accent-primary-text:#3D5443;
+--action-primary:#2D3A30;--action-primary-text:#F7F6F2;
+--warning:#B5642E;--warning-soft:#FAF1E1;--warning-border:#E8C8A8;--warning-text:#6B3915;
+--neutral-soft:#EFEEE6;--neutral-border:#D8D4C8;
+--danger:#C44545;--danger-text:#7A2424;
+}
+[data-theme="dark"]{
+--bg-page:#1A1D24;--bg-surface:#232730;--bg-surface-sunken:#1F232B;--bg-surface-hover:#262B35;
+--text-primary:#EDEAE0;--text-secondary:#B5B2A8;--text-tertiary:#8E8B82;--text-muted:#6E6B65;
+--border-subtle:#2D323D;--border-default:#3A4148;--border-strong:#4A525C;
+--accent-primary:#8FAB91;--accent-primary-soft:#2A352D;--accent-primary-border:#3A4A3D;--accent-primary-text:#B8C4BB;
+--action-primary:#B8C4BB;--action-primary-text:#1A1D24;
+--warning:#D49A6E;--warning-soft:#353027;--warning-border:#4A3D2E;--warning-text:#D49A6E;
+--neutral-soft:#2A2D33;--neutral-border:#353944;
+--danger:#E07878;--danger-text:#E8A0A0;
+}
+:root{--font-sans:"Inter","Manrope","Geist","Geist Variable",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+--font-serif:"Cormorant Garamond","Source Serif Pro",Georgia,serif;--shadow-modal:0 12px 32px rgba(0,0,0,.16)}
+*{box-sizing:border-box;border-color:var(--border-subtle)}
+html{-webkit-font-smoothing:antialiased;color-scheme:light}
+[data-theme="dark"]{color-scheme:dark}
+body{margin:0;background:var(--bg-page);color:var(--text-primary);font-family:var(--font-sans);font-size:14px;line-height:1.6}
+h1,h2,h3,p{margin:0}h1,h2,h3{font-weight:500;line-height:1.2}
+a{color:inherit;text-decoration:none;cursor:pointer}
+
+.mock-bar{position:sticky;top:0;z-index:100;background:var(--bg-surface);border-bottom:1px solid var(--border-default);font-size:13px}
+.mb-in{max-width:1400px;margin:auto;padding:8px 24px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.themes{display:flex;gap:4px}
+.themes button{font:inherit;font-size:12px;padding:3px 10px;border:1px solid var(--border-default);background:var(--bg-surface);color:var(--text-primary);border-radius:8px;cursor:pointer}
+.themes button[aria-pressed="true"]{background:var(--action-primary);color:var(--action-primary-text)}
+.mock-main{max-width:1400px;margin:0 auto;padding:8px 24px 80px}
+.screen{margin-top:48px}
+.screen-n{display:inline-block;font-size:12px;font-weight:600;background:var(--action-primary);color:var(--action-primary-text);padding:2px 10px;border-radius:999px}
+.screen h2.t{font-size:24px;margin-top:8px;font-family:var(--font-serif);font-weight:500}
+.screen .cap{margin-top:4px;color:var(--text-secondary);max-width:820px;font-size:13px}
+.cols{display:grid;gap:16px;margin-top:16px;align-items:start}
+.c3{grid-template-columns:repeat(3,minmax(0,1fr))}.c2{grid-template-columns:repeat(2,minmax(0,1fr))}.c1{grid-template-columns:minmax(0,1fr)}
+@media(max-width:1000px){.c3,.c2{grid-template-columns:minmax(0,1fr)}}
+.tag{font-size:12px;font-weight:500;margin-bottom:6px;color:var(--text-secondary);display:flex;align-items:center;gap:6px}
+.tag i{font-style:normal;display:inline-block;height:18px;line-height:18px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600}
+.tag .was{background:var(--neutral-soft);color:var(--text-secondary);border:.5px solid var(--neutral-border)}
+.tag .now{background:var(--accent-primary-soft);color:var(--accent-primary-text);border:.5px solid var(--accent-primary-border)}
+.why{font-size:12px;color:var(--text-tertiary);margin-top:8px}
+
+.dlg{background:var(--bg-surface);border:.5px solid var(--border-default);border-radius:12px;box-shadow:var(--shadow-modal);overflow:hidden}
+.dlg-h{padding:16px 20px 0}.dlg-h h3{font-family:var(--font-serif);font-size:22px}
+.dlg-b{padding:16px 20px;display:grid;gap:14px}
+.dlg-f{padding:12px 20px;display:flex;justify-content:flex-end;gap:8px;border-top:.5px solid var(--border-subtle);background:var(--bg-surface-sunken)}
+.cut{height:12px;background:repeating-linear-gradient(135deg,transparent 0 6px,var(--border-subtle) 6px 7px);border-bottom:.5px solid var(--border-subtle)}
+.fld{display:grid;gap:6px}
+.lbl{font-size:13px;font-weight:500;display:flex;align-items:center;gap:8px;line-height:1.3}
+.inp,.sel{height:36px;border:.5px solid var(--border-default);border-radius:8px;background:transparent;padding:0 12px;display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--text-primary);gap:8px}
+.sel .ph{color:var(--text-tertiary)}
+.sel svg{flex:none;color:var(--text-tertiary)}
+.sel.err{border-color:var(--danger)}
+.sel.chg{border-color:var(--accent-primary);box-shadow:0 0 0 3px rgba(95,133,104,.25)}
+.hint{font-size:12px;color:var(--text-secondary)}
+.hint.err{color:var(--danger-text)}
+.ro{font-size:13px;color:var(--text-secondary);display:flex;flex-wrap:wrap;gap:0 6px;align-items:baseline}
+.ro b{font-weight:500;color:var(--text-primary)}
+.ro .sep{color:var(--text-muted)}
+.ro .note{color:var(--text-tertiary);font-size:12px}
+.pill{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:500;background:var(--accent-primary-soft);color:var(--accent-primary-text);border:.5px solid var(--accent-primary-border);white-space:nowrap}
+.warn{display:flex;gap:8px;align-items:flex-start;padding:8px 12px;border-radius:8px;background:var(--warning-soft);border:.5px solid var(--warning-border);color:var(--warning-text);font-size:12.5px;line-height:1.45}
+.warn svg{flex:none;margin-top:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:8px;border:.5px solid transparent;font:inherit;font-size:13px;font-weight:500;white-space:nowrap;cursor:default}
+.btn-default{background:var(--action-primary);color:var(--action-primary-text)}
+.btn-outline{background:var(--bg-page);border-color:var(--border-default);color:var(--text-primary)}
+[data-theme="dark"] .btn-outline{background:rgba(255,255,255,.03)}
+.btn.dis{opacity:.45}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+
+.surface{background:var(--bg-surface);border:.5px solid var(--border-subtle);border-radius:12px;padding:24px}
+.crumbs{font-size:12px;color:var(--text-tertiary)}.crumbs a{color:var(--text-secondary)}
+.ph1{font-family:var(--font-serif);font-size:28px;font-weight:500;letter-spacing:-.01em;margin-top:4px}
+.sub{font-size:13px;color:var(--text-secondary);margin-top:2px}
+.dl{display:grid;gap:16px;grid-template-columns:repeat(5,minmax(0,1fr));margin:0}
+.dl.five{grid-template-columns:repeat(5,minmax(0,1fr));margin-top:16px}
+@media(max-width:700px){.dl,.dl.five{grid-template-columns:repeat(2,minmax(0,1fr))}}
+dt{font-size:12px;color:var(--text-tertiary)}dd{margin:2px 0 0;font-size:13.5px}
+.badge{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:500;background:var(--bg-surface-sunken);color:var(--text-secondary);border:.5px solid var(--border-subtle)}
+.lnk{color:var(--accent-primary-text);border-bottom:.5px solid var(--accent-primary-border)}
+.sec-t{font-size:13px;font-weight:500;color:var(--text-secondary)}
+.list{background:var(--bg-surface);border:.5px solid var(--border-subtle);border-radius:12px;overflow:hidden;margin-top:16px}
+.list-h{padding:12px 16px;border-bottom:.5px solid var(--border-subtle);font-size:13px;font-weight:500;color:var(--text-secondary);background:var(--bg-surface-hover)}
+.crow{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;padding:12px 16px;font-size:13px}
+.crow + .crow{border-top:.5px solid var(--border-subtle)}
+.crow .num{font-weight:500;color:var(--accent-primary-text)}
+.crow .who{flex:1;min-width:120px;color:var(--text-secondary)}
+.crow .cls{font-size:12px;color:var(--text-tertiary)}
+.crow .dt{font-size:12px;color:var(--text-tertiary);font-variant-numeric:tabular-nums}
+.num-r{font-variant-numeric:tabular-nums;white-space:nowrap}
+.crow .btn{height:28px;font-size:12.5px}
+.gone{outline:1px dashed var(--warning);outline-offset:3px;border-radius:4px}
+.snap{font-size:12px;color:var(--text-tertiary);margin-top:6px}
+</style></head><body>
+<div class="mock-bar"><div class="mb-in"><div><b>Класс — свойство объекта</b> · макет v1 · данные вымышленные</div>
+<div class="themes"><button data-t="light" aria-pressed="true">Светлая</button><button data-t="dark" aria-pressed="false">Тёмная</button></div></div></div>
+
+<div class="mock-main">
+
+<section class="screen">
+<span class="screen-n">1</span><h2 class="t">Форма «Новый договор»</h2>
+<p class="cap">Отдельного поля «Класс объектов» у договора больше нет. Класс показан под объектом как его свойство; если у объекта класса нет, его выбирают здесь же, и он записывается объекту.</p>
+<div class="cols c3">
+ <div>
+  <div class="tag"><i class="was">было</i>отдельное поле класса</div>
+  <div class="dlg"><div class="cut"></div><div class="dlg-b">
+   <div class="fld"><div class="lbl">Объект</div><div class="sel"><span>ЖК Северный квартал, корпус 2</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div></div>
+   <div class="fld"><div class="lbl">Класс объектов</div><div class="sel"><span>Жилые - бизнес</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>
+    <div class="hint">Как у объекта: Жилые - бизнес</div></div>
+   <div class="fld"><div class="lbl">Подрядчик</div><div class="sel"><span>ООО «СтройМонолит»</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div></div>
+  </div><div class="dlg-f"><span class="btn btn-outline">Отмена</span><span class="btn btn-default">Создать договор</span></div></div>
+ </div>
+ <div>
+  <div class="tag"><i class="now">станет · А</i>у объекта класс есть</div>
+  <div class="dlg"><div class="cut"></div><div class="dlg-b">
+   <div class="fld"><div class="lbl">Объект</div><div class="sel"><span>ЖК Северный квартал, корпус 2</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>
+    <div class="ro"><span>Класс объекта:</span><b>Жилые - бизнес</b><span class="sep">·</span><span class="note">меняется в карточке объекта</span></div></div>
+   <div class="fld"><div class="lbl">Подрядчик</div><div class="sel"><span>ООО «СтройМонолит»</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div></div>
+  </div><div class="dlg-f"><span class="btn btn-outline">Отмена</span><span class="btn btn-default">Создать договор</span></div></div>
+ </div>
+ <div>
+  <div class="tag"><i class="now">станет · Б</i>у объекта класса нет</div>
+  <div class="dlg"><div class="cut"></div><div class="dlg-b">
+   <div class="fld"><div class="lbl">Объект</div><div class="sel"><span>БЦ Речной</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div></div>
+   <div class="fld"><div class="lbl">Класс объекта <span class="pill">сохранится у объекта</span></div>
+    <div class="sel err"><span class="ph">Выберите класс</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>
+    <div class="hint err" role="alert">У объекта класса нет. Выберите его, иначе договор не создать</div></div>
+   <div class="fld"><div class="lbl">Подрядчик</div><div class="sel"><span>ООО «СтройМонолит»</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div></div>
+  </div><div class="dlg-f"><span class="btn btn-outline">Отмена</span><span class="btn btn-default dis">Создать договор</span></div></div>
+ </div>
+</div>
+<p class="why">Создание класса по месту (право admin) остаётся: «Создать класс» в списке выбора, как сейчас.</p>
+</section>
+
+<section class="screen">
+<span class="screen-n">2</span><h2 class="t">Форма «Новый тендер»</h2>
+<p class="cap">То же правило. Показано состояние Б; состояние А выглядит как на экране 1.</p>
+<div class="cols c2"><div>
+  <div class="dlg"><div class="cut"></div><div class="dlg-h"><h3>Новый тендер</h3></div><div class="dlg-b">
+   <div class="row2">
+    <div class="fld"><div class="lbl">Номер тендера</div><div class="inp"><span>Т-58</span></div></div>
+    <div class="fld"><div class="lbl">Объект</div><div class="sel"><span>БЦ Речной</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div></div>
+   </div>
+   <div class="fld"><div class="lbl">Класс объекта <span class="pill">сохранится у объекта</span></div>
+    <div class="sel err"><span class="ph">Выберите класс</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>
+    <div class="hint err" role="alert">У объекта класса нет. Выберите его, иначе тендер не создать</div></div>
+  </div><div class="dlg-f"><span class="btn btn-outline">Отмена</span><span class="btn btn-default dis">Создать тендер</span></div></div>
+</div></div>
+</section>
+
+<section class="screen">
+<span class="screen-n">3</span><h2 class="t">«Изменить объект»</h2>
+<p class="cap">Класс меняется сразу и у тендеров с договорами объекта. Предупреждение появляется под полем только при смене класса; отдельного подтверждения нет. Пустой класс недоступен, пока у объекта есть тендеры или договоры.</p>
+<div class="cols c2"><div>
+  <div class="tag"><i class="now">станет</i>смена класса у объекта с 1 тендером и 2 договорами</div>
+  <div class="dlg"><div class="cut"></div><div class="dlg-h"><h3>Правка объекта</h3></div><div class="dlg-b">
+   <div class="fld"><div class="lbl">Название</div><div class="inp"><span>ЖК Северный квартал, корпус 2</span></div></div>
+   <div class="fld"><div class="lbl">Класс объекта</div>
+    <div class="sel chg"><span>Жилые - комфорт</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>
+    <div class="warn" role="status"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg><span>Класс сменится у 1 тендера и 2 договоров объекта — их сравнения пересчитаются по новому классу</span></div></div>
+   <div class="row2">
+    <div class="fld"><div class="lbl">Надземная площадь, м²</div><div class="inp"><span>48 200</span></div></div>
+    <div class="fld"><div class="lbl">Подземная площадь, м²</div><div class="inp"><span>12 600</span></div></div>
+   </div>
+  </div><div class="dlg-f"><span class="btn btn-outline">Отмена</span><span class="btn btn-default">Сохранить</span></div></div>
+ </div>
+ <div>
+  <div class="tag"><i class="now">станет</i>пустой класс недоступен</div>
+  <div class="fld" style="margin-top:12px">
+   <div class="lbl">Класс объекта</div>
+   <div class="sel"><span>Жилые - бизнес</span><span style="display:flex;gap:8px;align-items:center"><svg style="opacity:.35" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></span></div>
+   <div class="hint">Убрать класс нельзя: у объекта есть 1 тендер и 2 договора. Класс можно только сменить.</div>
+  </div>
+ </div></div>
+</section>
+
+<section class="screen">
+<span class="screen-n">4</span><h2 class="t">Карточка договора</h2>
+<p class="cap">Поле называется «Класс объекта» и ведёт на карточку объекта. Бейдж уходит: это уже не собственное значение договора, а ссылка на объект.</p>
+<div class="cols c1">
+ <div><div class="tag"><i class="was">было</i></div>
+  <div class="crumbs"><a>Договоры</a> / Д-2026-104</div><h1 class="ph1">Договор Д-2026-104</h1><div class="sub">ЖК Северный квартал, корпус 2 · ООО «СтройМонолит»</div>
+  <div class="surface" style="margin-top:16px"><dl class="dl">
+   <div><dt>Класс объектов</dt><dd><span class="badge gone">Жилые - бизнес</span></dd></div>
+   <div><dt>Вид работ</dt><dd>Монолитные работы</dd></div>
+   <div><dt>Подписант</dt><dd>Иванов И. И.</dd></div>
+   <div><dt>Дата подписания</dt><dd>14.03.2026</dd></div>
+   <div><dt>Сумма договора</dt><dd class="num-r">184 320 000 ₽</dd></div>
+  </dl></div></div>
+ <div><div class="tag"><i class="now">станет</i></div>
+  <div class="crumbs"><a>Договоры</a> / Д-2026-104</div><h1 class="ph1">Договор Д-2026-104</h1><div class="sub">ЖК Северный квартал, корпус 2 · ООО «СтройМонолит»</div>
+  <div class="surface" style="margin-top:16px"><dl class="dl">
+   <div><dt>Класс объекта</dt><dd><a class="lnk" title="Открыть карточку объекта">Жилые - бизнес</a></dd></div>
+   <div><dt>Вид работ</dt><dd>Монолитные работы</dd></div>
+   <div><dt>Подписант</dt><dd>Иванов И. И.</dd></div>
+   <div><dt>Дата подписания</dt><dd>14.03.2026</dd></div>
+   <div><dt>Сумма договора</dt><dd class="num-r">184 320 000 ₽</dd></div>
+  </dl></div>
+  <p class="why">Карточка тендера: то же поле «Класс объекта» (было «Класс объектов»), значение ссылкой на объект.</p></div>
+</div>
+</section>
+
+<section class="screen">
+<span class="screen-n">5</span><h2 class="t">Карточка объекта</h2>
+<p class="cap">В «Данных объекта» нет подписи про снимок. В «Работах на объекте» у договора нет класса: он всегда равен классу объекта, который виден выше. Пунктиром отмечено то, что уходит.</p>
+<div class="cols c1">
+ <div><div class="tag"><i class="was">было</i></div>
+  <div class="surface"><h2 class="sec-t">Данные объекта</h2>
+   <dl class="dl five">
+    <div><dt>Класс объектов</dt><dd><span class="badge">Жилые - бизнес</span><div class="snap gone">Договор хранит класс на момент своего создания</div></dd></div>
+    <div><dt>Надземная, м²</dt><dd class="num-r">48 200</dd></div>
+    <div><dt>Подземная, м²</dt><dd class="num-r">12 600</dd></div>
+    <div><dt>Общая, м²</dt><dd class="num-r">60 800</dd></div>
+    <div><dt>Полезная, м²</dt><dd class="num-r">41 300</dd></div>
+   </dl></div>
+  <div class="list"><div class="list-h">Работы на объекте</div>
+   <div class="crow"><a class="num">Д-2026-104</a><span class="who">ООО «СтройМонолит»</span><span class="num-r">184 320 000 ₽</span><span class="cls gone">Жилые - бизнес</span><span class="dt">14.03.2026</span><span class="btn btn-outline">Карточка договора</span></div>
+   <div class="crow"><a class="num">Д-2026-117</a><span class="who">ООО «ВентСервис»</span><span class="num-r">42 900 000 ₽</span><span class="cls gone">Жилые - бизнес</span><span class="dt">02.06.2026</span><span class="btn btn-outline">Карточка договора</span></div>
+  </div></div>
+ <div><div class="tag"><i class="now">станет</i></div>
+  <div class="surface"><h2 class="sec-t">Данные объекта</h2>
+   <dl class="dl five">
+    <div><dt>Класс объекта</dt><dd><span class="badge">Жилые - бизнес</span></dd></div>
+    <div><dt>Надземная, м²</dt><dd class="num-r">48 200</dd></div>
+    <div><dt>Подземная, м²</dt><dd class="num-r">12 600</dd></div>
+    <div><dt>Общая, м²</dt><dd class="num-r">60 800</dd></div>
+    <div><dt>Полезная, м²</dt><dd class="num-r">41 300</dd></div>
+   </dl></div>
+  <div class="list"><div class="list-h">Работы на объекте</div>
+   <div class="crow"><a class="num">Д-2026-104</a><span class="who">ООО «СтройМонолит»</span><span class="num-r">184 320 000 ₽</span><span class="dt">14.03.2026</span><span class="btn btn-outline">Карточка договора</span></div>
+   <div class="crow"><a class="num">Д-2026-117</a><span class="who">ООО «ВентСервис»</span><span class="num-r">42 900 000 ₽</span><span class="dt">02.06.2026</span><span class="btn btn-outline">Карточка договора</span></div>
+  </div></div>
+</div>
+</section>
+</div>
+<script>
+document.querySelectorAll('.themes button').forEach(function(b){b.addEventListener('click',function(){
+ document.documentElement.dataset.theme=b.dataset.t;
+ document.querySelectorAll('.themes button').forEach(function(x){x.setAttribute('aria-pressed',String(x===b))});
+})});
+</script></body></html>

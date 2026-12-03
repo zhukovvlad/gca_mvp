@@ -129,12 +129,7 @@ export default function ObjectCardPage() {
         <dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <Field label="Класс объектов">
             {object.rate_class_title ? (
-              <>
-                <Badge variant="secondary">{object.rate_class_title}</Badge>
-                <span className="mt-1 block text-xs text-fg-tertiary">
-                  Договор хранит класс на момент своего создания
-                </span>
-              </>
+              <Badge variant="secondary">{object.rate_class_title}</Badge>
             ) : (
               <span className="text-warning-text">Класс не указан</span>
             )}

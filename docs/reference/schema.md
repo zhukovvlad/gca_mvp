@@ -6,14 +6,15 @@
 rate_classes                 # классы объектов (справочник)
 
 objects                      # из tenders-go + rate_class_id bigint NULL → rate_classes
-                             #   (значение по умолчанию для новых договоров)
+                             #   ON DELETE RESTRICT; ЕДИНСТВЕННОЕ место класса (с 0033/0034): у объекта
+                             #   любого договора и тендера класс обязателен (держат команды, не колонка);
+                             #   смена класса объекта меняет сравнения прошлых договоров
 contractors                  # из tenders-go
 
 contracts                    # договор ГП
   id, object_id NOT NULL → objects
   contractor_id NOT NULL → contractors
-  rate_class_id NOT NULL → rate_classes    # СНИМОК класса на момент создания договора;
-                                           # переклассификация объекта не меняет прошлое
+  # класса у договора нет (колонка удалена в 0034): класс — objects.rate_class_id через object_id
   contract_number, title, signer, signed_date date NOT NULL, total_amount numeric, notes
   # signed_date обязателен: это фолбэк даты сравнения с нормативом (AGENTS.md §4), обе даты
   # не могут быть NULL одновременно

@@ -240,12 +240,12 @@ def _load_head(db: Session, tender_id: int, round_id: int) -> _Head:
             Tender.object_id,
             ObjectModel.title,
             ObjectModel.area_total_sp,
-            Tender.rate_class_id,
+            ObjectModel.rate_class_id,
             RateClass.title,
         )
         .select_from(Tender)
         .join(ObjectModel, ObjectModel.id == Tender.object_id)
-        .join(RateClass, RateClass.id == Tender.rate_class_id)
+        .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         .where(Tender.id == tender_id)
     ).one_or_none()
     if tender is None:

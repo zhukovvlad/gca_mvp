@@ -253,13 +253,16 @@ class World:
 
     def contract(self, *, object_=None, area=D("1000"), year=2025, rate_class=None, contractor=None):
         self._n += 1
+        # Класс — свойство объекта: `rate_class` кладётся на объект договора.
         obj = object_ or self.f.ObjectFactory.create(
-            area_aboveground_sp=area, area_underground_sp=D("0") if area is not None else None
+            area_aboveground_sp=area, area_underground_sp=D("0") if area is not None else None,
+            **({"rate_class": rate_class} if rate_class else {}),
         )
+        if object_ is not None and rate_class:
+            obj.rate_class = rate_class
         return self.f.ContractFactory.create(
             object=obj,
             signed_date=dt.date(year, 6, 1),
-            **({"rate_class": rate_class} if rate_class else {}),
             **({"contractor": contractor} if contractor else {}),
         )
 
@@ -456,17 +459,20 @@ class TestHistoryComposition:
 
         assert [c.area for c in contracts] == [None]
 
-    def test_contract_class_is_the_contract_snapshot_not_the_object_class(self, world, db_session):
-        object_class = world.f.RateClassFactory.create(title="Класс объекта")
-        snapshot = world.f.RateClassFactory.create(title="Класс договора")
-        obj = world.f.ObjectFactory.create(rate_class_id=object_class.id)
-        contract = world.contract(object_=obj, rate_class=snapshot)
+    def test_contract_class_is_the_current_object_class(self, world, db_session):
+        """«Класс — свойство объекта»: класс `HistoryContract` — текущий класс объекта договора."""
+        before = world.f.RateClassFactory.create(title="Класс до смены")
+        after = world.f.RateClassFactory.create(title="Класс после смены")
+        obj = world.f.ObjectFactory.create(rate_class_id=before.id)
+        contract = world.contract(object_=obj)
         world.estimate(contract)
+        db_session.flush()
+        obj.rate_class_id = after.id
         db_session.flush()
 
         contracts, _ = _history_of(db_session, contract)
 
-        assert [(c.rate_class_id, c.rate_class_title) for c in contracts] == [(snapshot.id, "Класс договора")]
+        assert [(c.rate_class_id, c.rate_class_title) for c in contracts] == [(after.id, "Класс после смены")]
 
     def test_only_the_latest_estimate_of_a_contract_is_read(self, world, db_session):
         """Допсоглашение: строки исходной сметы в ставку не входят."""
@@ -1855,7 +1861,7 @@ class TestLumpFlagInLoaders:
     ):
         """Сквозной вход: загрузчик строк договора → пул → ступень строки КП (Review Focus 4)."""
         pool_contract, _, family, variant = _lump_world(world, db_session)
-        contract = world.contract(rate_class=pool_contract.rate_class)
+        contract = world.contract(rate_class=pool_contract.object.rate_class)
         _, proposal = world.estimate(contract, vat_rate=D("0"))
         kit = world.line(
             proposal, family=family, variant=variant, unit_cost=D("500"), suggested=D("1"), quantity=D("1")
@@ -1876,7 +1882,7 @@ class TestLumpFlagInLoaders:
                 families=families,
                 kp_vat_base=D("0"),
                 tender_area=None,
-                tender_class_id=pool_contract.rate_class_id,
+                tender_class_id=pool_contract.object.rate_class_id,
                 tender_contractor_id=-1,
                 target_month=None,
                 factors=None,

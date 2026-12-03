@@ -327,11 +327,9 @@ class TestUpdateLinkedContract:
         assert card["tender_basis"]["award_id"] == award_id
 
     def test_other_fields_of_a_linked_contract_are_editable(self, scene):
+        # Класс — свойство объекта: у договора его больше не правят (спека 2026-12-02 §3.2).
         contract_id, _ = _linked_contract(scene)
-        other_class = scene.f.RateClassFactory.create()
-        scene.db.commit()
-        card = _update(scene, contract_id, rate_class_id=other_class.id, retention_pct=Decimal("5"))
-        assert card["rate_class_id"] == other_class.id
+        card = _update(scene, contract_id, retention_pct=Decimal("5"))
         assert card["retention_pct"] == Decimal("5")
 
     def test_unlinked_contract_changes_object_and_contractor_as_before(self, scene):
@@ -367,6 +365,10 @@ def test_update_races_a_link_and_answers_parties_locked(scene):
     договора, привязка не проходит, пока правка стоит на паузе, — предусловие
     ниже краснеет.
 
+    Правка — смена подрядчика: перенос на другой объект с фичи «Класс — свойство
+    объекта» берёт замок договора всегда (спека 2026-12-02 §3.2), и эта гонка для
+    него невозможна по построению; подрядчик — сторона договора без замка.
+
     Пауза правки (`_JOIN_TIMEOUT`) обязана быть длиннее ожидания привязки
     (`join(timeout=8)`): иначе правка, держащая замок, отпустила бы его по
     истечении паузы, и предусловие прошло бы ложно."""
@@ -384,7 +386,7 @@ def test_update_races_a_link_and_answers_parties_locked(scene):
                     held.set()
                     release.wait(timeout=_JOIN_TIMEOUT)
 
-            crud_contracts.update_contract(session, contract_id, object_id=scene.other_object_id)
+            crud_contracts.update_contract(session, contract_id, contractor_id=scene.contractor_b)
             outcome["edit"] = "ok"
         except DomainError as exc:
             outcome["edit"] = exc.code or str(exc.status_code)
@@ -422,7 +424,7 @@ def test_update_races_a_link_and_answers_parties_locked(scene):
     assert linked_while_paused, "привязка не закоммитилась, пока правка стоит на паузе: правка держит договор"
     assert outcome == {"edit": "contract_parties_locked", "link": "ok"}
     row = _row(scene, contract_id)
-    assert (row.tender_award_id, row.object_id) == (award_id, scene.object_id)
+    assert (row.tender_award_id, row.contractor_id) == (award_id, scene.contractor_a)
 
 
 # ---------------------------------------------------------------------------

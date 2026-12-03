@@ -56,7 +56,7 @@ def _deviation_rows(session, item_id: int) -> list[sa.RowMapping]:
 
 def _priced_item(factories, *, rate_class=None, estimate_date=dt.date(2025, 4, 1), **item_kwargs):
     """Полная цепочка договор → смета → лот → предложение → позиция."""
-    contract_kwargs = {"rate_class": rate_class} if rate_class is not None else {}
+    contract_kwargs = {"object__rate_class": rate_class} if rate_class is not None else {}
     contract = factories.ContractFactory.create(**contract_kwargs)
     estimate = factories.EstimateFactory.create(
         contract=contract, data_prepared_on_date=estimate_date
@@ -112,13 +112,45 @@ def _op_bound_to(connection):
         yield
 
 
+def _migration_0033():
+    """Файл миграции 0033 модулем — тот же приём, что `_migration_0016()`."""
+    path = next(
+        Path(__file__).resolve().parents[2].glob("alembic/versions/*0033-object_class.py")
+    )
+    spec = importlib.util.spec_from_file_location("_migration_0033", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _migration_0034():
+    """Файл миграции 0034 модулем — тот же приём, что `_migration_0033()`."""
+    path = next(
+        Path(__file__).resolve().parents[2].glob("alembic/versions/*0034-drop_contract_class.py")
+    )
+    spec = importlib.util.spec_from_file_location("_migration_0034", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _rewind_to_0032(connection) -> None:
+    """Возвращает схему транзакции теста к `0032`: вызывает `downgrade()` новых ревизий в
+    обратном порядке (`0034`, затем `0033`). Исторические тесты ниже исполняют настоящую `0016`,
+    а текст 0012 читает `c.rate_class_id` — на схеме после «Класс — свойство объекта» этого
+    представления уже нет. Откат транзакции теста снимает всё."""
+    with _op_bound_to(connection):
+        _migration_0034().downgrade()
+        _migration_0033().downgrade()
+
+
 class TestDeviationValue:
     def test_deviation_against_matching_standard(self, db_session, factories):
         item = _priced_item(factories, unit_cost_total=Decimal("120.00"))
         contract = item.proposal.lot.estimate.contract
         factories.RateStandardFactory.create(
             catalog_position=item.catalog_position,
-            rate_class=contract.rate_class,
+            rate_class=contract.object.rate_class,
             standard_unit_rate=Decimal("100.00"),
             valid_from=dt.date(2025, 1, 1),
         )
@@ -171,7 +203,7 @@ class TestComparisonDate:
         contract = item.proposal.lot.estimate.contract
         factories.RateStandardFactory.create(
             catalog_position=item.catalog_position,
-            rate_class=contract.rate_class,
+            rate_class=contract.object.rate_class,
             standard_unit_rate=Decimal("100.00"),
             valid_from=dt.date(2025, 1, 1),
         )
@@ -188,7 +220,7 @@ class TestComparisonDate:
         contract = item.proposal.lot.estimate.contract
         factories.RateStandardFactory.create(
             catalog_position=item.catalog_position,
-            rate_class=contract.rate_class,
+            rate_class=contract.object.rate_class,
             valid_from=dt.date(2025, 5, 1),   # начинается позже даты сметы
             valid_to=None,
         )
@@ -350,6 +382,7 @@ class TestViewColumnsSurviveTheMigration:
         ).scalar_one()
 
     def test_columns_before_and_after_the_migration_match(self, db_session):
+        _rewind_to_0032(db_session.connection())
         after = self._columns(db_session)
         after_def = self._viewdef(db_session)
         assert after == list(DECLARED_VIEW_COLUMNS), (
@@ -400,8 +433,10 @@ class TestDowngradeRestores0012Behavior:
     """
 
     def test_downgrade_makes_zero_price_visible_again(self, db_session, factories):
+        # Строки — до отката: ORM после 0034 колонок класса не пишет, откат заполняет их по объекту.
         item = _priced_item(factories, unit_cost_total=Decimal("0"))
         db_session.flush()
+        _rewind_to_0032(db_session.connection())
         assert _deviation_rows(db_session, item.id) == [], (
             "до отката ноль уже отфильтрован миграцией 0016"
         )
@@ -440,6 +475,7 @@ class TestDowngradeRestores0012Behavior:
         empty_item = _priced_item(factories, unit_cost_total=None)
         zero_item = _priced_item(factories, unit_cost_total=Decimal("0"))
         db_session.flush()
+        _rewind_to_0032(db_session.connection())
         assert _deviation_rows(db_session, zero_item.id) == [], (
             "до отката ноль уже отфильтрован миграцией 0016 — контроль входа"
         )

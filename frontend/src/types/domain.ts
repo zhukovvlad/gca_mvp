@@ -165,7 +165,7 @@ export interface ContractCard extends ContractRow {
 /** Поля карточки договора без объекта, подрядчика и класса: их берёт отметка (спека Б2 §2.5). */
 export type ContractFromAwardInput = Omit<
   ContractInput,
-  "object_id" | "contractor_id" | "rate_class_id" | "work_type_id"
+  "object_id" | "contractor_id" | "object_rate_class_id" | "work_type_id"
 > & {
   /**
    * Нужен только когда у тендера вида работ нет: выбранный вид ставится договору
@@ -187,7 +187,11 @@ export interface ContractInput {
   work_type_id: number;
   contract_number: string;
   signed_date: string;
-  rate_class_id?: number | null;
+  /**
+   * Только для объекта без класса: класс запишется объекту (спека «Класс — свойство
+   * объекта» §3.2). Класс договора — класс объекта, своего поля у договора нет.
+   */
+  object_rate_class_id?: number;
   title?: string | null;
   signer?: string | null;
   total_amount?: Decimal | null;
@@ -396,7 +400,8 @@ export interface TenderInput {
   work_type_id: number;
   title: string;
   tender_number: string;
-  rate_class_id?: number | null;
+  /** Только для объекта без класса: класс запишется объекту (спека §3.2). */
+  object_rate_class_id?: number;
   notes?: string | null;
 }
 
@@ -4703,7 +4708,6 @@ export interface ObjectCardContract {
   title: string | null;
   contractor_title: string;
   total_amount: Decimal | null;
-  rate_class_title: string;
   signed_date: string;
   work_type: WorkTypeRef | null;
   /** Тендер через отметку; `null` — договор без основания. */

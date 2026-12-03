@@ -304,15 +304,15 @@ class ObjectImage(Base):
 
 
 class ObjectModel(Base):
-    """Строительный объект. Класс здесь — значение ПО УМОЛЧАНИЮ для новых договоров;
-    авторитетен снимок в contracts.rate_class_id (§4)."""
+    """Строительный объект. Класс объектов — свойство объекта: договоры и тендеры
+    читают класс отсюда (колонок класса у них нет)."""
     __tablename__ = "objects"
 
     id = Column(BigInteger, primary_key=True)
     title = Column(String, nullable=False)
     address = Column(String, nullable=False)
     rate_class_id = Column(
-        BigInteger, ForeignKey("rate_classes.id", ondelete="SET NULL"), nullable=True
+        BigInteger, ForeignKey("rate_classes.id", ondelete="RESTRICT"), nullable=True
     )
     image_id = Column(
         BigInteger,
@@ -432,9 +432,6 @@ class Contract(Base):
     id = Column(BigInteger, primary_key=True)
     object_id = Column(BigInteger, ForeignKey("objects.id"), nullable=False)
     contractor_id = Column(BigInteger, ForeignKey("contractors.id"), nullable=False)
-    # СНИМОК класса на момент создания договора: переклассификация объекта
-    # не меняет отклонения прошлых смет (§4).
-    rate_class_id = Column(BigInteger, ForeignKey("rate_classes.id"), nullable=False)
     work_type_id = Column(
         BigInteger,
         ForeignKey("work_types.id", ondelete="RESTRICT", name="fk_contracts_work_type"),
@@ -469,7 +466,6 @@ class Contract(Base):
 
     object = relationship("ObjectModel")
     contractor = relationship("Contractor")
-    rate_class = relationship("RateClass")
 
     __table_args__ = (
         UniqueConstraint("contract_number", name="uq_contracts_contract_number"),
@@ -502,7 +498,6 @@ class Contract(Base):
         ),
         Index("ix_contracts_object_id", "object_id"),
         Index("ix_contracts_contractor_id", "contractor_id"),
-        Index("ix_contracts_rate_class_id", "rate_class_id"),
     )
 
 
@@ -528,16 +523,14 @@ IMPORT_JOB_ESTIMATES_CREATED_POSITIVE = "estimates_created IS NULL OR estimates_
 
 
 class Tender(Base):
-    """Тендер: объект, предмет торга, номер. `rate_class_id` — СНИМОК класса на
-    момент торга, по тому же правилу, что `contracts.rate_class_id` (§4):
-    переклассификация объекта не меняет прошлое."""
+    """Тендер: объект, предмет торга, номер. Класс — свойство объекта, у тендера
+    своей колонки нет."""
     __tablename__ = "tenders"
 
     id = Column(BigInteger, primary_key=True)
     object_id = Column(BigInteger, ForeignKey("objects.id"), nullable=False)
     title = Column(Text, nullable=False)
     tender_number = Column(Text, nullable=False)
-    rate_class_id = Column(BigInteger, ForeignKey("rate_classes.id"), nullable=False)
     work_type_id = Column(
         BigInteger,
         ForeignKey("work_types.id", ondelete="RESTRICT", name="fk_tenders_work_type"),
@@ -548,7 +541,6 @@ class Tender(Base):
     updated_at = _updated_at()
 
     object = relationship("ObjectModel")
-    rate_class = relationship("RateClass")
     rounds = relationship(
         "TenderRound", back_populates="tender", cascade="all, delete-orphan",
         order_by="TenderRound.stage_no",
@@ -562,7 +554,6 @@ class Tender(Base):
         CheckConstraint(TENDER_TITLE_NOT_BLANK, name="ck_tenders_title_not_blank"),
         CheckConstraint(TENDER_NUMBER_NOT_BLANK, name="ck_tenders_number_not_blank"),
         Index("ix_tenders_object_id", "object_id"),
-        Index("ix_tenders_rate_class_id", "rate_class_id"),
         Index("ix_tenders_work_type_id", "work_type_id"),
     )
 

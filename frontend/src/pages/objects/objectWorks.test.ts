@@ -26,7 +26,6 @@ function contract(patch: Partial<ObjectCardContract> & { id: number }): ObjectCa
     title: null,
     contractor_title: "ООО Подрядчик",
     total_amount: null,
-    rate_class_title: "Жилые дома",
     signed_date: "2026-01-01",
     work_type: null,
     tender_id: null,

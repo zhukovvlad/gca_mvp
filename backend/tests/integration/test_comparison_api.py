@@ -48,9 +48,9 @@ def test_ids_and_filter_selection_agree(client, factories, db_session):
     rate_class = factories.RateClassFactory.create()
     other_rate_class = factories.RateClassFactory.create()
 
-    included_1 = factories.ContractFactory.create(rate_class=rate_class)
-    included_2 = factories.ContractFactory.create(rate_class=rate_class)
-    excluded = factories.ContractFactory.create(rate_class=other_rate_class)
+    included_1 = factories.ContractFactory.create(object__rate_class=rate_class)
+    included_2 = factories.ContractFactory.create(object__rate_class=rate_class)
+    excluded = factories.ContractFactory.create(object__rate_class=other_rate_class)
     db_session.commit()
 
     every_id = f"{included_1.id},{included_2.id},{excluded.id}"
@@ -94,9 +94,9 @@ def test_narrower_enumeration_gives_a_narrower_facet(client, factories, db_sessi
     rate_class = factories.RateClassFactory.create(title="Класс узкий")
     other_rate_class = factories.RateClassFactory.create(title="Класс отсечённый")
 
-    included_1 = factories.ContractFactory.create(rate_class=rate_class)
-    included_2 = factories.ContractFactory.create(rate_class=rate_class)
-    excluded = factories.ContractFactory.create(rate_class=other_rate_class)
+    included_1 = factories.ContractFactory.create(object__rate_class=rate_class)
+    included_2 = factories.ContractFactory.create(object__rate_class=rate_class)
+    excluded = factories.ContractFactory.create(object__rate_class=other_rate_class)
     db_session.commit()
 
     by_ids = client.get(f"{COMPARISON_URL}?ids={included_1.id},{included_2.id}").json()
@@ -148,13 +148,12 @@ def test_column_order_is_signed_date_desc_then_id_desc(client, factories, db_ses
 def test_all_four_filters_are_accepted(client, factories, db_session):
     """`q`, `object_id`, `contractor_id`, `rate_class_id` — каждый реально
     сужает выборку (DoD 22)."""
-    target_object = factories.ObjectFactory.create()
-    target_contractor = factories.ContractorFactory.create()
     target_rate_class = factories.RateClassFactory.create()
+    target_object = factories.ObjectFactory.create(rate_class=target_rate_class)
+    target_contractor = factories.ContractorFactory.create()
     target = factories.ContractFactory.create(
         object=target_object,
         contractor=target_contractor,
-        rate_class=target_rate_class,
         contract_number="УНИК-9001",
     )
     noise = factories.ContractFactory.create()
@@ -342,9 +341,9 @@ def test_rate_class_id_list_narrows_the_ids_form(client, factories, db_session):
     class_a = factories.RateClassFactory.create()
     class_b = factories.RateClassFactory.create()
     class_c = factories.RateClassFactory.create()
-    kept_a = factories.ContractFactory.create(rate_class=class_a)
-    kept_b = factories.ContractFactory.create(rate_class=class_b)
-    excluded = factories.ContractFactory.create(rate_class=class_c)
+    kept_a = factories.ContractFactory.create(object__rate_class=class_a)
+    kept_b = factories.ContractFactory.create(object__rate_class=class_b)
+    excluded = factories.ContractFactory.create(object__rate_class=class_c)
     db_session.commit()
 
     every_id = f"{kept_a.id},{kept_b.id},{excluded.id}"
@@ -364,8 +363,8 @@ def test_single_rate_class_id_keeps_the_old_semantics(client, factories, db_sess
     ответ пополнился `available_rate_classes` и колонкой `rate_class_id`."""
     target_class = factories.RateClassFactory.create()
     other_class = factories.RateClassFactory.create()
-    kept = factories.ContractFactory.create(rate_class=target_class)
-    excluded = factories.ContractFactory.create(rate_class=other_class)
+    kept = factories.ContractFactory.create(object__rate_class=target_class)
+    excluded = factories.ContractFactory.create(object__rate_class=other_class)
     db_session.commit()
 
     resp = client.get(f"{COMPARISON_URL}?all=1&rate_class_id={target_class.id}")
@@ -462,9 +461,9 @@ def test_rate_class_id_list_works_with_all_param(client, factories, db_session):
     class_a = factories.RateClassFactory.create()
     class_b = factories.RateClassFactory.create()
     other_class = factories.RateClassFactory.create()
-    kept_a = factories.ContractFactory.create(rate_class=class_a)
-    kept_b = factories.ContractFactory.create(rate_class=class_b)
-    excluded = factories.ContractFactory.create(rate_class=other_class)
+    kept_a = factories.ContractFactory.create(object__rate_class=class_a)
+    kept_b = factories.ContractFactory.create(object__rate_class=class_b)
+    excluded = factories.ContractFactory.create(object__rate_class=other_class)
     db_session.commit()
 
     resp = client.get(f"{COMPARISON_URL}?all=1&rate_class_id={class_a.id},{class_b.id}")

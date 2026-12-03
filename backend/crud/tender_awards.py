@@ -37,7 +37,7 @@ from crud.common import (
     translating_integrity,
 )
 from crud.estimate_totals import estimate_total_including_vat, estimate_totals_including_vat
-from crud.references import get_work_type
+from crud.references import get_work_type, object_class_required_error
 from models import (
     TERMINAL_IMPORT_JOB_STATUSES,
     Contract,
@@ -574,12 +574,14 @@ def create_contract_from_award(
     запускает. Возвращает карточку договора и созданное задание."""
     award = _lock_open_award(db, tender_id, award_id)
     obj = db.get(ObjectModel, award.object_id)
-    rate_class_id = crud_contracts._resolve_snapshot_rate_class(db, obj=obj, rate_class_id=None)
+    if obj.rate_class_id is None:
+        # Страховка: по инварианту (спека «Класс — свойство объекта» §3.4) недостижимо.
+        raise object_class_required_error(obj)
     number = require_text(fields.contract_number, "Номер договора")
     _refuse_if_number_taken(db, number)
     work_type_id, tender_needs_it = _resolve_new_contract_work_type(db, tender_id, fields.work_type_id)
     contract = Contract(
-        object_id=award.object_id, contractor_id=award.contractor_id, rate_class_id=rate_class_id,
+        object_id=award.object_id, contractor_id=award.contractor_id,
         tender_award_id=award.id, work_type_id=work_type_id, contract_number=number,
         signed_date=fields.signed_date,
         title=_clean(fields.title), signer=_clean(fields.signer), total_amount=fields.total_amount,

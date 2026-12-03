@@ -116,23 +116,24 @@ def test_rate_class_blank_title_gives_422(client):
 def test_rate_class_counters_reflect_usage(client, factories):
     contract = factories.ContractFactory.create()
     listed = client.get("/api/v1/rate-classes").json()
-    used = next(rc for rc in listed if rc["id"] == contract.rate_class_id)
+    used = next(rc for rc in listed if rc["id"] == contract.object.rate_class_id)
     assert used["contracts_count"] == 1
-    assert used["objects_count"] == 0
+    assert used["objects_count"] == 1   # объект договора теперь несёт класс (0033)
 
 
 def test_delete_rate_class_refused_while_contract_references_it(client, factories):
     contract = factories.ContractFactory.create()
-    response = client.delete(f"/api/v1/rate-classes/{contract.rate_class_id}")
+    response = client.delete(f"/api/v1/rate-classes/{contract.object.rate_class_id}")
     assert response.status_code == 409
-    assert "снимок" in response.json()["detail"]
+    assert response.json()["detail"]["code"] == "rate_class_in_use"
 
 
 def test_delete_rate_class_refused_while_standard_references_it(client, factories):
     standard = factories.RateStandardFactory.create()
     response = client.delete(f"/api/v1/rate-classes/{standard.rate_class_id}")
     assert response.status_code == 409
-    assert "нормативы (1)" in response.json()["detail"]
+    assert response.json()["detail"]["code"] == "rate_class_in_use"
+    assert "нормативов (1)" in response.json()["detail"]["message"]
 
 
 def test_delete_unused_rate_class_succeeds(client, factories):
@@ -141,21 +142,22 @@ def test_delete_unused_rate_class_succeeds(client, factories):
     assert client.delete(f"/api/v1/rate-classes/{rate_class.id}").status_code == 404
 
 
-def test_delete_rate_class_used_only_as_object_default_clears_the_default(client, factories):
-    """`objects.rate_class_id` — ON DELETE SET NULL по схеме (§4).
-
-    Класс объекта — лишь значение по умолчанию для новых договоров, поэтому
-    удаление такого класса не запрещается: объект теряет дефолт, а не историю.
-    Авторитетен снимок в `contracts.rate_class_id`, а его тут нет.
-    """
+def test_delete_rate_class_set_only_on_an_object_is_refused_and_changes_nothing(client, factories):
+    """Класс объекта — его свойство (спека «Класс — свойство объекта» §3.7, критерий 12):
+    класс, заданный хоть одному объекту, не удаляется, даже без договоров и тендеров.
+    Объект класса не теряет, класс остаётся."""
     rate_class = factories.RateClassFactory.create()
     obj = factories.ObjectFactory.create(rate_class=rate_class)
 
-    assert client.delete(f"/api/v1/rate-classes/{rate_class.id}").status_code == 204
+    response = client.delete(f"/api/v1/rate-classes/{rate_class.id}")
 
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "rate_class_in_use"
+    assert response.json()["detail"]["message"] == "Класс задан у объектов (1) и нормативов (0) — удалить нельзя."
     refreshed = client.get(f"/api/v1/objects/{obj.id}").json()
-    assert refreshed["rate_class_id"] is None
-    assert refreshed["rate_class_title"] is None
+    assert refreshed["rate_class_id"] == rate_class.id
+    assert refreshed["rate_class_title"] == rate_class.title
+    assert any(rc["id"] == rate_class.id for rc in client.get("/api/v1/rate-classes").json())
 
 
 def test_update_rate_class_patches_only_passed_fields(client, factories):
@@ -678,8 +680,8 @@ def test_rate_class_counters_are_per_row_not_global(client, factories):
     """Три счётчика класса — договоры, объекты, нормативы — каждый по своей строке."""
     used = factories.RateClassFactory.create(title="Класс используемый")
     unused = factories.RateClassFactory.create(title="Класс свободный")
-    factories.ObjectFactory.create(rate_class=used)
-    factories.ContractFactory.create(rate_class=used)
+    obj = factories.ObjectFactory.create(rate_class=used)
+    factories.ContractFactory.create(object=obj)
     factories.RateStandardFactory.create(rate_class=used)
 
     items = {item["title"]: item for item in client.get("/api/v1/rate-classes").json()}

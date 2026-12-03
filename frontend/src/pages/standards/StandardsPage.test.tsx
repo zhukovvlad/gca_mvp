@@ -242,8 +242,11 @@ describe("Вкладка «Классы объектов» (решение §6.1
 
     await user.click(screen.getByRole("button", { name: "Удалить класс Жилые дома" }));
 
-    expect(await screen.findByText(/договоров — 2, нормативов — 1/)).toBeInTheDocument();
-    expect(screen.getByText(/снимок, который держит историю отклонений/)).toBeInTheDocument();
+    // Класс — свойство объекта (спека 2026-12-02 §4.4): занятость — объекты и нормативы.
+    expect(
+      await screen.findByText(/Класс задан у объектов \(1\) и нормативов \(1\) — сервер откажет/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/снимок/)).not.toBeInTheDocument();
   });
 });
 

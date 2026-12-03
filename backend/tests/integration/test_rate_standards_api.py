@@ -481,7 +481,7 @@ def test_reapproval_does_not_change_deviation_of_an_older_estimate(
         "/api/v1/rate-standards",
         json={
             "catalog_position_id": position.id,
-            "rate_class_id": contract.rate_class_id,
+            "rate_class_id": contract.object.rate_class_id,
             "standard_unit_rate": "100.00",
             "valid_from": "2025-01-01",
         },

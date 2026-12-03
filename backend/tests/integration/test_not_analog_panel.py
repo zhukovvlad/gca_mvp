@@ -97,7 +97,7 @@ def _scene(stage, admin_client, prices=("100", "120", "140")):
 def _second_tender_scene(stage):
     """Второй тендер того же класса: этап, участник и строка КП. `stage.tender` не меняется после вызова."""
     first = stage.tender
-    stage.tender = stage.f.TenderFactory.create(object=first.object, rate_class=stage.rate_class)
+    stage.tender = stage.f.TenderFactory.create(object=first.object)
     stage._stage_no = 0
     try:
         rnd = stage.round()

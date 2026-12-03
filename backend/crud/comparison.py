@@ -2250,13 +2250,15 @@ def resolve_selection(
     # законный SQL, который тихо вернул бы пустоту, а 400 на пустом списке
     # классов обязан прозвучать даже при пустой выборке.
     #
-    # `in_` без join-ов на `objects`/`contractors` допустим здесь только потому,
-    # что передаётся ОДИН фильтр — класс; `q` сюда не передаём, а
-    # `apply_contract_filters` требует для `q` тех самых join-ов.
+    # Join на `objects` обязателен: класс — свойство объекта, и `apply_contract_filters`
+    # фильтрует по `objects.rate_class_id`. Join на `contractors` не нужен: `q` сюда не
+    # передаём, а `apply_contract_filters` требует его только для `q`.
     facet_ids = list(selected)
     if rate_class_id is not None:
         stmt = crud_contracts.apply_contract_filters(
-            sa.select(Contract.id).where(Contract.id.in_(selected)),
+            sa.select(Contract.id)
+            .join(ObjectModel, ObjectModel.id == Contract.object_id)
+            .where(Contract.id.in_(selected)),
             rate_class_id=rate_class_id,
         )
         kept = set(db.execute(stmt).scalars())
@@ -2268,11 +2270,10 @@ def _load_columns(db: Session, contract_ids: Sequence[int]) -> list[dict]:
     """Шапки колонок выборки, в порядке `signed_date DESC`, затем `id DESC`
     (спека §2.1, DoD 3) — от новых договоров к старым.
 
-    `rate_class_id` — СНИМОК из самого договора (`Contract.rate_class_id`), а не
-    текущий класс объекта (`ObjectModel.rate_class_id`, который лишь умолчание
-    для НОВЫХ договоров, §4 модели): переклассификация объекта прошлое не
-    меняет, и договор сравнивается в том классе, в котором его подписывали
-    (задача 4, DoD 12).
+    `rate_class_id` — ТЕКУЩИЙ класс объекта договора (`ObjectModel.rate_class_id`):
+    у договора своего класса нет, класс — свойство объекта, и смена класса объекта
+    меняет колонку сравнения у всех его договоров (спека «Класс — свойство объекта»,
+    критерий 8).
     """
     if not contract_ids:
         return []
@@ -2280,7 +2281,7 @@ def _load_columns(db: Session, contract_ids: Sequence[int]) -> list[dict]:
         sa.select(Contract, ObjectModel, Contractor.title, RateClass.id, RateClass.title)
         .join(ObjectModel, ObjectModel.id == Contract.object_id)
         .join(Contractor, Contractor.id == Contract.contractor_id)
-        .join(RateClass, RateClass.id == Contract.rate_class_id)
+        .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         .where(Contract.id.in_(contract_ids))
         .order_by(Contract.signed_date.desc(), Contract.id.desc())
     ).all()

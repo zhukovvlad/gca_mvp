@@ -28,7 +28,13 @@ from crud.common import (
     translating_integrity,
 )
 from crud.estimate_totals import estimate_total_including_vat
-from crud.references import get_work_type, work_type_ref
+from crud.references import (
+    assign_object_class,
+    get_work_type,
+    lock_object,
+    translating_class_fk,
+    work_type_ref,
+)
 from models import (
     TERMINAL_IMPORT_JOB_STATUSES,
     Contract,
@@ -94,10 +100,10 @@ def list_tenders(db: Session, *, q: str | None = None, page: int = 1, page_size:
     participants_count = sa.select(sa.func.count()).where(OfferPackage.tender_id == Tender.id).scalar_subquery()
     stmt = (
         sa.select(
-            Tender, ObjectModel.title, RateClass.title, rounds_count, participants_count, WorkType.id, WorkType.title,
+            Tender, ObjectModel.title, ObjectModel.rate_class_id, RateClass.title, rounds_count, participants_count, WorkType.id, WorkType.title,
         )
         .join(ObjectModel, ObjectModel.id == Tender.object_id)
-        .join(RateClass, RateClass.id == Tender.rate_class_id)
+        .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         .outerjoin(WorkType, WorkType.id == Tender.work_type_id)
     )
     if q and q.strip():
@@ -111,12 +117,12 @@ def list_tenders(db: Session, *, q: str | None = None, page: int = 1, page_size:
             {
                 "id": t.id, "tender_number": t.tender_number, "title": t.title,
                 "object_id": t.object_id, "object_title": object_title,
-                "rate_class_id": t.rate_class_id, "rate_class_title": rate_class_title,
+                "rate_class_id": rate_class_id, "rate_class_title": rate_class_title,
                 "rounds_count": rounds, "participants_count": participants,
                 "work_type": None if work_type_id is None else {"id": work_type_id, "title": work_type_title},
                 "created_at": iso(t.created_at),
             }
-            for t, object_title, rate_class_title, rounds, participants, work_type_id, work_type_title in rows
+            for t, object_title, rate_class_id, rate_class_title, rounds, participants, work_type_id, work_type_title in rows
         ],
         "total": total, "page": page, "page_size": page_size,
     }
@@ -162,7 +168,7 @@ def active_round_job(db: Session, round_id: int) -> ImportJob | None:
 
 def get_tender_card(db: Session, tender_id: int) -> dict:
     tender = db.execute(
-        sa.select(Tender).options(joinedload(Tender.object), joinedload(Tender.rate_class))
+        sa.select(Tender).options(joinedload(Tender.object).joinedload(ObjectModel.rate_class))
         .where(Tender.id == tender_id)
     ).scalar_one_or_none()
     if tender is None:
@@ -213,7 +219,7 @@ def get_tender_card(db: Session, tender_id: int) -> dict:
     return {
         "id": tender.id, "tender_number": tender.tender_number, "title": tender.title, "notes": tender.notes,
         "object_id": tender.object_id, "object_title": tender.object.title, "object_address": tender.object.address,
-        "rate_class_id": tender.rate_class_id, "rate_class_title": tender.rate_class.title,
+        "rate_class_id": tender.object.rate_class_id, "rate_class_title": tender.object.rate_class.title,
         "work_type": work_type_ref(db.get(WorkType, tender.work_type_id) if tender.work_type_id is not None else None),
         "created_at": iso(tender.created_at),
         "rounds": rounds_out,
@@ -260,24 +266,23 @@ def list_round_import_jobs(db: Session, tender_id: int, round_id: int) -> list[d
 # ---------------------------------------------------------------------------
 
 def create_tender(db: Session, *, object_id: int, title: str, tender_number: str,
-                  rate_class_id: int | None, notes: str | None, work_type_id: int) -> dict:
-    obj = db.get(ObjectModel, object_id)
-    if obj is None:
-        raise DomainError(404, f"Объект {object_id} не найден.")
-    get_work_type(db, work_type_id)
-    snapshot_class = rate_class_id if rate_class_id is not None else obj.rate_class_id
-    if snapshot_class is None:
-        raise DomainError(422, "Класс объектов не задан ни у тендера, ни у объекта.")
-    if db.get(RateClass, snapshot_class) is None:
-        raise DomainError(404, f"Класс объектов {snapshot_class} не найден.")
-    tender = Tender(
-        object_id=object_id, title=require_text(title, "Предмет торга"),
-        tender_number=require_text(tender_number, "Номер тендера"),
-        rate_class_id=snapshot_class, notes=(notes or None), work_type_id=work_type_id,
-    )
-    db.add(tender)
-    with translating_integrity(db, {"uq_tenders_tender_number": "Тендер с таким номером уже есть."}):
-        db.commit()
+                  notes: str | None, work_type_id: int, object_rate_class_id: int | None = None) -> dict:
+    """Создать тендер. Правила `object_rate_class_id` — как у договора (`create_contract`):
+    объект `FOR UPDATE`, класс бесклассовому объекту задаётся той же транзакцией (спека
+    «Класс — свойство объекта» §3.3)."""
+    with rollback_on_domain_error(db):
+        obj = lock_object(db, object_id)
+        get_work_type(db, work_type_id)
+        with translating_class_fk(db, object_rate_class_id):
+            assign_object_class(db, obj, object_rate_class_id)
+            tender = Tender(
+                object_id=object_id, title=require_text(title, "Предмет торга"),
+                tender_number=require_text(tender_number, "Номер тендера"),
+                notes=(notes or None), work_type_id=work_type_id,
+            )
+            db.add(tender)
+            with translating_integrity(db, {"uq_tenders_tender_number": "Тендер с таким номером уже есть."}):
+                db.commit()
     log.info("tender_created id=%s", tender.id)
     return get_tender_card(db, tender.id)
 

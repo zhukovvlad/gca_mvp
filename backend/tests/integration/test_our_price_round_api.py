@@ -85,11 +85,12 @@ class Stage:
         self.world = world
         self.db = db
         self.f = factories
-        obj = factories.ObjectFactory.create(
-            area_aboveground_sp=area, area_underground_sp=D("0") if area is not None else None
-        )
         self.rate_class = factories.RateClassFactory.create(title="Класс Т")
-        self.tender = factories.TenderFactory.create(object=obj, rate_class=self.rate_class)
+        obj = factories.ObjectFactory.create(
+            area_aboveground_sp=area, area_underground_sp=D("0") if area is not None else None,
+            rate_class=self.rate_class,
+        )
+        self.tender = factories.TenderFactory.create(object=obj)
         self.cats = _categories(db)
         self.family, self.schema = world.family("Семья Т")
         param = world.param(self.schema, 1, "Толщина")

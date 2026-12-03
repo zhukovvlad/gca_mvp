@@ -284,11 +284,11 @@ def baseline_selection(db, factories) -> list[int]:
             title=f"Объект Б{index}",
             area_aboveground_sp=Decimal("50000"),
             area_underground_sp=Decimal("50000"),
+            rate_class=factories.RateClassFactory.create(title=f"Класс Б{index}"),
         )
         contract = factories.ContractFactory.create(
             object=obj,
             contractor=factories.ContractorFactory.create(title=f"Подрядчик Б{index}"),
-            rate_class=factories.RateClassFactory.create(title=f"Класс Б{index}"),
             contract_number=number,
             signed_date=signed_date,
         )
@@ -437,7 +437,7 @@ def contracts_sharing_a_rate_class(
         (shared_signed_dates[1], shared_class),
         (other_signed_date, other_class),
     ):
-        contract = factories.ContractFactory.create(rate_class=rate_class, signed_date=signed_date)
+        contract = factories.ContractFactory.create(object__rate_class=rate_class, signed_date=signed_date)
         estimate = factories.EstimateFactory.create(contract=contract)
         proposal = make_proposal(factories, estimate=estimate)
         seed_chapter_with_positions(db, factories, proposal=proposal, code="1", amounts=["100.00"])

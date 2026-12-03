@@ -155,15 +155,15 @@ def get_latest_estimate(db: Session, contract_id: int) -> Estimate | None:
 def _contract_requisites(db: Session, contract_id: int) -> dict:
     """Реквизиты договора для паспорта (§1 пункт 2: номер, подписант, дата, сумма, класс)."""
     row = db.execute(
-        sa.select(Contract, ObjectModel.title, Contractor.title, RateClass.title)
+        sa.select(Contract, ObjectModel.title, Contractor.title, ObjectModel.rate_class_id, RateClass.title)
         .join(ObjectModel, ObjectModel.id == Contract.object_id)
         .join(Contractor, Contractor.id == Contract.contractor_id)
-        .join(RateClass, RateClass.id == Contract.rate_class_id)
+        .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         .where(Contract.id == contract_id)
     ).first()
     if row is None:
         raise DomainError(404, f"Договор {contract_id} не найден.")
-    contract, object_title, contractor_title, rate_class_title = row
+    contract, object_title, contractor_title, rate_class_id, rate_class_title = row
     return {
         "id": contract.id,
         "contract_number": contract.contract_number,
@@ -172,7 +172,7 @@ def _contract_requisites(db: Session, contract_id: int) -> dict:
         "object_title": object_title,
         "contractor_id": contract.contractor_id,
         "contractor_title": contractor_title,
-        "rate_class_id": contract.rate_class_id,
+        "rate_class_id": rate_class_id,
         "rate_class_title": rate_class_title,
         "signer": contract.signer,
         "signed_date": iso(contract.signed_date),
@@ -1361,7 +1361,7 @@ def matrix_columns(
             sa.join(latest, Contract, Contract.id == latest.c.contract_id)
             .join(ObjectModel, ObjectModel.id == Contract.object_id)
             .join(Contractor, Contractor.id == Contract.contractor_id)
-            .join(RateClass, RateClass.id == Contract.rate_class_id)
+            .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         )
         .where(
             *column_scope_filters(
@@ -1398,11 +1398,14 @@ def column_scope_filters(*, rate_class_id, date_from, date_to, latest) -> list:
 
     Дата сравнения выражена тем же `COALESCE`, что в VIEW (§4), — второго правила
     даты в системе нет.
+
+    Класс — класс ОБЪЕКТА договора (`objects.rate_class_id`; у договора своего класса
+    нет), поэтому **вызывающий обязан присоединить `objects`** к запросу с `contracts`.
     """
     comparison_date = sa.func.coalesce(latest.c.data_prepared_on_date, Contract.signed_date)
     conditions = []
     if rate_class_id is not None:
-        conditions.append(Contract.rate_class_id == rate_class_id)
+        conditions.append(ObjectModel.rate_class_id == rate_class_id)
     if date_from is not None:
         conditions.append(comparison_date >= date_from)
     if date_to is not None:
@@ -1434,6 +1437,9 @@ def _presence_positions(latest):
         .join(Lot, Lot.id == Proposal.lot_id)
         .join(latest, latest.c.estimate_id == Lot.estimate_id)
         .join(Contract, Contract.id == latest.c.contract_id)
+        # Класс — свойство объекта: `column_scope_filters` и норматив присутствия
+        # читают `objects.rate_class_id`, поэтому join на объект — часть общей основы.
+        .join(ObjectModel, ObjectModel.id == Contract.object_id)
     )
 
 
@@ -1639,7 +1645,7 @@ def _presence_standards_cte(*, rate_class_id, date_from, date_to, latest):
                 RateStandard,
                 sa.and_(
                     RateStandard.catalog_position_id == PositionItem.catalog_position_id,
-                    RateStandard.rate_class_id == Contract.rate_class_id,
+                    RateStandard.rate_class_id == ObjectModel.rate_class_id,
                     RateStandard.valid_from <= comparison_date,
                     sa.or_(
                         RateStandard.valid_to.is_(None),
@@ -1941,6 +1947,7 @@ def _unmatched_in_scope(
         _unmatched_counts_select()
         .join(latest, latest.c.estimate_id == Lot.estimate_id)
         .join(Contract, Contract.id == latest.c.contract_id)
+        .join(ObjectModel, ObjectModel.id == Contract.object_id)
         .where(
             *column_scope_filters(
                 rate_class_id=rate_class_id,

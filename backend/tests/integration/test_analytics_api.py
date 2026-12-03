@@ -167,7 +167,7 @@ def _contract_with_standard(factories, *, unit_cost_total, vat_rate, standard, w
     )
     factories.RateStandardFactory.create(
         catalog_position=position,
-        rate_class=contract.rate_class,
+        rate_class=contract.object.rate_class,
         standard_unit_rate=standard,
         valid_from=dt.date(2025, 1, 1),
     )
@@ -315,7 +315,7 @@ class TestPassportKeyRates:
         _position(factories, proposal, exact, unit_cost="100", weight="10", total="1000")
         factories.RateStandardFactory.create(
             catalog_position=exact,
-            rate_class=contract.rate_class,
+            rate_class=contract.object.rate_class,
             standard_unit_rate=Decimal("100"),
             valid_from=dt.date(2025, 1, 1),
         )
@@ -337,7 +337,7 @@ class TestPassportKeyRates:
         for position in (over, exact):
             factories.RateStandardFactory.create(
                 catalog_position=position,
-                rate_class=contract.rate_class,
+                rate_class=contract.object.rate_class,
                 standard_unit_rate=Decimal("100"),
                 valid_from=dt.date(2025, 1, 1),
             )
@@ -531,7 +531,7 @@ class TestMatrixSemantics:
         _position(factories, proposal, position, unit_cost="200", weight="20")
         factories.RateStandardFactory.create(
             catalog_position=position,
-            rate_class=contract.rate_class,
+            rate_class=contract.object.rate_class,
             standard_unit_rate=Decimal("100"),
             valid_from=dt.date(2025, 1, 1),
         )
@@ -699,8 +699,8 @@ class TestMatrixColumnsAndPaging:
     def test_class_filter_narrows_both_rows_and_columns(self, client, factories):
         kept = factories.RateClassFactory.create(title="Оставляемый класс")
         dropped = factories.RateClassFactory.create(title="Отбрасываемый класс")
-        kept_contract = factories.ContractFactory.create(rate_class=kept)
-        dropped_contract = factories.ContractFactory.create(rate_class=dropped)
+        kept_contract = factories.ContractFactory.create(object__rate_class=kept)
+        dropped_contract = factories.ContractFactory.create(object__rate_class=dropped)
         _c1, _e1, p1 = _estimate_with(factories, contract=kept_contract)
         _c2, _e2, p2 = _estimate_with(factories, contract=dropped_contract)
         shared = factories.CatalogPositionFactory.create()
@@ -958,7 +958,7 @@ class TestPendingReviewIsExplained:
         равно не видит, — и «разберите очередь» не изменило бы для него ничего.
         """
         kept_class = factories.RateClassFactory.create(title="Класс выборки")
-        kept = factories.ContractFactory.create(rate_class=kept_class)
+        kept = factories.ContractFactory.create(object__rate_class=kept_class)
         _c1, _e1, kept_proposal = _estimate_with(factories, contract=kept)
         reviewed = factories.CatalogPositionFactory.create(kind=CatalogKind.POSITION.value)
         _position(factories, kept_proposal, reviewed, unit_cost="100", weight="10")
@@ -2167,7 +2167,7 @@ def _cell_for_positions(factories, pairs, *, standard=None, standard_job_title=N
     if standard is not None:
         factories.RateStandardFactory.create(
             catalog_position=position,
-            rate_class=contract.rate_class,
+            rate_class=contract.object.rate_class,
             standard_unit_rate=standard,
             valid_from=dt.date(2025, 1, 1),
         )
@@ -2697,7 +2697,7 @@ class TestMatrixPresenceStandardBoundary:
         self, factories, *, estimate_date, standard, valid_from, valid_to, rate_class=None
     ):
         contract = (
-            factories.ContractFactory.create(rate_class=rate_class)
+            factories.ContractFactory.create(object__rate_class=rate_class)
             if rate_class is not None
             else factories.ContractFactory.create()
         )
@@ -2708,7 +2708,7 @@ class TestMatrixPresenceStandardBoundary:
         _bare_position(factories, proposal, position, price=None, weight=Decimal("10"))
         factories.RateStandardFactory.create(
             catalog_position=position,
-            rate_class=contract.rate_class,
+            rate_class=contract.object.rate_class,
             standard_unit_rate=standard,
             valid_from=valid_from,
             valid_to=valid_to,
@@ -2818,7 +2818,7 @@ class TestPassportDisplayRate:
         _position(factories, proposal, position, unit_cost="120.5", weight="1")
         factories.RateStandardFactory.create(
             catalog_position=position,
-            rate_class=contract.rate_class,
+            rate_class=contract.object.rate_class,
             standard_unit_rate=Decimal("100"),
             valid_from=dt.date(2025, 1, 1),
         )
@@ -2912,7 +2912,7 @@ class TestPassportDisplayRate:
         )
         factories.RateStandardFactory.create(
             catalog_position=position,
-            rate_class=contract.rate_class,
+            rate_class=contract.object.rate_class,
             standard_unit_rate=Decimal("100"),
             valid_from=dt.date(2025, 1, 1),
         )

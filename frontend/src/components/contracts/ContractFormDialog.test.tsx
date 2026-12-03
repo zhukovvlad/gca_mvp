@@ -287,9 +287,9 @@ describe("Форма договора: объект заводится черн�
       expect(screen.queryByRole("button", { name: "Сохранить объект" })).not.toBeInTheDocument();
     });
 
-    // У нового объекта класса нет — договору класс нужен явно, иначе отправка
-    // заблокирована (§4: класс обязателен, это снимок).
-    await user.click(screen.getByRole("combobox", { name: /Класс объектов/ }));
+    // У нового объекта класса нет — выбор класса виден сразу, без запроса объекта
+    // (Review Focus 1): класс нужен, иначе отправка заблокирована.
+    await user.click(await screen.findByRole("combobox", { name: /Класс объекта/ }));
     await user.click(await screen.findByRole("option", { name: /Промышленные/ }));
     await user.click(screen.getByRole("combobox", { name: /Подрядчик/ }));
     await user.click(await screen.findByText("ООО СтройПодряд"));
@@ -300,6 +300,8 @@ describe("Форма договора: объект заводится черн�
 
     await waitFor(() => expect(body).toBeDefined());
     expect(body!.object_id).toBe(99);
+    expect(body!.object_rate_class_id).toBe(2);
+    expect(Object.keys(body!)).not.toContain("rate_class_id");
   });
 
   it("на время запроса кнопка черновика объекта неактивна: второго POST не будет", async () => {
@@ -376,13 +378,51 @@ describe("Форма договора: объект заводится черн�
   });
 });
 
-describe("Форма договора: класс как снимок (§4)", () => {
-  it("объясняет, что класс возьмётся у объекта, если не выбран", async () => {
+describe("Форма договора: класс объекта (§4)", () => {
+  it("у объекта с классом — строка «Класс объекта: …» и «меняется в карточке объекта», выбора класса нет", async () => {
+    const user = userEvent.setup();
     renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
-    expect(
-      await screen.findByText(/возьмётся класс объекта/)
-    ).toBeInTheDocument();
-    expect(screen.getByText(/переклассификация объекта не изменит отклонения/)).toBeInTheDocument();
+    await waitForDialogFocus();
+    // Пока объект не выбран, поля класса нет вовсе.
+    expect(screen.queryByRole("combobox", { name: /Класс объект/ })).not.toBeInTheDocument();
+
+    await user.click(await screen.findByRole("combobox", { name: /Объект/ }));
+    await user.click(await screen.findByText("ЖК Северный"));
+
+    expect(await screen.findByTestId("object-class-readonly")).toHaveTextContent(
+      "Класс объекта: Жилые дома"
+    );
+    expect(screen.getByText("меняется в карточке объекта")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /Класс объект/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/возьмётся класс объекта/)).not.toBeInTheDocument();
+  });
+
+  it("у объекта с классом POST уходит без rate_class_id и без object_rate_class_id", async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.post("/api/v1/contracts", async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ id: 7 }, { status: 201 });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
+    await waitForDialogFocus();
+
+    await user.click(await screen.findByRole("combobox", { name: /Объект/ }));
+    await user.click(await screen.findByText("ЖК Северный"));
+    await user.click(screen.getByRole("combobox", { name: /Подрядчик/ }));
+    await user.click(await screen.findByText("ООО СтройПодряд"));
+    await user.type(screen.getByLabelText("Номер договора"), "ГП-2026-008");
+    await user.type(screen.getByLabelText("Дата подписания"), "2026-05-01");
+    await pickWorkType(user);
+    const submit = screen.getByRole("button", { name: "Создать договор" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
+
+    await waitFor(() => expect(body).toBeDefined());
+    expect(Object.keys(body!)).not.toContain("rate_class_id");
+    expect(Object.keys(body!)).not.toContain("object_rate_class_id");
   });
 
   it("сумма — текстовое поле, а не number (§3 запрещает float)", async () => {
@@ -476,7 +516,8 @@ describe("Форма договора: класса ещё нет в систе�
       http.get("/api/v1/rate-classes", () => HttpResponse.json([])),
       http.get("/api/v1/objects", () =>
         HttpResponse.json({ items: [objectWithoutClass], total: 1, page: 1, page_size: 20 })
-      )
+      ),
+      http.get("/api/v1/objects/:id", () => HttpResponse.json(objectWithoutClass))
     );
   }
 
@@ -495,8 +536,13 @@ describe("Форма договора: класса ещё нет в систе�
    * пустом входе — валило **восемь** тестов вместо одного, потому что через
    * пустой поиск проходили все. Тест пустого поиска ходит своим путём, ниже.
    */
-  async function openClassDraft(user: ReturnType<typeof userEvent.setup>) {
-    await user.click(await screen.findByRole("combobox", { name: /Класс объектов/ }));
+  async function openClassDraft(
+    user: ReturnType<typeof userEvent.setup>,
+    selectObject = true
+  ) {
+    // Поле класса появляется только под выбранным объектом без класса.
+    if (selectObject) await selectObjectWithoutClass(user);
+    await user.click(await screen.findByRole("combobox", { name: /Класс объекта/ }));
     await user.type(await screen.findByPlaceholderText("Название класса"), "черновик");
     await user.click(await screen.findByText(/Создать класс/));
     return screen.findByLabelText("Название класса (обязательно)");
@@ -512,9 +558,10 @@ describe("Форма договора: класса ещё нет в систе�
    */
   async function createClassViaDraft(
     user: ReturnType<typeof userEvent.setup>,
-    title: string
+    title: string,
+    selectObject = true
   ) {
-    const field = await openClassDraft(user);
+    const field = await openClassDraft(user, selectObject);
     await user.clear(field);
     await user.type(field, title);
     await user.click(screen.getByRole("button", { name: "Сохранить класс" }));
@@ -530,7 +577,7 @@ describe("Форма договора: класса ещё нет в систе�
     // Список так и остался пустым (сервер отдаёт []), поэтому подпись держится
     // отдельно от выдачи — как у объекта и подрядчика.
     await waitFor(() => {
-      expect(screen.getByRole("combobox", { name: /Класс объектов/ })).toHaveTextContent(
+      expect(screen.getByRole("combobox", { name: /Класс объекта/ })).toHaveTextContent(
         "Административные"
       );
     });
@@ -553,9 +600,11 @@ describe("Форма договора: класса ещё нет в систе�
     // отправляет запрос ради 422.
     const submit = screen.getByRole("button", { name: "Создать договор" });
     expect(submit).toBeDisabled();
-    expect(screen.getByText(/У объекта «МИРА» класс не задан/)).toBeInTheDocument();
+    expect(
+      screen.getByText("У объекта класса нет. Выберите его, иначе договор не создать")
+    ).toBeInTheDocument();
 
-    await createClassViaDraft(user, "Административные");
+    await createClassViaDraft(user, "Административные", false);
 
     await waitFor(() => expect(submit).toBeEnabled());
   });
@@ -586,14 +635,15 @@ describe("Форма договора: класса ещё нет в систе�
     await user.type(screen.getByLabelText("Дата подписания"), "2025-02-20");
     await pickWorkType(user);
 
-    await createClassViaDraft(user, "Административные");
+    await createClassViaDraft(user, "Административные", false);
 
     const submit = screen.getByRole("button", { name: "Создать договор" });
     await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
 
     await waitFor(() => expect(body).toBeDefined());
-    expect(body!.rate_class_id).toBe(3);
+    expect(body!.object_rate_class_id).toBe(3);
+    expect(Object.keys(body!)).not.toContain("rate_class_id");
   });
 
   it("класс объекта подставляется сам — предупреждения нет", async () => {
@@ -616,7 +666,8 @@ describe("Форма договора: класса ещё нет в систе�
     });
     await waitForDialogFocus();
 
-    await user.click(await screen.findByRole("combobox", { name: /Класс объектов/ }));
+    await selectObjectWithoutClass(user);
+    await user.click(await screen.findByRole("combobox", { name: /Класс объекта/ }));
     await screen.findByPlaceholderText("Название класса");
     expect(screen.queryByText(/Создать класс/)).not.toBeInTheDocument();
   });
@@ -633,7 +684,8 @@ describe("Форма договора: класса ещё нет в систе�
     renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
     await waitForDialogFocus();
 
-    await user.click(await screen.findByRole("combobox", { name: /Класс объектов/ }));
+    await selectObjectWithoutClass(user);
+    await user.click(await screen.findByRole("combobox", { name: /Класс объекта/ }));
     // Точное совпадение подписи — это и есть утверждение «запрос пуст»: с
     // непустым запросом пункт подписан «Создать класс: «…»».
     await user.click(await screen.findByText("Создать класс"));
@@ -648,7 +700,8 @@ describe("Форма договора: класса ещё нет в систе�
     renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
     await waitForDialogFocus();
 
-    await user.click(await screen.findByRole("combobox", { name: /Класс объектов/ }));
+    await selectObjectWithoutClass(user);
+    await user.click(await screen.findByRole("combobox", { name: /Класс объекта/ }));
     await user.type(await screen.findByPlaceholderText("Название класса"), "  Административные  ");
     await user.click(await screen.findByText(/Создать класс/));
 
@@ -687,6 +740,10 @@ describe("Форма договора: класса ещё нет в систе�
     });
     server.use(
       http.get("/api/v1/rate-classes", () => HttpResponse.json([])),
+      http.get("/api/v1/objects", () =>
+        HttpResponse.json({ items: [objectWithoutClass], total: 1, page: 1, page_size: 20 })
+      ),
+      http.get("/api/v1/objects/:id", () => HttpResponse.json(objectWithoutClass)),
       http.post("/api/v1/rate-classes", async () => {
         posts += 1;
         await pendingRequest;
@@ -746,6 +803,10 @@ describe("Форма договора: класса ещё нет в систе�
     let body: Record<string, unknown> | undefined;
     server.use(
       http.get("/api/v1/rate-classes", () => HttpResponse.json([])),
+      http.get("/api/v1/objects", () =>
+        HttpResponse.json({ items: [objectWithoutClass], total: 1, page: 1, page_size: 20 })
+      ),
+      http.get("/api/v1/objects/:id", () => HttpResponse.json(objectWithoutClass)),
       http.post("/api/v1/rate-classes", async ({ request }) => {
         body = (await request.json()) as Record<string, unknown>;
         return HttpResponse.json(
@@ -812,7 +873,8 @@ describe("Форма договора: класса ещё нет в систе�
     });
     await waitForDialogFocus();
 
-    await user.click(await screen.findByRole("combobox", { name: /Класс объектов/ }));
+    await selectObjectWithoutClass(user);
+    await user.click(await screen.findByRole("combobox", { name: /Класс объекта/ }));
     await screen.findByPlaceholderText("Название класса");
 
     expect(screen.queryByText(/Создать класс/)).not.toBeInTheDocument();
@@ -829,7 +891,7 @@ describe("Форма договора: класса ещё нет в систе�
  * комментарий — как `null`, не пустой строкой.
  *
  * `fillRequiredContractFields` — тот же порядок действий, что уже стоит в
- * describe «класс как снимок» (объект → подрядчик → номер → дата), вынесенный
+ * describe «класс объекта» (объект → подрядчик → номер → дата), вынесенный
  * сюда как хелпер: он нужен всем четырём тестам этого блока.
  */
 describe("Форма договора: коммерческие условия (§2.5, §2.9)", () => {
@@ -939,9 +1001,10 @@ describe("Форма договора: из отметки победителя 
     ).toBeInTheDocument();
     // Тексты экрана 5 макета: пояснение к классу и откуда возьмётся смета.
     await waitFor(() =>
-      expect(screen.getByTestId("locked-class")).toHaveTextContent(
-        "· класс объекта на дату создания договора"
-      )
+      expect(screen.getByTestId("locked-class")).toHaveTextContent("Промышленные")
+    );
+    expect(screen.getByTestId("locked-class")).not.toHaveTextContent(
+      "класс объекта на дату создания договора"
     );
     expect(
       screen.getByText(/Смета договора появится копией КП ТОО Монолит: файл этапа\s+2 разбирается заново/)
@@ -949,7 +1012,7 @@ describe("Форма договора: из отметки победителя 
     // Не редактируются: выбора объекта, подрядчика и класса в форме нет.
     expect(screen.queryByRole("combobox", { name: /Объект/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: /Подрядчик/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: /Класс объектов/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /Класс объект/ })).not.toBeInTheDocument();
   });
 
   it("класс — текущий класс объекта, а не снимок класса тендера", async () => {
@@ -1408,5 +1471,207 @@ describe("Форма договора: запертый объект (спека
     await waitFor(() => expect(body).toBeDefined());
     expect(body!.object_id).toBe(10);
     expect(body!.work_type_id).toBe(5);
+  });
+});
+
+/**
+ * Класс — свойство объекта (спека «Класс — свойство объекта» §4.1, §5): у договора
+ * своего поля класса нет; объект без класса получает его из формы, и он уходит
+ * `object_rate_class_id`.
+ */
+describe("Форма договора: класс объекта (спека «Класс — свойство объекта»)", () => {
+  const classless = {
+    ...sampleObjects[1],
+    id: 12,
+    title: "МИРА",
+    rate_class_id: null,
+    rate_class_title: null,
+  };
+
+  function useClasslessObject() {
+    server.use(
+      http.get("/api/v1/objects", () =>
+        HttpResponse.json({ items: [classless], total: 1, page: 1, page_size: 20 })
+      ),
+      http.get("/api/v1/objects/:id", () => HttpResponse.json(classless))
+    );
+  }
+
+  async function selectClassless(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole("combobox", { name: /Объект/ }));
+    await user.click(await screen.findByText("МИРА"));
+  }
+
+  it("объект без класса — пометка «сохранится у объекта» и текст отказа, «Создать договор» закрыта", async () => {
+    useClasslessObject();
+    const user = userEvent.setup();
+    renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
+    await waitForDialogFocus();
+
+    await selectClassless(user);
+    expect(await screen.findByText("сохранится у объекта")).toBeInTheDocument();
+    expect(
+      screen.getByText("У объекта класса нет. Выберите его, иначе договор не создать")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Создать договор" })).toBeDisabled();
+  });
+
+  it("выбранный класс уходит object_rate_class_id своим id и открывает «Создать договор»", async () => {
+    useClasslessObject();
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.post("/api/v1/contracts", async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ id: 7 }, { status: 201 });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
+    await waitForDialogFocus();
+
+    await selectClassless(user);
+    await user.click(screen.getByRole("combobox", { name: /Подрядчик/ }));
+    await user.click(await screen.findByText("ООО СтройПодряд"));
+    await user.type(screen.getByLabelText("Номер договора"), "ГП-2026-009");
+    await user.type(screen.getByLabelText("Дата подписания"), "2026-05-01");
+    await pickWorkType(user);
+    const submit = screen.getByRole("button", { name: "Создать договор" });
+    expect(submit).toBeDisabled();
+
+    await user.click(await screen.findByRole("combobox", { name: /Класс объекта/ }));
+    await user.click(await screen.findByRole("option", { name: /Промышленные/ }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(
+      screen.queryByText("У объекта класса нет. Выберите его, иначе договор не создать")
+    ).not.toBeInTheDocument();
+    await user.click(submit);
+
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body!.object_rate_class_id).toBe(2);
+    expect(Object.keys(body!)).not.toContain("rate_class_id");
+  });
+
+  it("форма нового класса: «Новый класс объектов. По нему сравниваются нормативы; класс задаётся объекту»", async () => {
+    useClasslessObject();
+    const user = userEvent.setup();
+    renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
+    await waitForDialogFocus();
+
+    await selectClassless(user);
+    await user.click(await screen.findByRole("combobox", { name: /Класс объекта/ }));
+    await user.click(await screen.findByText("Создать класс"));
+
+    expect(
+      await screen.findByText(
+        "Новый класс объектов. По нему сравниваются нормативы; класс задаётся объекту"
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("отказ object_class_conflict показан текстом сервера, объект перечитан", async () => {
+    let objectReads = 0;
+    server.use(
+      http.get("/api/v1/objects/:id", () => {
+        objectReads += 1;
+        return HttpResponse.json(sampleObjects[0]);
+      }),
+      http.post("/api/v1/contracts", () =>
+        HttpResponse.json(
+          {
+            detail: {
+              code: "object_class_conflict",
+              message: "Класс объекта уже задан другим пользователем.",
+            },
+          },
+          { status: 409 }
+        )
+      )
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
+    await waitForDialogFocus();
+
+    await user.click(await screen.findByRole("combobox", { name: /Объект/ }));
+    await user.click(await screen.findByText("ЖК Северный"));
+    await user.click(screen.getByRole("combobox", { name: /Подрядчик/ }));
+    await user.click(await screen.findByText("ООО СтройПодряд"));
+    await user.type(screen.getByLabelText("Номер договора"), "ГП-2026-010");
+    await user.type(screen.getByLabelText("Дата подписания"), "2026-05-01");
+    await pickWorkType(user);
+    await waitFor(() => expect(objectReads).toBe(1));
+    const submit = screen.getByRole("button", { name: "Создать договор" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
+
+    expect(
+      await screen.findByText("Класс объекта уже задан другим пользователем.")
+    ).toBeInTheDocument();
+    await waitFor(() => expect(objectReads).toBe(2));
+  });
+
+  it("правка: объект без класса — «договор на него не перенести», «Сохранить» закрыта", async () => {
+    useClasslessObject();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ContractFormDialog open onOpenChange={() => {}} contract={sampleContractCard} />
+    );
+    await waitForDialogFocus();
+    // Правка договора на своём объекте: класс у него есть, предупреждения нет.
+    expect(screen.queryByText(/договор на него не перенести/)).not.toBeInTheDocument();
+
+    await user.click(await screen.findByRole("combobox", { name: /Объект/ }));
+    await user.click(await screen.findByText("МИРА"));
+
+    expect(
+      await screen.findByText("У объекта «МИРА» не задан класс — договор на него не перенести")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Сохранить" })).toBeDisabled();
+    // Выбора класса в правке нет: он задаётся объекту, а не договору.
+    expect(screen.queryByRole("combobox", { name: /Класс объект/ })).not.toBeInTheDocument();
+  });
+
+  it("правка: PATCH никогда не несёт класса", async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.patch("/api/v1/contracts/:id", async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...sampleContractCard, ...body });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ContractFormDialog open onOpenChange={() => {}} contract={sampleContractCard} />
+    );
+    await waitForDialogFocus();
+    expect(await screen.findByTestId("object-class-readonly")).toHaveTextContent(
+      "Класс объекта: Жилые дома"
+    );
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(body).toBeDefined());
+    expect(Object.keys(body!)).not.toContain("rate_class_id");
+    expect(Object.keys(body!)).not.toContain("object_rate_class_id");
+  });
+
+  it("из отметки: «Класс объекта» без «· класс объекта на дату создания договора»", async () => {
+    renderWithProviders(
+      <ContractFormDialog
+        open
+        onOpenChange={() => {}}
+        fromAward={{
+          tenderId: 300,
+          tenderNumber: "Т-2026-001",
+          award: sampleTenderAward,
+          objectId: 11,
+          objectTitle: "ЖК Южный",
+          workType: { id: 5, title: "Фасады" },
+        }}
+      />
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("locked-class")).toHaveTextContent("Промышленные")
+    );
+    expect(screen.getByText("Класс объекта")).toBeInTheDocument();
+    expect(screen.getByTestId("locked-class")).not.toHaveTextContent("·");
   });
 });

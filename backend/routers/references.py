@@ -26,12 +26,14 @@ from crud.common import DomainError
 from database import get_db
 from models import User
 from responses import decimal_json
+from routers.domain_errors import raise_domain_error
 
 router = APIRouter(prefix="/api/v1", tags=["references"])
 
 
 def _raise(err: DomainError):
-    raise HTTPException(err.status_code, err.detail)
+    """Коды отказов (`object_class_in_use`, `rate_class_in_use`) доезжают до клиента."""
+    raise_domain_error(err)
 
 
 # ---------------------------------------------------------------------------

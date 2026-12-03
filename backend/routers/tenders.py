@@ -16,7 +16,7 @@ from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -55,15 +55,21 @@ ACTIVE_ROUND_INDEX = "uq_import_jobs_active_round"
 
 
 class TenderCreate(BaseModel):
+    #: Старый `rate_class_id` присылать нельзя — 422: класс принадлежит объекту.
+    model_config = ConfigDict(extra="forbid")
+
     object_id: int
     title: str
     tender_number: str
-    rate_class_id: int | None = None
+    #: Класс объекта: бесклассовому объекту задаёт его, у объекта с классом обязан совпасть.
+    object_rate_class_id: int | None = None
     notes: str | None = None
     work_type_id: int
 
 
 class TenderUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str | None = None
     notes: str | None = None
     #: `null` в правке запрещён (422 в обработчике): вид можно сменить, но не снять.
@@ -460,8 +466,9 @@ def changes_export(tender_id: int, db: Session = Depends(get_db)):
 def create_tender(body: TenderCreate, db: Session = Depends(get_db), _: User = Depends(require_admin)):
     try:
         card = crud_tenders.create_tender(db, object_id=body.object_id, title=body.title,
-                                          tender_number=body.tender_number, rate_class_id=body.rate_class_id,
-                                          notes=body.notes, work_type_id=body.work_type_id)
+                                          tender_number=body.tender_number, notes=body.notes,
+                                          work_type_id=body.work_type_id,
+                                          object_rate_class_id=body.object_rate_class_id)
     except DomainError as e:
         raise_domain_error(e)
     return decimal_json(card, status.HTTP_201_CREATED)

@@ -98,7 +98,7 @@ def scene(committing_db, committing_factories, committing_session_factory, tmp_s
     """Тендер с одним (финальным) этапом, тремя участниками, заданием этапа `done`
     с реальным файлом в хранилище и сметами КП, созданными настоящим
     `import_round` под ключом этого задания. Победитель — Б (в середине списка).
-    Класс тендера A, класс объекта B (текущий класс объекта — снимок договора).
+    Класс объекта сменён с A (при создании) на B: договор показывает текущий класс объекта.
     Отметка не ставится: её ставят тесты."""
     f = committing_factories
     db = committing_db
@@ -106,6 +106,7 @@ def scene(committing_db, committing_factories, committing_session_factory, tmp_s
     rnd = f.TenderRoundFactory.create(tender=tender, stage_no=1)
     class_b = f.RateClassFactory.create()
     db.flush()
+    initial_class_id = db.get(ObjectModel, tender.object_id).rate_class_id
     db.get(ObjectModel, tender.object_id).rate_class_id = class_b.id
     key = tmp_storage.save(STAGE_BYTES)
     stage_job = ImportJob(
@@ -137,7 +138,7 @@ def scene(committing_db, committing_factories, committing_session_factory, tmp_s
     return SimpleNamespace(
         sf=committing_session_factory, db=db, f=f, storage=tmp_storage, payload=payload,
         tender_id=tender.id, tender_number=tender.tender_number, object_id=tender.object_id,
-        tender_class_id=tender.rate_class_id, object_class_id=class_b.id, round_id=rnd.id,
+        initial_class_id=initial_class_id, object_class_id=class_b.id, round_id=rnd.id,
         stage_job_id=stage_job.id, stage_key=key, user_id=user.id, work_type_id=work_type.id,
         offer_a=offer_id(INN_A), offer_b=offer_id(INN_B), offer_c=offer_id(INN_C),
         contractor_a=contractor_id(INN_A), contractor_b=contractor_id(INN_B),
@@ -288,12 +289,13 @@ class TestCreateContractFromAward:
         with scene.storage.get(scene.stage_key) as handle:
             assert handle.read() == STAGE_BYTES
 
-    def test_contract_class_is_the_current_object_class_not_the_tender_class(self, scene):
-        assert scene.tender_class_id != scene.object_class_id   # предусловие: классы разные
+    def test_contract_class_is_the_current_object_class_not_the_one_at_creation(self, scene):
+        # У тендера и договора своей колонки класса нет: класс — объекта, и он сменён после сцены.
+        assert scene.initial_class_id != scene.object_class_id   # предусловие: классы разные
         card, _ = _create(scene)
         assert card["rate_class_id"] == scene.object_class_id
         with scene.sf() as db:
-            assert db.get(Contract, card["id"]).rate_class_id == scene.object_class_id
+            assert db.get(Contract, card["id"]).object.rate_class_id == scene.object_class_id
 
     def test_text_fields_are_cleaned_like_create_contract(self, scene):
         card, _ = _create(
@@ -411,12 +413,8 @@ class TestCreateRefusals:
             db.get(ObjectModel, scene.object_id).rate_class_id = None
             db.commit()
             title = db.get(ObjectModel, scene.object_id).title
-        error = _refused(scene, None, status=422)
-        assert error.detail == (
-            f"У объекта «{title}» не задан класс, а класс договора обязателен: он фиксируется снимком на "
-            "момент подписания и по нему сравниваются нормативы. Укажите rate_class_id в запросе либо "
-            "задайте класс объекту."
-        )
+        error = _refused(scene, "object_class_required")
+        assert error.detail == f"У объекта «{title}» не задан класс — задайте его."
 
     def test_contract_number_is_taken(self, scene):
         _award(scene)

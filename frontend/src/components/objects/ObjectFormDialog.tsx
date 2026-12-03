@@ -3,6 +3,8 @@ import { Loader2 } from "lucide-react";
 
 import { EntityCombobox } from "@/components/domain/EntityCombobox";
 import { ObjectImageField } from "@/components/objects/ObjectImageField";
+import { objectClassChangeWarning } from "@/components/objects/objectClassCopy";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -40,9 +42,11 @@ interface ObjectFormDialogProps {
  *
  * Открывается с карточки договора (Ф5 не строит отдельного раздела «Объекты» —
  * критерий пользователя «скорость», §2.9). Объект приходит отдельным запросом
- * `GET /v1/objects/{id}`, а не полями, подмешанными в карточку договора: там
- * уже есть `rate_class_id` — снимок договора, и класс объекта рядом с ним дал
- * бы два поля с одним именем и разным смыслом.
+ * `GET /v1/objects/{id}`.
+ *
+ * Класс — свойство объекта, у договоров и тендеров своего нет. Смена класса у объекта с
+ * тендерами и договорами меняет их сравнения: форма предупреждает, а очистить класс
+ * такого объекта не даёт (спека «Класс — свойство объекта» §4.3).
  */
 export function ObjectFormDialog({
   open,
@@ -150,8 +154,7 @@ function ObjectForm({
   }
 
   // Классы приходят одним списком без пагинации — фильтруем локально, как в
-  // ContractFormDialog. Создание класса по месту здесь не нужно: объект уже
-  // существует, а класс договора — его отдельный снимок (§2.9).
+  // ContractFormDialog. Создание класса по месту здесь не нужно.
   const classNeedle = classQuery.trim().toLowerCase();
   const visibleClasses = (classesQ.data ?? []).filter(
     (rateClass) => !classNeedle || rateClass.title.toLowerCase().includes(classNeedle)
@@ -171,7 +174,17 @@ function ObjectForm({
     normalizeDecimalInput(form.area_underground_sp)
   );
 
-  const canSubmit = form.title.trim().length > 0;
+  const tendersCount = object?.tenders_count ?? 0;
+  const contractsCount = object?.contracts_count ?? 0;
+  // Объект с тендерами или договорами без класса остаться не может — сервер ответил бы 409.
+  const classRequired = isEdit && tendersCount + contractsCount > 0;
+  const classChanged = isEdit && form.rate_class_id !== object.rate_class_id;
+  const classWarning =
+    classChanged && form.rate_class_id !== null
+      ? objectClassChangeWarning(tendersCount, contractsCount)
+      : null;
+
+  const canSubmit = form.title.trim().length > 0 && !(classRequired && form.rate_class_id === null);
   const pending = updateObject.isPending || createObject.isPending;
 
   async function handleSubmit(event: React.FormEvent) {
@@ -193,7 +206,7 @@ function ObjectForm({
 
     try {
       if (isEdit) {
-        await updateObject.mutateAsync({ id: object.id, input: payload });
+        await updateObject.mutateAsync({ id: object.id, input: payload, classChanged });
       } else {
         const created = await createObject.mutateAsync(payload);
         onCreated?.(created);
@@ -254,6 +267,19 @@ function ObjectForm({
             selectedLabel={classLabel}
             loading={classesQ.isFetching}
           />
+          {classRequired && (
+            <p className="text-xs text-fg-secondary">
+              Убрать класс нельзя: у объекта есть тендеры и договоры. Класс можно только сменить
+            </p>
+          )}
+          {classWarning && (
+            <Alert
+              role="status"
+              className="border-warning-border bg-warning-soft text-warning-text"
+            >
+              {classWarning}
+            </Alert>
+          )}
         </div>
 
         <div className="grid gap-2 sm:grid-cols-2 sm:gap-4">

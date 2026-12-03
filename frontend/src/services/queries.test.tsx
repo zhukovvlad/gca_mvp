@@ -64,6 +64,40 @@ describe("useUpdateObject: инвалидация после правки объ
     expect(keys).toContain(JSON.stringify(qk.passport.all));
     expect(keys).toContain(JSON.stringify(qk.matrix.all));
   });
+
+  it("правка со сменой класса сбрасывает весь кэш — invalidateQueries() без ключа", async () => {
+    const queryClient = createTestQueryClient();
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const { result } = renderHook(() => useUpdateObject(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: 10, input: { rate_class_id: 2 }, classChanged: true });
+    });
+
+    expect(spy.mock.calls.some((call) => call[0] === undefined)).toBe(true);
+  });
+
+  it("правка без смены класса целиком кэш не сбрасывает", async () => {
+    const queryClient = createTestQueryClient();
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const { result } = renderHook(() => useUpdateObject(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: 10, input: { title: "Новое" } });
+    });
+
+    expect(spy.mock.calls.every((call) => call[0]?.queryKey !== undefined)).toBe(true);
+  });
 });
 
 /**

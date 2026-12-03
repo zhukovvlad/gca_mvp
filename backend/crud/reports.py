@@ -207,7 +207,7 @@ def contract_summary(db: Session, contract_id: int) -> dict:
         sa.select(Contract, ObjectModel.title, Contractor.title, RateClass.title)
         .join(ObjectModel, ObjectModel.id == Contract.object_id)
         .join(Contractor, Contractor.id == Contract.contractor_id)
-        .join(RateClass, RateClass.id == Contract.rate_class_id)
+        .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         .where(Contract.id == contract_id)
     ).first()
     if contract_row is None:
@@ -810,7 +810,8 @@ def bank_comparison(
         sa.select(RateClass.id, RateClass.title)
         .select_from(
             sa.join(latest_for_classes, Contract, Contract.id == latest_for_classes.c.contract_id)
-            .join(RateClass, RateClass.id == Contract.rate_class_id)
+            .join(ObjectModel, ObjectModel.id == Contract.object_id)
+            .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         )
         .where(
             *column_scope_filters(
@@ -915,9 +916,13 @@ def _bank_header(
         sa.select(
             sa.func.count(sa.distinct(Contract.id)).label("contracts"),
             sa.func.count(sa.distinct(Contract.object_id)).label("objects"),
-            sa.func.count(sa.distinct(Contract.rate_class_id)).label("classes"),
+            sa.func.count(sa.distinct(ObjectModel.rate_class_id)).label("classes"),
         )
-        .select_from(sa.join(latest, Contract, Contract.id == latest.c.contract_id))
+        .select_from(
+            sa.join(latest, Contract, Contract.id == latest.c.contract_id).join(
+                ObjectModel, ObjectModel.id == Contract.object_id
+            )
+        )
         .where(
             *column_scope_filters(
                 rate_class_id=rate_class_id,

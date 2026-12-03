@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
 import { TenderFormDialog } from "./TenderFormDialog";
-import { sampleTenderCard } from "@/test/fixtures";
+import { sampleObjects, sampleTenderCard } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders, waitForDialogFocus } from "@/test/utils";
 
@@ -52,7 +52,7 @@ describe("Форма тендера: создание", () => {
     expect(screen.queryByText("Без вида работ тендер не создать")).not.toBeInTheDocument();
   });
 
-  it("отправляет ИМЕННО выбранные object_id/rate_class_id и введённые номер/предмет — не любые ненулевые", async () => {
+  it("отправляет ИМЕННО выбранные object_id и введённые номер/предмет — класса в запросе нет (у объекта он есть)", async () => {
     let body: Record<string, unknown> | undefined;
     server.use(
       http.post("/api/v1/tenders", async ({ request }) => {
@@ -66,11 +66,9 @@ describe("Форма тендера: создание", () => {
 
     await user.click(screen.getByRole("combobox", { name: /Объект/ }));
     await user.click(await screen.findByText("ЖК Северный")); // id 10
-    await user.click(screen.getByRole("combobox", { name: /Класс объектов/ }));
-    // Регекс, а не точная строка: у опции есть подсказка-описание рядом с
-    // названием («Многоквартирные жилые дома»), и доступное имя опции несёт
-    // ОБА текста — тот же приём, что уже использует `ContractFormDialog.test.tsx`.
-    await user.click(await screen.findByRole("option", { name: /Жилые дома/ })); // id 1
+    expect(await screen.findByTestId("object-class-readonly")).toHaveTextContent(
+      "Класс объекта: Жилые дома"
+    );
     await user.type(screen.getByLabelText("Номер тендера"), "Т-2026-777");
     await pickWorkType(user, /Кровля/); // id 6
     await user.type(screen.getByLabelText("Предмет тендера"), "Генподряд на реконструкцию");
@@ -79,20 +77,19 @@ describe("Форма тендера: создание", () => {
 
     await waitFor(() => expect(body).toBeDefined());
     expect(body!.object_id).toBe(10);
-    expect(body!.rate_class_id).toBe(1);
+    expect(Object.keys(body!)).not.toContain("rate_class_id");
+    expect(Object.keys(body!)).not.toContain("object_rate_class_id");
     expect(body!.work_type_id).toBe(6);
     expect(body!.tender_number).toBe("Т-2026-777");
     expect(body!.title).toBe("Генподряд на реконструкцию");
   });
 
-  it("класс не выбран — подсказка «класс объекта», а не блокировка отправки", async () => {
+  it("у объекта с классом — строка «Класс объекта: …», выбора класса и блокировки отправки нет", async () => {
     const user = userEvent.setup();
     renderWithProviders(<TenderFormDialog open onOpenChange={() => {}} />);
     await waitForDialogFocus();
 
-    expect(
-      await screen.findByText(/возьмётся класс объекта/)
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /Класс объект/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("combobox", { name: /Объект/ }));
     await user.click(await screen.findByText("ЖК Северный"));
@@ -100,9 +97,116 @@ describe("Форма тендера: создание", () => {
     await pickWorkType(user);
     await user.type(screen.getByLabelText("Предмет тендера"), "Генподряд");
 
+    expect(screen.getByText("меняется в карточке объекта")).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Создать тендер" })).toBeEnabled()
     );
+  });
+
+  describe("объект без класса", () => {
+    const classless = {
+      ...sampleObjects[1],
+      id: 12,
+      title: "МИРА",
+      rate_class_id: null,
+      rate_class_title: null,
+    };
+
+    function useClasslessObject() {
+      server.use(
+        http.get("/api/v1/objects", () =>
+          HttpResponse.json({ items: [classless], total: 1, page: 1, page_size: 20 })
+        ),
+        http.get("/api/v1/objects/:id", () => HttpResponse.json(classless))
+      );
+    }
+
+    async function fillRest(user: User) {
+      await user.type(screen.getByLabelText("Номер тендера"), "Т-2026-790");
+      await pickWorkType(user);
+      await user.type(screen.getByLabelText("Предмет тендера"), "Кровельные работы");
+    }
+
+    it("пометка «сохранится у объекта», текст про тендер, «Создать тендер» закрыта до выбора класса", async () => {
+      useClasslessObject();
+      const user = userEvent.setup();
+      renderWithProviders(<TenderFormDialog open onOpenChange={() => {}} />);
+      await waitForDialogFocus();
+
+      await user.click(await screen.findByRole("combobox", { name: /Объект/ }));
+      await user.click(await screen.findByText("МИРА"));
+      await fillRest(user);
+
+      expect(await screen.findByText("сохранится у объекта")).toBeInTheDocument();
+      expect(
+        screen.getByText("У объекта класса нет. Выберите его, иначе тендер не создать")
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Создать тендер" })).toBeDisabled();
+    });
+
+    it("выбранный класс уходит object_rate_class_id своим id", async () => {
+      useClasslessObject();
+      let body: Record<string, unknown> | undefined;
+      server.use(
+        http.post("/api/v1/tenders", async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json({ ...sampleTenderCard, id: 777 }, { status: 201 });
+        })
+      );
+      const user = userEvent.setup();
+      renderWithProviders(<TenderFormDialog open onOpenChange={() => {}} />);
+      await waitForDialogFocus();
+
+      await user.click(await screen.findByRole("combobox", { name: /Объект/ }));
+      await user.click(await screen.findByText("МИРА"));
+      await fillRest(user);
+      await user.click(await screen.findByRole("combobox", { name: /Класс объекта/ }));
+      await user.click(await screen.findByRole("option", { name: /Промышленные/ }));
+      const submit = screen.getByRole("button", { name: "Создать тендер" });
+      await waitFor(() => expect(submit).toBeEnabled());
+      await user.click(submit);
+
+      await waitFor(() => expect(body).toBeDefined());
+      expect(body!.object_rate_class_id).toBe(2);
+      expect(Object.keys(body!)).not.toContain("rate_class_id");
+    });
+
+    it("отказ object_class_conflict показан текстом сервера, объект перечитан", async () => {
+      let objectReads = 0;
+      server.use(
+        http.get("/api/v1/objects/:id", () => {
+          objectReads += 1;
+          return HttpResponse.json(sampleObjects[0]);
+        }),
+        http.post("/api/v1/tenders", () =>
+          HttpResponse.json(
+            {
+              detail: {
+                code: "object_class_conflict",
+                message: "Класс объекта уже задан другим пользователем.",
+              },
+            },
+            { status: 409 }
+          )
+        )
+      );
+      const user = userEvent.setup();
+      renderWithProviders(<TenderFormDialog open onOpenChange={() => {}} />);
+      await waitForDialogFocus();
+
+      await user.click(await screen.findByRole("combobox", { name: /Объект/ }));
+      await user.click(await screen.findByText("ЖК Северный"));
+      await fillRest(user);
+      await waitFor(() => expect(objectReads).toBe(1));
+      const submit = screen.getByRole("button", { name: "Создать тендер" });
+      await waitFor(() => expect(submit).toBeEnabled());
+      await user.click(submit);
+
+      expect(
+        await screen.findByText("Класс объекта уже задан другим пользователем.")
+      ).toBeInTheDocument();
+      await waitFor(() => expect(objectReads).toBe(2));
+    });
   });
 });
 
@@ -115,7 +219,7 @@ describe("Форма тендера: правка", () => {
     await screen.findByRole("heading", { name: "Правка тендера" });
     expect(screen.queryByRole("combobox", { name: /Объект/ })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Номер тендера")).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: /Класс объектов/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /Класс объект/ })).not.toBeInTheDocument();
   });
 
   it("отправляет ТОЛЬКО предмет и примечания — ничего больше", async () => {

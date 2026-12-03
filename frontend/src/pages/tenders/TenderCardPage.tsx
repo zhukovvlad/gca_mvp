@@ -312,8 +312,10 @@ export default function TenderCardPage() {
 
       <Surface className="mt-4">
         <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Класс объектов">
-            <Badge variant="secondary">{card.rate_class_title}</Badge>
+          <Field label="Класс объекта">
+            <Link to={`/objects/${card.object_id}`} className="text-accent-text hover:underline">
+              {card.rate_class_title}
+            </Link>
           </Field>
           <Field label="Объект">
             <Link to={`/objects/${card.object_id}`} className="text-accent-text hover:underline">

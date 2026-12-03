@@ -131,11 +131,11 @@ def test_ids_form_narrows_by_rate_class(db_session, factories):
     class_b = factories.RateClassFactory.create()
     class_c = factories.RateClassFactory.create()
     a = _contract(db_session, factories, number="ГП-N-1", object_title="Объект N")
-    a.rate_class = class_a
+    a.object.rate_class = class_a
     b = _contract(db_session, factories, number="ГП-O-2", object_title="Объект O")
-    b.rate_class = class_b
+    b.object.rate_class = class_b
     c = _contract(db_session, factories, number="ГП-P-3", object_title="Объект P")
-    c.rate_class = class_c
+    c.object.rate_class = class_c
     db_session.flush()
 
     selected = cmp.resolve_selection(
@@ -158,9 +158,9 @@ def test_all_form_narrows_by_rate_class(db_session, factories):
     class_b = factories.RateClassFactory.create()
     assert class_a.id != class_b.id, "предпосылка: фабрика выдаёт РАЗНЫЕ классы"
     a = _contract(db_session, factories, number="ГП-Q-1", object_title="Объект Q")
-    a.rate_class = class_a
+    a.object.rate_class = class_a
     b = _contract(db_session, factories, number="ГП-R-2", object_title="Объект R")
-    b.rate_class = class_b
+    b.object.rate_class = class_b
     db_session.flush()
 
     selected = cmp.resolve_selection(
@@ -182,11 +182,11 @@ def test_both_forms_agree_on_multivalued_rate_class(db_session, factories):
     # вакуумно (`docs/insights/false-test-premises.md`).
     assert len({class_a.id, class_b.id, class_c.id}) == 3
     a = _contract(db_session, factories, number="ГП-S-1", object_title="Объект S")
-    a.rate_class = class_a
+    a.object.rate_class = class_a
     b = _contract(db_session, factories, number="ГП-T-2", object_title="Объект T")
-    b.rate_class = class_b
+    b.object.rate_class = class_b
     c = _contract(db_session, factories, number="ГП-U-3", object_title="Объект U")
-    c.rate_class = class_c
+    c.object.rate_class = class_c
     db_session.flush()
 
     by_filter = cmp.resolve_selection(
@@ -205,7 +205,7 @@ def test_rate_class_absent_from_selection_is_an_empty_selection_not_an_error(db_
     class_present = factories.RateClassFactory.create()
     class_absent = factories.RateClassFactory.create()
     a = _contract(db_session, factories, number="ГП-V-1", object_title="Объект V")
-    a.rate_class = class_present
+    a.object.rate_class = class_present
     db_session.flush()
 
     assert cmp.resolve_selection(

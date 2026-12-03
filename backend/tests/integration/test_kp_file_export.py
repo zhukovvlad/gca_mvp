@@ -1072,6 +1072,9 @@ class TestInflation:
 # ---------------------------------------------------------------------------
 
 
+_FORK_NUMBER = re.compile(r"(?<![\d-])1(?:30|15)(?:[,.]\d+)?(?!\d)")
+
+
 class TestExport:
     def test_the_response_is_the_book_and_the_record_is_the_file_of_the_preview(
         self, member_client, stage, db_session, world, factories, tmp_storage
@@ -1219,7 +1222,9 @@ class TestExport:
                 if isinstance(cell, int | float):
                     assert _num(cell) not in forbidden, cell
                 elif isinstance(cell, str):
-                    assert "130" not in cell and "115" not in cell, cell
+                    # Числа вилки — отдельными числами, а не подстрокой: номер договора
+                    # из последовательности фабрики («ГП-3115») их содержит законно.
+                    assert not _FORK_NUMBER.search(cell), cell
 
 
 # ---------------------------------------------------------------------------

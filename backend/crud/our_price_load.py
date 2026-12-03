@@ -527,7 +527,7 @@ def load_history(
             Contract.contract_number,
             ObjectModel.title,
             Contract.signed_date,
-            Contract.rate_class_id,
+            ObjectModel.rate_class_id,
             RateClass.title,
             Contract.contractor_id,
             Contractor.title,
@@ -538,7 +538,7 @@ def load_history(
         .select_from(latest)
         .join(Contract, Contract.id == latest.c.contract_id)
         .join(ObjectModel, ObjectModel.id == Contract.object_id)
-        .join(RateClass, RateClass.id == Contract.rate_class_id)
+        .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         .join(Contractor, Contractor.id == Contract.contractor_id)
         .order_by(Contract.id)
     )

@@ -74,6 +74,14 @@ describe("Карточка объекта: шапка и данные (спек�
     expect(screen.getByText("Не удалось получить объект.")).toBeInTheDocument();
   });
 
+  it("подписи «Договор хранит класс на момент своего создания» нет, класс показан", async () => {
+    server.use(cardHandler(sampleObjectCard));
+    renderCard();
+
+    expect(await screen.findByText("Жилые дома")).toBeInTheDocument();
+    expect(screen.queryByText(/Договор хранит класс/)).not.toBeInTheDocument();
+  });
+
   it("название, адрес и хлебные крошки", async () => {
     server.use(cardHandler(sampleObjectCard));
     renderCard();
@@ -208,7 +216,7 @@ describe("Карточка объекта: работы по видам", () => 
     expect(within(facades).queryByTestId("contract-row-100")).not.toBeInTheDocument();
   });
 
-  it("строка договора: номер, подрядчик, сумма, класс, дата, ссылки; «сметы нет» только без смет", async () => {
+  it("строка договора: номер, подрядчик, сумма, дата, ссылки, без класса; «сметы нет» только без смет", async () => {
     server.use(cardHandler(sampleObjectCard));
     renderCard();
 
@@ -218,7 +226,8 @@ describe("Карточка объекта: работы по видам", () => 
       "/contracts/100"
     );
     expect(within(row).getByText("ООО СтройПодряд")).toBeInTheDocument();
-    expect(within(row).getByText("Жилые дома")).toBeInTheDocument();
+    // Класс — свойство объекта: в строке договора его нет (спека 2026-12-02 §4.4).
+    expect(within(row).queryByText("Жилые дома")).not.toBeInTheDocument();
     expect(within(row).getByText("01.03.2026")).toBeInTheDocument();
     expect(within(row).getByRole("link", { name: "Карточка договора" })).toHaveAttribute(
       "href",

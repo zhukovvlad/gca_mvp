@@ -116,31 +116,36 @@ def test_create_contract_takes_rate_class_from_object_by_default(client, factori
     assert body["rate_class_title"] == "Класс объекта"
 
 
-def test_create_contract_explicit_rate_class_overrides_object_default(client, factories):
-    object_class = factories.RateClassFactory.create(title="Дефолт объекта")
+def test_create_contract_with_a_different_object_rate_class_is_a_conflict(client, factories):
+    object_class = factories.RateClassFactory.create(title="Класс объекта")
     explicit = factories.RateClassFactory.create(title="Класс договора")
     obj = factories.ObjectFactory.create(rate_class=object_class)
     contractor = factories.ContractorFactory.create()
 
-    body = client.post(
+    response = client.post(
         "/api/v1/contracts",
-        json=_payload(obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id, rate_class_id=explicit.id),
-    ).json()
-    assert body["rate_class_title"] == "Класс договора"
+        json=_payload(
+            obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id,
+            object_rate_class_id=explicit.id,
+        ),
+    )
+    # Класс принадлежит объекту: расходящееся поле — отказ, а не договор с «своим» классом.
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "object_class_conflict"
 
 
-def test_create_contract_without_any_rate_class_gives_422(client, factories):
-    """Колонка NOT NULL, и подставить NULL нельзя — нужен внятный отказ, не 500."""
+def test_create_contract_for_a_classless_object_without_the_field_gives_409(client, factories):
+    """У бесклассового объекта договор без `object_rate_class_id` — внятный отказ, не 500."""
     obj = factories.ObjectFactory.create(rate_class=None)
     contractor = factories.ContractorFactory.create()
 
     response = client.post("/api/v1/contracts", json=_payload(obj.id, contractor.id, work_type_id=factories.WorkTypeFactory.create().id))
-    assert response.status_code == 422
-    assert "класс договора обязателен" in response.json()["detail"]
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "object_class_required"
 
 
-def test_reclassifying_object_does_not_change_existing_contract(client, factories):
-    """Снимок класса защищает прошлое от переклассификации объекта (§4)."""
+def test_reclassifying_object_changes_the_class_of_its_existing_contracts(client, factories):
+    """Класс — свойство объекта: договор показывает класс объекта, смена класса видна сразу."""
     old_class = factories.RateClassFactory.create(title="Старый класс")
     new_class = factories.RateClassFactory.create(title="Новый класс")
     obj = factories.ObjectFactory.create(rate_class=old_class)
@@ -154,9 +159,9 @@ def test_reclassifying_object_does_not_change_existing_contract(client, factorie
         f"/api/v1/objects/{obj.id}", json={"rate_class_id": new_class.id}
     ).status_code == 200
 
-    unchanged = client.get(f"/api/v1/contracts/{contract_id}").json()
-    assert unchanged["rate_class_id"] == old_class.id
-    assert unchanged["rate_class_title"] == "Старый класс"
+    changed = client.get(f"/api/v1/contracts/{contract_id}").json()
+    assert changed["rate_class_id"] == new_class.id
+    assert changed["rate_class_title"] == "Новый класс"
 
 
 def test_create_contract_unknown_object_gives_404(client, factories):
@@ -167,8 +172,6 @@ def test_create_contract_unknown_object_gives_404(client, factories):
 
 
 def test_duplicate_contract_number_gives_409(client, factories):
-    # rate_class_id передаётся явно: у объекта из ContractFactory своего класса
-    # нет, и без него отказ пришёл бы раньше — 422 про обязательный класс.
     contract = factories.ContractFactory.create(contract_number="ГП-ДУБЛЬ")
     response = client.post(
         "/api/v1/contracts",
@@ -177,7 +180,6 @@ def test_duplicate_contract_number_gives_409(client, factories):
             contract.contractor_id,
             work_type_id=factories.WorkTypeFactory.create().id,
             contract_number="ГП-ДУБЛЬ",
-            rate_class_id=contract.rate_class_id,
         ),
     )
     assert response.status_code == 409
@@ -273,7 +275,7 @@ def test_list_contracts_filters_by_rate_class(client, factories):
     factories.ContractFactory.create()
 
     found = client.get(
-        "/api/v1/contracts", params={"rate_class_id": target.rate_class_id}
+        "/api/v1/contracts", params={"rate_class_id": target.object.rate_class_id}
     ).json()
     assert [item["id"] for item in found["items"]] == [target.id]
 
@@ -443,7 +445,7 @@ def test_delete_contract_removes_the_whole_subtree(client, factories, db_session
         unit_text=None, catalog_position_id=catalog.id, source="manual", expires_at=None,
     )
     standard = factories.RateStandardFactory.create(
-        catalog_position=catalog, rate_class=contract.rate_class
+        catalog_position=catalog, rate_class=contract.object.rate_class
     )
     db_session.add_all([raw, override, extra, cache])
     db_session.flush()
@@ -465,7 +467,7 @@ def test_delete_contract_removes_the_whole_subtree(client, factories, db_session
     cache_key = cache.cache_key
     object_id = contract.object_id
     contractor_id = contract.contractor_id
-    rate_class_id = contract.rate_class_id
+    rate_class_id = contract.object.rate_class_id
 
     assert client.delete(f"/api/v1/contracts/{contract_id}").status_code == 204
 

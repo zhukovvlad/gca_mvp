@@ -20,7 +20,6 @@ from models import (
     Estimate,
     ImportJob,
     Offer,
-    RateClass,
     Tender,
     TenderAward,
     TenderRound,
@@ -140,10 +139,9 @@ def _contracts(db: Session, object_id: int) -> list[dict]:
     )
     rows = db.execute(
         sa.select(
-            Contract, Contractor.title, RateClass.title, WorkType, TenderAward.tender_id, estimates_count,
+            Contract, Contractor.title, WorkType, TenderAward.tender_id, estimates_count,
         )
         .join(Contractor, Contractor.id == Contract.contractor_id)
-        .join(RateClass, RateClass.id == Contract.rate_class_id)
         .outerjoin(WorkType, WorkType.id == Contract.work_type_id)
         .outerjoin(TenderAward, TenderAward.id == Contract.tender_award_id)
         .where(Contract.object_id == object_id)
@@ -156,13 +154,13 @@ def _contracts(db: Session, object_id: int) -> list[dict]:
         {
             "id": c.id, "contract_number": c.contract_number, "title": c.title,
             "contractor_title": contractor_title, "total_amount": c.total_amount,
-            "rate_class_title": rate_class_title, "signed_date": iso(c.signed_date),
+            "signed_date": iso(c.signed_date),
             "work_type": work_type_ref(work_type), "tender_id": tender_id,
             "award_id": c.tender_award_id, "estimates_count": count,
             "can_take_award_kp": c.id in can_take,
             "import_job": jobs.get(c.id) if count == 0 else None,
         }
-        for c, contractor_title, rate_class_title, work_type, tender_id, count in rows
+        for c, contractor_title, work_type, tender_id, count in rows
     ]
 
 
