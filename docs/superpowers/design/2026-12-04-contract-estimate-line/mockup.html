@@ -216,6 +216,7 @@ mark{background:var(--warning-soft);color:var(--warning-text);border-radius:2px;
 .selpop{left:0;right:auto}
 #month{width:160px;height:32px;padding:0 8px;border:1px solid var(--border-default);border-radius:8px;background:var(--bg-surface);color:var(--text-primary);font:inherit;font-size:13px}
 #month:disabled{opacity:.5;cursor:not-allowed}
+.sg button:disabled{opacity:.5;cursor:not-allowed}
 .selpop li[aria-selected=true]{background:var(--bg-surface-hover)}
 </style></head>
 <body>
@@ -433,7 +434,7 @@ function render() {
   })(0, 0);
   document.getElementById("tb").innerHTML = out.join("");
 
-  const sname = `«${SERIES[st.ser].name}»`;
+  const sname = st.ser === null ? "" : `«${SERIES[st.ser].name}»`;
   const asOf = st.ipc ? `, приведены к ${monthWord(st.month)} по ряду ${sname}` : (st.vm === "own" ? "" : ", без приведения");
   const basis = (st.vm === "own" && !st.ipc) ? `Цены как в файле договора: с НДС ${RATE}${NB}%, без приведения`
     : (st.vm === "own" ? `Цены с НДС ${RATE}${NB}% (ставка файла)` : vatText()) + asOf + (st.vm === "own" && st.ipc ? "" : "");
@@ -445,11 +446,12 @@ function render() {
   const single = st.vm === "single";
   const rt = document.getElementById("rate-tr"); rt.disabled = !single;
   document.getElementById("rate-v").textContent = single ? st.rate + NB + "%" : "ставка";
-  const sr = document.getElementById("ser-tr"); sr.disabled = !st.ipc;
-  document.getElementById("ser-v").textContent = SERIES[st.ser].name;
-  document.getElementById("month").disabled = !st.ipc;
+  // как в InflationControls: ряд выбирается всегда; «Привести» и «В ценах» — только при выбранном ряде
+  document.getElementById("ser-v").textContent = st.ser === null ? "Выберите ряд" : SERIES[st.ser].name;
+  document.querySelector('[data-ip="1"]').disabled = st.ser === null;
+  document.getElementById("month").disabled = st.ser === null;
   fillPop("rate", RATES.map(x => x + NB + "%"), RATES.indexOf(st.rate));
-  fillPop("ser", SERIES.map(x => x.name), st.ser);
+  fillPop("ser", ["Выберите ряд", ...SERIES.map(x => x.name)], st.ser === null ? 0 : st.ser + 1);
 
   // цена строки КП: в ценах КП (НДС 22 %), индексом не приводится
   let kp = toCents(KP_PRICE);
@@ -474,7 +476,7 @@ function wirePop(id, apply) {
 }
 function closePops() { document.querySelectorAll(".selpop").forEach(p => p.hidden = true); document.querySelectorAll(".seltr").forEach(t => t.setAttribute("aria-expanded", "false")); }
 wirePop("rate", i => { st.rate = RATES[i]; render(); });
-wirePop("ser", i => { st.ser = i; render(); });
+wirePop("ser", i => { st.ser = i === 0 ? null : i - 1; if (st.ser === null) st.ipc = false; render(); });
 document.addEventListener("click", closePops);
 
 function setTheme(t) {
