@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru" data-theme="light"><head>
 <script>try{var t=localStorage.getItem("mock-theme");if(t!=="light"&&t!=="dark")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}</script><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Строка в смете договора Д-2026-0412 — макет</title>
+<title>Строка в смете договора Д-2026-0412 — макет v6</title>
 <style>
 @font-face{font-family:"Geist Variable";font-weight:100 900;font-display:swap;src:url("../../../../frontend/node_modules/@fontsource-variable/geist/files/geist-cyrillic-wght-normal.woff2") format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
 @font-face{font-family:"Geist Variable";font-weight:100 900;font-display:swap;src:url("../../../../frontend/node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
@@ -195,6 +195,28 @@ mark{background:var(--warning-soft);color:var(--warning-text);border-radius:2px;
 .labrow{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .open-link{font-size:12px;color:var(--action-primary);text-decoration:underline;text-underline-offset:2px;display:inline-flex;gap:4px;align-items:center;white-space:nowrap}
 .open-link:hover{color:var(--action-primary-hover)}
+
+.pagehead{display:block}
+.ctrl{margin-top:16px;padding:16px}
+.crow{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 18px}
+.cell{display:flex;flex-direction:column;gap:6px}
+.clab{font-size:11px;line-height:1.4;font-weight:600;letter-spacing:.025em;text-transform:uppercase;color:var(--text-tertiary)}
+.sg{display:inline-flex;overflow:hidden;border:1px solid var(--border-default);border-radius:8px}
+.sg button{height:30px;padding:0 10px;border:0;border-left:1px solid var(--border-subtle);border-radius:0;background:var(--bg-surface);color:var(--text-secondary);font-size:12.8px;font-weight:500;white-space:nowrap}
+.sg button{display:inline-flex;flex-direction:column;align-items:center;justify-content:center}
+.sg button::after{content:attr(data-t);font-weight:600;height:0;overflow:hidden;visibility:hidden}
+.sg button:first-child{border-left:0}
+.sg button:hover{background:var(--bg-surface-sunken);color:var(--text-primary)}
+.sg button[aria-pressed="true"]{background:var(--action-primary);color:var(--action-primary-text);font-weight:600}
+.sg button[aria-pressed="true"]:hover{background:var(--action-primary-hover);color:var(--action-primary-text)}
+.infl{margin:16px 0 0;min-width:0;padding:12px 16px;border:1px solid var(--accent-primary-border);border-radius:8px;background:var(--accent-primary-soft)}
+.infl legend{padding:0 6px;font-size:11px;font-weight:700;letter-spacing:.025em;text-transform:uppercase;color:var(--accent-primary-text)}
+.seltr.w1{width:112px}.seltr.w2{width:256px}
+.seltr{height:32px}
+.selpop{left:0;right:auto}
+#month{width:160px;height:32px;padding:0 8px;border:1px solid var(--border-default);border-radius:8px;background:var(--bg-surface);color:var(--text-primary);font:inherit;font-size:13px}
+#month:disabled{opacity:.5;cursor:not-allowed}
+.selpop li[aria-selected=true]{background:var(--bg-surface-hover)}
 </style></head>
 <body>
 <div class="mockbar"><div class="container"><span class="mb-l">Макет</span>
@@ -230,15 +252,9 @@ mark{background:var(--warning-soft);color:var(--warning-text);border-radius:2px;
   </nav>
   <div class="pagehead">
     <h1>Строка в смете договора Д-2026-0412</h1>
-    <div class="ctl">
-      <label class="vat"><button class="sw" id="vat" type="button" role="switch" aria-checked="true" aria-label="С НДС"><span class="th"></span></button><span>С НДС</span></label>
-      <label class="vat"><button class="sw" id="ipc" type="button" role="switch" aria-checked="true" aria-label="Привести по ИПЦ"><span class="th"></span></button><span>Привести по ИПЦ</span></label>
-      <div class="vat" id="serrow"><span id="serlab">Ряд индексов</span>
-        <div class="sel"><button class="seltr" id="seltr" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="serlab"><span id="selv"></span><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
-          <ul class="selpop" id="selpop" role="listbox" hidden></ul></div></div>
-    </div>
-
   </div>
+
+
 
   <section class="surface facts" aria-label="О договоре">
     <dl><dt>Объект</dt><dd><a class="link" href="#" id="f-obj"></a></dd></dl>
@@ -259,6 +275,22 @@ mark{background:var(--warning-soft);color:var(--warning-text);border-radius:2px;
       <a class="btn" href="#">Вернуться к панели</a>
     </div>
     <p class="note" id="note"></p>
+  </section>
+
+  <section class="surface ctrl" aria-label="Параметры цен">
+    <div class="crow">
+      <div class="cell"><span class="clab">НДС</span>
+        <div class="sg" role="group" aria-label="Режим НДС"><button type="button" data-vm="own">Своя ставка</button><button type="button" data-vm="single">Единая</button><button type="button" data-vm="none">Без НДС</button></div></div>
+      <div class="cell"><label class="clab" id="rate-lab">Единая ставка</label><div class="sel"><button class="seltr w1" id="rate-tr" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="rate-lab"><span id="rate-v"></span><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><ul class="selpop" id="rate-pop" role="listbox" hidden></ul></div></div>
+    </div>
+    <fieldset class="infl"><legend>Поправка на инфляцию</legend>
+      <div class="crow">
+        <div class="cell"><span class="clab">Режим</span>
+          <div class="sg" role="group" aria-label="Режим приведения"><button type="button" data-ip="0">Номинал</button><button type="button" data-ip="1">Привести</button></div></div>
+        <div class="cell"><label class="clab" id="ser-lab">Ряд индексов</label><div class="sel"><button class="seltr w2" id="ser-tr" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="ser-lab"><span id="ser-v"></span><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><ul class="selpop" id="ser-pop" role="listbox" hidden></ul></div></div>
+        <div class="cell"><label class="clab" for="month">В ценах</label><input id="month" type="month" value="2025-08"></div>
+      </div>
+    </fieldset>
   </section>
 
   <div class="tools">
@@ -290,7 +322,7 @@ mark{background:var(--warning-soft);color:var(--warning-text);border-radius:2px;
           <div class="an">
   <div class="an-top">
     <div class="l"><b>ЖК «Северный квартал», корпус 2</b><span class="s"> · дог.&nbsp;Д&#8209;2026&#8209;0412 · ООО «СтройМонолит»</span></div>
-    <div class="r"><span class="p mono">2&nbsp;959,87</span> <span class="d mono">05.2024</span></div>
+    <div class="r"><span class="p mono">2&nbsp;930,28</span> <span class="d mono">05.2024</span></div>
   </div>
   <div class="marks"><span class="mk"><span aria-hidden="true">↓</span>самая низкая</span></div>
   <p class="tt">Перегородки из газобетона D600, t=100мм</p>
@@ -332,46 +364,56 @@ mark{background:var(--warning-soft);color:var(--warning-text);border-radius:2px;
 
 <script>
 const DATA = {"contract":{"id":1,"number":"Д-2026-0412","signed":"2024-03-14","object":"ЖК «Северный квартал», корпус 2","contractor":"ООО «СтройМонолит»","total_amount":"9614827305.48","rate_class":"Жильё — комфорт"},"estimates":[{"id":1,"amendment_no":null,"prepared":null,"created":"2026-09-02"}],"rows":[{"id":29920,"chapter":true,"parent":null,"chapter_no":"5","item_no":"147","title":"Общестроительные работы - перегородки и стены","unit":"Кв. метр","qty":"50511.78","u_mat":null,"u_work":null,"u_total":null,"total":"276131468.35","article":"5. Общестроительные работы (без отделки)"},{"id":29930,"chapter":true,"parent":29920,"chapter_no":"5.2","item_no":"157","title":"Устройство перегородок и стен надземной части","unit":"Кв. метр","qty":"44937.72","u_mat":null,"u_work":null,"u_total":null,"total":"204625083.95","article":"5.2. Устройство перегородок и стен надземной части (каменная кладка, ГКЛ)"},{"id":29931,"chapter":false,"parent":29930,"chapter_no":null,"item_no":"158","title":"Перегородки из газобетона D600, t=50мм","unit":"Кв. метр","qty":"1083.48","u_mat":"488.69","u_work":"2446.94","u_total":"2935.63","total":"3180696.39","article":null},{"id":29932,"chapter":false,"parent":29930,"chapter_no":null,"item_no":"159","title":"Перегородки из газобетона D600, t=100мм","unit":"Кв. метр","qty":"8054.58","u_mat":"977.38","u_work":"1571.70","u_total":"2549.08","total":"20531768.79","article":null},{"id":29933,"chapter":false,"parent":29930,"chapter_no":null,"item_no":"160","title":"Перегородки из газобетона D600, t=150мм","unit":"Кв. метр","qty":"179.5","u_mat":"1954.78","u_work":"2642.27","u_total":"4597.05","total":"825170.48","article":null},{"id":29934,"chapter":false,"parent":29930,"chapter_no":null,"item_no":"161","title":"Перегородки из газобетона D600, t=200мм_REI150","unit":"Кв. метр","qty":"35886.73","u_mat":"1954.78","u_work":"2642.27","u_total":"4597.05","total":"164973092.15","article":null},{"id":29935,"chapter":false,"parent":29930,"chapter_no":null,"item_no":"162","title":"Обшивка ГКЛ 12,5 мм в 1 слой","unit":"Кв. метр","qty":"5463.01","u_mat":"520.95","u_work":"2068.07","u_total":"2589.02","total":"14143842.15","article":null},{"id":29936,"chapter":false,"parent":29930,"chapter_no":null,"item_no":"163","title":"Обшивка ГКЛО 12,5 мм в 2 слоя и устройство покрытия Огракс","unit":"Кв. метр","qty":"1.13","u_mat":"1565.05","u_work":"3422.63","u_total":"4987.68","total":"5636.08","article":null},{"id":29937,"chapter":false,"parent":29930,"chapter_no":null,"item_no":"164","title":"Сантехнические перегородки лдсп","unit":"Кв. метр","qty":"111.19","u_mat":"5391.18","u_work":"3286.56","u_total":"8677.74","total":"964877.91","article":null}],"summary":[{"title":"ИТОГО, руб. с учетом НДС","total":"9614827305.48","vat_rate":"20"},{"title":"В том числе НДС","total":"1602471217.58","vat_rate":"20"},{"title":"ИТОГО, руб. без учета НДС","total":"8012356087.90","vat_rate":"20"}]};
-const TARGET = 29932, RATE = DATA.summary[0].vat_rate;
+const TARGET = 29932, RATE = Number(DATA.summary[0].vat_rate), KP_RATE = 22, KP_PRICE = "3264.11";
 const NB = "\u00a0";
+const MONTHS = ["январю","февралю","марту","апрелю","маю","июню","июлю","августу","сентябрю","октябрю","ноябрю","декабрю"];
 const rows = DATA.rows.map(r => ({...r, ino: parseInt(r.item_no, 10)}));
 const kids = new Map();
 for (const r of rows) { const k = r.parent ?? 0; if (!kids.has(k)) kids.set(k, []); kids.get(k).push(r); }
 for (const a of kids.values()) a.sort((x, y) => x.ino - y.ino);
-const root0 = rows.find(r => r.parent === null);
 
 const group = w => w.replace(/\B(?=(\d{3})+(?!\d))/g, NB);
-// деньги — целые копейки (BigInt), деление на 1,20 с округлением «половина вверх»
 const toCents = s => { const [w, f = ""] = String(s).split("."); return BigInt(w + (f + "00").slice(0, 2)); };
-const divVat = c => { const k = 100n + BigInt(RATE); return (c * 100n * 2n + k) / (2n * k); };
+const hu = (n, d) => (n * 2n + d) / (2n * d);                       // n/d, половина вверх
+const divVat = (c, r) => hu(c * 100n, 100n + BigInt(r));            // с НДС → нетто
+const mulVat = (c, r) => hu(c * (100n + BigInt(r)), 100n);          // нетто → с НДС
 const SERIES = [
-  {name: "Росстат, ИПЦ, декабрь к декабрю", k: [1161151n, 1000000n]},
+  {name: "Росстат, ИПЦ, декабрь к декабрю", k: [11307n, 10000n]},
   {name: "Фактическая инфляция", k: [11874n, 10000n]},
 ];
-const mulK = (c, k) => (c * 2n * k[0] + k[1]) / (2n * k[1]);
-let ipc = true, ser = 0, net = false;
-function money(s, netv, raw) {
-  if (s === null || s === undefined) return "—";
-  let c = toCents(s); if (ipc && !raw) c = mulK(c, SERIES[ser].k); if (netv) c = divVat(c);
-  const t = c.toString().padStart(3, "0");
-  return group(t.slice(0, -2)) + "," + t.slice(-2);
+const RATES = [20, 22];
+const st = {vm: "single", rate: 22, ipc: true, ser: 0, month: "2025-08"};
+const PANEL = {vm: "single", rate: 22, ipc: true, ser: 0, month: "2025-08"};
+const monthWord = m => { const [y, mo] = m.split("-"); return mo ? `${MONTHS[+mo - 1]} ${y}` : "—"; };
+const fmt = c => { const t = c.toString().padStart(3, "0"); return group(t.slice(0, -2)) + "," + t.slice(-2); };
+
+// цена файла (копейки, с НДС ставки сметы) → цена на экране: нетто → коэффициент → НДС
+function conv(c) {
+  if (!st.ipc && (st.vm === "own" || (st.vm === "single" && st.rate === RATE))) return c;   // «как в файле»
+  let n = divVat(c, RATE);
+  if (st.ipc) n = hu(n * SERIES[st.ser].k[0], SERIES[st.ser].k[1]);
+  return st.vm === "own" ? mulVat(n, RATE) : st.vm === "single" ? mulVat(n, st.rate) : n;
 }
-const price = (s, n) => (s === null || s === undefined || Number(s) === 0) ? "—" : money(s, n);
-function vol(s) { // объём из файла как есть
-  const [w, f = ""] = String(Number(s)).split(".");
-  return group(w) + (f ? "," + f : "");
-}
+const money = (s) => s == null ? "—" : fmt(conv(toCents(s)));
+const price = (s) => (s == null || Number(s) === 0) ? "—" : money(s);
+function vol(s) { const [w, f = ""] = String(Number(s)).split("."); return group(w) + (f ? "," + f : ""); }
 const esc = s => s.replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 
+document.querySelectorAll(".sg button").forEach(b => b.dataset.t = b.textContent);
 const c = DATA.contract;
 document.getElementById("f-obj").textContent = c.object;
-document.getElementById("f-con").textContent = c.contractor.replace(/"([^"]+)"/, "«$1»");
+document.getElementById("f-con").textContent = c.contractor;
 document.getElementById("f-cls").textContent = c.rate_class;
 document.getElementById("f-sig").textContent = c.signed.split("-").reverse().join(".");
 document.getElementById("f-ver").textContent = "загружена " + DATA.estimates[0].created.split("-").reverse().join(".");
-document.getElementById("f-tot").textContent = money(DATA.summary[0].total, false, true) + NB + "₽";
+document.getElementById("f-tot").textContent = fmt(toCents(DATA.summary[0].total)) + NB + "₽";
 document.getElementById("f-vat").textContent = "ставка НДС " + RATE + NB + "%";
 
+function vatText() {
+  if (st.vm === "none") return "Цены без НДС";
+  if (st.vm === "own") return `Цены с НДС ${RATE}${NB}%`;
+  return `Цены с НДС ${st.rate}${NB}%` + (st.rate === KP_RATE ? " (ставка КП)" : "");
+}
 function render() {
   const out = [];
   (function walk(pid, depth) {
@@ -380,40 +422,61 @@ function render() {
       if (r.chapter) {
         out.push(`<tr class="ch" data-id="${r.id}"><td class="no mono">${esc(r.chapter_no)}</td>
 <td><div style="padding-left:${pad}px">${esc(r.title)}</div></td>
-<td class="u"></td><td class="r"></td><td class="r"></td><td class="r"></td><td class="r"></td><td class="r mono">${money(r.total, net)}</td></tr>`);
+<td class="u"></td><td class="r"></td><td class="r"></td><td class="r"></td><td class="r"></td><td class="r mono">${money(r.total)}</td></tr>`);
         walk(r.id, depth + 1);
       } else {
         out.push(`<tr class="ln${r.id === TARGET ? " hit" : ""}" data-id="${r.id}"><td class="no mono">${r.ino}</td>
 <td class="nm"><div style="padding-left:${pad}px">${esc(r.title)}</div></td>
-<td class="u">${esc(r.unit || "")}</td><td class="r mono">${vol(r.qty)}</td><td class="r mono m">${price(r.u_mat, net)}</td><td class="r mono m">${price(r.u_work, net)}</td><td class="r mono">${price(r.u_total, net)}</td><td class="r mono">${money(r.total, net)}</td></tr>`);
+<td class="u">${esc(r.unit || "")}</td><td class="r mono">${vol(r.qty)}</td><td class="r mono m">${price(r.u_mat)}</td><td class="r mono m">${price(r.u_work)}</td><td class="r mono">${price(r.u_total)}</td><td class="r mono">${money(r.total)}</td></tr>`);
       }
     }
   })(0, 0);
   document.getElementById("tb").innerHTML = out.join("");
-  const sname = `«${SERIES[ser].name}»`;
-  document.getElementById("basis").textContent = (net ? `Цены без НДС` : `Цены с НДС ${RATE}${NB}%`)
-    + (ipc ? `, приведены к августу 2025 по ряду ${sname}` : (net ? ` (из файла по ставке ${RATE}${NB}%), без приведения` : `, как в файле договора, без приведения`));
-  document.getElementById("vat").setAttribute("aria-checked", String(!net));
-  document.getElementById("ipc").setAttribute("aria-checked", String(ipc));
-  document.getElementById("seltr").disabled = !ipc;
-  document.getElementById("serrow").classList.toggle("off", !ipc);
-  if (!ipc) document.getElementById("selpop").hidden = true;
-  document.getElementById("basis").title = document.getElementById("basis").textContent;
-  document.getElementById("selv").textContent = SERIES[ser].name;
-  document.getElementById("selpop").innerHTML = SERIES.map((x, i) => `<li role="option" data-i="${i}" aria-selected="${i === ser}">${x.name}</li>`).join("");
-  // цена строки КП: в ценах этапа, индексом не приводится; следует только НДС
-  const kp = toCents("3264.11"); const kpc = net ? divVat(kp) : kp; const kt = kpc.toString();
-  document.getElementById("kp-price").textContent = group(kt.slice(0, -2)) + "," + kt.slice(-2) + NB + "₽/м²";
-  const same = !net && ipc && ser === 0;
-  const note = document.getElementById("note");
-  note.textContent = same ? "Цены на странице — в том же виде, что в панели."
-    : `Цены на странице отличаются от панели: в панели — с НДС, с приведением по ряду «${SERIES[0].name}».`;
+
+  const sname = `«${SERIES[st.ser].name}»`;
+  const asOf = st.ipc ? `, приведены к ${monthWord(st.month)} по ряду ${sname}` : (st.vm === "own" ? "" : ", без приведения");
+  const basis = (st.vm === "own" && !st.ipc) ? `Цены как в файле договора: с НДС ${RATE}${NB}%, без приведения`
+    : (st.vm === "own" ? `Цены с НДС ${RATE}${NB}% (ставка файла)` : vatText()) + asOf + (st.vm === "own" && st.ipc ? "" : "");
+  const b = document.getElementById("basis"); b.textContent = basis; b.title = basis;
+
+  // сегменты и поля
+  document.querySelectorAll("[data-vm]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.vm === st.vm)));
+  document.querySelectorAll("[data-ip]").forEach(x => x.setAttribute("aria-pressed", String((x.dataset.ip === "1") === st.ipc)));
+  const single = st.vm === "single";
+  const rt = document.getElementById("rate-tr"); rt.disabled = !single;
+  document.getElementById("rate-v").textContent = single ? st.rate + NB + "%" : "ставка";
+  const sr = document.getElementById("ser-tr"); sr.disabled = !st.ipc;
+  document.getElementById("ser-v").textContent = SERIES[st.ser].name;
+  document.getElementById("month").disabled = !st.ipc;
+  fillPop("rate", RATES.map(x => x + NB + "%"), RATES.indexOf(st.rate));
+  fillPop("ser", SERIES.map(x => x.name), st.ser);
+
+  // цена строки КП: в ценах КП (НДС 22 %), индексом не приводится
+  let kp = toCents(KP_PRICE);
+  if (st.vm === "none") kp = divVat(kp, KP_RATE);
+  else if (st.vm === "single" && st.rate !== KP_RATE) kp = mulVat(divVat(kp, KP_RATE), st.rate);
+  document.getElementById("kp-price").textContent = fmt(kp) + NB + "₽/м²";
+
+  const same = Object.keys(PANEL).every(k => PANEL[k] === st[k]);
+  document.getElementById("note").textContent = same ? "Цены на странице — в том же виде, что в панели."
+    : `В панели цены: с НДС ${KP_RATE}${NB}% по ставке КП, приведены к ${monthWord(PANEL.month)} по ряду «${SERIES[PANEL.ser].name}».`;
 }
-document.getElementById("vat").onclick = () => { net = !net; render(); };
-document.getElementById("ipc").onclick = () => { ipc = !ipc; render(); };
-document.getElementById("seltr").onclick = e => { e.stopPropagation(); if (e.currentTarget.disabled) return; const p = document.getElementById("selpop"); p.hidden = !p.hidden; e.currentTarget.setAttribute("aria-expanded", String(!p.hidden)); };
-document.getElementById("selpop").onclick = e => { const li = e.target.closest("li"); if (li) { ser = +li.dataset.i; render(); } };
-document.addEventListener("click", () => { document.getElementById("selpop").hidden = true; });
+function fillPop(id, items, sel) {
+  document.getElementById(id + "-pop").innerHTML = items.map((x, i) => `<li role="option" data-i="${i}" aria-selected="${i === sel}">${x}</li>`).join("");
+}
+document.querySelectorAll("[data-vm]").forEach(x => x.onclick = () => { st.vm = x.dataset.vm; render(); });
+document.querySelectorAll("[data-ip]").forEach(x => x.onclick = () => { st.ipc = x.dataset.ip === "1"; render(); });
+document.getElementById("month").oninput = e => { if (e.target.value) { st.month = e.target.value; render(); } };
+function wirePop(id, apply) {
+  const tr = document.getElementById(id + "-tr"), pop = document.getElementById(id + "-pop");
+  tr.onclick = e => { e.stopPropagation(); if (tr.disabled) return; const open = pop.hidden; closePops(); pop.hidden = !open; tr.setAttribute("aria-expanded", String(open)); };
+  pop.onclick = e => { const li = e.target.closest("li"); if (li) apply(+li.dataset.i); };
+}
+function closePops() { document.querySelectorAll(".selpop").forEach(p => p.hidden = true); document.querySelectorAll(".seltr").forEach(t => t.setAttribute("aria-expanded", "false")); }
+wirePop("rate", i => { st.rate = RATES[i]; render(); });
+wirePop("ser", i => { st.ser = i; render(); });
+document.addEventListener("click", closePops);
+
 function setTheme(t) {
   document.documentElement.dataset.theme = t;
   try { localStorage.setItem("mock-theme", t); } catch (e) {}
