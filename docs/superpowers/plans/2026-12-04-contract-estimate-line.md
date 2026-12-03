@@ -46,8 +46,10 @@
 
 ## Review Focus
 
-1. Строка с `unit_cost_total = NULL` или нулём рядом с найденной (раздел с подзаголовочными строками
-   без цен): `null` в ответе, страница рисует «—», а не `0` и не падает — задачи 1, 3.
+1. Рядом с найденной строка с `unit_cost_total = NULL` и строка с файловым `0.00` (раздел с
+   подзаголовочными строками без цен): `NULL` — `null` в ответе и «—» на странице; ноль — число `0.00`
+   в ответе и «0,00» на странице, без пояснения причины (страница показывает документ, а правило «ноль —
+   цены нет» относится к отбору аналогов); ни то ни другое не роняет ответ — задачи 1, 3.
 2. Ставка КП с дробной частью (`"16.50"` из `participant.vat_rate`) в ссылке: сервер разбирает её
    `Decimal`, `single_rate` ответа и подпись цен — «16.5 %», инвариант держится — задачи 2, 4.
 3. Строка — единственная в разделе и раздел — корень сметы (`path` из одного раздела): таблица из
@@ -175,7 +177,8 @@ def build_contract_line(db: Session, contract_id: int, position_item_id: int, *,
   запись `is_target`.
 - Критерий 8: в «5.2» запись «9» идёт раньше «10», хотя «10» вставлена первой (`id` меньше).
 - Критерий 4: `quantity` — `suggested_quantity`, у записи без него — `quantity`.
-- Review Focus 1: запись с `unit_cost_total = NULL` — `unit_total is None`, ответ 200.
+- Review Focus 1: запись с `unit_cost_total = NULL` — `unit_total is None`; запись с файловым `0.00` —
+  `unit_total == Decimal("0.00")` и `str` = `"0.00"` (не `None`); ответ 200.
 - Review Focus 3: единственная запись корневого раздела — `path` из одного элемента, `rows` из одной
   записи с `is_target`.
 - Review Focus 4: строка с `chapter_item_id IS NULL` — `path == []`, `rows` — записи корня её
@@ -231,14 +234,22 @@ def build_contract_line(db: Session, contract_id: int, position_item_id: int, *,
 Основание утверждений: спека §2.4, §2.5; критерии 1, 2, 11, 13, 14; Review Focus 2, 5.
 
 **Утверждения**
-- Критерий 1 (главный): сцена панели — аналог из договора с базой 20 %, КП участника 22 %. Для каждого
-  сочетания ответ панели для строки КП и `build_contract_line` по `analog_id` с `kp_line` дают
-  `rows[is_target].unit_total == price.shown` (`single`, `single_rate` = ставка КП) и `== price.net`
-  (`net`): «Номинал»; «Привести» тем же рядом (месяц не передаётся — берётся этап); аналог из сметы ДС
-  с датой подготовки; КП без ставки — `net`. Сравнение `Decimal` через `==`.
+- Критерий 1 (главный): сцена панели — аналог из договора с базой 20 %, КП участника 22 % (база КП
+  известна). Для каждого сочетания ответ панели для строки КП и `build_contract_line` по `analog_id` с
+  `kp_line` дают `rows[is_target].unit_total == price.shown` (`single`, `single_rate` = ставка КП —
+  панель с `vat=shown`) и `== price.net` (`net` — панель с `vat=net`): «Номинал»; «Привести» тем же
+  рядом (месяц не передаётся — берётся этап); аналог из сметы ДС с датой подготовки. Сравнение
+  `Decimal` через `==`.
+- КП без базы НДС: панель аналогов не строит (`unknown_vat_base`, `analogs == []` — расчёт панели не
+  меняется); прямой запрос страницы с `kp_line` этой КП и известной строкой договора — 200, `net`
+  считается по базе договора, `origin.kp_rate is None`, `origin.price is None`.
 - Review Focus 2: ставка КП `16.50` — `single_rate="16.50"` в запросе, инвариант держится,
   `prices.single_rate == Decimal("16.50")`.
-- Критерий 2: `own` без ряда при КП 22 % и базе 20 % — все числа равны файлу посимвольно.
+- Критерий 2: `own` без ряда при КП 22 % и базе 20 % — все числа равны файлу посимвольно. Среди
+  значений сцены есть хотя бы одно, у которого круговой пересчёт меняет запись (`100.00` при 20 %:
+  `str(net_to_gross(gross_to_net(x, b), b)) != "100.00"`), — тест проверяет это условие о сцене сам,
+  иначе снятие «`own` через круговой пересчёт» осталось бы зелёным (`120.00` при 20 % пересчёт не
+  меняет).
 - `own` с рядом — `unit_total == adjust_amount(x, k)` без округления; `total ==
   quantize_money(adjust_amount(x, k))`; `k == inflation.factor`.
 - `single` и `net`: суммы `total` записей и `path` — округлены до копеек; цены за единицу — нет
@@ -343,7 +354,8 @@ export function pricesCaption(prices: ContractLine["prices"], inflation: Contrac
   §3.5 спеки и рабочая «Вернуться к панели» (адрес с `line`, `vat=shown`, `inflation` из `panel_*`),
   без прежнего ответа в кэше; без `return_to` — только ссылка на карточку; `kp_line_not_found` —
   «Открыть без панели» на адрес без `kp_line` и `panel_*`.
-- Review Focus 1: `null` в ячейке — «—»; Review Focus 3: таблица из одной записи с подсветкой.
+- Review Focus 1: `null` в ячейке — «—», `"0.00"` — «0,00»; Review Focus 3: таблица из одной записи с
+  подсветкой.
 - `pricesCaption`: «Цены как в файле договора: с НДС 20 %, без приведения» (`own`, без ряда); «Цены с
   НДС 22 % (ставка КП), приведены к августу 2025 по ряду «…»»; «Цены без НДС, без приведения»;
   дробная ставка — «16.5 %».
@@ -404,9 +416,10 @@ export function pricesCaption(prices: ContractLine["prices"], inflation: Contrac
 
 **Проверка**
 - В итерациях (из `C:\…\frontend`): `npx vitest run src/pages/tenders/our-price src/pages/contracts/SuspiciousTab.test.tsx`.
-  ДО: `LineWhere` 10, `AnalogsTable` 47, `ExcludedAnalogs` 17, `LineSheet` 76, `OurPriceOfferPage` 89,
-  `SuspiciousTab` 23, `ourPriceScreen.test.ts` — файла нет. ПОСЛЕ: не меньше прежнего, новый — не меньше
-  6, зелёные.
+  ДО: вся команда — 1273 теста в 45 файлах (`vitest list` на `ead730b`); из них правятся `LineWhere`
+  10, `AnalogsTable` 47, `ExcludedAnalogs` 17, `LineSheet` 76, `OurPriceOfferPage` 89, `SuspiciousTab`
+  23; `ourPriceScreen.test.ts` — файла нет. ПОСЛЕ: вся команда — не меньше 1279 (1273 + новые не меньше
+  6) в 46 файлах, каждый правленый файл — не меньше прежнего, зелёные.
 - Один раз в конце: `npx tsc --noEmit -p tsconfig.app.json`, `npx eslint src`.
 
 - [ ] Тесты (красные) → ссылка, проп, параметр `line` → зелёные → коммит.
@@ -419,7 +432,8 @@ export function pricesCaption(prices: ContractLine["prices"], inflation: Contrac
 | `rows` без фильтра по `proposal_id` у строки в корне | задача 1, Review Focus 4 |
 | отказ строки без `return_to` при разрешённой `kp_line` | задача 1, критерий 5 |
 | `single` считает `net_to_gross(x, r)` от валовой цены (без `gross_to_net`) | задача 2, критерий 1 |
-| `own` без ряда через `net_to_gross(gross_to_net(x, b), b)` | задача 2, критерий 2 (посимвольно) |
+| `own` без ряда через `net_to_gross(gross_to_net(x, b), b)` | задача 2, критерий 2 (посимвольно, значение `100.00` при 20 %) |
+| `own` без ряда: ноль файла как «цены нет» (`null`) | задача 1, Review Focus 1 |
 | коэффициент от `current_period()` при `kp_line` вместо месяца этапа | задача 2, критерии 1 и 14 |
 | отказ планировщика пробрасывается (422) | задача 2, критерий 13 |
 | эффект записи месяца без условия `isPlaceholderData` | задача 3, критерий 16 |
