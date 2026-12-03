@@ -3,8 +3,6 @@
 на том же движке после подъёма. Данные выдуманы."""
 from __future__ import annotations
 
-from decimal import Decimal
-
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -32,19 +30,40 @@ _SCENES = [
     (981, "Т-11", "35", dict(totals=["NaN"])),                                    # итог не число
     (982, "Т-12", "45", dict(totals=["100", None])),                              # у лота нет строки итога
     (983, "Т-13", "50.00", dict(totals=["50"])),                                  # равно с другим масштабом
+    (984, "Т-14", "1", dict(totals=["100.005"], base="20", target="20")),         # цель = база: как есть
+    (985, "Т-15", "1", dict(totals=["100.005"], base="20")),                      # поправка без цели
+    # заявленная ставка 0 и граница .xx5: 0.15 × 1.1 = 0.165 → HALF_UP 0.17 (HALF_EVEN дал бы 0.16)
+    (986, "Т-16", "1", dict(totals=["0.15", "0.15"], rates=["0", "0"], target="10")),
+    (987, "Т-17", "5", dict(totals=["100", "100"], rates=["20", "10"], target="22")),  # разногласие ставок
+    (988, "Т-18", "5", dict(totals=["0"])),                                       # итог 0 — это сумма
+    (989, "Т-19", "5", dict(totals=["Infinity"])),                                # итог бесконечен
+    (990, "Т-20", "5", dict(totals=[])),                                          # смета без предложений
 ]
-# Что должно получиться (id -> сумма).
+# Что должно получиться (id -> сумма как текст: масштаб тоже часть ожидания).
 _EXPECTED = {
-    971: Decimal("150"), 972: Decimal("1016.67"), 973: Decimal("55"), 974: Decimal("100"),
-    975: Decimal("40"), 976: Decimal("30"), 977: Decimal("60"), 978: Decimal("80"),
-    979: Decimal("122.00"), 980: Decimal("25"), 981: Decimal("35"), 982: Decimal("45"),
-    983: Decimal("50.00"),
+    971: "150", 972: "1016.67", 973: "55", 974: "100", 975: "40", 976: "30", 977: "60",
+    978: "80", 979: "122.00", 980: "25", 981: "35", 982: "45", 983: "50.00",
+    984: "100.005", 985: "100.005", 986: "0.17", 987: "5", 988: "0", 989: "5", 990: "5",
 }
 _STATES = {
     971: "estimate", 972: "estimate", 973: "no_total", 974: "estimate",
     975: "negative_total", 976: "none", 977: "none", 978: "estimate",
     979: "estimate", 980: "no_total", 981: "no_total", 982: "no_total", 983: "estimate",
+    984: "estimate", 985: "estimate", 986: "estimate", 987: "no_total", 988: "estimate",
+    989: "no_total", 990: "no_total",
 }
+# Журнал целиком (текст после `[alembic.runtime.migration] `): изменённые и отрицательный итог.
+_LOG = sorted([
+    "договор 971 «Т-1»: сумма 99 → 150",
+    "договор 972 «Т-2»: сумма 5 → 1016.67",
+    "договор 974 «Т-4»: сумма 70 → 100",
+    "договор 975 «Т-5»: итог сметы отрицательный (-50), сумма 40 не тронута",
+    "договор 979 «Т-9»: сумма None → 122.00",
+    "договор 984 «Т-14»: сумма 1 → 100.005",
+    "договор 985 «Т-15»: сумма 1 → 100.005",
+    "договор 986 «Т-16»: сумма 1 → 0.17",
+    "договор 988 «Т-18»: сумма 5 → 0",
+])
 
 
 def _num(value: str | None) -> str:
@@ -124,25 +143,22 @@ class TestContractAmountMigration0035:
                 engine.dispose()
         warnings = _warnings(capfd)
 
-        assert after == _EXPECTED
+        # Текстом, а не числом: `Decimal("150") == Decimal("150.00")`, и лишнее округление
+        # без пересчёта прошло бы незамеченным.
+        assert {cid: str(v) for cid, v in after.items()} == _EXPECTED
         assert stamps_after == stamps          # служебная отметка не трогается
         assert {cid: r.state for cid, r in oracle.items()} == _STATES
         for cid, result in oracle.items():
             want = result.amount if result.state == "estimate" else before[cid]
-            assert after[cid] == want, cid
+            # Численно равная сумма не переписывается (`IS DISTINCT FROM`, как `!=` в
+            # `apply_estimate_amount`): там остаётся прежний текст (983: «50.00» при итоге «50»).
+            if before[cid] is not None and want is not None and before[cid] == want:
+                want = before[cid]
+            assert str(after[cid]) == str(want), cid
 
-        # По строке на изменённый договор и на отрицательный итог; совпавшие (978, 983) — без строк.
-        assert len(warnings) == 5
-        text = "\n".join(warnings)
-        assert "договор 971 «Т-1»: сумма 99 → 150" in text
-        assert "договор 972 «Т-2»: сумма 5 → 1016.67" in text
-        assert "договор 974 «Т-4»: сумма 70 → 100" in text
-        assert "договор 979 «Т-9»: сумма None → 122.00" in text
-        negative = [w for w in warnings if "отрицательный" in w]
-        assert len(negative) == 1 and "договор 975 «Т-5»" in negative[0]
-        changed = "\n".join(w for w in warnings if "отрицательный" not in w)
-        for untouched in ("«Т-3»", "«Т-6»", "«Т-7»", "«Т-8»", "«Т-10»", "«Т-11»", "«Т-12»", "«Т-13»"):
-            assert untouched not in changed
+        # Строки целиком: по одной на изменённый договор и на отрицательный итог; совпавшие
+        # (978, 983) и неопределённые — без строк.
+        assert sorted(w.split("] ", 1)[1] for w in warnings) == _LOG
 
     def test_downgrade_keeps_the_amounts_and_version_steps_back(self):
         with _scratch_alembic("0035 downgrade") as (command, cfg, scratch_url):
