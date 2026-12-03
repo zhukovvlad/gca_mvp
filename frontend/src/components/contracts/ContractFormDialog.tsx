@@ -37,6 +37,7 @@ import {
   useUpdateContract,
 } from "@/services/queries";
 import { qk } from "@/services/queryKeys";
+import { contractAmountCaption } from "./contractAmountCopy";
 import { normalizeDecimalInput } from "@/lib/decimal";
 import { formatMillionsVat } from "@/lib/format";
 import { useDebounce } from "@/lib/useDebounce";
@@ -383,6 +384,9 @@ function ContractForm({
       (isEdit ? !editBlockedByClass : classReady) &&
       !workTypeRequiredButMissing;
 
+  const totalFromEstimate = isEdit && contract.total_amount_source.state === "estimate";
+  const totalCaption = isEdit ? contractAmountCaption(contract.total_amount_source) : null;
+
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (!canSubmit) return;
@@ -392,7 +396,11 @@ function ContractForm({
       signed_date: form.signed_date,
       title: form.title.trim() || null,
       signer: form.signer.trim() || null,
-      total_amount: normalizeDecimalInput(form.total_amount) || null,
+      // Сумма из сметы вручную не правится (спека «Сумма договора из сметы» §6.1):
+      // ключа нет вовсе — сервер на него отвечает 409.
+      ...(totalFromEstimate
+        ? {}
+        : { total_amount: normalizeDecimalInput(form.total_amount) || null }),
       notes: form.notes.trim() || null,
       // Проценты — тем же приёмом, что сумма; пустой комментарий обязан уйти как
       // `null`, а не пустой строкой (спека §2.5): иначе паспорт напечатал бы
@@ -734,8 +742,14 @@ function ContractForm({
               inputMode="decimal"
               placeholder="1234567.89"
               value={form.total_amount}
+              readOnly={totalFromEstimate}
               onChange={(e) => patch({ total_amount: e.target.value })}
             />
+            {totalCaption && (
+              <p className="text-xs text-fg-tertiary" data-testid="contract-total-caption">
+                {totalCaption}
+              </p>
+            )}
           </div>
         </div>
 
