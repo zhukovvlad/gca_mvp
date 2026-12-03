@@ -36,7 +36,11 @@ from crud.common import (
     rollback_on_domain_error,
     translating_integrity,
 )
-from crud.contract_amount import estimate_amount
+from crud.contract_amount import (
+    CONTRACT_AMOUNT_FROM_ESTIMATE,
+    estimate_amount,
+    lock_contract_for_amount,
+)
 from crud.references import (
     OBJECT_CLASS_REQUIRED,
     assign_object_class,
@@ -628,12 +632,24 @@ def update_contract(
     порядок «договор → объект → класс». Правка без этих полей замка не берёт.
     """
     needs_lock = work_type_id is not UNSET or object_id is not UNSET
-    contract = _lock_contract(db, contract_id) if needs_lock else get_contract(db, contract_id)
+    if needs_lock:
+        contract = _lock_contract(db, contract_id)        # `FOR UPDATE` строже замка суммы
+    elif total_amount is not UNSET:
+        contract = lock_contract_for_amount(db, contract_id)   # `FOR NO KEY UPDATE` (спека §3.4)
+    else:
+        contract = get_contract(db, contract_id)
 
     # Поля применяются по одному, а отказать может любое из последующих —
     # например пустой номер договора после уже присвоенного объекта. Без откага
     # отвергнутая правка оставалась бы видимой в этой сессии.
     with rollback_on_domain_error(db):
+        # Проверка суммы — ПОСЛЕ замка договора и ДО применения прочих полей: пока смета даёт
+        # итог, сумму ведёт она, и отказ касается любой передачи поля, даже той же суммы или `null`.
+        if total_amount is not UNSET and estimate_amount(db, contract_id).state == "estimate":
+            raise DomainError(
+                409, "Сумма договора берётся из сметы и вручную не правится.",
+                code=CONTRACT_AMOUNT_FROM_ESTIMATE,
+            )
         _refuse_if_parties_locked(db, contract, object_id=object_id, contractor_id=contractor_id)
         if work_type_id is not UNSET:
             # Договор уже взят замком выше; существование вида (404) проверяется

@@ -36,6 +36,7 @@ router = APIRouter(prefix="/api/v1/estimates", tags=["estimate-vat"])
 _STATUS = {
     "not_found": status.HTTP_404_NOT_FOUND,
     "unknown_base": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "contract_busy": status.HTTP_409_CONFLICT,
 }
 
 _EXACT_VAT_FIELDS = ("base_override", "target")
