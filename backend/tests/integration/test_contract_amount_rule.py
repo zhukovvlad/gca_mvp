@@ -4,9 +4,12 @@
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from decimal import Decimal
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy import event
 from sqlalchemy.dialects import postgresql
 
 from crud import contract_amount
@@ -36,10 +39,22 @@ def _tuple(result: EstimateAmount):
 
 
 def test_single_total_without_rates_is_taken_verbatim(db_session, factories):
-    contract = _scene(db_session, factories, totals=[D("1000.00")], vat_rates=[None])
+    # Четыре знака после запятой: округление до копеек дало бы "1234.57".
+    contract = _scene(db_session, factories, totals=[D("1234.5678")], vat_rates=[None])
     result = estimate_amount(db_session, contract.id)
-    assert _tuple(result) == ("estimate", D("1000.00"), None, None)
-    assert str(result.amount) == "1000.00"
+    assert _tuple(result) == ("estimate", D("1234.5678"), None, None)
+    assert str(result.amount) == "1234.5678"
+
+
+def test_target_equal_to_base_keeps_file_total_and_no_rates(db_session, factories):
+    # Цель равна базе — пересчёта не было: ни округления ("1000.01"), ни ставок.
+    contract = _scene(
+        db_session, factories, totals=[D("1000.005")], vat_rates=[None],
+        base_override=D("20"), target=D("20"),
+    )
+    result = estimate_amount(db_session, contract.id)
+    assert _tuple(result) == ("estimate", D("1000.005"), None, None)
+    assert str(result.amount) == "1000.005"
 
 
 def test_restate_with_override_base_and_target(db_session, factories):
@@ -65,13 +80,26 @@ def test_restate_from_fractional_base_is_rounded_to_kopecks(db_session, factorie
     assert result.amount == D("103.00")
 
 
-def test_override_base_without_target_keeps_file_total(db_session, factories):
+def test_restate_rounds_half_up(db_session, factories):
+    # 0.0225 × 200 / 100 = 0.045: половина вверх — 0.05, банковское — 0.04.
     contract = _scene(
-        db_session, factories, totals=[D("500.50")], vat_rates=[D("22")], base_override=D("20"),
+        db_session, factories, totals=[D("0.0225")], vat_rates=[None],
+        base_override=D("0"), target=D("100"),
     )
     result = estimate_amount(db_session, contract.id)
-    assert _tuple(result) == ("estimate", D("500.50"), None, None)
-    assert str(result.amount) == "500.50"
+    assert result.state == "estimate"
+    assert str(result.amount) == "0.05"
+    assert (result.vat_base, result.vat_target) == (0, 100)
+
+
+def test_override_base_without_target_keeps_file_total(db_session, factories):
+    # Целое без дробной части: округление до копеек дало бы "1000.00".
+    contract = _scene(
+        db_session, factories, totals=[D("1000")], vat_rates=[D("22")], base_override=D("20"),
+    )
+    result = estimate_amount(db_session, contract.id)
+    assert _tuple(result) == ("estimate", D("1000"), None, None)
+    assert str(result.amount) == "1000"
 
 
 def test_target_with_disagreeing_declared_rates_is_no_total(db_session, factories):
@@ -161,6 +189,45 @@ def test_lock_compiles_to_for_no_key_update():
     nowait = str(contract_amount.lock_statement(1, nowait=True).compile(dialect=dialect))
     assert "FOR NO KEY UPDATE" in nowait
     assert "NOWAIT" in nowait
+
+
+@contextmanager
+def _executed_sql(db):
+    """SQL, который реально уходит в базу, — не копия построенного запроса."""
+    engine = db.get_bind().engine
+    statements: list[str] = []
+
+    def _capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture)
+
+
+@pytest.mark.parametrize("nowait", [False, True])
+def test_lock_executes_for_no_key_update(db_session, factories, nowait):
+    contract = factories.ContractFactory.create()
+    with _executed_sql(db_session) as statements:
+        lock_contract_for_amount(db_session, contract.id, nowait=nowait)
+    locks = [s for s in statements if "contracts" in s and " FOR " in s]
+    assert len(locks) == 1, statements
+    assert "FOR NO KEY UPDATE" in locks[0]
+    assert "FOR UPDATE" not in locks[0].replace("FOR NO KEY UPDATE", "")
+    assert ("NOWAIT" in locks[0]) is nowait
+
+
+def test_lock_rereads_contract_changed_behind_identity_map(db_session, factories):
+    contract = factories.ContractFactory.create(total_amount=D("1.00"))
+    db_session.execute(
+        sa.text("UPDATE contracts SET total_amount = 555.55 WHERE id = :id"), {"id": contract.id},
+    )
+    assert contract.total_amount == D("1.00")          # identity map ещё держит старое
+    locked = lock_contract_for_amount(db_session, contract.id)
+    assert locked is contract
+    assert locked.total_amount == D("555.55")
 
 
 def test_lock_returns_contract_and_404_for_missing(db_session, factories):
