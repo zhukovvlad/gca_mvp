@@ -93,8 +93,14 @@ MSW, Vitest.
   по лоту и предложению на каждый элемент `totals`, у предложения строка `ProposalSummaryLine` с ключом
   `total_cost_including_vat` (элемент `None` — строки нет вовсе). Образец — строки итогов в
   `tests/integration/test_project_passport_api.py`.
-- **Гонки** — образцом `tests/integration/test_object_class_race.py` (`_pause_after`, `_in_thread`,
-  `pg_blocking_pids()`). Импорт в гонке представлен его финалом: поток вставляет смету помощником и зовёт
+- **Гонки** — образцом `tests/integration/test_object_class_race.py`. Его приватные помощники
+  `_pause_after`, `_in_thread`, `_JOIN_TIMEOUT` (`:51`, `:62`) переезжают в новый
+  `tests/race_helpers.py` публичными `pause_after`, `in_thread`, `JOIN_TIMEOUT` без изменения тел;
+  `test_object_class_race.py` импортирует их оттуда (задача 2). Ожидание замка — через
+  `pg_blocking_pids()` с текстом ожидающего запроса (`docs/pitfalls/db.md`).
+- **Сцены миграции** — сырым SQL на `_scratch_alembic` (`tests/integration/test_work_variants_schema.py`),
+  как `test_object_class_migration.py`; оракул — `estimate_amount` в `Session` на том же движке после
+  подъёма. Импорт в гонке представлен его финалом: поток вставляет смету помощником и зовёт
   `apply_estimate_amount` — та же последовательность, что в конвейере; то, что конвейер зовёт её перед
   `finalize_done` и только для базовой сметы, доказывают тесты задачи 2 через `job_env`
   (`tests/integration/test_import_pipeline.py`).
@@ -119,6 +125,18 @@ MSW, Vitest.
   `DomainError(404, f"Договор {contract_id} не найден.")`); `apply_estimate_amount(db, contract_id: int,
   *, nowait: bool = False) -> EstimateAmount` (замок, затем правило, запись при `"estimate"`, без
   коммита); `CONTRACT_AMOUNT_FROM_ESTIMATE`; ключ `total_amount_source` в `get_contract_dict`.
+
+**Имена**
+- Заводит: `estimate_declared_vat_rate`, `EstimateAmount`, `EstimateAmount.as_source`, `estimate_amount`,
+  `lock_contract_for_amount`, `apply_estimate_amount`, `CONTRACT_AMOUNT_FROM_ESTIMATE`, ключ
+  `total_amount_source`, `estimate_with_totals`.
+- Существуют (проверено `grep` 03.12.2026): `estimate_total_including_vat` — `crud/estimate_totals.py:25`;
+  `restate_gross` — `money/vat.py:92`; `AmountStatus` — `money/vat.py:51`; `quantize_money` —
+  `money/vat.py:149`; `_vat_rate` — `crud/project_passport.py:583`; `get_contract_dict` —
+  `crud/contracts.py:401`; `_lock_contract` — `crud/contracts.py:571`; `DomainError` — `crud/common.py:26`;
+  `JSON_KEY_TOTAL_COST_INCLUDING_VAT` — `parser/constants.py:108`; модели `Contract`, `Estimate`, `Lot`,
+  `Proposal`, `ProposalSummaryLine` — `models.py`; фикстуры `factories` — `tests/conftest.py:764`,
+  `admin_client` — `tests/integration/conftest.py:123`.
 
 Основание утверждений: спека §2, §4; критерии 2, 3, 4 (уровень правила); Review Focus 1–4.
 
@@ -155,8 +173,10 @@ MSW, Vitest.
 **Files**
 - Create: `backend/tests/integration/test_contract_amount_writes.py`,
   `backend/tests/integration/test_contract_amount_race.py`
+- Create: `backend/tests/race_helpers.py`
 - Edit: `backend/services/import_pipeline.py:398-497`, `backend/services/estimate_vat.py:39`,
-  `backend/routers/estimate_vat.py:36,88`, `backend/crud/contracts.py:598`
+  `backend/routers/estimate_vat.py:36,88`, `backend/crud/contracts.py:598`,
+  `backend/tests/integration/test_object_class_race.py` (импорт помощников, тела тестов не меняются)
 
 **Interfaces**
 - Потребляет: задачу 1 (`apply_estimate_amount`, `lock_contract_for_amount`, `estimate_amount`,
@@ -164,17 +184,33 @@ MSW, Vitest.
 - Производит: `EstimateVatError("contract_busy", …)` → 409; отказ ручной правки 409
   `contract_amount_from_estimate`.
 
+**Имена**
+- Заводит: `pause_after`, `in_thread`, `JOIN_TIMEOUT` (`tests/race_helpers.py`), код `contract_busy`,
+  запись `_STATUS["contract_busy"]`.
+- Существуют (проверено `grep` 03.12.2026): `finalize_done` — `services/import_pipeline.py:182`
+  (вызов `:488`); `set_vat_rates` — `services/estimate_vat.py:39`; `EstimateVatError` —
+  `services/estimate_vat.py:23`; `_STATUS` — `routers/estimate_vat.py:36`; `update_contract` —
+  `crud/contracts.py:598`; `delete_contract` — `crud/contracts.py:759`; `rollback_on_domain_error` —
+  `crud/common.py:98`; `job_env`, `fake_parse` — `tests/integration/test_import_pipeline.py:54`, `:43`;
+  `committing_db` — `tests/conftest.py:676`; фикстура сцены `s` — `tests/integration/test_object_class_race.py:34`
+  (образец); `_pause_after`, `_in_thread` — `tests/integration/test_object_class_race.py:51`, `:62`.
+
 Основание утверждений: спека §3; критерии 1, 4–12; Review Focus 5.
 
 **Утверждения**
 - Критерий 1 (через `job_env`): импорт базовой сметы с итогом пишет сумму; повторный импорт с
   `replace=True` и другим итогом — сумма нового; критерий 8: импорт ДС (`amendment_no = 1`) с итогом сумму
-  не меняет; критерий 7: задание копии КП (`source_award_id`) — сумма из копии; отказ импорта после
+  не меняет — на сцене, где ошибочный вызов виден: базовая смета с итогом `100`, сумма договора
+  записана в БД напрямую `50`, импорт ДС с итогом `300` — сумма `50` (вызов `apply_estimate_amount` на
+  ДС сделал бы `100`); критерий 7: задание копии КП (`source_award_id`) — сумма из копии; отказ импорта после
   `apply_estimate_amount` (сбой на финале) — сумма прежняя.
 - Критерий 12: замена сметы с итогом на смету без итога — сумма прежняя, `state == "no_total"`.
 - Критерий 2/4 через API `PATCH /estimates/{id}/vat`: цель `22` при поправке `20` — сумма пересчитана;
   снятие цели (`target: null`) — сумма = итог файла; смета оферты — сумма договоров не тронута;
-  отрицательный итог — ставки меняются, сумма прежняя.
+  отрицательный итог — ставки меняются, сумма прежняя, `total_amount_source.state ==
+  "negative_total"`, следом `PATCH` с суммой — 200.
+- Критерий 4 через импорт (`job_env`): смета с итогом `-5.00` — задание `done`, смета сохранена, сумма
+  договора прежняя, `state == "negative_total"`; следом `PATCH` с суммой — 200 и сумма записана.
 - Критерий 5: `PATCH /contracts/{id}` с `total_amount` при `"estimate"` — 409, `detail.code ==
   "contract_amount_from_estimate"`, текст §5; строка договора не изменилась (сравнение `to_jsonb`
   строки до и после); та же сумма — 409; Review Focus 5: `total_amount: null` — 409; без сметы и при
@@ -216,12 +252,21 @@ MSW, Vitest.
 - Потребляет: задачу 1 (`estimate_amount` — оракул теста, сама миграция его не импортирует).
 - Производит: ревизию `0035` (`down_revision = "0034"`), спека §7.
 
+**Имена**
+- Заводит: ревизию `0035`.
+- Существуют (проверено `grep` 03.12.2026): `_scratch_alembic` — `:2175` в
+  `tests/integration/test_work_variants_schema.py` (им пользуется
+  `tests/integration/test_object_class_migration.py:16`); маркер `migration_roundtrip` —
+  `test_object_class_migration.py:70`; `estimate_amount` — задача 1.
+
 Основание утверждений: спека §7; критерий 13.
 
 **Утверждения**
 - Сцена до `0035` (`@pytest.mark.migration_roundtrip`, откат к `0034`, вставка, подъём): по договору на
   каждую ветвь — итог без НДС-поправки (ручная сумма другая), пересчёт `20 → 22`, многолотовая без
-  итога, отрицательный итог, без сметы, только ДС, итог равен ручной сумме. После подъёма сумма каждого
+  итога (итоги лотов `100` и `200`), многолотовая с единогласным итогом (два лота по `100`, ручная сумма
+  `70` — после миграции `100`, не `200`), отрицательный итог, без сметы, только ДС, итог равен ручной
+  сумме. После подъёма сумма каждого
   договора равна `estimate_amount(...).amount`, если состояние `"estimate"`, иначе прежней.
 - Журнал: по строке `WARNING` на каждый изменённый договор (`договор {id} «{номер}»: сумма {было} →
   {стало}`) и на отрицательный итог; на договор с совпавшей суммой — строки нет.
@@ -249,6 +294,15 @@ MSW, Vitest.
 - Потребляет: ключ `total_amount_source` задачи 1.
 - Производит: `contractAmountCaption(source: ContractCard["total_amount_source"]): string | null`,
   `formatVatPercent(value: Decimal): string`.
+
+**Имена**
+- Заводит: `contractAmountCaption`, `formatVatPercent`, поле `ContractCard.total_amount_source`.
+- Существуют (проверено `grep` 03.12.2026): `ContractCard` — `types/domain.ts:148`;
+  `sampleContractCard` — `test/fixtures.ts:281`; обработчик `GET /api/v1/contracts/:id` —
+  `test/handlers.ts:3950`; `handleSubmit` — `ContractFormDialog.tsx:386`; `normalizeDecimalInput` —
+  `lib/decimal.ts:21`; `MoneyCell` — `components/ui-domain/MoneyCell.tsx:30`; `useImportJob` —
+  `services/queries.ts:833`; `useSetEstimateVat` — `services/queries.ts:1201`; `qk.contracts.all` —
+  `services/queryKeys.ts:67`; `qk.objects.cards` — `services/queryKeys.ts:49`.
 
 Основание утверждений: спека §5, §6; критерии 15, 16; Review Focus 1.
 
@@ -279,14 +333,15 @@ MSW, Vitest.
 
 | Снятие | Падает |
 |---|---|
-| `estimate_amount` без проверки знака | задача 1, отрицательный итог; задача 2, импорт отрицательного итога (`IntegrityError`) |
+| `estimate_amount` без проверки знака | задача 1, отрицательный итог; задача 2, критерий 4 через импорт (задание `error` вместо `done`) |
 | пересчёт без `quantize_money` | задача 1, `16.5 → 20` |
 | `lock_contract_for_amount` — `with_for_update()` вместо `key_share=True` | задача 1, компиляция; задача 2, критерий 11 |
 | `update_contract` проверяет итог **до** замка договора | задача 2, критерий 9, импорт первым |
 | `update_contract` с суммой без `lock_contract_for_amount` | задача 2, критерий 9, импорт первым |
 | `set_vat_rates` зовёт `apply_estimate_amount` без `nowait` | задача 2, критерии 10 и 10а |
-| конвейер зовёт `apply_estimate_amount` и для ДС | задача 2, критерий 8 |
+| конвейер зовёт `apply_estimate_amount` и для ДС | задача 2, критерий 8 (сцена с суммой `50`) |
 | миграция `0035` без пропуска отрицательного итога | задача 3 |
+| миграция `0035` складывает итоги предложений вместо единогласия | задача 3, два лота по `100` |
 | `handleSubmit` кладёт `total_amount` при `"estimate"` | задача 4, тело `PATCH` |
 | `useImportJob` инвалидирует договоры по `ownerRef.contractId` | задача 4, `ownerRef = { objectId }` |
 
