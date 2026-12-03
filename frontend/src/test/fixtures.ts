@@ -292,6 +292,7 @@ export const sampleContractCard: ContractCard = {
   tender_basis: null,
   estimate_origin: null,
   can_take_award_kp: false,
+  total_amount_source: { state: "none", vat_base: null, vat_target: null },
   estimates: [
     {
       id: 500,

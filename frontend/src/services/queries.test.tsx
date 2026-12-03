@@ -725,6 +725,98 @@ describe("useSetEstimateVat: инвалидация паспорта догов�
     // Договор 99 ни при чём — его кэш не должен шевельнуться.
     expect(queryClient.getQueryState(otherKey)?.isInvalidated).toBe(false);
   });
+
+  it("успех инвалидирует договоры и карточки объектов: сумма договора пересчитана", async () => {
+    const queryClient = createTestQueryClient();
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+    server.use(
+      http.patch("/api/v1/estimates/:id/vat", () =>
+        HttpResponse.json({
+          estimate_id: 11,
+          vat_rate_base_override: null,
+          vat_rate_target: "16",
+          vat_rate_updated_at: "2026-08-13T10:00:00Z",
+        })
+      )
+    );
+
+    const { result } = renderHook(() => useSetEstimateVat(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    });
+    await act(async () => {
+      await result.current.mutateAsync({ estimateId: 11, contractId: 5, input: { target: "16" } });
+    });
+
+    const keys = spy.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey));
+    expect(keys).toContain(JSON.stringify(qk.contracts.all));
+    expect(keys).toContain(JSON.stringify(qk.objects.cards));
+    expect(keys).toContain(JSON.stringify(qk.passport.project(5)));
+  });
+});
+
+/**
+ * Сумма договора берётся из сметы (спека «Сумма договора из сметы» §6.3): импорт, у ЗАДАНИЯ
+ * которого задан `contract_id`, меняет сумму договора, и список договоров устаревает. Условие
+ * по заданию, а не по `ownerRef`: карточка объекта ждёт импорт через `{ objectId }`.
+ */
+describe("useImportJob: список договоров после импорта договора", () => {
+  function jobOf(id: number, extra: Record<string, unknown>) {
+    return http.get("/api/v1/import-jobs/:id", () =>
+      HttpResponse.json({ ...sampleImportJobs[0], id, status: "done", ...extra })
+    );
+  }
+
+  async function keysAfterDone(
+    id: number,
+    ownerRef: Parameters<typeof useImportJob>[1],
+    job: Record<string, unknown>
+  ) {
+    const queryClient = createTestQueryClient();
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+    server.use(jobOf(id, job));
+    const { result } = renderHook(() => useImportJob(id, ownerRef), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.data?.status).toBe("done"));
+    return spy.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey));
+  }
+
+  it("done, у задания contract_id, ownerRef = { contractId }: договоры инвалидированы", async () => {
+    const keys = await keysAfterDone(201, { contractId: 12 }, { contract_id: 12 });
+    expect(keys).toContain(JSON.stringify(qk.contracts.all));
+  });
+
+  it("done, у задания contract_id, ownerRef = { objectId }: договоры инвалидированы", async () => {
+    const keys = await keysAfterDone(202, { objectId: 4 }, { contract_id: 12 });
+    expect(keys).toContain(JSON.stringify(qk.contracts.all));
+  });
+
+  it("задание раунда без contract_id: договоры не инвалидированы", async () => {
+    const keys = await keysAfterDone(
+      203,
+      { tenderId: 7, roundId: 3 },
+      { owner_type: "round", contract_id: undefined, tender_id: 7, round_id: 3 }
+    );
+    expect(keys).not.toContain(JSON.stringify(qk.contracts.all));
+  });
+
+  it("error у задания договора: договоры целиком не инвалидированы", async () => {
+    const queryClient = createTestQueryClient();
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+    server.use(jobOf(204, { status: "error", contract_id: 12, error_text: "Сбой." }));
+    const { result } = renderHook(() => useImportJob(204, { contractId: 12 }), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.data?.status).toBe("error"));
+    const keys = spy.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey));
+    expect(keys).not.toContain(JSON.stringify(qk.contracts.all));
+  });
 });
 
 /**

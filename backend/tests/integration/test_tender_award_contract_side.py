@@ -231,7 +231,7 @@ class TestCardBasisAndOrigin:
 
     def test_existing_card_keys_are_kept_and_only_two_are_added(self, scene):
         contract_id = _contract(scene)
-        assert set(_card(scene, contract_id)) == OLD_CARD_KEYS | {"tender_basis", "estimate_origin", "can_take_award_kp"}
+        assert set(_card(scene, contract_id)) == OLD_CARD_KEYS | {"tender_basis", "estimate_origin", "can_take_award_kp", "total_amount_source"}
 
     def test_basis_has_the_form_of_the_spec(self, scene):
         # На свежей схеме id тендера, этапа, оферты и отметки — все 1, как и номер

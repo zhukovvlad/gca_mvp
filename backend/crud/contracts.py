@@ -36,6 +36,11 @@ from crud.common import (
     rollback_on_domain_error,
     translating_integrity,
 )
+from crud.contract_amount import (
+    CONTRACT_AMOUNT_FROM_ESTIMATE,
+    estimate_amount,
+    lock_contract_for_amount,
+)
 from crud.references import (
     OBJECT_CLASS_REQUIRED,
     assign_object_class,
@@ -421,6 +426,8 @@ def get_contract_dict(db: Session, contract_id: int) -> dict:
     from crud.tender_awards import award_kp_available
 
     body["can_take_award_kp"] = contract_id in award_kp_available(db, [contract_id])
+    # Откуда сумма: смета или нет (спека «Сумма договора из сметы» §4). Только в карточке.
+    body["total_amount_source"] = estimate_amount(db, contract_id).as_source()
     return body
 
 
@@ -580,6 +587,40 @@ def _lock_contract(db: Session, contract_id: int) -> Contract:
     return contract
 
 
+def _lock_for_amount_and_number(db: Session, contract_id: int, contract_number) -> Contract:
+    """Замок правки с суммой и номером: слабый (`FOR NO KEY UPDATE`), если номер не меняется, иначе
+    `FOR UPDATE`.
+
+    Смена номера — запись колонки уникального индекса `uq_contracts_contract_number`: `UPDATE`
+    поднимает `FOR NO KEY UPDATE` до `FOR UPDATE` (PG §13.3.2) и упирается в `FOR KEY SHARE`
+    неоконченного импорта (внешний ключ сметы), а импорт ждёт наш замок в `apply_estimate_amount`:
+    взаимный deadlock. Тот же номер (форма шлёт его всегда) ничего не поднимает — остаётся слабый
+    замок, ручная правка суммы не ждёт конца импорта (спека §2.2).
+
+    Сравнение — ПОД замком, а не по чтению до него: между чтением без замка и замком другая правка
+    успевает переименовать договор, и «тот же номер» оказывался бы сменой. Под `FOR NO KEY UPDATE`
+    номер измениться не может (любой `UPDATE` чужой транзакции с ним конфликтует). Если номер
+    меняется, переход к сильному замку — откатом ТОЧКИ СОХРАНЕНИЯ, а не усилением: PostgreSQL снимает
+    строчные замки, взятые после неё, и мы не ждём чужой `FOR UPDATE`, продолжая держать слабый, на
+    который ждёт импорт. Пустой номер отклонит основной путь (замок прежний)."""
+    savepoint = db.begin_nested()
+    try:
+        contract = lock_contract_for_amount(db, contract_id)   # `FOR NO KEY UPDATE`, с перечитыванием
+        try:
+            new_number = require_text(contract_number, "Номер договора")
+        except DomainError:
+            new_number = None
+        changes_number = new_number is not None and new_number != contract.contract_number
+    except BaseException:
+        savepoint.rollback()
+        raise
+    if not changes_number:
+        savepoint.commit()
+        return contract
+    savepoint.rollback()                                    # слабый замок снят, ничего не держим
+    return _lock_contract(db, contract_id)                  # `FOR UPDATE`, с перечитыванием
+
+
 def _refuse_if_work_type_locked(db: Session, contract: Contract, work_type_id: int) -> None:
     """У привязанного договора вид работ меняется в тендере: отказ только на
     СМЕНУ значения, то же значение проходит (`contract_work_type_locked`)."""
@@ -622,15 +663,32 @@ def update_contract(
     Договор берётся `FOR UPDATE` с перечитыванием, если в правке есть `work_type_id` ИЛИ
     `object_id`: решение «привязан ли договор» принимается по свежей строке (спека «Объект
     первым» §3.3), а перенос берёт целевой объект `lock_object` СТРОГО после договора —
-    порядок «договор → объект → класс». Правка без этих полей замка не берёт.
+    порядок «договор → объект → класс». Правка с `total_amount` берёт договор `FOR NO KEY UPDATE`
+    (`lock_contract_for_amount`, спека «Сумма договора из сметы» §3.4) — но `FOR UPDATE`, если
+    она ещё и меняет номер договора; сравнение номера — под замком, а переход к сильному замку —
+    через откат точки сохранения (`_lock_for_amount_and_number`). Правка без этих полей замка не берёт.
     """
     needs_lock = work_type_id is not UNSET or object_id is not UNSET
-    contract = _lock_contract(db, contract_id) if needs_lock else get_contract(db, contract_id)
+    if needs_lock:
+        contract = _lock_contract(db, contract_id)        # `FOR UPDATE` строже замка суммы
+    elif total_amount is not UNSET and contract_number is not UNSET:
+        contract = _lock_for_amount_and_number(db, contract_id, contract_number)
+    elif total_amount is not UNSET:
+        contract = lock_contract_for_amount(db, contract_id)   # `FOR NO KEY UPDATE` (спека §3.4)
+    else:
+        contract = get_contract(db, contract_id)
 
     # Поля применяются по одному, а отказать может любое из последующих —
     # например пустой номер договора после уже присвоенного объекта. Без откага
     # отвергнутая правка оставалась бы видимой в этой сессии.
     with rollback_on_domain_error(db):
+        # Проверка суммы — ПОСЛЕ замка договора и ДО применения прочих полей: пока смета даёт
+        # итог, сумму ведёт она, и отказ касается любой передачи поля, даже той же суммы или `null`.
+        if total_amount is not UNSET and estimate_amount(db, contract_id).state == "estimate":
+            raise DomainError(
+                409, "Сумма договора берётся из сметы и вручную не правится.",
+                code=CONTRACT_AMOUNT_FROM_ESTIMATE,
+            )
         _refuse_if_parties_locked(db, contract, object_id=object_id, contractor_id=contractor_id)
         if work_type_id is not UNSET:
             # Договор уже взят замком выше; существование вида (404) проверяется

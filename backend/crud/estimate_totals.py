@@ -77,3 +77,30 @@ def estimate_totals_including_vat(db: Session, estimate_ids: Sequence[int]) -> d
             continue
         result[estimate_id] = values[0]
     return result
+
+
+def estimate_declared_vat_rate(db: Session, estimate_id: int) -> Decimal | None:
+    """Ставка НДС сметы — правило единогласия (спека §2.5, правило 5): значение
+    возвращается, только если ВСЕ предложения сметы заявили ОДНУ И ТУ ЖЕ
+    ставку; `None` — при разногласии, при хотя бы одном `NULL`, и когда
+    предложений нет вовсе.
+
+    Сравнения здесь — только `is None`/`is not None`/`==`, никогда
+    истинностные (`if rate`, `or None`): заявленный ноль (`Decimal('0')`) ложен
+    в Python, но это число, а не отсутствие ставки (спека §2.5, правило 6 — та
+    же ловушка, что четырежды стоила Ф4б доказательств снятием защиты).
+    """
+    rates = db.execute(
+        sa.select(Proposal.vat_rate)
+        .select_from(Proposal)
+        .join(Lot, Lot.id == Proposal.lot_id)
+        .where(Lot.estimate_id == estimate_id)
+    ).scalars().all()
+    if not rates:
+        return None
+    if any(rate is None for rate in rates):
+        return None
+    first_rate = rates[0]
+    if all(rate == first_rate for rate in rates):
+        return first_rate
+    return None

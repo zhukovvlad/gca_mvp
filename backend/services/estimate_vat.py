@@ -17,6 +17,7 @@ from decimal import Decimal
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from crud.contract_amount import apply_estimate_amount
 from models import Estimate, Lot, Proposal
 
 
@@ -89,4 +90,18 @@ def set_vat_rates(
         estimate.vat_rate_updated_at = datetime.now(UTC)
 
     db.flush()
+
+    if estimate.contract_id is not None and estimate.amendment_no is None:
+        # Сумма договора следует за итогом базовой сметы (спека «Сумма договора из сметы» §3.3).
+        # Смета уже под замком; договор — `NOWAIT`: ждать его, держа смету, нельзя (цикл с
+        # удалением договора), занят — отказ, транзакция откатывается целиком.
+        try:
+            apply_estimate_amount(db, estimate.contract_id, nowait=True)
+        except sa.exc.OperationalError as exc:
+            if getattr(exc.orig, "sqlstate", None) == "55P03":
+                raise EstimateVatError(
+                    "contract_busy",
+                    "Договор сейчас меняется другой операцией — повторите через несколько секунд.",
+                ) from exc
+            raise
     return estimate

@@ -22,8 +22,9 @@ from sqlalchemy.orm import Session
 from crud import contracts as crud_contracts
 from crud import references as crud_refs
 from models import Contract, ObjectModel, RateClass
-from tests.integration.test_work_type_race import _JOIN_TIMEOUT, _outcome, _run_race  # noqa: F401
+from tests.integration.test_work_type_race import _outcome, _run_race
 from tests.object_class_helpers import orphan_class_rows
+from tests.race_helpers import in_thread as _in_thread
 
 pytestmark = pytest.mark.integration
 
@@ -45,35 +46,8 @@ def s(committing_db, committing_factories, committing_session_factory):
 
 
 # ---------------------------------------------------------------------------
-#  Помощники
+#  Помощники (пауза и обёртка потока — `tests/race_helpers.py`)
 # ---------------------------------------------------------------------------
-
-def _pause_after(session, *, table: str, lock: str | None, held: threading.Event, release: threading.Event):
-    """Пауза потока сразу после ПЕРВОГО оператора по `table` с подстрокой `lock` (`FOR UPDATE`,
-    `FOR KEY SHARE`; `None` — любой). Барьер — после того, как оператор исполнен и замок взят."""
-    @sa.event.listens_for(session.connection(), "after_cursor_execute")
-    def _pause(conn, cursor, statement, parameters, context, executemany):
-        text = statement.upper()
-        if f"FROM {table.upper()}" in text and (lock is None or lock in text) and not held.is_set():
-            held.set()
-            release.wait(timeout=_JOIN_TIMEOUT)
-
-
-def _in_thread(s, fn, *, pause: tuple | None = None, lock_timeout: str | None = None):
-    """Обёртка потока: своя сессия, необязательная пауза и `SET LOCAL lock_timeout`."""
-    def run():
-        session = s.sf()
-        try:
-            if pause is not None:
-                table, lock, held, release = pause
-                _pause_after(session, table=table, lock=lock, held=held, release=release)
-            if lock_timeout is not None:
-                session.execute(sa.text(f"SET LOCAL lock_timeout = '{lock_timeout}'"))
-            fn(session)
-        finally:
-            session.close()
-    return run
-
 
 def _new_contract(session, s, obj_id: int, number: str, **extra) -> dict:
     return crud_contracts.create_contract(

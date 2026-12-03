@@ -18,6 +18,12 @@ contracts                    # договор ГП
   contract_number, title, signer, signed_date date NOT NULL, total_amount numeric, notes
   # signed_date обязателен: это фолбэк даты сравнения с нормативом (AGENTS.md §4), обе даты
   # не могут быть NULL одновременно
+  # total_amount — «Итого с НДС» базовой сметы (amendment_no IS NULL) по правилу единогласия, с
+  #   пересчётом НДС сметы (до копеек только при пересчёте), пока смета даёт неотрицательный итог;
+  #   пишут импорт базовой сметы и правка ставок НДС (crud/contract_amount.py), ручная правка — 409
+  #   contract_amount_from_estimate. Нет сметы, нет итога или он отрицательный — сумма ручная
+  #   (прежнее значение остаётся). С 0035 (данные) существующие договоры приведены к правилу.
+  #   Спека «Сумма договора из сметы», разделы 2 и 3.
   UNIQUE (contract_number)
   tender_award_id bigint NULL          # с 0020: основание «по тендеру» (спека Б2 §2.2)
   UNIQUE (tender_award_id), UNIQUE (id, tender_award_id)

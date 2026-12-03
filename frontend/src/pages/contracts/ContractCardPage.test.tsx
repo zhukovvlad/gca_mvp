@@ -178,6 +178,58 @@ describe("Карточка договора (§7.1)", () => {
   });
 });
 
+describe("Карточка договора: подпись под суммой (спека «Сумма договора из сметы» §5, §6.2)", () => {
+  function renderWithSource(source: ContractCard["total_amount_source"]) {
+    server.use(
+      http.get("/api/v1/contracts/:id", () =>
+        HttpResponse.json({ ...sampleContractCard, total_amount_source: source })
+      )
+    );
+    return renderCard();
+  }
+
+  it.each([
+    [
+      "estimate без пересчёта",
+      { state: "estimate", vat_base: null, vat_target: null },
+      "Из сметы договора",
+    ],
+    [
+      "estimate с пересчётом",
+      { state: "estimate", vat_base: "20.00", vat_target: "22.00" },
+      "Из сметы договора, с пересчётом НДС 20 % → 22 %",
+    ],
+    [
+      "no_total",
+      { state: "no_total", vat_base: null, vat_target: null },
+      "Смета не даёт итога «Итого с НДС» — сумма правится вручную",
+    ],
+    [
+      "negative_total",
+      { state: "negative_total", vat_base: null, vat_target: null },
+      "Итог сметы отрицательный — сумма правится вручную",
+    ],
+  ] as [string, ContractCard["total_amount_source"], string][])(
+    "%s: подпись стоит в поле суммы",
+    async (_name, source, caption) => {
+      renderWithSource(source);
+
+      await screen.findByRole("heading", { name: "ГП-2026-001" });
+      const field = screen.getByText("Сумма договора").parentElement as HTMLElement;
+      expect(within(field).getByText(caption)).toBeInTheDocument();
+    }
+  );
+
+  it("none — подписи нет", async () => {
+    renderCard();
+
+    await screen.findByRole("heading", { name: "ГП-2026-001" });
+    const field = screen.getByText("Сумма договора").parentElement as HTMLElement;
+    expect(within(field).queryByText(/Из сметы договора/)).not.toBeInTheDocument();
+    expect(within(field).queryByText(/сумма правится вручную/)).not.toBeInTheDocument();
+  });
+});
+
 describe("Загрузка сметы: три исхода §5", () => {
   it("202 — задание принято, но смета появится позже", async () => {
     handlerState.jobStatuses = ["pending", "parsing", "done"];

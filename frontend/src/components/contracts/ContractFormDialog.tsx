@@ -37,6 +37,7 @@ import {
   useUpdateContract,
 } from "@/services/queries";
 import { qk } from "@/services/queryKeys";
+import { contractAmountCaption } from "./contractAmountCopy";
 import { normalizeDecimalInput } from "@/lib/decimal";
 import { formatMillionsVat } from "@/lib/format";
 import { useDebounce } from "@/lib/useDebounce";
@@ -383,6 +384,25 @@ function ContractForm({
       (isEdit ? !editBlockedByClass : classReady) &&
       !workTypeRequiredButMissing;
 
+  const totalFromEstimate = isEdit && contract.total_amount_source.state === "estimate";
+  const totalCaption = isEdit ? contractAmountCaption(contract.total_amount_source) : null;
+
+  /**
+   * Пока смета ведёт сумму (и в миг выхода из этого режима), черновик суммы следует за
+   * `contract.total_amount`: иначе после снятия запрета поле и тело запроса вернули бы сумму
+   * на момент открытия формы. Поправка состояния при смене пропса (сравнение с прежним
+   * значением в рендере), а не эффект; в незапертом режиме фоновые обновления ввод не
+   * перетирают, остальной черновик не трогается.
+   */
+  const contractTotal = contract?.total_amount ?? "";
+  const [seenTotal, setSeenTotal] = useState({ total: contractTotal, locked: totalFromEstimate });
+  if (seenTotal.total !== contractTotal || seenTotal.locked !== totalFromEstimate) {
+    setSeenTotal({ total: contractTotal, locked: totalFromEstimate });
+    if (seenTotal.locked || totalFromEstimate) {
+      setForm((prev) => ({ ...prev, total_amount: contractTotal }));
+    }
+  }
+
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (!canSubmit) return;
@@ -392,7 +412,11 @@ function ContractForm({
       signed_date: form.signed_date,
       title: form.title.trim() || null,
       signer: form.signer.trim() || null,
-      total_amount: normalizeDecimalInput(form.total_amount) || null,
+      // Сумма из сметы вручную не правится (спека «Сумма договора из сметы» §6.1):
+      // ключа нет вовсе — сервер на него отвечает 409.
+      ...(totalFromEstimate
+        ? {}
+        : { total_amount: normalizeDecimalInput(form.total_amount) || null }),
       notes: form.notes.trim() || null,
       // Проценты — тем же приёмом, что сумма; пустой комментарий обязан уйти как
       // `null`, а не пустой строкой (спека §2.5): иначе паспорт напечатал бы
@@ -733,9 +757,17 @@ function ContractForm({
               id="contract-total"
               inputMode="decimal"
               placeholder="1234567.89"
+              // Запертая сумма — всегда актуальная сумма договора: форма скопировала её при
+              // монтировании, а импорт мог запереть поле позже (карточка обновилась инвалидацией).
               value={form.total_amount}
+              readOnly={totalFromEstimate}
               onChange={(e) => patch({ total_amount: e.target.value })}
             />
+            {totalCaption && (
+              <p className="text-xs text-fg-tertiary" data-testid="contract-total-caption">
+                {totalCaption}
+              </p>
+            )}
           </div>
         </div>
 

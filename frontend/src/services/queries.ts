@@ -854,6 +854,12 @@ export function useImportJob(jobId: number | undefined, ownerRef?: ImportJobOwne
         }
       }
       if (job.status === "done") {
+        // Импорт договора меняет и его сумму (спека «Сумма договора из сметы» §6.3):
+        // список договоров устаревает. Условие — по заданию, а не по `ownerRef`: карточка
+        // объекта ждёт импорт через `{ objectId }`, задание раунда `contract_id` не несёт.
+        if (job.contract_id != null) {
+          qc.invalidateQueries({ queryKey: qk.contracts.all });
+        }
         // Успешный импорт создаёт/обновляет корзины, контексты и членства
         // (спека контура §2.9) — счётчики на карточках и сама очередь
         // экрана `/families`, открытого до загрузки, иначе оставались бы
@@ -1205,6 +1211,10 @@ export function useSetEstimateVat() {
       estimatesApi.setVat(estimateId, input),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: qk.passport.project(variables.contractId) });
+      // Правка ставок пересчитывает сумму договора из сметы (спека «Сумма договора из
+      // сметы» §6.3): карточка и список договоров, строки договоров на карточках объектов.
+      qc.invalidateQueries({ queryKey: qk.contracts.all });
+      invalidateObjectCards(qc);
       toast.success("Ставка НДС обновлена");
     },
     onError: toastApiError,

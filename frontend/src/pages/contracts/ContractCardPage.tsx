@@ -6,6 +6,7 @@ import { AlertTriangle, Download, Link2Off, Pencil, Ruler, Trash2 } from "lucide
 import { ContractDeleteDialog } from "@/components/contracts/ContractDeleteDialog";
 import { ContractFormDialog } from "@/components/contracts/ContractFormDialog";
 import { EstimateUploadPanel } from "@/components/contracts/EstimateUploadPanel";
+import { contractAmountCaption } from "@/components/contracts/contractAmountCopy";
 import { TenderBasisRow } from "@/components/contracts/TenderBasisRow";
 import {
   COPY_ESTIMATE_HINT,
@@ -200,6 +201,11 @@ export default function ContractCardPage() {
           <Field label="Дата подписания">{formatDate(contract.signed_date)}</Field>
           <Field label="Сумма договора">
             <MoneyCell value={contract.total_amount} />
+            {contractAmountCaption(contract.total_amount_source) && (
+              <p className="text-xs text-fg-tertiary" data-testid="contract-total-caption">
+                {contractAmountCaption(contract.total_amount_source)}
+              </p>
+            )}
           </Field>
           <TenderBasisRow basis={contract.tender_basis} origin={contract.estimate_origin} />
           {contract.title && <Field label="Название">{contract.title}</Field>}

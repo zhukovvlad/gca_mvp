@@ -35,6 +35,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from config import settings
+from crud.contract_amount import apply_estimate_amount
 from crud.section_chains import assign_section_chains
 from models import (
     Contract,
@@ -484,6 +485,12 @@ def _run_import_job(
                 source="import",
                 import_job_id=job_id,
             )
+
+            if context.contract_id is not None and context.amendment_no is None:
+                # Сумма договора — из итога базовой сметы (спека «Сумма договора из сметы»
+                # §3.2): СТРОГО перед финалом, чтобы замок договора держался от этой точки
+                # до коммита, а не весь импорт; отказ импорта откатывает и сумму.
+                apply_estimate_amount(db, context.contract_id)
 
             finalize_done(
                 db,

@@ -160,6 +160,16 @@ export interface ContractCard extends ContractRow {
   estimate_origin: EstimateOrigin | null;
   /** «Взять смету из КП победителя» доступно (спека «Объект первым» §3.5). */
   can_take_award_kp: boolean;
+  /**
+   * Откуда сумма договора (спека «Сумма договора из сметы» §4): `estimate` — сумма
+   * берётся из сметы и вручную не правится; `no_total` / `negative_total` — смета не
+   * дала итога, сумма правится; `none` — сметы нет. Ставки — строки Decimal как есть.
+   */
+  total_amount_source: {
+    state: "none" | "estimate" | "no_total" | "negative_total";
+    vat_base: Decimal | null;
+    vat_target: Decimal | null;
+  };
 }
 
 /** Поля карточки договора без объекта, подрядчика и класса: их берёт отметка (спека Б2 §2.5). */

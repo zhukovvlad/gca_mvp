@@ -14,6 +14,7 @@ import { qk } from "@/services/queryKeys";
 import { handlerState } from "@/test/handlers";
 import { server } from "@/test/server";
 import { createTestQueryClient, renderWithProviders, waitForDialogFocus } from "@/test/utils";
+import type { ContractCard } from "@/types/domain";
 
 /** Вид работ выбирается из справочника (MSW: «Фасады» — id 5, «Кровля» — id 6). */
 async function pickWorkType(user: ReturnType<typeof userEvent.setup>, name: RegExp = /Фасады/) {
@@ -1673,5 +1674,185 @@ describe("Форма договора: класс объекта (спека «�
     );
     expect(screen.getByText("Класс объекта")).toBeInTheDocument();
     expect(screen.getByTestId("locked-class")).not.toHaveTextContent("·");
+  });
+});
+
+describe("Форма договора: сумма из сметы (спека «Сумма договора из сметы» §6.1)", () => {
+  async function submitEdit(source: ContractCard["total_amount_source"]) {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.patch("/api/v1/contracts/:id", async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...sampleContractCard, ...body, total_amount_source: source });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ContractFormDialog
+        open
+        onOpenChange={() => {}}
+        contract={{ ...sampleContractCard, total_amount_source: source }}
+      />
+    );
+    await waitForDialogFocus();
+    return { user, getBody: () => body };
+  }
+
+  it("estimate: поле суммы только для чтения, подпись видна, значение на месте", async () => {
+    await submitEdit({ state: "estimate", vat_base: "20.00", vat_target: "22.00" });
+
+    const field = screen.getByLabelText("Сумма договора");
+    expect(field).toHaveAttribute("readonly");
+    expect(field).not.toBeDisabled();
+    expect(field).toHaveValue(sampleContractCard.total_amount);
+    expect(
+      screen.getByText("Из сметы договора, с пересчётом НДС 20 % → 22 %")
+    ).toBeInTheDocument();
+  });
+
+  it("estimate: правка подписанта уходит без ключа total_amount", async () => {
+    const { user, getBody } = await submitEdit({
+      state: "estimate",
+      vat_base: null,
+      vat_target: null,
+    });
+    await user.clear(screen.getByLabelText("Подписант"));
+    await user.type(screen.getByLabelText("Подписант"), "Петров П.П.");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(getBody()).toBeDefined());
+    expect(getBody()!.signer).toBe("Петров П.П.");
+    expect("total_amount" in getBody()!).toBe(false);
+  });
+
+  it.each([
+    [
+      "no_total",
+      "Смета не даёт итога «Итого с НДС» — сумма правится вручную",
+    ],
+    ["negative_total", "Итог сметы отрицательный — сумма правится вручную"],
+  ] as const)("%s: поле правится, подпись своя, total_amount уходит", async (state, caption) => {
+    const { user, getBody } = await submitEdit({ state, vat_base: null, vat_target: null });
+
+    const field = screen.getByLabelText("Сумма договора");
+    expect(field).not.toHaveAttribute("readonly");
+    expect(screen.getByText(caption)).toBeInTheDocument();
+    await user.clear(field);
+    await user.type(field, "777");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(getBody()).toBeDefined());
+    expect(getBody()!.total_amount).toBe("777");
+  });
+
+  it("none: поле правится, подписи нет, total_amount уходит как сегодня", async () => {
+    const { user, getBody } = await submitEdit({ state: "none", vat_base: null, vat_target: null });
+
+    expect(screen.getByLabelText("Сумма договора")).not.toHaveAttribute("readonly");
+    expect(screen.queryByText(/Из сметы договора/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/сумма правится вручную/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(getBody()).toBeDefined());
+    expect("total_amount" in getBody()!).toBe(true);
+  });
+
+  it("правка открыта до импорта: договор перерисован со state estimate — поле показывает сумму сметы, черновик подписанта цел", async () => {
+    const user = userEvent.setup();
+    const before = {
+      ...sampleContractCard,
+      total_amount: "1000.00",
+      total_amount_source: { state: "none", vat_base: null, vat_target: null },
+    } as ContractCard;
+    const { rerender } = renderWithProviders(
+      <ContractFormDialog open onOpenChange={() => {}} contract={before} />
+    );
+    await waitForDialogFocus();
+    await user.clear(screen.getByLabelText("Сумма договора"));
+    await user.type(screen.getByLabelText("Сумма договора"), "555");
+    await user.clear(screen.getByLabelText("Подписант"));
+    await user.type(screen.getByLabelText("Подписант"), "Черновик Ч.Ч.");
+
+    rerender(
+      <ContractFormDialog
+        open
+        onOpenChange={() => {}}
+        contract={{
+          ...before,
+          total_amount: "1200.00",
+          total_amount_source: { state: "estimate", vat_base: null, vat_target: null },
+        }}
+      />
+    );
+
+    const field = screen.getByLabelText("Сумма договора");
+    expect(field).toHaveValue("1200.00");
+    expect(field).toHaveAttribute("readonly");
+    expect(screen.getByText("Из сметы договора")).toBeInTheDocument();
+    expect(screen.getByLabelText("Подписант")).toHaveValue("Черновик Ч.Ч.");
+  });
+
+  it("сумма сменилась под замком, потом замок снят: поле и тело запроса несут актуальную сумму, не открывшую", async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.patch("/api/v1/contracts/:id", async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...sampleContractCard, ...body });
+      })
+    );
+    const user = userEvent.setup();
+    const card = (total: string, state: "estimate" | "no_total") =>
+      ({
+        ...sampleContractCard,
+        total_amount: total,
+        total_amount_source: { state, vat_base: null, vat_target: null },
+      }) as ContractCard;
+    const dialog = (contract: ContractCard) => (
+      <ContractFormDialog open onOpenChange={() => {}} contract={contract} />
+    );
+    const { rerender } = renderWithProviders(dialog(card("1000.00", "estimate")));
+    await waitForDialogFocus();
+    rerender(dialog(card("1200.00", "estimate")));
+    rerender(dialog(card("1200.00", "no_total")));
+
+    const field = screen.getByLabelText("Сумма договора");
+    expect(field).not.toHaveAttribute("readonly");
+    expect(field).toHaveValue("1200.00");
+    await user.clear(screen.getByLabelText("Подписант"));
+    await user.type(screen.getByLabelText("Подписант"), "Сидоров С.С.");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body!.total_amount).toBe("1200.00");
+    expect(body!.signer).toBe("Сидоров С.С.");
+  });
+
+  it("сумма не из сметы: ввод пользователя не перетирается перерисовкой с иной суммой договора", async () => {
+    const user = userEvent.setup();
+    const card = (total: string) =>
+      ({
+        ...sampleContractCard,
+        total_amount: total,
+        total_amount_source: { state: "no_total", vat_base: null, vat_target: null },
+      }) as ContractCard;
+    const dialog = (contract: ContractCard) => (
+      <ContractFormDialog open onOpenChange={() => {}} contract={contract} />
+    );
+    const { rerender } = renderWithProviders(dialog(card("1000.00")));
+    await waitForDialogFocus();
+    await user.clear(screen.getByLabelText("Сумма договора"));
+    await user.type(screen.getByLabelText("Сумма договора"), "555");
+
+    rerender(dialog(card("1300.00")));
+
+    expect(screen.getByLabelText("Сумма договора")).toHaveValue("555");
+  });
+
+  it("создание: поле правится, подписи нет", async () => {
+    renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
+    await waitForDialogFocus();
+
+    expect(screen.getByLabelText("Сумма договора")).not.toHaveAttribute("readonly");
+    expect(screen.queryByText(/Из сметы договора/)).not.toBeInTheDocument();
   });
 });
