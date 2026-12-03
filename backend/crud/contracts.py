@@ -629,9 +629,26 @@ def update_contract(
     Договор берётся `FOR UPDATE` с перечитыванием, если в правке есть `work_type_id` ИЛИ
     `object_id`: решение «привязан ли договор» принимается по свежей строке (спека «Объект
     первым» §3.3), а перенос берёт целевой объект `lock_object` СТРОГО после договора —
-    порядок «договор → объект → класс». Правка без этих полей замка не берёт.
+    порядок «договор → объект → класс». Правка с `total_amount` берёт договор `FOR NO KEY UPDATE`
+    (`lock_contract_for_amount`, спека «Сумма договора из сметы» §3.4) — но `FOR UPDATE`, если
+    она ещё и меняет номер договора. Правка без этих полей замка не берёт.
     """
     needs_lock = work_type_id is not UNSET or object_id is not UNSET
+    if not needs_lock and total_amount is not UNSET and contract_number is not UNSET:
+        # Смена номера: колонка уникального индекса `uq_contracts_contract_number`, и `UPDATE`
+        # поднимает `FOR NO KEY UPDATE` до `FOR UPDATE` (PG §13.3.2) — он упрётся в `FOR KEY SHARE`
+        # неоконченного импорта (внешний ключ сметы), а импорт ждёт наш `FOR NO KEY UPDATE` в
+        # `apply_estimate_amount`: взаимный deadlock. Поэтому сильный замок берётся сразу, до
+        # проверки итога. Тот же номер (форма шлёт его всегда) номер не меняет — остаётся слабый
+        # замок: ручная правка суммы не ждёт конца импорта (спека §2.2).
+        current_number = db.execute(
+            sa.select(Contract.contract_number).where(Contract.id == contract_id)
+        ).scalar_one_or_none()
+        try:
+            new_number = require_text(contract_number, "Номер договора")
+        except DomainError:
+            new_number = None   # пустой номер отклонит основной путь, замок прежний
+        needs_lock = new_number is not None and new_number != current_number
     if needs_lock:
         contract = _lock_contract(db, contract_id)        # `FOR UPDATE` строже замка суммы
     elif total_amount is not UNSET:

@@ -741,7 +741,9 @@ function ContractForm({
               id="contract-total"
               inputMode="decimal"
               placeholder="1234567.89"
-              value={form.total_amount}
+              // Запертая сумма — всегда актуальная сумма договора: форма скопировала её при
+              // монтировании, а импорт мог запереть поле позже (карточка обновилась инвалидацией).
+              value={totalFromEstimate ? (contract?.total_amount ?? "") : form.total_amount}
               readOnly={totalFromEstimate}
               onChange={(e) => patch({ total_amount: e.target.value })}
             />

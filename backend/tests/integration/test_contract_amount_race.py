@@ -142,6 +142,29 @@ def _import_final(s, *, name="import"):
     return run
 
 
+def _import_stopped_before_apply(s, held, release, *, name="import"):
+    """Импорт, остановленный между вставкой сметы и `apply_estimate_amount`: смета уже вставлена
+    (поток держит `FOR KEY SHARE` на строке договора от внешнего ключа), но не закоммичена."""
+    def run(session):
+        s.pids[name] = _pid(session)
+
+        def call():
+            try:
+                contract = session.get(Contract, s.contract_id)
+                with _factories_on(s, session):
+                    estimate_with_totals(
+                        session, s.f, contract, totals=[Decimal("1200.00")], vat_rates=[Decimal("20")])
+                held.set()
+                release.wait(timeout=JOIN_TIMEOUT)
+                apply_estimate_amount(session, s.contract_id)
+                session.commit()
+            except BaseException:
+                session.rollback()
+                raise
+        _record(s, name, call)
+    return run
+
+
 def _delete(s, *, name="delete"):
     def run(session):
         s.pids[name] = _pid(session)
@@ -149,8 +172,11 @@ def _delete(s, *, name="delete"):
     return run
 
 
-def _blocked_on_contracts(s, waiter: str, blocker: str, *, timeout: float = 10.0) -> bool:
-    """Backend `waiter` ждёт именно backend `blocker`, и его запрос — к `contracts`."""
+def _blocked_on_contracts(
+    s, waiter: str, blocker: str, *, timeout: float = 10.0, markers: tuple[str, ...] = ("from contracts",)
+) -> bool:
+    """Backend `waiter` ждёт именно backend `blocker`, и его запрос — к `contracts` (содержит одну
+    из подстрок `markers`, без учёта регистра)."""
     deadline = time.monotonic() + timeout
     with s.sf() as probe:
         while time.monotonic() < deadline:
@@ -163,13 +189,16 @@ def _blocked_on_contracts(s, waiter: str, blocker: str, *, timeout: float = 10.0
                     {"blocker": s.pids[blocker], "waiter": s.pids[waiter]},
                 ).one()
                 probe.rollback()
-                if row.blocked and "from contracts" in (row.query or "").lower():
+                if row.blocked and any(m in (row.query or "").lower() for m in markers):
                     return True
             time.sleep(0.05)
     return False
 
 
-def _race(s, first, second, *, held, release, holder: str, waiter: str, waits: bool) -> None:
+def _race(
+    s, first, second, *, held, release, holder: str, waiter: str, waits: bool,
+    markers: tuple[str, ...] = ("from contracts",),
+) -> None:
     """Первый поток доходит до паузы; второй либо ждёт его (`waits`), либо отвечает сразу, пока
     пауза держится. Потом пауза снимается, оба потока обязаны завершиться."""
     t_first = threading.Thread(target=first, daemon=True)
@@ -179,7 +208,7 @@ def _race(s, first, second, *, held, release, holder: str, waiter: str, waits: b
         assert held.wait(timeout=10), "первый поток не дошёл до паузы"
         t_second.start()
         if waits:
-            assert _blocked_on_contracts(s, waiter, holder), (
+            assert _blocked_on_contracts(s, waiter, holder, markers=markers), (
                 "второй поток не встал на замок договора первого (pg_blocking_pids + запрос к contracts)")
             assert t_second.is_alive(), "второй поток прошёл, пока первый держит договор"
         else:
@@ -240,6 +269,48 @@ def test_manual_edit_first_then_import_waits_and_writes_the_total(s):
 
     assert s.out == {"manual": "ok", "import": "ok"}, s.out
     assert _stored(s)[0] == Decimal("1200.00")
+
+
+def _stored_number(s) -> str:
+    with s.sf() as db:
+        return db.execute(
+            sa.select(Contract.contract_number).where(Contract.id == s.contract_id)
+        ).scalar_one()
+
+
+def test_manual_edit_with_new_number_waits_for_uncommitted_import_without_deadlock(s):
+    """Импорт вставил смету (держит `FOR KEY SHARE`) и стоит до `apply_estimate_amount`. Правка с
+    суммой и НОВЫМ номером договора (колонка уникального индекса: UPDATE поднял бы замок до
+    `FOR UPDATE`) берёт сильный замок сразу и ждёт импорт; с `FOR NO KEY UPDATE` вышел бы взаимный
+    deadlock с `apply_estimate_amount` импорта."""
+    old_number = _stored_number(s)
+    held, release = _events()
+    first = in_thread(s, _import_stopped_before_apply(s, held, release))
+    second = in_thread(s, _manual(s, "999.00", contract_number="ДГ-ГОНКА-НОВЫЙ"))
+
+    # Ожидание засчитывается на любом запросе к contracts: и `SELECT … FROM`, и `UPDATE` —
+    # тест держит исход (без deadlock, 409, сумма сметы), а не форму запроса.
+    _race(s, first, second, held=held, release=release, holder="import", waiter="manual", waits=True,
+          markers=("from contracts", "update contracts"))
+
+    assert s.out == {"import": "ok", "manual": _CODE}, s.out
+    assert _stored(s)[0] == Decimal("1200.00")
+    assert _stored_number(s) == old_number
+
+
+def test_manual_edit_with_same_number_does_not_wait_for_uncommitted_import(s):
+    """Форма шлёт тот же номер: он не меняется, замок прежний (`FOR NO KEY UPDATE`), правка не ждёт
+    импорт, смета невидима — правка проходит; потом импорт пишет итог сметы (критерий 9)."""
+    same_number = _stored_number(s)
+    held, release = _events()
+    first = in_thread(s, _import_stopped_before_apply(s, held, release))
+    second = in_thread(s, _manual(s, "999.00", contract_number=f"  {same_number}  "))
+
+    _race(s, first, second, held=held, release=release, holder="import", waiter="manual", waits=False)
+
+    assert s.out == {"import": "ok", "manual": "ok"}, s.out
+    assert _stored(s)[0] == Decimal("1200.00")
+    assert _stored_number(s) == same_number
 
 
 # ---------------------------------------------------------------------------

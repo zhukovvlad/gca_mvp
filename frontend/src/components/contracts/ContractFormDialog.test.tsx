@@ -1757,6 +1757,41 @@ describe("Форма договора: сумма из сметы (спека «
     expect("total_amount" in getBody()!).toBe(true);
   });
 
+  it("правка открыта до импорта: договор перерисован со state estimate — поле показывает сумму сметы, черновик подписанта цел", async () => {
+    const user = userEvent.setup();
+    const before = {
+      ...sampleContractCard,
+      total_amount: "1000.00",
+      total_amount_source: { state: "none", vat_base: null, vat_target: null },
+    } as ContractCard;
+    const { rerender } = renderWithProviders(
+      <ContractFormDialog open onOpenChange={() => {}} contract={before} />
+    );
+    await waitForDialogFocus();
+    await user.clear(screen.getByLabelText("Сумма договора"));
+    await user.type(screen.getByLabelText("Сумма договора"), "555");
+    await user.clear(screen.getByLabelText("Подписант"));
+    await user.type(screen.getByLabelText("Подписант"), "Черновик Ч.Ч.");
+
+    rerender(
+      <ContractFormDialog
+        open
+        onOpenChange={() => {}}
+        contract={{
+          ...before,
+          total_amount: "1200.00",
+          total_amount_source: { state: "estimate", vat_base: null, vat_target: null },
+        }}
+      />
+    );
+
+    const field = screen.getByLabelText("Сумма договора");
+    expect(field).toHaveValue("1200.00");
+    expect(field).toHaveAttribute("readonly");
+    expect(screen.getByText("Из сметы договора")).toBeInTheDocument();
+    expect(screen.getByLabelText("Подписант")).toHaveValue("Черновик Ч.Ч.");
+  });
+
   it("создание: поле правится, подписи нет", async () => {
     renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
     await waitForDialogFocus();

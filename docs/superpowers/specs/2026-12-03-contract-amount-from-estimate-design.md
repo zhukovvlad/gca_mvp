@@ -129,7 +129,11 @@ False`; импорт и ручная правка зовут их с ожида�
 Если `total_amount is not UNSET`:
 
 - договор берётся `lock_contract_for_amount`, если в правке нет `work_type_id` и `object_id`; если есть —
-  существующий `_lock_contract` (`FOR UPDATE`, строже) остаётся единственным замком;
+  существующий `_lock_contract` (`FOR UPDATE`, строже) остаётся единственным замком. Тот же
+  `_lock_contract` берётся сразу, если вместе с суммой **меняется номер договора** (дополнено по
+  итоговому ревью Codex 03.12.2026): `UPDATE` колонки уникального индекса `uq_contracts_contract_number`
+  поднимает замок строки до `FOR UPDATE`, и правка, державшая `FOR NO KEY UPDATE`, ждала бы импорт
+  (его `FOR KEY SHARE`), а импорт — её: deadlock. Тот же номер замка не усиливает;
 - **после** замка — `estimate_amount(db, contract_id)`; при `state == "estimate"` — отказ
   `DomainError(409, …, code="contract_amount_from_estimate")` (текст §5), данные не меняются, в том числе
   при той же сумме;
