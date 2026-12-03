@@ -313,6 +313,55 @@ def test_manual_edit_with_same_number_does_not_wait_for_uncommitted_import(s):
     assert _stored_number(s) == same_number
 
 
+def test_manual_edit_with_number_renamed_in_window_before_the_lock_does_not_deadlock(s, monkeypatch):
+    """Окно между ЛЮБЫМ чтением номера и замком: договор «А» переименован в «Б» и закоммичен, затем
+    импорт вставил смету (`FOR KEY SHARE`). Правка шлёт номер «А» (форма читала его раньше): под слабым
+    замком она видит «Б», пишет «А» — `UPDATE` ключа поднял бы замок до `FOR UPDATE` и взаимно ждал бы
+    `apply_estimate_amount` импорта. Режим замка выбирается по номеру ПОД замком: слабый замок
+    откатывается точкой сохранения, правка берёт `FOR UPDATE` и честно ждёт импорт."""
+    old_number = _stored_number(s)
+    renamed = "ДГ-ГОНКА-Б"
+    held, release = _events()
+    import_thread = threading.Thread(
+        target=in_thread(s, _import_stopped_before_apply(s, held, release)), daemon=True)
+    original = crud_contracts.lock_contract_for_amount
+    first_call = threading.Event()
+
+    def wrapped(db, contract_id, **kwargs):
+        if not first_call.is_set():
+            first_call.set()
+            with s.sf() as other:                      # переименование в окне до замка
+                other.execute(sa.update(Contract).where(Contract.id == contract_id)
+                              .values(contract_number=renamed))
+                other.commit()
+            import_thread.start()                      # импорт вставляет смету уже после него
+            assert held.wait(timeout=10), "импорт не дошёл до паузы"
+        return original(db, contract_id, **kwargs)
+
+    monkeypatch.setattr(crud_contracts, "lock_contract_for_amount", wrapped)
+    manual_thread = threading.Thread(
+        target=in_thread(s, _manual(s, "999.00", contract_number=old_number)), daemon=True)
+    manual_thread.start()
+    try:
+        assert first_call.wait(timeout=10), "правка не дошла до замка"
+        assert held.wait(timeout=10), "импорт не дошёл до паузы"
+        assert _blocked_on_contracts(
+            s, "manual", "import", markers=("from contracts", "update contracts")
+        ), "правка не встала на импорт (pg_blocking_pids + запрос к contracts)"
+        assert manual_thread.is_alive(), "правка прошла, пока импорт держит договор"
+    finally:
+        release.set()
+        manual_thread.join(timeout=JOIN_TIMEOUT)
+        if import_thread.ident is not None:
+            import_thread.join(timeout=JOIN_TIMEOUT)
+    assert not manual_thread.is_alive(), "правка не завершилась до JOIN_TIMEOUT"
+    assert not import_thread.is_alive(), "импорт не завершился до JOIN_TIMEOUT"
+
+    assert s.out == {"import": "ok", "manual": _CODE}, s.out
+    assert _stored(s)[0] == Decimal("1200.00")
+    assert _stored_number(s) == renamed
+
+
 # ---------------------------------------------------------------------------
 #  Критерий 10: правка НДС против ручной правки
 # ---------------------------------------------------------------------------

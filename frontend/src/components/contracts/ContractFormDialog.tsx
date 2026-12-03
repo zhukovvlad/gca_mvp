@@ -387,6 +387,22 @@ function ContractForm({
   const totalFromEstimate = isEdit && contract.total_amount_source.state === "estimate";
   const totalCaption = isEdit ? contractAmountCaption(contract.total_amount_source) : null;
 
+  /**
+   * Пока смета ведёт сумму (и в миг выхода из этого режима), черновик суммы следует за
+   * `contract.total_amount`: иначе после снятия запрета поле и тело запроса вернули бы сумму
+   * на момент открытия формы. Поправка состояния при смене пропса (сравнение с прежним
+   * значением в рендере), а не эффект; в незапертом режиме фоновые обновления ввод не
+   * перетирают, остальной черновик не трогается.
+   */
+  const contractTotal = contract?.total_amount ?? "";
+  const [seenTotal, setSeenTotal] = useState({ total: contractTotal, locked: totalFromEstimate });
+  if (seenTotal.total !== contractTotal || seenTotal.locked !== totalFromEstimate) {
+    setSeenTotal({ total: contractTotal, locked: totalFromEstimate });
+    if (seenTotal.locked || totalFromEstimate) {
+      setForm((prev) => ({ ...prev, total_amount: contractTotal }));
+    }
+  }
+
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (!canSubmit) return;
@@ -743,7 +759,7 @@ function ContractForm({
               placeholder="1234567.89"
               // Запертая сумма — всегда актуальная сумма договора: форма скопировала её при
               // монтировании, а импорт мог запереть поле позже (карточка обновилась инвалидацией).
-              value={totalFromEstimate ? (contract?.total_amount ?? "") : form.total_amount}
+              value={form.total_amount}
               readOnly={totalFromEstimate}
               onChange={(e) => patch({ total_amount: e.target.value })}
             />

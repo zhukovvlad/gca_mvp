@@ -1792,6 +1792,62 @@ describe("Форма договора: сумма из сметы (спека «
     expect(screen.getByLabelText("Подписант")).toHaveValue("Черновик Ч.Ч.");
   });
 
+  it("сумма сменилась под замком, потом замок снят: поле и тело запроса несут актуальную сумму, не открывшую", async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.patch("/api/v1/contracts/:id", async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...sampleContractCard, ...body });
+      })
+    );
+    const user = userEvent.setup();
+    const card = (total: string, state: "estimate" | "no_total") =>
+      ({
+        ...sampleContractCard,
+        total_amount: total,
+        total_amount_source: { state, vat_base: null, vat_target: null },
+      }) as ContractCard;
+    const dialog = (contract: ContractCard) => (
+      <ContractFormDialog open onOpenChange={() => {}} contract={contract} />
+    );
+    const { rerender } = renderWithProviders(dialog(card("1000.00", "estimate")));
+    await waitForDialogFocus();
+    rerender(dialog(card("1200.00", "estimate")));
+    rerender(dialog(card("1200.00", "no_total")));
+
+    const field = screen.getByLabelText("Сумма договора");
+    expect(field).not.toHaveAttribute("readonly");
+    expect(field).toHaveValue("1200.00");
+    await user.clear(screen.getByLabelText("Подписант"));
+    await user.type(screen.getByLabelText("Подписант"), "Сидоров С.С.");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body!.total_amount).toBe("1200.00");
+    expect(body!.signer).toBe("Сидоров С.С.");
+  });
+
+  it("сумма не из сметы: ввод пользователя не перетирается перерисовкой с иной суммой договора", async () => {
+    const user = userEvent.setup();
+    const card = (total: string) =>
+      ({
+        ...sampleContractCard,
+        total_amount: total,
+        total_amount_source: { state: "no_total", vat_base: null, vat_target: null },
+      }) as ContractCard;
+    const dialog = (contract: ContractCard) => (
+      <ContractFormDialog open onOpenChange={() => {}} contract={contract} />
+    );
+    const { rerender } = renderWithProviders(dialog(card("1000.00")));
+    await waitForDialogFocus();
+    await user.clear(screen.getByLabelText("Сумма договора"));
+    await user.type(screen.getByLabelText("Сумма договора"), "555");
+
+    rerender(dialog(card("1300.00")));
+
+    expect(screen.getByLabelText("Сумма договора")).toHaveValue("555");
+  });
+
   it("создание: поле правится, подписи нет", async () => {
     renderWithProviders(<ContractFormDialog open onOpenChange={() => {}} />);
     await waitForDialogFocus();
