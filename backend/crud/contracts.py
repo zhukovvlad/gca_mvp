@@ -36,6 +36,7 @@ from crud.common import (
     rollback_on_domain_error,
     translating_integrity,
 )
+from crud.contract_amount import estimate_amount
 from crud.references import (
     OBJECT_CLASS_REQUIRED,
     assign_object_class,
@@ -421,6 +422,8 @@ def get_contract_dict(db: Session, contract_id: int) -> dict:
     from crud.tender_awards import award_kp_available
 
     body["can_take_award_kp"] = contract_id in award_kp_available(db, [contract_id])
+    # Откуда сумма: смета или нет (спека «Сумма договора из сметы» §4). Только в карточке.
+    body["total_amount_source"] = estimate_amount(db, contract_id).as_source()
     return body
 
 

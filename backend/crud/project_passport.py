@@ -17,6 +17,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session, aliased
 
 from crud.common import DomainError, iso
+from crud.estimate_totals import estimate_declared_vat_rate
 from models import (
     Contract,
     Contractor,
@@ -578,33 +579,6 @@ def _file_total_including_vat(db: Session, estimate_id: int) -> Decimal | None:
         return None
 
     return sum(totals)
-
-
-def _vat_rate(db: Session, estimate_id: int) -> Decimal | None:
-    """Ставка НДС сметы — правило единогласия (спека §2.5, правило 5): значение
-    возвращается, только если ВСЕ предложения сметы заявили ОДНУ И ТУ ЖЕ
-    ставку; `None` — при разногласии, при хотя бы одном `NULL`, и когда
-    предложений нет вовсе.
-
-    Сравнения здесь — только `is None`/`is not None`/`==`, никогда
-    истинностные (`if rate`, `or None`): заявленный ноль (`Decimal('0')`) ложен
-    в Python, но это число, а не отсутствие ставки (спека §2.5, правило 6 — та
-    же ловушка, что четырежды стоила Ф4б доказательств снятием защиты).
-    """
-    rates = db.execute(
-        sa.select(Proposal.vat_rate)
-        .select_from(Proposal)
-        .join(Lot, Lot.id == Proposal.lot_id)
-        .where(Lot.estimate_id == estimate_id)
-    ).scalars().all()
-    if not rates:
-        return None
-    if any(rate is None for rate in rates):
-        return None
-    first_rate = rates[0]
-    if all(rate == first_rate for rate in rates):
-        return first_rate
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -1556,7 +1530,7 @@ def get_project_passport(db: Session, contract_id: int) -> dict:
     9. `parser_version` — из `estimate_raw_data`, может законно отсутствовать.
     10. VIEW читается через объявленное отражение `CATEGORY_TOTALS`, `select()`-ом.
     11. `estimate.vat_rate` — правило единогласия предложений сметы (спека
-        §2.5, правило 5): `_vat_rate`. Заявленный ноль — число, не отсутствие
+        §2.5, правило 5): `estimate_declared_vat_rate`. Заявленный ноль — число, не отсутствие
         (правило 6) — сравнения там только `is None`/`is not None`/`==`.
     12. `totals.file_total_including_vat` — сумма файлового «Итого включая
         НДС» по всем предложениям сметы (спека §2.5, правила 1-2): `_file_
@@ -1758,7 +1732,7 @@ def get_project_passport(db: Session, contract_id: int) -> dict:
     # список заявленных ставок — `None` при разногласии/незнании/отсутствии
     # предложений, значение при единогласии, — так что вторая, дублирующая
     # копия того же свёртывающего запроса здесь не нужна.
-    vat_rate = _vat_rate(db, estimate.id)
+    vat_rate = estimate_declared_vat_rate(db, estimate.id)
     effective_rate = effective_display_rate(
         estimate.vat_rate_target, estimate.vat_rate_base_override, [vat_rate]
     )
