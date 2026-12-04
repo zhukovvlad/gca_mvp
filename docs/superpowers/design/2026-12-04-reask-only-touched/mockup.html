@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="ru"><head>
+<script>try{var t=localStorage.getItem("mock-theme");if(t!=="light"&&t!=="dark")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}</script>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Долг 78 — пересмотр семей волной — макет v1</title>
+<style>
+@font-face{font-family:"Geist Variable";font-weight:100 900;font-display:swap;src:url("../../../../frontend/node_modules/@fontsource-variable/geist/files/geist-cyrillic-wght-normal.woff2") format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Geist Variable";font-weight:100 900;font-display:swap;src:url("../../../../frontend/node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Cormorant Garamond";font-weight:500;src:url("../../../../frontend/node_modules/@fontsource/cormorant-garamond/files/cormorant-garamond-cyrillic-500-normal.woff2") format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Cormorant Garamond";font-weight:500;src:url("../../../../frontend/node_modules/@fontsource/cormorant-garamond/files/cormorant-garamond-latin-500-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+2000-206F,U+20AC,U+2122,U+2212}
+
+:root,[data-theme="light"]{
+--bg-page:#F4F2EC;--bg-surface:#FFFFFF;--bg-surface-sunken:#F7F6F2;--bg-surface-hover:#FAFAF7;
+--text-primary:#1F2128;--text-secondary:#5A5D66;--text-tertiary:#8E8B82;--text-muted:#B5B2A8;
+--border-subtle:rgba(0,0,0,.08);--border-default:rgba(0,0,0,.14);--border-strong:rgba(0,0,0,.22);
+--accent-primary:#5F8568;--accent-primary-soft:#E8F0EA;--accent-primary-border:#C9D9CD;--accent-primary-text:#3D5443;
+--action-primary:#2D3A30;--action-primary-hover:#1F2A23;--action-primary-text:#F7F6F2;
+--warning:#B5642E;--warning-soft:#FAF1E1;--warning-border:#E8C8A8;--warning-text:#6B3915;
+--danger:#C44545;--danger-soft:#F9E7E7;--danger-border:#E8C8C8;--danger-text:#7A2424;
+--info:#4A7290;--info-soft:#E5EEF4;--info-border:#C5D7E2;--info-text:#2C4A60;
+--note:#8A6D00;--note-soft:#FFF6CC;--note-border:#E9D37A;
+--shadow-focus:0 0 0 3px rgba(95,133,104,.25);
+}
+[data-theme="dark"]{
+--bg-page:#1A1D24;--bg-surface:#232730;--bg-surface-sunken:#1F232B;--bg-surface-hover:#262B35;
+--text-primary:#EDEAE0;--text-secondary:#B5B2A8;--text-tertiary:#8E8B82;--text-muted:#6E6B65;
+--border-subtle:#2D323D;--border-default:#3A4148;--border-strong:#4A525C;
+--accent-primary:#8FAB91;--accent-primary-soft:#2A352D;--accent-primary-border:#3A4A3D;--accent-primary-text:#B8C4BB;
+--action-primary:#B8C4BB;--action-primary-hover:#C9D4CC;--action-primary-text:#1A1D24;
+--warning:#D49A6E;--warning-soft:#353027;--warning-border:#4A3D2E;--warning-text:#D49A6E;
+--danger:#E07878;--danger-soft:#3A2929;--danger-border:#4A3434;--danger-text:#E8A0A0;
+--info:#7AA0BE;--info-soft:#2A323D;--info-border:#3A4756;--info-text:#A9C3D8;
+--note:#E9CF6A;--note-soft:#3A3622;--note-border:#5E5530;
+--shadow-focus:0 0 0 3px rgba(143,171,145,.3);
+}
+:root{--font-sans:"Geist Variable","Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;--font-serif:"Cormorant Garamond",Georgia,serif}
+*{box-sizing:border-box;border-color:var(--border-subtle)}
+[hidden]{display:none!important}
+html{-webkit-font-smoothing:antialiased;color-scheme:light}
+[data-theme="dark"]{color-scheme:dark}
+body{margin:0;background:var(--bg-page);color:var(--text-primary);font-family:var(--font-sans);font-size:14px;line-height:1.55}
+h1,h2,h3,p,dl,dd,ol,ul{margin:0}
+ol,ul{padding:0;list-style:none}
+a{color:inherit;text-decoration:none;cursor:pointer}
+button{font:inherit;color:inherit;cursor:pointer}
+.num{font-variant-numeric:tabular-nums}
+.container{margin-inline:auto;max-width:1320px;padding-inline:24px}
+:focus-visible{outline:2px solid transparent;box-shadow:var(--shadow-focus)}
+svg.i{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.sun{display:none}[data-theme="dark"] .sun{display:block}[data-theme="dark"] .moon{display:none}
+
+/* полоса макета */
+.mockbar{background:var(--bg-surface-sunken);border-bottom:1px dashed var(--border-strong);font-size:12px;position:sticky;top:0;z-index:50}
+.mockbar .container{display:flex;align-items:center;gap:12px;min-height:40px;flex-wrap:wrap;padding-block:4px}
+.mb-l{color:var(--text-secondary);font-weight:500}
+.seg{display:inline-flex;padding:2px;border:1px solid var(--border-default);border-radius:8px;background:var(--bg-surface)}
+.seg button{border:0;background:none;padding:3px 12px;border-radius:6px;font-size:12px;color:var(--text-secondary)}
+.seg button[aria-pressed="true"]{background:var(--action-primary);color:var(--action-primary-text)}
+.mb-legend{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--text-secondary)}
+.mb-legend i{display:inline-block;width:14px;height:10px;border:1.5px dashed var(--note);background:var(--note-soft);border-radius:3px}
+
+/* шапка приложения */
+.topnav{height:56px;border-bottom:1px solid var(--border-subtle);background:var(--bg-surface)}
+.topnav .container{display:flex;align-items:center;gap:24px;height:100%}
+.logo{display:flex;align-items:center;gap:8px}.logo svg{color:var(--accent-primary)}
+.logo span{font-family:var(--font-serif);font-size:16px;font-weight:500}
+.nav{display:flex;flex:1;flex-wrap:wrap;gap:2px}
+.nav a{display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:6px;font-size:13px;font-weight:500;color:var(--text-secondary)}
+.nav a.on{background:var(--bg-surface-hover);color:var(--text-primary)}
+.nav-r{display:flex;align-items:center;gap:8px}
+.iconbtn{display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:6px;background:none;color:var(--text-secondary)}
+.iconbtn:hover{background:var(--bg-surface-hover);color:var(--text-primary)}
+.avatar{display:grid;place-items:center;width:28px;height:28px;border-radius:9999px;background:color-mix(in srgb,var(--accent-primary) 20%,transparent);color:var(--accent-primary);font-size:12px;font-weight:600}
+
+/* страница */
+.page{padding-top:28px;padding-bottom:64px}
+.pagehead{display:flex;align-items:flex-end;justify-content:space-between;gap:16px 24px;flex-wrap:wrap;padding-bottom:16px;border-bottom:1px solid var(--border-subtle)}
+.pagehead h1{font-family:var(--font-serif);font-size:28px;line-height:1.2;font-weight:500}
+.pagehead p{margin-top:4px;font-size:13px;color:var(--text-secondary)}
+.tabs{display:inline-flex;gap:4px;padding:4px;border-radius:8px;background:var(--border-subtle)}
+.tabs button{border:0;background:none;padding:6px 14px;border-radius:6px;font-size:14px;color:var(--text-secondary)}
+.tabs button.on{background:var(--bg-surface);color:var(--text-primary);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.pill{display:inline-block;min-width:18px;margin-left:4px;padding:0 6px;border-radius:9999px;background:var(--action-primary);color:var(--action-primary-text);font-size:11px;line-height:18px;text-align:center}
+.screen{display:none;margin-top:20px}.screen.on{display:block}
+
+/* общие элементы */
+.surface{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:12px}
+.btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid var(--border-default);border-radius:8px;background:var(--bg-surface);font-size:13px;font-weight:500;white-space:nowrap}
+.btn:hover{background:var(--bg-surface-hover)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.btn.primary{background:var(--action-primary);border-color:var(--action-primary);color:var(--action-primary-text)}
+.btn.danger{color:var(--danger-text);border-color:var(--danger-border)}
+.btn.ghost{border-color:transparent;background:none;color:var(--text-secondary)}
+.badge{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border:1px solid var(--border-default);border-radius:6px;font-size:11.5px;font-weight:500;white-space:nowrap}
+.b-info{border-color:var(--info-border);background:var(--info-soft);color:var(--info-text)}
+.b-warn{border-color:var(--warning-border);background:var(--warning-soft);color:var(--warning-text)}
+.b-acc{border-color:var(--accent-primary-border);background:var(--accent-primary-soft);color:var(--accent-primary-text)}
+.b-muted{color:var(--text-secondary)}
+.b-class{border-color:#D6CFF0;background:#F1EEFB;color:#4B3F86}
+[data-theme="dark"] .b-class{border-color:#3E3A58;background:#2C2A3D;color:#C2B9EE}
+.muted{color:var(--text-tertiary)}.sec{color:var(--text-secondary)}
+.small{font-size:12.5px}
+.link{color:var(--accent-primary-text);text-decoration:underline;text-decoration-color:var(--accent-primary-border);text-underline-offset:3px}
+
+/* отметка «новое» */
+.new{position:relative;outline:1.5px dashed var(--note);outline-offset:4px;border-radius:10px}
+.new::after{content:attr(data-new);position:absolute;top:-14px;right:10px;padding:0 6px;border-radius:4px;background:var(--note-soft);border:1px solid var(--note-border);color:var(--note);font-size:11px;font-weight:600;line-height:16px;white-space:nowrap}
+
+/* Предложения: шапка */
+.spend{display:flex;justify-content:flex-end;align-items:center;gap:8px;font-size:13px;color:var(--text-secondary)}
+.bar{width:128px;height:6px;border-radius:9999px;background:var(--border-default);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent-primary)}
+.counters{display:flex;flex-wrap:wrap;gap:4px 20px;margin-top:12px;font-size:13px;color:var(--text-secondary)}
+.counters b{color:var(--text-primary);font-weight:600}
+.waves{margin-top:16px}
+.waves-h{display:flex;align-items:baseline;gap:10px;padding:10px 14px 8px;border-bottom:1px solid var(--border-subtle)}
+.waves-h h3{font-size:14px;font-weight:600}
+.wave{display:grid;grid-template-columns:56px minmax(0,1fr) auto;align-items:center;gap:6px 16px;padding:10px 14px;border-top:1px solid var(--border-subtle)}
+.wave:first-of-type{border-top:0}
+.unit{font-weight:600;font-size:15px}
+.wstate{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:13px}
+.wstate .what{font-weight:500}
+.dot{width:8px;height:8px;border-radius:9999px;flex:none;display:inline-block;margin-right:6px;vertical-align:middle}
+.d-wait{background:var(--text-muted)}.d-run{background:var(--info)}.d-budget{background:var(--warning)}.d-done{background:var(--accent-primary)}
+.wprog{display:flex;align-items:center;gap:8px}
+.wprog .bar{width:160px}.wprog .bar i{background:var(--info)}
+.wfacts{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12.5px;color:var(--text-secondary)}
+.wfacts b{color:var(--text-primary);font-weight:600}
+.wact{display:flex;gap:6px}
+
+/* очереди */
+.qbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin-top:22px}
+.qtabs{display:inline-flex;border:1px solid var(--border-default);border-radius:8px;background:var(--bg-surface);overflow:hidden}
+.qtabs button{border:0;border-right:1px solid var(--border-subtle);background:none;padding:6px 14px;font-size:13px;color:var(--text-secondary)}
+.qtabs button:last-child{border-right:0}
+.qtabs button.on{background:var(--bg-surface-hover);color:var(--text-primary);font-weight:500;box-shadow:inset 0 -2px 0 var(--action-primary)}
+.qtabs .c{margin-left:4px;opacity:.6}
+.qnote{display:flex;gap:10px;align-items:flex-start;margin-top:14px;padding:10px 14px;border-radius:10px;background:var(--bg-surface-sunken);font-size:13px;color:var(--text-secondary)}
+.qnote svg{margin-top:2px;color:var(--text-tertiary)}
+.group{margin-top:14px;overflow:hidden}
+.ghead{display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--bg-surface-sunken);border-bottom:1px solid var(--border-subtle);font-size:13px}
+.ghead b{font-weight:600}
+.row{display:flex;gap:14px;align-items:flex-start;padding:12px 16px;border-top:1px solid var(--border-subtle)}
+.row:first-of-type{border-top:0}
+.conf{flex:none;width:46px;padding-top:1px;font-size:13px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.conf.hi{color:var(--accent-primary-text)}.conf.lo{color:var(--warning-text)}
+.rbody{flex:1;min-width:0;display:grid;gap:3px}
+.rtitle{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.rmeta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--text-tertiary)}
+.rwhy{font-size:12px;font-style:italic;color:var(--text-secondary)}
+.ract{flex:none;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:420px}
+.stale{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--warning-text)}
+
+/* Сводка волны (боковая панель) */
+.sheetwrap{display:grid;grid-template-columns:minmax(0,1fr) 460px;gap:0;border-radius:12px;border:1px solid var(--border-subtle)}
+.sheetwrap>.behind{border-radius:12px 0 0 12px}.sheetwrap>.sheet{border-radius:0 12px 12px 0}
+.behind{background:var(--bg-surface);opacity:.35;padding:18px;pointer-events:none;min-height:620px}
+.behind .ph{height:14px;border-radius:4px;background:var(--border-default);margin:10px 0}
+.sheet{background:var(--bg-surface);border-left:1px solid var(--border-default);box-shadow:-12px 0 32px rgba(0,0,0,.08);padding:22px 24px;display:flex;flex-direction:column;gap:16px}
+.sheet h2{font-size:18px;font-weight:600}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13px}
+.kv dt{color:var(--text-tertiary)}
+.outcomes{border:1px solid var(--border-subtle);border-radius:10px;overflow:hidden}
+.oc{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:12px;padding:9px 14px;border-top:1px solid var(--border-subtle);font-size:13px}
+.oc:first-child{border-top:0}
+.oc .n{font-size:16px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.oc .t{display:grid}.oc .t small{font-size:12px;color:var(--text-tertiary)}
+.oc.zero{color:var(--text-tertiary)}.oc.zero .n{color:var(--text-muted)}
+.oc.head{background:var(--bg-surface-sunken)}
+.sheetfoot{margin-top:auto;padding-top:14px;border-top:1px solid var(--border-subtle);display:grid;gap:8px}
+
+/* Журнал */
+.jbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+.chips{display:inline-flex;flex-wrap:wrap;gap:6px}
+.chip{height:28px;padding:0 11px;border:1px solid var(--border-default);border-radius:9999px;background:var(--bg-surface);font-size:12.5px;color:var(--text-secondary)}
+.chip.on{background:var(--action-primary);border-color:var(--action-primary);color:var(--action-primary-text)}
+.chip .c{opacity:.65;margin-left:3px}
+.jgrid{display:grid;grid-template-columns:minmax(0,1fr) 440px;gap:16px;margin-top:16px;align-items:start}
+.day{padding:12px 16px 6px;font-size:12px;font-weight:600;color:var(--text-tertiary)}
+.entry{display:grid;grid-template-columns:44px 128px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:9px 16px;border-top:1px solid var(--border-subtle);font-size:13px;cursor:pointer}
+.entry:hover{background:var(--bg-surface-hover)}
+.entry.sel{background:var(--accent-primary-soft);box-shadow:inset 3px 0 0 var(--action-primary)}
+.entry .tm{color:var(--text-tertiary);font-variant-numeric:tabular-nums}
+.entry .ln{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card{padding:18px 20px;display:grid;gap:14px;position:sticky;top:56px}
+.card h3{font-size:15px;font-weight:600;line-height:1.35}
+.fromto{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:12px;border-radius:10px;background:var(--bg-surface-sunken);font-size:13px}
+.fromto .lbl{font-size:11.5px;color:var(--text-tertiary)}
+.fromto .old{text-decoration:line-through;text-decoration-color:var(--text-muted);color:var(--text-secondary)}
+.quote{padding:10px 12px;border-left:3px solid var(--border-default);font-size:13px;font-style:italic;color:var(--text-secondary)}
+.consequence{font-size:12.5px;color:var(--text-secondary)}
+.cardact{display:grid;gap:8px;padding-top:12px;border-top:1px solid var(--border-subtle)}
+
+/* Карточка контекста */
+.ctx{padding:20px 24px;display:grid;gap:16px;max-width:880px}
+.ctx h2{font-size:18px;font-weight:600}
+.ctxgrid{display:grid;grid-template-columns:170px minmax(0,1fr);gap:8px 12px;font-size:14px}
+.ctxgrid .k{color:var(--text-tertiary)}
+.famline{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.pinbox{margin-top:6px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:13px;color:var(--text-secondary)}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;padding-top:12px;border-top:1px solid var(--border-subtle)}
+.ban{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--text-secondary)}
+.hist{display:grid;gap:0;font-size:13px}
+.hist li{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;padding:6px 0;border-top:1px solid var(--border-subtle)}
+.hist li:first-child{border-top:0}
+
+.explain{margin-top:28px;padding:14px 18px;border-radius:10px;border:1px dashed var(--note-border);background:var(--note-soft);font-size:13px;color:var(--text-primary);max-width:900px}
+.explain h4{font-size:13px;font-weight:600;margin-bottom:4px}
+.explain ul{display:grid;gap:3px;list-style:disc;padding-left:18px}
+
+@media (max-width:1000px){
+  .jgrid,.sheetwrap{grid-template-columns:1fr}
+  .behind{display:none}
+  .card{position:static}
+  .wave{grid-template-columns:44px minmax(0,1fr)}
+  .wact{grid-column:2}
+  .row{flex-wrap:wrap}.ract{max-width:none;justify-content:flex-start;padding-left:60px}
+  .entry{grid-template-columns:40px minmax(0,1fr)}.entry .kind,.entry .st{display:none}
+  .ctxgrid{grid-template-columns:1fr}
+  .nav{display:none}.topnav .container{justify-content:space-between}
+  .waves-h{flex-wrap:wrap}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<div class="mockbar"><div class="container">
+  <span class="mb-l">Макет · долг 78</span>
+  <div class="seg" role="group" aria-label="Экран">
+    <button data-screen="s-sugg" aria-pressed="true">Предложения</button>
+    <button data-screen="s-sum" aria-pressed="false">Сводка волны</button>
+    <button data-screen="s-jrn" aria-pressed="false">Журнал ИИ</button>
+    <button data-screen="s-ctx" aria-pressed="false">Карточка контекста</button>
+  </div>
+  <div class="seg" role="group" aria-label="Состояние карточки" id="ctxstate" hidden>
+    <button data-pin="free" aria-pressed="true">Не закреплена</button>
+    <button data-pin="pinned" aria-pressed="false">Закреплена</button>
+    <button data-pin="ban" aria-pressed="false">Без семьи, запрет</button>
+  </div>
+  <span class="mb-legend"><i></i>новое или изменённое</span>
+</div></div>
+
+<header class="topnav"><div class="container">
+  <a class="logo" href="#"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h8M8 9h2"/></svg><span>База&nbsp;расценок&nbsp;ГП</span></a>
+  <nav class="nav">
+    <a href="#">Главная</a><a href="#">Объекты</a><a href="#">Договоры</a><a href="#">Тендеры</a><a href="#">Ручной матчинг</a>
+    <a href="#" class="on"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><path d="m12 2 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5M3 17.5 12 22l9-4.5"/></svg>Семьи</a>
+    <a href="#">Справочники</a><a href="#">Пользователи</a>
+  </nav>
+  <div class="nav-r">
+    <button class="iconbtn" id="theme" aria-label="Сменить тему" title="Сменить тему">
+      <svg class="i moon" width="16" height="16" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <svg class="i sun" width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-2.93 1.41-1.41m11.32-11.32 1.41-1.41M2 12h2m16 0h2M6.34 6.34 4.93 4.93m14.14 14.14-1.41-1.41"/></svg>
+    </button>
+    <span class="avatar">ZV</span>
+  </div>
+</div></header>
+
+<main class="container page">
+  <div class="pagehead">
+    <div><h1>Семьи и контексты</h1><p>Семьи работ, семантика контекстов каталога и операции над ними</p></div>
+    <div class="tabs" role="tablist">
+      <button>Семьи</button><button id="tab-ctx">Контексты</button><button class="on" id="tab-sugg">Предложения</button><button id="tab-jrn">Журнал ИИ <span class="pill">19</span></button>
+    </div>
+  </div>
+
+  <!-- ============ 1. ПРЕДЛОЖЕНИЯ ============ -->
+  <section class="screen on" id="s-sugg">
+    <div class="spend">Расход за 24 ч <span class="bar"><i style="width:23%"></i></span><b class="num" style="color:var(--text-primary)">$1,84</b> из $8</div>
+    <div class="counters">
+      <span>Строк на разборе: <b class="num">1 204</b></span><span>Строк-работ: <b class="num">9 731</b></span>
+      <span>Контекстов с вариантом: <b class="num">2 916</b></span><span>Ожидают семьи: <b class="num">4</b></span><span>Семей без схемы: <b class="num">11</b></span>
+    </div>
+
+    <div class="surface waves new" data-new="вместо плашек «список семей изменён»">
+      <div class="waves-h"><h3>Пересмотр семей</h3><span class="small muted">после правок справочника ИИ сам переспрашивает контексты единицы и применяет уверенные ответы</span></div>
+
+      <div class="wave">
+        <span class="unit">м³</span>
+        <div class="wstate"><span><span class="dot d-wait"></span><span class="what">Ждёт конца правок</span></span>
+          <span class="sec">последняя правка семей 2 мин назад, волна начнётся через ≈ 3 мин, если правок больше не будет</span></div>
+        <div class="wact"><button class="btn sm ghost">Начать сейчас</button></div>
+      </div>
+
+      <div class="wave">
+        <span class="unit">шт</span>
+        <div class="wstate">
+          <span><span class="dot d-run"></span><span class="what">Идёт</span></span>
+          <span class="wprog"><span class="bar"><i style="width:62%"></i></span><span class="num">1 246 из 2 010</span></span>
+          <span class="wfacts"><span>сменено само <b>21</b></span><span>в очередь <b>2</b></span><span>ИИ сомневается <b>17</b></span></span>
+        </div>
+        <div class="wact"><button class="btn sm">Сводка</button></div>
+      </div>
+
+      <div class="wave">
+        <span class="unit">компл</span>
+        <div class="wstate">
+          <span><span class="dot d-budget"></span><span class="what">Ждёт бюджета</span></span>
+          <span class="sec">суточный лимит исчерпан, продолжим в 03:00 · осталось 312 из 1 681</span>
+        </div>
+        <div class="wact"><button class="btn sm">Сводка</button></div>
+      </div>
+
+      <div class="wave">
+        <span class="unit">м</span>
+        <div class="wstate">
+          <span><span class="dot d-done"></span><span class="what">Готово</span> <span class="muted">сегодня, 14:20</span></span>
+          <span class="wfacts"><span>проверено <b>292</b></span><span>назначено <b>12</b></span><span>сменено <b>7</b></span><span>в очередь <b>3</b></span><span>ИИ сомневается <b>9</b></span></span>
+        </div>
+        <div class="wact"><button class="btn sm" data-go="s-sum">Сводка</button></div>
+      </div>
+    </div>
+
+    <div class="qbar">
+      <div class="qtabs" role="tablist">
+        <button class="on" data-q="q-list">Семья из списка <span class="c">41</span></button>
+        <button data-q="q-change">Смена семьи <span class="c">3</span></button>
+        <button>Новая <span class="c">28</span></button>
+        <button>Зоны <span class="c">0</span></button>
+        <button>Можно отпустить <span class="c">0</span></button>
+        <button>Ошибки <span class="c">0</span></button>
+      </div>
+      <span class="small sec">Единица <span class="badge b-muted">все</span>  Уверенность <span class="badge b-muted">все</span></span>
+      <button class="btn sm ghost" style="margin-left:auto">Ревизия единицы…</button>
+    </div>
+
+    <!-- Семья из списка -->
+    <div id="q-list">
+      <div class="qnote new" data-new="пояснение очереди"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+        <span>Здесь только контексты <b>без семьи</b>, которым ИИ не смог уверенно подобрать семью. Контексты с семьёй сюда больше не попадают: если ИИ в них сомневается, семья остаётся, а сомнение видно в Журнале ИИ, отбор «ИИ сомневается».</span></div>
+
+      <div class="surface group">
+        <div class="ghead"><span class="badge b-muted">м²</span><b>Устройство стяжки пола</b><span class="muted">· 0,7–0,9 · 2 контекста</span></div>
+        <div class="row">
+          <div class="conf lo">0,84</div>
+          <div class="rbody">
+            <div class="rtitle"><span>Стяжка цементно-песчаная М150 армированная, t=60 мм</span></div>
+            <div class="rmeta"><span class="badge b-class">статья СМР</span><span>Полы</span><span class="badge b-warn">в смете</span><span>Корпус 1 / Отделочные работы / Полы</span></div>
+            <div class="rwhy">Пояснение ИИ: стяжка по перекрытию, армирование сеткой — в пределах определения семьи.</div>
+          </div>
+          <div class="ract"><button class="btn sm primary">Принять</button><button class="btn sm">Другая семья…</button><button class="btn sm">Отклонить</button></div>
+        </div>
+        <div class="row">
+          <div class="conf lo">0,78</div>
+          <div class="rbody">
+            <div class="rtitle"><span>Выравнивающая стяжка под линолеум</span></div>
+            <div class="rmeta"><span class="badge b-warn">в смете</span><span>Корпус 3 / Полы / Тип П-2</span></div>
+            <div class="rwhy">Пояснение ИИ: выравнивающий слой пола, толщина не указана.</div>
+            <div class="stale new" data-new="ответ на прежний список"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg>
+              Ответ дан на прежний список семей м² (до правки 04.12, 15:10). Новый ответ придёт с волной м². Принять можно и сейчас — назначение не закрепится.</div>
+          </div>
+          <div class="ract"><button class="btn sm primary">Принять</button><button class="btn sm">Другая семья…</button><button class="btn sm">Отклонить</button></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Смена семьи -->
+    <div id="q-change" hidden>
+      <div class="qnote new" data-new="очередь сузилась"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+        <span>Здесь только случаи, где ИИ <b>уверенно</b> возражает вашему решению: семью вы закрепили или отменили ИИ, а он с уверенностью не ниже порога предлагает другую. Незакреплённые контексты ИИ меняет сам и пишет об этом в журнал.</span></div>
+
+      <div class="surface group">
+        <div class="ghead"><span class="badge b-muted">м³</span><b>Бетонирование фундаментов</b><span class="sec">→</span><b>Монолитные ростверки</b><span class="muted">· ≥ 0,9 · 1 контекст</span></div>
+        <div class="row">
+          <div class="conf hi">0,97</div>
+          <div class="rbody">
+            <div class="rtitle"><span>Бетон B25 W8 F150 в ростверки свайного поля</span><span class="badge b-acc new" data-new="закрепление"><svg class="i" width="11" height="11" viewBox="0 0 24 24"><path d="M12 17v5M9 10.76V6h6v4.76l2 3.24H7z"/></svg>закреплено вами 21.11</span></div>
+            <div class="rmeta"><span class="badge b-class">статья СМР</span><span>Монолитные работы</span><span class="badge b-warn">в смете</span><span>Подземная часть / Ростверки</span></div>
+            <div class="rwhy">Пояснение ИИ: 04.12 появилась семья «Монолитные ростверки», наименование прямо называет ростверки.</div>
+          </div>
+          <div class="ract"><button class="btn sm primary">Сменить на «Монолитные ростверки»</button><button class="btn sm">Оставить как есть</button><button class="btn sm">Другая семья…</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 2. СВОДКА ВОЛНЫ ============ -->
+  <section class="screen" id="s-sum">
+    <div class="sheetwrap new" data-new="новая панель">
+      <div class="behind" aria-hidden="true"><div class="ph" style="width:40%"></div><div class="ph" style="width:70%"></div><div class="ph" style="width:55%"></div><div class="ph" style="width:80%"></div><div class="ph" style="width:35%"></div><div class="ph" style="width:65%"></div></div>
+      <aside class="sheet" aria-label="Сводка волны">
+        <div>
+          <h2>Пересмотр семей м</h2>
+          <p class="small sec" style="margin-top:2px">Подтверждать ничего не нужно. Здесь видно, что ИИ сделал сам и что оставил вам.</p>
+        </div>
+        <dl class="kv">
+          <dt>Повод</dt><dd>правки семей 04.12, 13:41–13:56: новая «Монтаж водосточных желобов», изменено определение «Монтаж ограждений»</dd>
+          <dt>Шла</dt><dd>14:02–14:20</dd>
+          <dt>Запросов модели</dt><dd class="num">292 · $0,41</dd>
+        </dl>
+        <div class="outcomes">
+          <div class="oc head"><span class="n">292</span><span class="t">проверено<small>все контексты без семьи и с незакреплённой семьёй, плюс 4 закреплённых, которых касалась правка</small></span><span></span></div>
+          <div class="oc"><span class="n">12</span><span class="t">семья назначена<small>контексты без семьи</small></span><a class="link small" data-go="s-jrn">в журнал</a></div>
+          <div class="oc"><span class="n">7</span><span class="t">семья сменена<small>незакреплённые, уверенность ≥ 0,95</small></span><a class="link small" data-go="s-jrn">в журнал</a></div>
+          <div class="oc"><span class="n">2</span><span class="t">ждёт смены<small>у контекста есть вариант: семья сменится, когда запишутся значения новой</small></span><a class="link small">показать</a></div>
+          <div class="oc"><span class="n">3</span><span class="t">в очереди у вас<small>2 без семьи, 1 уверенное возражение закреплённому</small></span><a class="link small" data-go="s-sugg">к очереди</a></div>
+          <div class="oc"><span class="n">9</span><span class="t">ИИ сомневается<small>семья осталась прежней, ИИ предлагал другую ниже порога</small></span><a class="link small" data-go="s-jrn" data-jf="doubt">отбор в журнале</a></div>
+          <div class="oc"><span class="n">1</span><span class="t">уступил вашему решению<small>у контекста уже ждёт ваша смена семьи</small></span><a class="link small">показать</a></div>
+          <div class="oc zero"><span class="n">0</span><span class="t">ждут бюджета</span><span></span></div>
+          <div class="oc"><span class="n">258</span><span class="t">без изменений<small>ИИ подтвердил прежнюю семью</small></span><span></span></div>
+        </div>
+        <div class="sheetfoot">
+          <button class="btn danger" style="justify-self:start">Откатить волну…</button>
+          <p class="small muted">Вернёт прежние семьи у 19 контекстов, которые волна назначила или сменила. Ваши более поздние решения откат не трогает. Каждую запись можно отменить и по одной — в журнале.</p>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============ 3. ЖУРНАЛ ИИ ============ -->
+  <section class="screen" id="s-jrn">
+    <div class="jbar">
+      <div class="chips" role="group" aria-label="Вид">
+        <button class="chip" data-jf="all">Все <span class="c">142</span></button>
+        <button class="chip on new" data-jf="family" data-new="новый вид">Семья <span class="c">19</span></button>
+        <button class="chip">Деления <span class="c">8</span></button>
+        <button class="chip">Склейки <span class="c">31</span></button>
+        <button class="chip">Новые значения <span class="c">64</span></button>
+        <button class="chip">Приравнено <span class="c">20</span></button>
+      </div>
+      <div class="chips" role="group" aria-label="Сомнения">
+        <button class="chip new" data-jf="doubt" data-new="новый отбор">ИИ сомневается <span class="c">26</span></button>
+      </div>
+      <span class="small sec" style="margin-left:auto">Состояние <span class="badge b-muted">любое</span></span>
+    </div>
+
+    <div class="jgrid">
+      <div class="surface" id="jlist">
+        <div class="day">4 декабря 2026 · волна м, 14:02–14:20</div>
+        <div class="entry sel" data-card="c-change" data-k="family"><span class="tm">14:17</span><span class="kind"><span class="badge b-info">Семья сменена</span></span><span class="ln">«Ограждение кровли h=1200» — «Монтаж ограждений» → «Ограждения кровли»</span><span class="st muted small">0,97</span></div>
+        <div class="entry" data-card="c-assign" data-k="family"><span class="tm">14:15</span><span class="kind"><span class="badge b-info">Семья назначена</span></span><span class="ln">«Желоб водосточный оцинкованный Ø125» — «Монтаж водосточных желобов»</span><span class="st muted small">0,98</span></div>
+        <div class="entry" data-card="c-undone" data-k="family"><span class="tm">14:11</span><span class="kind"><span class="badge b-info">Семья сменена</span></span><span class="ln">«Поручень из нержавеющей стали» — «Монтаж ограждений» → «Монтаж поручней»</span><span class="st small"><span class="badge b-acc">отменено, закреплено</span></span></div>
+        <div class="entry" data-card="c-doubt" data-k="doubt" hidden><span class="tm">14:09</span><span class="kind"><span class="badge b-warn">Сомнение</span></span><span class="ln">«Отлив оконный из оцинковки» — «Монтаж водосточных желобов»? (сейчас «Монтаж отливов»)</span><span class="st muted small">0,71</span></div>
+        <div class="entry" data-card="c-doubt2" data-k="doubt" hidden><span class="tm">14:06</span><span class="kind"><span class="badge b-warn">Сомнение</span></span><span class="ln">«Парапетная крышка» — нужна новая семья? (сейчас «Монтаж отливов»)</span><span class="st muted small">—</span></div>
+        <div class="day">3 декабря 2026 · волна шт, 18:40–19:32</div>
+        <div class="entry" data-card="c-assign" data-k="family"><span class="tm">19:12</span><span class="kind"><span class="badge b-info">Семья назначена</span></span><span class="ln">«Урна металлическая с крышкой» — «Урны»</span><span class="st muted small">0,99</span></div>
+        <div class="entry" data-card="c-doubt" data-k="doubt" hidden><span class="tm">18:55</span><span class="kind"><span class="badge b-warn">Сомнение</span></span><span class="ln">«Скамья парковая со спинкой» — «Малые архитектурные формы»? (сейчас «Скамьи»)</span><span class="st muted small">0,66</span></div>
+      </div>
+
+      <div>
+        <!-- запись: смена -->
+        <article class="surface card" id="c-change">
+          <div><span class="badge b-info">Семья сменена</span> <span class="small muted">4 декабря, 14:17 · волна м</span></div>
+          <h3>«Ограждение кровли h=1200 из оцинкованной трубы»</h3>
+          <div class="fromto"><div><div class="lbl">было</div><div class="old">Монтаж ограждений</div></div><span class="muted">→</span><div><div class="lbl">стало</div><div>Ограждения кровли</div></div></div>
+          <dl class="kv"><dt>Уверенность</dt><dd class="num">0,97 при пороге 0,95</dd><dt>Повод</dt><dd>изменено определение «Монтаж ограждений»: кровельные ограждения из него исключены</dd><dt>Строк в сметах</dt><dd class="num">14</dd></dl>
+          <div class="quote">Пояснение ИИ: ограждение по периметру кровли, по новому определению относится к «Ограждениям кровли».</div>
+          <div class="cardact">
+            <button class="btn" style="justify-self:start">Отменить — вернуть «Монтаж ограждений» и закрепить</button>
+            <p class="consequence">Следующие волны не будут менять семью этого контекста, пока вы его не открепите. Если ИИ снова будет уверен в другой семье, вы увидите это в очереди «Смена семьи».</p>
+            <a class="link small" data-go="s-ctx">Открыть контекст</a>
+          </div>
+        </article>
+        <!-- запись: назначение -->
+        <article class="surface card" id="c-assign" hidden>
+          <div><span class="badge b-info">Семья назначена</span> <span class="small muted">4 декабря, 14:15 · волна м</span></div>
+          <h3>«Желоб водосточный оцинкованный Ø125»</h3>
+          <div class="fromto"><div><div class="lbl">было</div><div class="muted">без семьи</div></div><span class="muted">→</span><div><div class="lbl">стало</div><div>Монтаж водосточных желобов</div></div></div>
+          <dl class="kv"><dt>Уверенность</dt><dd class="num">0,98 при пороге 0,95</dd><dt>Повод</dt><dd>новая семья «Монтаж водосточных желобов»</dd></dl>
+          <div class="quote">Пояснение ИИ: водосточный желоб, единица м — прямо в определении семьи.</div>
+          <div class="cardact">
+            <button class="btn" style="justify-self:start">Отменить — оставить без семьи</button>
+            <p class="consequence">Контекст вернётся без семьи, и ИИ больше не назначит ему «Монтаж водосточных желобов». Другую семью он назначить сможет.</p>
+          </div>
+        </article>
+        <!-- запись: отменённая -->
+        <article class="surface card" id="c-undone" hidden>
+          <div><span class="badge b-info">Семья сменена</span> <span class="badge b-acc">отменено, закреплено</span> <span class="small muted">14:11</span></div>
+          <h3>«Поручень из нержавеющей стали Ø42»</h3>
+          <div class="fromto"><div><div class="lbl">ИИ предлагал</div><div class="old">Монтаж поручней</div></div><span class="muted">→</span><div><div class="lbl">сейчас, закреплено</div><div>Монтаж ограждений</div></div></div>
+          <p class="consequence">Вы отменили смену 4 декабря в 15:02. Семья закреплена: волны её не меняют.</p>
+          <div class="cardact"><button class="btn" style="justify-self:start">Открепить</button></div>
+        </article>
+        <!-- запись: сомнение -->
+        <article class="surface card" id="c-doubt" hidden>
+          <div><span class="badge b-warn">ИИ сомневается</span> <span class="small muted">4 декабря, 14:09 · волна м</span></div>
+          <h3>«Отлив оконный из оцинкованной стали»</h3>
+          <div class="fromto"><div><div class="lbl">сейчас</div><div>Монтаж отливов</div></div><span class="muted">?</span><div><div class="lbl">ИИ предлагает</div><div>Монтаж водосточных желобов</div></div></div>
+          <dl class="kv"><dt>Уверенность</dt><dd class="num">0,71 — ниже порога 0,95</dd></dl>
+          <div class="quote">Пояснение ИИ: отлив из того же металла, что и желоба; возможно, относится к водостоку.</div>
+          <div class="cardact">
+            <p class="consequence">Делать ничего не обязательно: семья остаётся прежней. Следующая волна спросит ИИ снова.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn">Сменить на «Монтаж водосточных желобов»</button><button class="btn">Закрепить «Монтаж отливов»</button></div>
+          </div>
+        </article>
+        <article class="surface card" id="c-doubt2" hidden>
+          <div><span class="badge b-warn">ИИ сомневается</span> <span class="small muted">4 декабря, 14:06 · волна м</span></div>
+          <h3>«Парапетная крышка из оцинкованной стали»</h3>
+          <div class="fromto"><div><div class="lbl">сейчас</div><div>Монтаж отливов</div></div><span class="muted">?</span><div><div class="lbl">ИИ предлагает</div><div>новую семью «Парапетные крышки»</div></div></div>
+          <div class="quote">Пояснение ИИ: парапетная крышка — отдельный элемент кровли, ни одна семья его прямо не описывает.</div>
+          <div class="cardact">
+            <p class="consequence">Семья остаётся прежней. Такие ответы — материал для следующей фичи, где ИИ сам предлагает новые семьи.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn">Создать семью…</button><button class="btn">Закрепить «Монтаж отливов»</button></div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 4. КАРТОЧКА КОНТЕКСТА ============ -->
+  <section class="screen" id="s-ctx">
+    <div class="surface ctx">
+      <div>
+        <p class="small muted">Контекст 18 422 · м</p>
+        <h2>Ограждение кровли h=1200 из оцинкованной трубы</h2>
+        <div class="rmeta" style="margin-top:4px"><span class="badge b-class">статья СМР</span><span>Кровля</span><span class="badge b-warn">в смете</span><span>Корпус 2 / Кровля / Ограждения</span></div>
+      </div>
+      <div class="ctxgrid">
+        <div class="k">Вид</div><div><b style="font-weight:500">Работа</b> <span class="muted">ИИ, подтверждён</span></div>
+        <div class="k">Наименование называет</div><div><b style="font-weight:500">Работу</b> <span class="muted">ИИ</span></div>
+        <div class="k">Состав описан</div><div>полностью</div>
+        <div class="k">Семья</div>
+        <div>
+          <!-- не закреплена -->
+          <div data-pinview="free">
+            <div class="famline"><span>Ограждения кровли</span><span class="muted">· ИИ, волна 04.12, уверенность 0,97</span></div>
+            <div class="pinbox new" data-new="закрепление"><span class="badge b-muted">не закреплена</span><span>ИИ может сменить семью при следующих правках справочника.</span><button class="btn sm">Закрепить</button></div>
+          </div>
+          <!-- закреплена -->
+          <div data-pinview="pinned" hidden>
+            <div class="famline"><span>Монтаж ограждений</span><span class="muted">· вы, 04.12</span></div>
+            <div class="pinbox new" data-new="закрепление"><span class="badge b-acc"><svg class="i" width="11" height="11" viewBox="0 0 24 24"><path d="M12 17v5M9 10.76V6h6v4.76l2 3.24H7z"/></svg>закреплено вами 04.12</span><span>отменили смену ИИ в журнале. ИИ эту семью не меняет.</span><button class="btn sm">Открепить</button></div>
+          </div>
+          <!-- без семьи с запретом -->
+          <div data-pinview="ban" hidden>
+            <div class="famline"><span class="muted">без семьи</span></div>
+            <div class="pinbox new" data-new="запрет семьи"><span class="ban"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>ИИ не назначит «Монтаж водосточных желобов»: вы отменили это 04.12.</span><button class="btn sm">Снять запрет</button></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <p class="small muted" style="margin-bottom:4px">История семьи</p>
+        <ul class="hist new" data-new="видно, кто и почему">
+          <li><span class="muted">04.12, 14:17</span><span>ИИ сменил «Монтаж ограждений» → «Ограждения кровли» (0,97), волна м</span></li>
+          <li><span class="muted">21.11, 10:05</span><span>вы приняли подсказку ИИ «Монтаж ограждений»</span></li>
+        </ul>
+      </div>
+      <div class="btnrow">
+        <button class="btn">Подтвердить вид</button><button class="btn">Другая семья…</button><button class="btn">Изменить «что называет»…</button><button class="btn">Не работа</button>
+      </div>
+    </div>
+    <p class="small muted" style="margin-top:10px">«Другая семья…» назначает семью вами и закрепляет её. «Принять» подсказку не закрепляет.</p>
+  </section>
+
+  <div class="explain" id="explain"></div>
+</main>
+
+<script>
+const EXPLAIN = {
+  "s-sugg": ["Что изменилось на «Предложениях»", [
+    "Плашки «м³: список семей изменён, перезапросить…» заменены блоком «Пересмотр семей»: по каждой единице видно, ждёт ли волна конца правок, идёт, ждёт бюджета или закончилась. Кнопки «Перезапросить» нет: волна стартует сама.",
+    "«Семья из списка» — только контексты без семьи. «Смена семьи» — только уверенные возражения ИИ закреплённому решению (переключите вкладку очереди).",
+    "Подсказка, отвеченная до последней правки семей, остаётся с пометкой и её можно принять — ждать новой волны не нужно.",
+    "«Ревизия единицы…» — полный перезапрос по кнопке, в том числе закреплённых; их он не перезаписывает."]],
+  "s-sum": ["Сводка волны", [
+    "Открывается кнопкой «Сводка» у единицы. Подтверждать её не нужно — она для того, чтобы при желании посмотреть.",
+    "Каждая строка ведёт туда, где можно поправить: в журнал, к очереди, к отбору «ИИ сомневается».",
+    "«Откатить волну…» возвращает всё, что волна назначила или сменила, кроме того, что вы потом поменяли сами."]],
+  "s-jrn": ["Журнал ИИ", [
+    "Новый вид записи «Семья»: назначение и смена семьи, с уверенностью, поводом и пояснением ИИ. Отмена одной кнопкой и закрепляет прежнюю семью.",
+    "Новый отбор «ИИ сомневается»: ИИ предлагал другую семью ниже порога или новую семью. Семья осталась прежней, делать ничего не обязательно. Нажмите отбор, чтобы увидеть такие записи."]],
+  "s-ctx": ["Карточка контекста", [
+    "У семьи видно, закреплена ли она, и кнопка «Закрепить» / «Открепить». Переключатель состояний — в полосе макета сверху.",
+    "Если вы отменили первое назначение ИИ, контекст остаётся без семьи и ИИ не назначит ему ту же семью снова; другую — может.",
+    "История семьи показывает, кто и почему её ставил."]],
+};
+const $ = (s, r=document) => r.querySelector(s), $$ = (s, r=document) => [...r.querySelectorAll(s)];
+function show(id){
+  $$(".screen").forEach(s => s.classList.toggle("on", s.id === id));
+  $$('.mockbar [data-screen]').forEach(b => b.setAttribute("aria-pressed", String(b.dataset.screen === id)));
+  $("#ctxstate").hidden = id !== "s-ctx";
+  const tab = id === "s-jrn" ? "#tab-jrn" : id === "s-ctx" ? "#tab-ctx" : "#tab-sugg";
+  $$(".tabs button").forEach(b => b.classList.toggle("on", b === $(tab)));
+  const [h, items] = EXPLAIN[id];
+  $("#explain").innerHTML = `<h4>${h}</h4><ul>${items.map(t => `<li>${t}</li>`).join("")}</ul>`;
+  window.scrollTo({top:0});
+}
+$$('.mockbar [data-screen]').forEach(b => b.onclick = () => show(b.dataset.screen));
+$$("[data-go]").forEach(a => a.onclick = () => { show(a.dataset.go); if (a.dataset.jf) jfilter(a.dataset.jf); });
+$$("[data-q]").forEach(b => b.onclick = () => {
+  $$("[data-q]").forEach(x => x.classList.toggle("on", x === b));
+  $("#q-list").hidden = b.dataset.q !== "q-list"; $("#q-change").hidden = b.dataset.q !== "q-change";
+});
+function pick(e){
+  $$("#jlist .entry").forEach(x => x.classList.toggle("sel", x === e));
+  $$(".card").forEach(c => c.hidden = c.id !== e.dataset.card);
+}
+function jfilter(f){
+  $$(".jbar .chip[data-jf]").forEach(c => c.classList.toggle("on", c.dataset.jf === f));
+  let first = null;
+  $$("#jlist .entry").forEach(e => { const vis = f === "all" || e.dataset.k === f; e.hidden = !vis; if (vis && !first) first = e; });
+  if (first) pick(first);
+}
+$$(".jbar .chip[data-jf]").forEach(c => c.onclick = () => jfilter(c.dataset.jf));
+$$("#jlist .entry").forEach(e => e.onclick = () => pick(e));
+$$("#ctxstate [data-pin]").forEach(b => b.onclick = () => {
+  $$("#ctxstate [data-pin]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  $$("[data-pinview]").forEach(v => v.hidden = v.dataset.pinview !== b.dataset.pin);
+});
+$("#theme").onclick = () => { const d = document.documentElement; d.dataset.theme = d.dataset.theme === "dark" ? "light" : "dark"; try{localStorage.setItem("mock-theme", d.dataset.theme)}catch(e){} };
+jfilter("family");
+show("s-sugg");
+</script>
+</body></html>
