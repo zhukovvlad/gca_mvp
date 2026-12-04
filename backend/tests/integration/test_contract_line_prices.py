@@ -181,6 +181,19 @@ class TestPanelInvariant:
         assert body["prices"]["single_rate"] is not None
         assert dec(body["prices"]["single_rate"]) == D("16.50")
 
+    def test_base_override_wins_over_the_proposal_rate(self, client, stage, db_session):
+        """`b` = `coalesce(vat_rate_base_override, proposals.vat_rate)`, как у панели: ставка
+        предложения 10 %, поправка сметы 20 % — обе стороны считают от 20 %."""
+        rnd, part, item, hist = _panel_scene(stage, db_session, base=D("10"))
+        hist.proposal.lot.estimate.vat_rate_base_override = BASE
+        db_session.flush()
+
+        analog = self._check(client, stage, db_session, rnd, part, item, hist, "22")
+
+        assert dec(analog["price"]["net"]) == gross_to_net(D("123.45"), BASE)
+        body = page(client, hist.proposal.lot.estimate.contract_id, hist.id, kp_line=item.id, vat_mode="net")
+        assert dec(body["prices"]["base_rate"]) == BASE
+
     def test_unit_price_is_the_exact_chain_and_sums_are_rounded(self, client, stage, db_session):
         rnd, part, item, hist = _panel_scene(stage, db_session)
         contract_id = hist.proposal.lot.estimate.contract_id
