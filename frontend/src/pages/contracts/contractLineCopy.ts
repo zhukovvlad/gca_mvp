@@ -15,6 +15,22 @@ export const BACK_TO_PANEL = "Вернуться к панели";
 export const NOTE_SAME_AS_PANEL = "Цены на странице — в том же виде, что в панели.";
 export const OWN_ONLY_HINT = "База НДС строки неизвестна — цены только как в файле";
 
+// --- скачивание исходного файла сметы ---
+export const DOWNLOAD_ESTIMATE_FILE = "Скачать файл сметы";
+// Копия КП победителя хранит файл ЭТАПА тендера целиком (`_create_copy_job`): в нём
+// предложения всех участников, а не одно КП — поэтому «файл тендера», а не «файл КП».
+export const DOWNLOAD_KP_FILE = "Скачать файл тендера";
+
+export function downloadLabel(fromKp: boolean): string {
+  return fromKp ? DOWNLOAD_KP_FILE : DOWNLOAD_ESTIMATE_FILE;
+}
+
+export function downloadHint(fromKp: boolean, filename: string): string {
+  return fromKp
+    ? `Смета договора взята из КП победителя. Файл — весь этап тендера, с предложениями всех участников: ${filename}`
+    : `Исходный файл сметы, как его загрузили в договор: ${filename}`;
+}
+
 export function contractLineTitle(contractNumber: string): string {
   return `Строка в смете договора ${contractNumber}`;
 }

@@ -674,3 +674,104 @@ describe("Строка в смете договора — режим own_only н
     expect(address().get("vat_mode")).toBe("own");
   });
 });
+
+describe("Кнопка скачивания исходного файла сметы", () => {
+  const FILE = sampleContractLine.estimate.file!;
+  const KP_FILE = { ...FILE, from_kp: true };
+
+  /** Выгрузка файла: считает запросы; ответ ждёт `release()`, если он нужен. */
+  function holdFile() {
+    const calls: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("/api/v1/import-jobs/:id/file", async ({ params }) => {
+        calls.push(String(params.id));
+        await gate;
+        return new HttpResponse("PK-fake-xlsx", {
+          headers: { "Content-Type": "application/octet-stream" },
+        });
+      })
+    );
+    return { calls, release };
+  }
+
+  function withFile(file: ContractLine["estimate"]["file"]) {
+    respondWith({ estimate: { ...sampleContractLine.estimate, file } });
+  }
+
+  it("«Скачать файл сметы» для обычной сметы, «Скачать файл тендера» для копии КП", async () => {
+    renderLine();
+    await ready();
+    expect(screen.getByRole("button", { name: "Скачать файл сметы" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Скачать файл тендера" })).not.toBeInTheDocument();
+  });
+
+  it("копия КП — текст «Скачать файл тендера»", async () => {
+    withFile(KP_FILE);
+    renderLine();
+    await ready();
+    expect(screen.getByRole("button", { name: "Скачать файл тендера" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Скачать файл сметы" })).not.toBeInTheDocument();
+  });
+
+  it("клик запрашивает файл своего задания один раз, повторный клик во время загрузки игнорируется", async () => {
+    const { calls, release } = holdFile();
+    renderLine();
+    await ready();
+    const button = screen.getByRole("button", { name: "Скачать файл сметы" });
+
+    await userEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
+    await userEvent.click(button);
+    await userEvent.dblClick(button);
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveTextContent("Скачать файл сметы");
+
+    release();
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "false"));
+    expect(calls).toEqual([String(FILE.import_job_id)]);
+  });
+
+  it("подсказка называет файл сметы", async () => {
+    renderLine();
+    await ready();
+    await userEvent.hover(screen.getByRole("button", { name: "Скачать файл сметы" }));
+    expect(
+      await screen.findByText(`Исходный файл сметы, как его загрузили в договор: ${FILE.filename}`)
+    ).toBeInTheDocument();
+  });
+
+  it("подсказка копии КП называет файл КП", async () => {
+    withFile(KP_FILE);
+    renderLine();
+    await ready();
+    await userEvent.hover(screen.getByRole("button", { name: "Скачать файл тендера" }));
+    expect(
+      await screen.findByText(
+        `Смета договора взята из КП победителя. Файл — весь этап тендера, с предложениями всех участников: ${FILE.filename}`
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("у сметы без файла кнопки нет", async () => {
+    withFile(null);
+    renderLine();
+    await ready();
+    expect(screen.queryByRole("button", { name: /Скачать файл/ })).not.toBeInTheDocument();
+  });
+
+  it("файл удалён ретенцией (410) — тост об этом, кнопка снова доступна", async () => {
+    handlerState.fileOutcome = "purged";
+    renderLine();
+    await ready();
+    const button = screen.getByRole("button", { name: "Скачать файл сметы" });
+
+    await userEvent.click(button);
+
+    expect(await screen.findByText(/удалён при очистке хранилища/)).toBeInTheDocument();
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "false"));
+  });
+});

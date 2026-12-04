@@ -10,6 +10,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
+import sqlalchemy as sa
 
 from crud.contract_line import (
     KP_LINE_NOT_FOUND,
@@ -202,6 +203,68 @@ def test_plate_total_and_declared_rate_then_override(client, db_session, factori
     amendment = get_line(client, scene.contract.id, scene.no_base_item.id).json()["estimate"]
     assert amendment["total_with_vat"] is None
     assert amendment["vat_rate"] is None
+
+
+def _attach_job(db_session, factories, scene, estimate, filename, *, amendment_no=None):
+    job = factories.ImportJobFactory.create(
+        contract=scene.contract, amendment_no=amendment_no, filename=filename,
+        status="done",
+    )
+    estimate.import_job_id = job.id
+    db_session.flush()
+    return job
+
+
+def test_file_is_the_import_job_of_the_estimate_where_the_line_stands(client, db_session, factories):
+    scene = branch_scene(db_session, factories)
+    base_job = _attach_job(db_session, factories, scene, scene.base, "Смета_Д-2026-0001_базовая.xlsx")
+    amendment_job = _attach_job(
+        db_session, factories, scene, scene.amendment, "Смета_Д-2026-0001_ДС1.xlsx", amendment_no=1,
+    )
+
+    base = get_line(client, scene.contract.id, scene.item10.id).json()["estimate"]
+    amendment = get_line(client, scene.contract.id, scene.no_base_item.id).json()["estimate"]
+
+    # Строка базовой сметы при наличии ДС — файл базовой сметы, не ДС.
+    assert base["file"] == {
+        "import_job_id": base_job.id,
+        "filename": "Смета_Д-2026-0001_базовая.xlsx",
+        "from_kp": False,
+    }
+    assert amendment["file"] == {
+        "import_job_id": amendment_job.id,
+        "filename": "Смета_Д-2026-0001_ДС1.xlsx",
+        "from_kp": False,
+    }
+
+
+def test_file_from_kp_when_job_has_source_award(client, db_session, factories):
+    scene = branch_scene(db_session, factories)
+    job = _attach_job(db_session, factories, scene, scene.base, "КП_победителя_к2.xlsx")
+    # Настоящая отметка победителя тянет тендер, оферту, пакет и составные ключи; здесь важен
+    # только признак задания, поэтому на время записи внешние ключи отключены (роль репликации).
+    db_session.execute(sa.text("SET session_replication_role = replica"))
+    try:
+        db_session.execute(
+            sa.text("UPDATE import_jobs SET source_award_id = 987654 WHERE id = :id"), {"id": job.id}
+        )
+    finally:
+        db_session.execute(sa.text("SET session_replication_role = DEFAULT"))
+
+    file = get_line(client, scene.contract.id, scene.item10.id).json()["estimate"]["file"]
+
+    assert file["import_job_id"] == job.id
+    assert file["filename"] == "КП_победителя_к2.xlsx"
+    assert file["from_kp"] is True
+
+
+def test_file_is_null_when_estimate_has_no_job(client, db_session, factories):
+    scene = branch_scene(db_session, factories)
+    assert scene.base.import_job_id is None
+
+    estimate = get_line(client, scene.contract.id, scene.item10.id).json()["estimate"]
+
+    assert estimate["file"] is None
 
 
 def test_contract_block(client, db_session, factories):

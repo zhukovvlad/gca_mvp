@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
+import { Download, Loader2 } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { InflationControls } from "@/components/inflation/InflationControls";
@@ -10,7 +11,8 @@ import { MoneyCell } from "@/components/ui-domain/MoneyCell";
 import { PageHeader } from "@/components/ui-domain/PageHeader";
 import { Skeleton } from "@/components/ui-domain/Skeleton";
 import { Surface } from "@/components/ui-domain/Surface";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+
 import {
   Table,
   TableBody,
@@ -19,6 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { compareDecimalStrings } from "@/lib/decimal";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -29,6 +32,7 @@ import {
   apiErrorContext,
   apiErrorStatus,
   useContractLine,
+  useDownloadJobFile,
   useInflationSeries,
 } from "@/services/queries";
 import type {
@@ -56,6 +60,8 @@ import {
   TO_CONTRACTS_LIST,
   TO_CONTRACT_CARD,
   contractLineTitle,
+  downloadHint,
+  downloadLabel,
   notLatestNote,
   panelHref,
   panelNote,
@@ -113,6 +119,7 @@ export default function ContractLinePage() {
   };
   const lineQ = useContractLine(contractIdNum, positionIdNum, params);
   const line = lineQ.data;
+  const download = useDownloadJobFile();
   const isPlaceholder = lineQ.isPlaceholderData;
   // Список рядов — и архивные: выбранным по ссылке может оказаться архивный.
   const seriesListQ = useInflationSeries(true);
@@ -245,7 +252,46 @@ export default function ContractLinePage() {
       />
 
       <div className="mt-4">
-        <PageHeader serif title={contractLineTitle(contract.number)} />
+        <PageHeader
+          serif
+          title={contractLineTitle(contract.number)}
+          actions={
+            estimate.file === null ? undefined : (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      aria-busy={download.isPending}
+                      className={cn(
+                        "cursor-pointer bg-surface dark:bg-surface",
+                        download.isPending && "cursor-progress text-fg-secondary"
+                      )}
+                      onClick={() => {
+                        // Не `disabled`: у нативно отключённой кнопки пропала бы подсказка.
+                        if (download.isPending || estimate.file === null) return;
+                        download.mutate({
+                          jobId: estimate.file.import_job_id,
+                          filename: estimate.file.filename,
+                        });
+                      }}
+                    >
+                      {download.isPending ? (
+                        <Loader2 className="size-[15px] animate-spin text-fg-secondary" aria-hidden />
+                      ) : (
+                        <Download className="size-[15px] text-fg-secondary" aria-hidden />
+                      )}
+                      {downloadLabel(estimate.file.from_kp)}
+                    </Button>
+                  }
+                />
+                <TooltipContent>
+                  {downloadHint(estimate.file.from_kp, estimate.file.filename)}
+                </TooltipContent>
+              </Tooltip>
+            )
+          }
+        />
       </div>
 
       <Surface role="region" aria-label="О договоре" padding="none" className="mt-6 px-6 py-5">
