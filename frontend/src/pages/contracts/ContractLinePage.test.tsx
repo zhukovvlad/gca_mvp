@@ -1,7 +1,7 @@
 import { screen, waitFor, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
 import ContractLinePage from "./ContractLinePage";
@@ -571,5 +571,99 @@ describe("Строка в смете договора — загрузка", () 
   it("предпосылка фикстуры: полоса не нужна без kp_line, origin образца — со ставкой 22", () => {
     expect(sampleContractLine.origin).toBeNull();
     expect(sampleContractLineOrigin.kp_rate).toBe("22");
+  });
+});
+
+/**
+ * Переход внутри приложения на другой адрес — ссылка, «назад» браузера. Тот же маршрут,
+ * поэтому страница не перемонтируется и запрос получает прошлый ответ в `placeholderData`.
+ */
+function NavigateTo({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(to)}>
+      перейти
+    </button>
+  );
+}
+
+function renderLineWithNav(search: string, to: string) {
+  return renderWithProviders(
+    <>
+      <Routes>
+        <Route path="/contracts/:contractId/lines/:positionItemId" element={<ContractLinePage />} />
+      </Routes>
+      <LocationProbe />
+      <NavigateTo to={to} />
+    </>,
+    { initialRoute: `/contracts/1/lines/${sampleContractLine.line_id}${search}` }
+  );
+}
+
+describe("Строка в смете договора — прошлый ответ только той же строки (Review Focus 2)", () => {
+  it.each([
+    ["другая строка того же договора", `/contracts/1/lines/29933`],
+    ["та же строка в другом договоре", `/contracts/2/lines/${sampleContractLine.line_id}`],
+  ])("%s: на время запроса — скелет, а не цифры прошлой строки", async (_name, to) => {
+    renderLineWithNav("", to);
+    await ready();
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("/api/v1/contracts/:contractId/lines/:positionItemId", async () => {
+        await gate;
+        return HttpResponse.json(
+          { detail: { code: "line_not_found", message: "Строки нет в смете договора." } },
+          { status: 404 }
+        );
+      })
+    );
+    await userEvent.click(screen.getByRole("button", { name: "перейти" }));
+
+    expect(await screen.findByTestId("line-skeleton")).toBeInTheDocument();
+    expect(screen.queryByTestId("line-row-29932")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
+
+    release();
+    expect(
+      await screen.findByText(/Этой строки нет в смете договора — возможно, смету заменили/)
+    ).toBeInTheDocument();
+  });
+});
+
+describe("Строка в смете договора — режим own_only не пишется из прошлого ответа (критерий 16)", () => {
+  it("адрес сменили на «Без НДС» при базе неизвестной: пока идёт запрос, адрес держит net; режим own — из ответа", async () => {
+    const ownOnly = {
+      ...sampleContractLine,
+      prices: { ...sampleContractLine.prices, base_rate: null, own_only: true, rate_options: [] },
+    };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("/api/v1/contracts/:contractId/lines/:positionItemId", async ({ request }) => {
+        if (new URL(request.url).searchParams.get("vat_mode") === "net") await gate;
+        return HttpResponse.json(ownOnly);
+      })
+    );
+    renderLineWithNav("", `/contracts/1/lines/${sampleContractLine.line_id}?vat_mode=net`);
+    await ready();
+    expect(screen.getByRole("button", { name: "Без НДС" })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "перейти" }));
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Без сторожа эффект пишет own из прошлого ответа сразу — до ответа на net.
+    expect(address().get("vat_mode")).toBe("net");
+    expect(screen.getByTestId("recalc-overlay")).toBeInTheDocument();
+
+    release();
+    await waitFor(() => expect(address().get("vat_mode")).toBe("own"));
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+    expect(address().get("vat_mode")).toBe("own");
   });
 });

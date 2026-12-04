@@ -53,12 +53,12 @@ export function monthDative(month: string): string {
   return name === undefined ? month : `${name} ${parsed[1]}`;
 }
 
-/** Ставка без хвостовых нулей: «22.00» → «22 %», «16.50» → «16.5 %». Строка, не `Number`. */
+/** Ставка без хвостовых нулей: «22.00» → «22 %», «16.50» → «16,5 %». Строка, не `Number`. */
 export function rateText(rate: string): string {
   const parsed = /^(-?\d+)(?:\.(\d+))?$/.exec(rate.trim());
   if (!parsed) return `${rate}${NBSP}%`;
   const fraction = (parsed[2] ?? "").replace(/0+$/, "");
-  return `${parsed[1]}${fraction === "" ? "" : `.${fraction}`}${NBSP}%`;
+  return `${parsed[1]}${fraction === "" ? "" : `,${fraction}`}${NBSP}%`;
 }
 
 function adjustedTail(
