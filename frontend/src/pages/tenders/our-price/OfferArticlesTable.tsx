@@ -21,8 +21,8 @@ import {
   OFFER_ARTICLES_TITLE,
   OFFER_COLUMN,
   OFFER_TOTAL_LABEL,
-  UNALLOCATED_ARTICLE,
 } from "./ourPriceCopy";
+import { articleKey } from "./ourPriceScreen";
 
 export interface OfferArticlesTableProps {
   offer: OurPriceOffer;
@@ -34,11 +34,6 @@ export interface OfferArticlesTableProps {
   /** Подпись «ждёт решения администратора» — ссылка на карточку контекста (только `admin`). */
   canResolve?: boolean;
   onOpenLine: (positionItemId: number) => void;
-}
-
-/** Ключ статьи в адресе и в раскрытии: у «Нераспределённого» нет id. */
-function articleKey(id: number | null): string {
-  return id === null ? UNALLOCATED_ARTICLE : String(id);
 }
 
 const DASH = "—";

@@ -14,8 +14,11 @@ import {
   OUR_PRICE_OFFER_ID,
   OUR_PRICE_ROUND_ID,
   OUR_PRICE_TENDER_ID,
+  excludedAnalogFixture,
+  ourPriceAnalogFixture,
   ourPriceLineFixture,
   ourPriceLineViewFixture,
+  workLineFixture,
   zoneChainFixture,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
@@ -1328,5 +1331,56 @@ describe("LineSheet: блок «Зона места»", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("Подземная часть → Весь объект");
     expect(decisions).toEqual(["underground"]);
+  });
+});
+
+describe("«Открыть в смете» из панели: адрес строится из положения панели", () => {
+  function serveWork(line: OurPriceLine) {
+    serveView(() => ({
+      ...ourPriceLineViewFixture(),
+      line,
+      analogs: [ourPriceAnalogFixture({ analog_id: 8001, contract_id: 14 })],
+      excluded: [excludedAnalogFixture({ analog_id: 8101, contract_id: 15 })],
+    }));
+  }
+  const hrefOf = (testId: string) =>
+    within(screen.getByTestId(testId)).getByRole("link", { name: /Открыть в смете/ }).getAttribute("href");
+
+  it("«с НДС», ставка 22, ряд 3: ссылка аналога и исключённого несёт single, shown и ряд", async () => {
+    serveWork(workLineFixture({ position_item_id: OUR_PRICE_LINE_ID }));
+    renderSheet({ vat: "shown", vatRate: "22", seriesId: 3 });
+    await opened();
+    const analog = await screen.findByTestId("analog-8001");
+    const query = `vat_mode=single&single_rate=22&panel_vat=shown&inflation_series_id=3&panel_inflation=3&kp_line=${OUR_PRICE_LINE_ID}`;
+    expect(within(analog).getByRole("link", { name: /Открыть в смете/ })).toHaveAttribute(
+      "href",
+      `/contracts/14/lines/8001?${query}`
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Исключены \(/ }));
+    expect(hrefOf("excluded-8101")).toBe(`/contracts/15/lines/8101?${query}`);
+  });
+
+  it("«без НДС» и без ряда (отказ приведения отдаёт seriesId = null): net и ни одного параметра ряда", async () => {
+    serveWork(workLineFixture({ position_item_id: OUR_PRICE_LINE_ID }));
+    renderSheet({ vat: "net", vatRate: "22", seriesId: null });
+    await opened();
+    const analog = await screen.findByTestId("analog-8001");
+    expect(within(analog).getByRole("link", { name: /Открыть в смете/ })).toHaveAttribute(
+      "href",
+      `/contracts/14/lines/8001?vat_mode=net&panel_vat=net&kp_line=${OUR_PRICE_LINE_ID}`
+    );
+  });
+
+  it("строка без аналогов только с исключёнными (no_history_reason = excluded): ссылка у исключённого тоже", async () => {
+    serveWork(
+      workLineFixture({ position_item_id: OUR_PRICE_LINE_ID, work_rung: null, no_history_reason: "excluded" })
+    );
+    renderSheet({ vat: "net", vatRate: null, seriesId: null });
+    await opened();
+    const excluded = await screen.findByTestId("excluded-8101");
+    expect(within(excluded).getByRole("link", { name: /Открыть в смете/ })).toHaveAttribute(
+      "href",
+      `/contracts/15/lines/8101?vat_mode=net&panel_vat=net&kp_line=${OUR_PRICE_LINE_ID}`
+    );
   });
 });

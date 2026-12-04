@@ -46,6 +46,8 @@ interface ExcludedAnalogsProps {
   ids: LineIds;
   /** Семья строки КП: называется в подтверждении снятия «ошибки в цене». */
   family?: string | null;
+  /** Адрес «Открыть в смете» для исключённого аналога (договор, строка); нет — ссылки нет. */
+  openHref?: (contractId: number, analogId: number) => string;
 }
 
 /**
@@ -53,7 +55,7 @@ interface ExcludedAnalogsProps {
  * стояли бы в аналогах, с отметками по отдельности и их «Снять». У строки без ступени список раскрыт
  * сразу: это всё, что есть у строки. Нет исключённых — блока нет.
  */
-export function ExcludedAnalogs({ items, workRung, vat, canEdit, ids, family = null }: ExcludedAnalogsProps) {
+export function ExcludedAnalogs({ items, workRung, vat, canEdit, ids, family = null, openHref }: ExcludedAnalogsProps) {
   const clear = useClearMark();
   const [pendingClear, setPendingClear] = useState<ExcludedAnalog | null>(null);
   if (items.length === 0) return null;
@@ -102,7 +104,12 @@ export function ExcludedAnalogs({ items, workRung, vat, canEdit, ids, family = n
         <p className="break-words text-fg-secondary" title={item.title}>
           {item.title}
         </p>
-        <LineWhere article={item.article} chapterPath={item.chapter_path} scope="contract" />
+        <LineWhere
+          article={item.article}
+          chapterPath={item.chapter_path}
+          scope="contract"
+          openHref={openHref?.(item.contract_id, item.analog_id)}
+        />
         {workKey !== null && stepKey(item.step) !== workKey && (
           <div className="flex flex-wrap gap-1.5">
             <Badge variant="outline" className="h-auto whitespace-normal py-0.5 text-left">
