@@ -18,6 +18,8 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy.orm import Session
 
 from auth import require_admin
+from crud import comparison as crud_comparison
+from crud import contract_line as crud_contract_line
 from crud import contracts as crud_contracts
 from crud import tender_awards as crud_tender_awards
 from crud.common import DomainError
@@ -188,6 +190,37 @@ def get_contract(contract_id: int, db: Session = Depends(get_db)):
     """Карточка договора: реквизиты, класс, текущие сметы."""
     try:
         return decimal_json(crud_contracts.get_contract_dict(db, contract_id))
+    except DomainError as e:
+        _raise(e)
+
+
+@router.get("/{contract_id}/lines/{position_item_id}")
+def get_contract_line(
+    contract_id: int,
+    position_item_id: int,
+    vat_mode: str = Query(default=crud_comparison.VAT_MODE_OWN),
+    single_rate: Decimal | None = Query(default=None),
+    inflation_series_id: int | None = Query(default=None),
+    target_month: str | None = Query(default=None, description="YYYY-MM"),
+    kp_line: int | None = Query(default=None, description="Строка КП, из панели которой пришли"),
+    db: Session = Depends(get_db),
+):
+    """Ветка строки в смете договора: путь разделов и записи раздела (спека
+    «Строка в смете договора» §2). Проверки `vat_mode`, `single_rate`, ряда и месяца —
+    те же функции и тексты, что у сравнения; права — любой вошедший."""
+    try:
+        return decimal_json(
+            crud_contract_line.build_contract_line(
+                db,
+                contract_id,
+                position_item_id,
+                vat_mode=vat_mode,
+                single_rate=single_rate,
+                inflation_series_id=inflation_series_id,
+                target_month=crud_comparison.parse_target_month_param(target_month),
+                kp_line_id=kp_line,
+            )
+        )
     except DomainError as e:
         _raise(e)
 
