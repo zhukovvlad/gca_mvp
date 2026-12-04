@@ -12,10 +12,13 @@ import {
   OUR_PRICE_ROUND_ID,
   OUR_PRICE_TENDER_ID,
   nodeTotalsFixture,
+  ourPriceAnalogFixture,
   ourPriceLineFixture,
+  ourPriceLineViewFixture,
   ourPriceOfferFixture,
   ourPriceTreeOfferFixture,
   sampleTenderCard,
+  workLineFixture,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders, waitForDialogFocus } from "@/test/utils";
@@ -25,6 +28,7 @@ import type { MoneyPair, OurPriceLine, OurPriceOffer, TenderCard } from "@/types
 import OurPriceOfferPage from "./OurPriceOfferPage";
 import {
   EMPTY_REASON_LABEL,
+  ERROR_TITLE,
   errorLabel,
   FILTER_LABEL,
   KP_FILE_BLOCKED_NOTE,
@@ -1366,5 +1370,93 @@ describe("дерево статей и разделов", () => {
     await loaded();
     fireEvent.click(screen.getByTestId("line-3"));
     expect(screen.getByTestId("offer-page")).toHaveAttribute("data-open-line", "3");
+  });
+});
+
+describe("параметр line: открытая строка живёт в адресе", () => {
+  const articleOpen = (key: string) => screen.getByTestId(`article-toggle-${key}`).getAttribute("aria-expanded");
+
+  it("?line= строки вложенной категории (category_id != article_id): панель этой строки, раскрыт корень article_id", async () => {
+    serve(ourPriceTreeOfferFixture());
+    renderPage("?line=1");
+    await loaded();
+    expect(screen.getByTestId("offer-page")).toHaveAttribute("data-open-line", "1");
+    expect(articleOpen("11")).toBe("true");
+    expect(articleOpen("12")).toBe("false");
+    expect(screen.queryByTestId("article-toggle-31")).not.toBeInTheDocument();
+  });
+
+  it("?line= строки «Нераспределённого»: раскрыто оно", async () => {
+    serve(ourPriceTreeOfferFixture());
+    renderPage("?line=7");
+    await loaded();
+    expect(screen.getByTestId("offer-page")).toHaveAttribute("data-open-line", "7");
+    expect(articleOpen("unallocated")).toBe("true");
+    expect(articleOpen("11")).toBe("false");
+  });
+
+  it("неизвестная строка: панели нет, ошибки нет", async () => {
+    serve(ourPriceTreeOfferFixture());
+    renderPage("?line=999");
+    await loaded();
+    expect(screen.getByTestId("offer-page")).not.toHaveAttribute("data-open-line");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText(ERROR_TITLE)).not.toBeInTheDocument();
+  });
+
+  it("явный ?article= сильнее статьи строки", async () => {
+    serve(ourPriceTreeOfferFixture());
+    renderPage("?line=1&article=12");
+    await loaded();
+    expect(screen.getByTestId("offer-page")).toHaveAttribute("data-open-line", "1");
+    expect(articleOpen("12")).toBe("true");
+    expect(articleOpen("11")).toBe("false");
+  });
+
+  it("открытие строки из таблицы пишет line в адрес; закрытие панели снимает его", async () => {
+    serve(ourPriceTreeOfferFixture());
+    renderPage("?article=11");
+    await loaded();
+    fireEvent.click(screen.getByTestId("line-3"));
+    await waitFor(() => expect(screen.getByTestId("loc")).toHaveTextContent("line=3"));
+    expect(screen.getByTestId("loc")).toHaveTextContent("article=11");
+    expect(screen.getByTestId("offer-page")).toHaveAttribute("data-open-line", "3");
+
+    fireEvent.click(within(await screen.findByTestId("line-sheet")).getByRole("button", { name: "Закрыть" }));
+    await waitFor(() => expect(screen.getByTestId("loc")).not.toHaveTextContent("line="));
+    expect(screen.getByTestId("loc")).toHaveTextContent("article=11");
+    expect(screen.getByTestId("offer-page")).not.toHaveAttribute("data-open-line");
+  });
+
+  it("переход к соседнему участнику: адрес без line, панель закрыта", async () => {
+    renderPage("?article=11&line=5001&vat=shown");
+    await loaded();
+    expect(screen.getByTestId("offer-page")).toHaveAttribute("data-open-line", "5001");
+    const link = screen.getByTestId("participant-switcher").querySelector("a");
+    expect(link).not.toBeNull();
+    fireEvent.click(link as HTMLElement);
+    await waitFor(() => expect(screen.getByTestId("loc")).toHaveTextContent("/offers/7003"));
+    await loaded();
+    expect(screen.getByTestId("loc")).not.toHaveTextContent("line=");
+    expect(screen.getByTestId("loc")).toHaveTextContent("vat=shown");
+    expect(screen.getByTestId("offer-page")).not.toHaveAttribute("data-open-line");
+  });
+
+  it("отказ приведения: панель идёт без ряда, и ссылка аналога «Открыть в смете» — тоже без inflation_series_id", async () => {
+    handlerState.ourPriceRefusal = "amendment_date_missing";
+    server.use(
+      http.get("/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId/lines/:positionItemId", () =>
+        HttpResponse.json({
+          ...ourPriceLineViewFixture(),
+          line: workLineFixture({ position_item_id: 5001 }),
+          analogs: [ourPriceAnalogFixture({ analog_id: 8001, contract_id: 14 })],
+        })
+      )
+    );
+    renderPage("?inflation=3&line=5001");
+    await loaded();
+    const analog = await screen.findByTestId("analog-8001");
+    const href = within(analog).getByRole("link", { name: /Открыть в смете/ }).getAttribute("href");
+    expect(href).toBe("/contracts/14/lines/8001?vat_mode=net&panel_vat=net&kp_line=5001");
   });
 });

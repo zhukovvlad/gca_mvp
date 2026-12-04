@@ -65,6 +65,7 @@ import type {
   ClearCategoryOverrideInput,
   ComparisonParams,
   ContractFromAwardInput,
+  ContractLineParams,
   ContractInput,
   ContractorInput,
   Decimal,
@@ -568,6 +569,33 @@ export function useContract(id: number | undefined) {
     queryKey: qk.contracts.card(id ?? 0),
     queryFn: () => contractsApi.get(id as number),
     enabled: id !== undefined,
+  });
+}
+
+/**
+ * Ветка строки в смете договора (спека «Строка в смете договора» §3.3).
+ *
+ * `placeholderData` держит прошлый ответ на время нового запроса — серый слой над
+ * цифрами, а не скелет. Прошлый ответ берётся ТОЛЬКО той же строки того же договора:
+ * чужая строка под слоем показала бы чужие цифры. Раз данные могут описывать прошлый
+ * адрес, потребитель обязан молчать с записью разрешённых значений в адрес, пока
+ * `isPlaceholderData` истинно (`docs/TECH_DEBT.md`, запись 16).
+ */
+export function useContractLine(
+  contractId: number,
+  positionItemId: number,
+  params: ContractLineParams
+) {
+  return useQuery({
+    queryKey: qk.contracts.line(contractId, positionItemId, params),
+    queryFn: () => contractsApi.line(contractId, positionItemId, params),
+    retry: false,
+    placeholderData: (previous, previousQuery) => {
+      const key = previousQuery?.queryKey;
+      return key !== undefined && key[2] === contractId && key[3] === positionItemId
+        ? previous
+        : undefined;
+    },
   });
 }
 

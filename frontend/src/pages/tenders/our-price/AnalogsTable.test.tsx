@@ -48,6 +48,7 @@ function renderTable(props: Partial<AnalogsTableProps> = {}) {
       zoneScope={props.zoneScope ?? "own"}
       ids={IDS}
       formLabel={FORM}
+      openHref={props.openHref}
     />
   );
 }
@@ -759,5 +760,31 @@ describe("колонки отпущенных параметров", () => {
       analogs: [ourPriceAnalogFixture({ analog_id: 1, released_values: [released("W8", true)] })],
     });
     expect(screen.queryByTestId("analog-released-1")).not.toBeInTheDocument();
+  });
+});
+
+describe("«Открыть в смете» у карточки аналога", () => {
+  const openHref = (contractId: number, analogId: number) => `/contracts/${contractId}/lines/${analogId}?kp_line=5001`;
+
+  it("ссылка из openHref(contract_id, analog_id): в новой вкладке, rel с noopener", () => {
+    renderTable({ analogs: [ourPriceAnalogFixture({ analog_id: 1, contract_id: 14 })], openHref });
+    const link = within(screen.getByTestId("analog-1")).getByRole("link", { name: /Открыть в смете/ });
+    expect(link).toHaveAttribute("href", "/contracts/14/lines/1?kp_line=5001");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+  });
+
+  it("у аналога без chapter_path и статьи ссылка тоже есть", () => {
+    renderTable({
+      analogs: [ourPriceAnalogFixture({ analog_id: 2, contract_id: 15, article: null, chapter_path: [] })],
+      openHref,
+    });
+    const link = within(screen.getByTestId("analog-2")).getByRole("link", { name: /Открыть в смете/ });
+    expect(link).toHaveAttribute("href", "/contracts/15/lines/2?kp_line=5001");
+  });
+
+  it("без openHref ссылки нет", () => {
+    renderTable({ analogs: [ourPriceAnalogFixture({ analog_id: 3 })] });
+    expect(screen.queryByRole("link", { name: /Открыть в смете/ })).not.toBeInTheDocument();
   });
 });

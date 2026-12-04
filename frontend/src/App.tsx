@@ -12,6 +12,7 @@ import AdminUserCreate from "@/pages/admin/AdminUserCreate";
 import AdminUsers from "@/pages/admin/AdminUsers";
 import ComparePage from "@/pages/compare/ComparePage";
 import ContractCardPage from "@/pages/contracts/ContractCardPage";
+import ContractLinePage from "@/pages/contracts/ContractLinePage";
 import ContractsPage from "@/pages/contracts/ContractsPage";
 import FamiliesPage from "@/pages/families/FamiliesPage";
 import ObjectCardPage from "@/pages/objects/ObjectCardPage";
@@ -90,6 +91,11 @@ export default function App() {
                 <Route path="/objects/:objectId" element={<ObjectCardPage />} />
                 <Route path="/contracts" element={<ContractsPage />} />
                 <Route path="/contracts/:contractId" element={<ContractCardPage />} />
+                {/* Строка в смете договора: ветка строки, цены считает сервер (спека 2026-12-04). */}
+                <Route
+                  path="/contracts/:contractId/lines/:positionItemId"
+                  element={<ContractLinePage />}
+                />
                 {/*
                   Тендеры (спека 2026-08-26-tenders-contour §2.13) — чтение
                   доступно и `member` (§3), тем же решением §6.2, что у

@@ -277,7 +277,12 @@ export function SuspectItem({ item, focused, onChanged }: SuspectItemProps) {
         <Block title={BLOCK_NEIGHBORS} open={neighborsOpen} onOpenChange={setNeighborsOpen} testId={`block-neighbors-${item.position_item_id}`}>
           <NeighborsTable rows={item.neighbors} />
           <p className="text-2xs text-fg-tertiary">{gross ? NEIGHBORS_NOTE_GROSS : NEIGHBORS_NOTE}</p>
-          <LineWhere article={item.where.article} chapterPath={item.where.chapter_path} scope="contract" />
+          <LineWhere
+            article={item.where.article}
+            chapterPath={item.where.chapter_path}
+            scope="contract"
+            openHref={`/contracts/${item.contract.id}/lines/${item.position_item_id}`}
+          />
         </Block>
       )}
       {item.prices !== null && (

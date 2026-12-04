@@ -97,6 +97,8 @@ export interface AnalogsTableProps {
   ids: LineIds;
   /** Строка формы словами для окна тендерной отметки: «наименование, единица». */
   formLabel: string;
+  /** Адрес «Открыть в смете» для аналога (договор, строка); нет — ссылки нет. */
+  openHref?: (contractId: number, analogId: number) => string;
 }
 
 const DASH = "—";
@@ -239,6 +241,7 @@ export function AnalogsTable({
   canLump = false,
   ids,
   formLabel,
+  openHref,
 }: AnalogsTableProps) {
   const [open, setOpen] = useState(false);
   const [pendingLump, setPendingLump] = useState<OurPriceAnalog | null>(null);
@@ -420,7 +423,12 @@ export function AnalogsTable({
                   })}
                 </dl>
               )}
-              <LineWhere article={a.article} chapterPath={a.chapter_path} scope="contract" />
+              <LineWhere
+                article={a.article}
+                chapterPath={a.chapter_path}
+                scope="contract"
+                openHref={openHref?.(a.contract_id, a.analog_id)}
+              />
               {canChoose && a.selectable && a.analog_id !== pinnedAnalogId && (
                 <div className="flex flex-wrap items-center gap-2">
                   <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onChoose(a.analog_id)}>

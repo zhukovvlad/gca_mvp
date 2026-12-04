@@ -515,7 +515,11 @@ describe("панель работы: «где строка»", () => {
     const where = screen.getByTestId("sheet-where");
     expect(within(where).queryByTestId("line-where")).not.toBeInTheDocument();
     expect(within(where).getByTestId("line-zone-block")).toBeInTheDocument();
-    expect(within(screen.getByTestId("analog-8001")).queryByTestId("line-where")).not.toBeInTheDocument();
+    // У аналога без статьи и пути блок «где строка» остаётся ради входа «Открыть в смете»: без списков.
+    const analog = within(screen.getByTestId("analog-8001"));
+    expect(analog.queryByTestId("where-article")).not.toBeInTheDocument();
+    expect(analog.queryByTestId("where-path")).not.toBeInTheDocument();
+    expect(analog.getByRole("link", { name: /Открыть в смете/ })).toBeInTheDocument();
   });
 });
 

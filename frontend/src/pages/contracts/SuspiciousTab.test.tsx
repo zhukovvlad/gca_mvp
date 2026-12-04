@@ -525,3 +525,16 @@ describe("пример без цен группы и с чужой базой Н
     expect(within(item).getByTestId("block-neighbors-5001")).toHaveTextContent("НДС сметы не известен");
   });
 });
+
+describe("«Открыть в смете» у подозрительной строки", () => {
+  it("ссылка у блока «где строка»: /contracts/{договор}/lines/{строка} без параметров, в новой вкладке", async () => {
+    installServer();
+    renderTab();
+    const item = await screen.findByTestId("suspect-5001");
+    await openBlock("Строки рядом в смете", item);
+    const link = within(within(item).getByTestId("line-where")).getByRole("link", { name: /Открыть в смете/ });
+    expect(link).toHaveAttribute("href", "/contracts/14/lines/5001");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+  });
+});

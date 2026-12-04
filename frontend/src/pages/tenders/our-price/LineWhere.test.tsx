@@ -74,4 +74,33 @@ describe("«где строка»", () => {
     const { container } = render(<LineWhere article={undefined} chapterPath={[]} />);
     expect(container).toBeEmptyDOMElement();
   });
+
+  it("openHref: «Открыть в смете» в строке подписи «в смете договора», в новой вкладке, rel с noopener", () => {
+    render(
+      <LineWhere
+        article={null}
+        chapterPath={chapterPathFixture("Здание")}
+        scope="contract"
+        openHref="/contracts/14/lines/8001?vat_mode=net&panel_vat=net&kp_line=5001"
+      />
+    );
+    const link = within(screen.getByTestId("line-where")).getByRole("link", { name: /Открыть в смете/ });
+    expect(link).toHaveAttribute("href", "/contracts/14/lines/8001?vat_mode=net&panel_vat=net&kp_line=5001");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(link.parentElement).toHaveTextContent("в смете договора");
+  });
+
+  it("openHref при пустом пути и без статьи: подпись со ссылкой без списка — вход остаётся", () => {
+    render(<LineWhere article={null} chapterPath={[]} scope="contract" openHref="/contracts/14/lines/8001" />);
+    const where = screen.getByTestId("line-where");
+    expect(within(where).getByText("в смете договора")).toBeInTheDocument();
+    expect(within(where).getByRole("link", { name: /Открыть в смете/ })).toHaveAttribute("href", "/contracts/14/lines/8001");
+    expect(screen.queryByTestId("where-path")).not.toBeInTheDocument();
+  });
+
+  it("без openHref ссылки нет", () => {
+    render(<LineWhere article={null} chapterPath={chapterPathFixture("Здание")} scope="contract" />);
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
 });

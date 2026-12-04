@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { Breadcrumbs } from "@/components/ui-domain/Breadcrumbs";
 import { EmptyState } from "@/components/ui-domain/EmptyState";
 import { Skeleton } from "@/components/ui-domain/Skeleton";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useCurrentUser } from "@/hooks/useAuth";
+import { parseId } from "@/lib/urlParams";
 import { apiErrorDetail, useOurPriceOffer, useTender } from "@/services/queries";
 import { qk } from "@/services/queryKeys";
 
@@ -36,6 +37,7 @@ import {
   offerSubtitle,
 } from "./ourPriceCopy";
 import {
+  articleKey,
   inflationRefusalCode,
   useKeptData,
   useUrlSwitches,
@@ -48,8 +50,9 @@ import { RecalcOverlay } from "./RecalcOverlay";
 /**
  * Разбор участника «Против нашей цены» (спека 4а §2.14): путь и переключатель
  * участников, плитки-фильтры, полоса ₽/м², статьи с раскрытием по строкам. Состояние —
- * в адресе: `?vat=`, `?inflation=` (как на экране этапа) и `?article=` — статья,
- * раскрытая при входе. Кнопки других участников берутся из карточки тендера: эндпоинт
+ * в адресе: `?vat=`, `?inflation=` (как на экране этапа), `?article=` — статья,
+ * раскрытая при входе, и `?line=` — открытая панель строки (без `?article=` при входе
+ * раскрывается корень статьи этой строки). Кнопки других участников берутся из карточки тендера: эндпоинт
  * этапа тяжёлый, и звать его ради имён значило бы удвоить нагрузку.
  */
 export default function OurPriceOfferPage() {
@@ -76,13 +79,25 @@ export default function OurPriceOfferPage() {
   );
 
   const [filter, setFilter] = useState<OfferFilter>("all");
-  const [openLine, setOpenLine] = useState<number | null>(null);
-  // Страница не пересоздаётся при смене участника: фильтр плиток и открытая строка — его, не соседа.
+  const [, setSearchParams] = useSearchParams();
+  const lineParam = parseId(searchParams.get("line"));
+  // Строка, с которой экран открыли: от неё зависит статья, раскрытая при входе; клики по строкам её не меняют.
+  const [entryLine, setEntryLine] = useState(lineParam);
+  // Страница не пересоздаётся при смене участника: фильтр плиток и строка входа — его, не соседа
+  // (открытая строка в адресе: `offerHref` строится из `switches`, где `line` нет).
   const [stateOfOffer, setStateOfOffer] = useState(offerId);
   if (stateOfOffer !== offerId) {
     setStateOfOffer(offerId);
     setFilter("all");
-    setOpenLine(null);
+    setEntryLine(lineParam);
+  }
+
+  /** Открытая строка живёт в адресе: открытие пишет `line`, закрытие снимает (`replace`). */
+  function setOpenLine(id: number | null) {
+    const next = new URLSearchParams(searchParams);
+    if (id === null) next.delete("line");
+    else next.set("line", String(id));
+    setSearchParams(next, { replace: true });
   }
 
   const backLink = <Link to={`/tenders/${tenderId}`} className={buttonVariants()}>{BACK_LABEL}</Link>;
@@ -110,6 +125,10 @@ export default function OurPriceOfferPage() {
 
   const { tender, round } = data;
   const participant = data.participants[0];
+  // Строки нет среди строк разбора — экран без панели и без ошибки.
+  const openLine = lineParam !== null && data.lines.some((l) => l.position_item_id === lineParam) ? lineParam : null;
+  const entryRow = entryLine === null ? undefined : data.lines.find((l) => l.position_item_id === entryLine);
+  const initialArticle = searchParams.get("article") ?? (entryRow === undefined ? null : articleKey(entryRow.article_id));
   // Переключатель недоступен (база НДС участника неизвестна) — показ нетто, что бы ни стояло в адресе.
   const vatToggleEnabled = participant.vat_rate !== null;
   const view: VatView = vatToggleEnabled ? urlView : "net";
@@ -251,7 +270,7 @@ export default function OurPriceOfferPage() {
             offer={data}
             vat={view}
             filter={filter}
-            initialOpen={searchParams.get("article")}
+            initialOpen={initialArticle}
             rateClass={tender.rate_class.title}
             canResolve={currentUser?.role === "admin"}
             onOpenLine={setOpenLine}

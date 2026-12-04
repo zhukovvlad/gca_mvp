@@ -4736,3 +4736,106 @@ export interface ObjectCard {
   tenders: ObjectCardTender[];
   contracts: ObjectCardContract[];
 }
+
+// ---------------------------------------------------------------------------
+//  Строка в смете договора (спека 2026-12-04-contract-estimate-line §2.3)
+// ---------------------------------------------------------------------------
+//
+//  Форма — зеркало `backend/crud/contract_line.py::build_contract_line`. Деньги,
+//  объём и коэффициент — decimal-СТРОКИ (`decimal_json`), в `number` не переводятся.
+
+/** Раздел сметы: строка пути или подраздел среди записей раздела строки. */
+export interface ContractLineChapterRow {
+  position_item_id: number;
+  kind: "chapter";
+  number: string | null;
+  title: string;
+  total: Decimal | null;
+}
+
+/** Запись раздела строки; `is_target` — ровно у одной. */
+export interface ContractLineItemRow {
+  position_item_id: number;
+  kind: "item";
+  number: string | null;
+  title: string;
+  unit: string | null;
+  quantity: Decimal | null;
+  unit_materials: Decimal | null;
+  unit_works: Decimal | null;
+  unit_total: Decimal | null;
+  total: Decimal | null;
+  is_target: boolean;
+}
+
+/** Строка КП, из панели которой пришли (`kp_line`). */
+export interface ContractLineOrigin {
+  kp_line_id: number;
+  title: string;
+  unit: string | null;
+  /** Цена за единицу в режиме НДС ответа; по инфляции не приводится. */
+  price: Decimal | null;
+  contractor_title: string | null;
+  tender: { id: number; tender_number: string | null; title: string };
+  round: { id: number; stage_no: number };
+  offer_id: number;
+  /** Ставка участника (как `participant.vat_rate` экрана участника). */
+  kp_rate: Decimal | null;
+  /** Месяц этапа `ГГГГ-ММ`. */
+  target_month: string | null;
+}
+
+export interface ContractLine {
+  contract: {
+    id: number;
+    number: string;
+    object_title: string;
+    contractor_title: string;
+    rate_class_title: string | null;
+    signed_date: string | null;
+  };
+  estimate: {
+    id: number;
+    amendment_no: number | null;
+    loaded_on: string | null;
+    total_with_vat: Decimal | null;
+    vat_rate: Decimal | null;
+    latest: boolean;
+    latest_estimate: { amendment_no: number | null; loaded_on: string | null } | null;
+  };
+  line_id: number;
+  path: ContractLineChapterRow[];
+  rows: Array<ContractLineChapterRow | ContractLineItemRow>;
+  prices: {
+    vat_mode: ComparisonVatMode;
+    single_rate: Decimal | null;
+    base_rate: Decimal | null;
+    rate_options: Decimal[];
+    own_only: boolean;
+  };
+  inflation: {
+    series_id: number;
+    series_name: string;
+    target_month: string;
+    factor: Decimal;
+  } | null;
+  inflation_refusal: { code: string; detail: string } | null;
+  origin: ContractLineOrigin | null;
+}
+
+/** Параметры адреса запроса ветки строки (спека §2.1). */
+export interface ContractLineParams {
+  vat_mode?: ComparisonVatMode;
+  single_rate?: string;
+  inflation_series_id?: number;
+  target_month?: string;
+  kp_line?: number;
+}
+
+/** Контекст возврата в отказе `line_not_found` и т. п. (спека §2.2). */
+export interface ReturnTo {
+  tender_id: number;
+  round_id: number;
+  offer_id: number;
+  kp_line_id: number;
+}

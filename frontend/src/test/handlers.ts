@@ -6,6 +6,8 @@ import {
   sampleAdminUsers,
   sampleComparison,
   sampleContractCard,
+  sampleContractLine,
+  sampleContractLineOrigin,
   sampleContractors,
   sampleContracts,
   sampleFailedJob,
@@ -360,6 +362,8 @@ interface HandlerState {
   positionsPendingReview: number;
   /** Последний запрос выгрузки: по нему тест проверяет, что фильтры доехали. */
   lastReportRequest: { report: string; params: Record<string, string> } | null;
+  /** Строки запросов ветки строки в смете договора (`?…`), по порядку — для утверждений об адресе. */
+  contractLineRequests: string[];
   /**
    * Переопределяет `estimates[]` ответа `GET /contracts/:id`, когда задано
    * (находка ревью PR #16 — счёт решений в диалоге замены обязан быть тем,
@@ -2127,6 +2131,7 @@ export const handlerState: HandlerState = {
   matrixOutcome: "rows",
   positionsPendingReview: 0,
   lastReportRequest: null,
+  contractLineRequests: [],
   contractCardEstimatesOverride: null,
   lastAwardContract: null,
   lastUnlinkedContractId: null,
@@ -2833,6 +2838,7 @@ export function resetHandlerState() {
   handlerState.matrixOutcome = "rows";
   handlerState.positionsPendingReview = 0;
   handlerState.lastReportRequest = null;
+  handlerState.contractLineRequests = [];
   handlerState.contractCardEstimatesOverride = null;
   handlerState.contractCardFails = false;
   handlerState.lastAwardContract = null;
@@ -3947,6 +3953,54 @@ export const handlers = [
   http.get("/api/v1/contracts/:id/import-jobs", () =>
     HttpResponse.json([...sampleImportJobs, sampleFailedJob, sampleRunningJob])
   ),
+  /**
+   * Ветка строки в смете договора. Режим, ставка, ряд и месяц отражаются в ответе эхом —
+   * без этого тест не отличил бы «страница прочитала адрес» от «пришёл один и тот же
+   * ответ»; цены от режима не пересчитываются (их считает сервер, крестики — в его тестах).
+   * Месяц без `target_month` — по этапу строки КП, иначе «2025-08».
+   */
+  http.get("/api/v1/contracts/:contractId/lines/:positionItemId", ({ params, request }) => {
+    const url = new URL(request.url);
+    handlerState.contractLineRequests.push(url.search);
+    if (Number(params.contractId) !== sampleContractLine.contract.id) {
+      return HttpResponse.json({ detail: "Договор не найден." }, { status: 404 });
+    }
+    if (Number(params.positionItemId) !== sampleContractLine.line_id) {
+      return HttpResponse.json(
+        { detail: { code: "line_not_found", message: "Строки нет в смете договора." } },
+        { status: 404 }
+      );
+    }
+    const kpLine = url.searchParams.get("kp_line");
+    if (kpLine !== null && Number(kpLine) !== sampleContractLineOrigin.kp_line_id) {
+      return HttpResponse.json(
+        { detail: { code: "kp_line_not_found", message: "Строки КП нет." } },
+        { status: 404 }
+      );
+    }
+    const vatMode = (url.searchParams.get("vat_mode") ?? "own") as ComparisonVatMode;
+    const seriesId = url.searchParams.get("inflation_series_id");
+    const series = sampleInflationSeries.find((row) => String(row.id) === seriesId);
+    const origin = kpLine === null ? null : sampleContractLineOrigin;
+    return HttpResponse.json({
+      ...sampleContractLine,
+      prices: {
+        ...sampleContractLine.prices,
+        vat_mode: vatMode,
+        single_rate:
+          vatMode === "single" ? (url.searchParams.get("single_rate") ?? origin?.kp_rate ?? "20") : null,
+      },
+      inflation: series
+        ? {
+            series_id: series.id,
+            series_name: series.name,
+            target_month: url.searchParams.get("target_month") ?? origin?.target_month ?? "2025-08",
+            factor: "1.1307",
+          }
+        : null,
+      origin,
+    });
+  }),
   http.get("/api/v1/contracts/:id", ({ params }) => {
     if (Number(params.id) !== sampleContractCard.id) {
       return HttpResponse.json({ detail: "Договор не найден." }, { status: 404 });

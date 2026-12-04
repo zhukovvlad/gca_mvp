@@ -18,6 +18,7 @@ import { PartsReference } from "./PartsReference";
 import { ReferencePanel } from "./ReferenceBlocks";
 import { ReferenceTargetCard, TargetCards } from "./TargetCards";
 import { targetAnalogId, type TargetStrategy } from "./targetSelection";
+import { contractLineHref } from "./ourPriceScreen";
 import { PARAMS_COPY } from "./paramsCopy";
 import { WorkParamsSection } from "./WorkParamsSection";
 
@@ -311,6 +312,9 @@ function PanelContent({
   onResetRule,
 }: PanelContentProps) {
   const { line } = data;
+  // «Открыть в смете» у аналогов: страница строки договора получает положение панели, с которым пришли цифры.
+  const openHref = (contractId: number, analogId: number) =>
+    contractLineHref({ contractId, analogId, kpLineId: line.position_item_id, vat, vatRate, seriesId });
   const stateText = lineStateLabel(line);
   // Просмотр правила пользователя (спека А12 §5 п. 4, 6): ничего не пишет, решений строки не показывает.
   const preview = data.rule?.preview ?? null;
@@ -413,6 +417,7 @@ function PanelContent({
             canEdit={canAct}
             ids={{ tenderId, roundId, offerId, kpItemId: line.position_item_id }}
             family={line.family}
+            openHref={openHref}
           />
         </Section>
       )}
@@ -452,6 +457,7 @@ function PanelContent({
           vat={vat}
           canEdit={canEdit}
           readOnly={ruleMode}
+          openHref={openHref}
         />
       )}
       {/* У строки со ступенью блок поправки стоит в «Сравнении» сразу под карточками (макет, состояние 3). */}
@@ -652,6 +658,8 @@ interface WorkComparisonProps {
   canEdit: boolean;
   /** Просмотр правила: кнопок цели, «комплект» и «не аналог» нет, поправка скрыта (спека А12 §5 п. 6). */
   readOnly?: boolean;
+  /** Адрес «Открыть в смете» для карточек аналогов и исключённых. */
+  openHref: (contractId: number, analogId: number) => string;
 }
 
 /**
@@ -669,6 +677,7 @@ function WorkComparison({
   vat,
   canEdit: canEditRaw,
   readOnly = false,
+  openHref,
 }: WorkComparisonProps) {
   const canEdit = canEditRaw && !readOnly;
   const put = usePutTarget(tenderId, roundId, offerId, seriesId);
@@ -753,6 +762,7 @@ function WorkComparison({
         zoneScope={scope}
         ids={ids}
         formLabel={markFormLabel(line.title, line.unit)}
+        openHref={openHref}
         onChoose={(analogId) => put.mutate({ positionItemId: line.position_item_id, kind: "analog", analogId })}
       />
       <ExcludedAnalogs
@@ -762,6 +772,7 @@ function WorkComparison({
         canEdit={canEdit}
         ids={ids}
         family={line.family}
+        openHref={openHref}
       />
     </Section>
   );

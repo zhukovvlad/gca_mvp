@@ -217,3 +217,31 @@ describe("movedOnText", () => {
     expect(movedOnText([], work(1, "own"))).toBeNull();
   });
 });
+
+describe("«Открыть в смете» у исключённого аналога", () => {
+  const openHref = (contractId: number, analogId: number) => `/contracts/${contractId}/lines/${analogId}?kp_line=5001`;
+
+  it("ссылка из openHref(contract_id, analog_id): в новой вкладке, rel с noopener", () => {
+    renderList([item(1, { contract_id: 14 })], { openHref });
+    open();
+    const link = within(screen.getByTestId("excluded-1")).getByRole("link", { name: /Открыть в смете/ });
+    expect(link).toHaveAttribute("href", "/contracts/14/lines/1?kp_line=5001");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+  });
+
+  it("у исключённого без chapter_path и статьи ссылка тоже есть", () => {
+    renderList([item(2, { contract_id: 15, article: null, chapter_path: [] })], { openHref });
+    open();
+    expect(within(screen.getByTestId("excluded-2")).getByRole("link", { name: /Открыть в смете/ })).toHaveAttribute(
+      "href",
+      "/contracts/15/lines/2?kp_line=5001"
+    );
+  });
+
+  it("без openHref ссылки нет", () => {
+    renderList([item(3)]);
+    open();
+    expect(screen.queryByRole("link", { name: /Открыть в смете/ })).not.toBeInTheDocument();
+  });
+});

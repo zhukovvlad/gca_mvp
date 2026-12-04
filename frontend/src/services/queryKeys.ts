@@ -1,6 +1,7 @@
 import type { ContractListParams } from "./api/domain";
 import type {
   ComparisonParams,
+  ContractLineParams,
   FamilyCategoryFilter,
   ContextsParams,
   GroupSelector,
@@ -68,6 +69,9 @@ export const qk = {
     list: (params?: ContractListParams) => ["contracts", "list", params ?? {}] as const,
     card: (id: number) => ["contracts", "card", id] as const,
     importJobs: (id: number) => ["contracts", "import-jobs", id] as const,
+    /** Ветка строки в смете: параметры адреса — часть ключа (другой месяц — другой ответ). */
+    line: (contractId: number, positionItemId: number, params: ContractLineParams) =>
+      ["contracts", "line", contractId, positionItemId, params] as const,
   },
 
   /** Подозрительные строки договоров: список по договору и счётчики (спека, раздел 3). */
