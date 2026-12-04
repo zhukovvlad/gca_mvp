@@ -58,10 +58,19 @@ export const SEGMENTED_GROUP_CLASS = "inline-flex overflow-hidden rounded-lg bor
  * Заливка `surface` названа ЯВНО, хотя на карточке она и так белая: та же обойма
  * стоит внутри акцентной группы поправки на инфляцию, и прозрачный `ghost`
  * пропустил бы зелёную подложку внутрь переключателя.
+ *
+ * Наведение (по макету — подложка `sunken`, текст `fg`) только на доступном
+ * сегменте (`enabled:`); `dark:`-вариант нужен, потому что у `ghost` свой
+ * `dark:hover:bg-muted/50`, специфичнее обычного `hover:`. Указатель: у базы
+ * `Button` `disabled:pointer-events-none` — стрелка и немая подсказка `title`
+ * недоступного сегмента; `disabled:pointer-events-auto` возвращает их, а клик по
+ * нативно `disabled` кнопке всё равно не срабатывает.
  */
 export const SEGMENTED_ITEM_CLASS =
-  "rounded-none border-l border-l-border-subtle bg-surface text-fg-secondary first:border-l-0 " +
-  "disabled:bg-surface-sunken disabled:text-fg-muted disabled:opacity-100";
+  "cursor-pointer rounded-none border-l border-l-border-subtle bg-surface text-fg-secondary first:border-l-0 " +
+  "enabled:hover:bg-surface-sunken enabled:hover:text-fg dark:enabled:hover:bg-surface-sunken " +
+  "disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-fg-muted disabled:opacity-100 " +
+  "disabled:pointer-events-auto";
 
 /**
  * Нажатый сегмент — ТЁМНАЯ заливка `--action`, а не светло-зелёная `accent-soft`.
@@ -69,7 +78,12 @@ export const SEGMENTED_ITEM_CLASS =
  * `accent-soft` на этом экране занят другим смыслом: им же покрашены чипы класса
  * объекта и ячейки отклонения вниз, и выбранный сегмент сливался с ними в один
  * «зелёный» уровень. Ховер прибит к той же заливке: `ghost` у `Button` иначе
- * перекрашивает нажатый сегмент в `muted` под курсором.
+ * перекрашивает нажатый сегмент в `muted` под курсором; в тёмной теме у `ghost`
+ * своё `dark:hover:bg-muted/50` специфичнее, поэтому `dark:`-ховер задан отдельно
+ * (иначе светлый текст на тёмной подложке исчезает). Модификаторы — те же
+ * `enabled:hover:`, что у `SEGMENTED_ITEM_CLASS`: тогда `cn` заменяет ховер сегмента
+ * этим, а с простым `hover:` выиграло бы более специфичное `enabled:hover:` сегмента.
  */
 export const SEGMENTED_ITEM_ACTIVE_CLASS =
-  "bg-action font-semibold text-action-text hover:bg-action-hover hover:text-action-text";
+  "bg-action font-semibold text-action-text enabled:hover:bg-action-hover enabled:hover:text-action-text " +
+  "dark:enabled:hover:bg-action-hover dark:enabled:hover:text-action-text";

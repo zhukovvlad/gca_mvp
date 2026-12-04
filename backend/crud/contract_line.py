@@ -81,6 +81,7 @@ def _contract_block(db: Session, contract_id: int) -> dict:
     return {
         "id": contract.id,
         "number": contract.contract_number,
+        "object_id": contract.object_id,
         "object_title": object_title,
         "contractor_title": contractor_title,
         "rate_class_title": rate_class_title,

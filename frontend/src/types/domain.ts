@@ -4789,6 +4789,7 @@ export interface ContractLine {
   contract: {
     id: number;
     number: string;
+    object_id: number;
     object_title: string;
     contractor_title: string;
     rate_class_title: string | null;

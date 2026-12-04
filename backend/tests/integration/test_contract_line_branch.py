@@ -211,6 +211,7 @@ def test_contract_block(client, db_session, factories):
 
     assert contract["id"] == scene.contract.id
     assert contract["number"] == scene.contract.contract_number
+    assert contract["object_id"] == scene.contract.object_id
     assert contract["object_title"] == scene.contract.object.title
     assert contract["contractor_title"] == scene.contract.contractor.title
     assert contract["rate_class_title"] == scene.contract.object.rate_class.title
