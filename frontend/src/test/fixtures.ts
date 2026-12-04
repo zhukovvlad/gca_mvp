@@ -1,6 +1,7 @@
 import type { AdminUser } from "@/types/admin";
 import type {
   AppSettings,
+  ContractLine,
   GroupPricesView,
   NeighborRow,
   NotErrorDecision,
@@ -4272,3 +4273,119 @@ export function sampleObjectCard(): ObjectCard {
     ],
   };
 }
+
+/**
+ * Ветка строки в смете договора (спека «Строка в смете договора» §2.3) — вымышленные
+ * данные. Раздел «5.2» внутри раздела «5»; найденная строка «Перегородки t=100» стоит
+ * между соседями; ряд подраздела без цен и строка с файловым нулём показывают разницу
+ * между «—» и «0,00» (Review Focus 1). Положение — «как в файле»: `own`, база 20 %,
+ * «Номинал»; строка пришла из панели КП со ставкой 22 %.
+ */
+export const sampleContractLine: ContractLine = {
+  contract: {
+    id: 1,
+    number: "Д-2026-0412",
+    object_title: "ЖК «Северный квартал», корпус 2",
+    contractor_title: "ООО «СтройМонолит»",
+    rate_class_title: "Жильё — комфорт",
+    signed_date: "2024-03-14",
+  },
+  estimate: {
+    id: 11,
+    amendment_no: null,
+    loaded_on: "2026-09-02",
+    total_with_vat: "9614827305.48",
+    vat_rate: "20",
+    latest: true,
+    latest_estimate: null,
+  },
+  line_id: 29932,
+  path: [
+    {
+      position_item_id: 29920,
+      kind: "chapter",
+      number: "5",
+      title: "Общестроительные работы - перегородки и стены",
+      total: "276131468.35",
+    },
+    {
+      position_item_id: 29930,
+      kind: "chapter",
+      number: "5.2",
+      title: "Устройство перегородок и стен надземной части",
+      total: "204625083.95",
+    },
+  ],
+  rows: [
+    {
+      position_item_id: 29931,
+      kind: "item",
+      number: "158",
+      title: "Перегородки из газобетона D600, t=50мм",
+      unit: "Кв. метр",
+      quantity: "1083.48",
+      unit_materials: "488.69",
+      unit_works: "2446.94",
+      unit_total: "2935.63",
+      total: "3180696.39",
+      is_target: false,
+    },
+    {
+      position_item_id: 29932,
+      kind: "item",
+      number: "159",
+      title: "Перегородки из газобетона D600, t=100мм",
+      unit: "Кв. метр",
+      quantity: "8054.58",
+      unit_materials: "977.38",
+      unit_works: "1571.70",
+      unit_total: "2549.08",
+      total: "20531768.79",
+      is_target: true,
+    },
+    {
+      position_item_id: 29933,
+      kind: "item",
+      number: "160",
+      title: "Монтаж каркаса под обшивку",
+      unit: "Кв. метр",
+      quantity: "179.5",
+      unit_materials: null,
+      unit_works: "0.00",
+      unit_total: null,
+      total: "825170.48",
+      is_target: false,
+    },
+    {
+      position_item_id: 29934,
+      kind: "chapter",
+      number: "5.2.1",
+      title: "Обшивка и отделка перегородок",
+      total: "14143842.15",
+    },
+  ],
+  prices: {
+    vat_mode: "own",
+    single_rate: null,
+    base_rate: "20",
+    rate_options: ["20", "22"],
+    own_only: false,
+  },
+  inflation: null,
+  inflation_refusal: null,
+  origin: null,
+};
+
+/** Строка КП, из панели которой пришли: ставка 22 %, этап приведён к августу 2025. */
+export const sampleContractLineOrigin: NonNullable<ContractLine["origin"]> = {
+  kp_line_id: 7001,
+  title: "Перегородки из газобетона D600, t=100мм",
+  unit: "Кв. метр",
+  price: "3264.11",
+  contractor_title: "ООО «Альфа Строй»",
+  tender: { id: 5, tender_number: "101-ТУ", title: "Генеральный подряд" },
+  round: { id: 8, stage_no: 2 },
+  offer_id: 31,
+  kp_rate: "22",
+  target_month: "2025-08",
+};

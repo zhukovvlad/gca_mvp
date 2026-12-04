@@ -16,16 +16,9 @@ import {
   SEGMENTED_ITEM_CLASS,
 } from "@/components/ui-domain/controlStyles";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { formatDate, formatSharePercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { VatModeControls } from "@/components/vat/VatModeControls";
 import { InflationControls } from "@/components/inflation/InflationControls";
 import { InflationLevelsBar } from "@/components/inflation/InflationLevelsBar";
 import { InflationRefusalBanner } from "@/components/inflation/InflationRefusalBanner";
@@ -37,7 +30,7 @@ import {
 import { useCurrentUser } from "@/hooks/useAuth";
 import { coefficientLevel } from "@/lib/inflation";
 import { ContractCostChart } from "./ContractCostChart";
-import { AREA_MISSING_LABEL, BUCKET_LABELS, REASON_LABELS, VAT_MODE_LABELS } from "./labels";
+import { AREA_MISSING_LABEL, BUCKET_LABELS, REASON_LABELS } from "./labels";
 import {
   apiErrorCode,
   apiErrorContext,
@@ -1075,63 +1068,13 @@ export default function ComparePage() {
                 </div>
               </div>
 
-              <div className={CONTROL_CELL_CLASS}>
-                <span className={CONTROL_LABEL_CLASS}>НДС</span>
-                <div role="group" aria-label="Режим НДС" className={SEGMENTED_GROUP_CLASS}>
-                  {(Object.keys(VAT_MODE_LABELS) as ComparisonVatMode[]).map((mode) => (
-                    <Button
-                      key={mode}
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      aria-pressed={vatMode === mode}
-                      className={cn(
-                        SEGMENTED_ITEM_CLASS,
-                        vatMode === mode && SEGMENTED_ITEM_ACTIVE_CLASS
-                      )}
-                      onClick={() => updateVatMode(mode)}
-                    >
-                      {VAT_MODE_LABELS[mode]}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-
-              {/*
-                Своя ячейка с ВИДИМОЙ подписью, а не селектор, приставленный к
-                группе «НДС». Приставленный, он читался как четвёртая кнопка
-                режима: имя у него было только в `aria-label`, то есть экран
-                называл его слепым, а глазам не называл никак. Связка —
-                `Label htmlFor` (идиома «Ряда индексов» в `InflationControls`), а
-                не `aria-label` рядом с подписью: два источника имени на один
-                узел однажды разойдутся.
-              */}
-              <div className={CONTROL_CELL_CLASS}>
-                <Label htmlFor="compare-single-rate" className={CONTROL_LABEL_CLASS}>
-                  Единая ставка
-                </Label>
-                <Select
-                  value={vatMode === "single" ? (singleRateParam ?? comparison.single_rate ?? "") : ""}
-                  onValueChange={(value) => {
-                    if (value) updateSingleRate(value);
-                  }}
-                >
-                  <SelectTrigger
-                    id="compare-single-rate"
-                    disabled={vatMode !== "single"}
-                    className="w-28"
-                  >
-                    <SelectValue>{(raw) => (raw ? formatSharePercent(raw) : "ставка")}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {comparison.rate_options.map((rate) => (
-                      <SelectItem key={rate} value={rate}>
-                        {formatSharePercent(rate)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <VatModeControls
+                vatMode={vatMode}
+                singleRate={singleRateParam ?? comparison.single_rate ?? null}
+                rateOptions={comparison.rate_options}
+                onVatMode={updateVatMode}
+                onSingleRate={updateSingleRate}
+              />
             </div>
 
             {/*

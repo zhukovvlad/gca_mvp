@@ -9,6 +9,8 @@ import api from "@/lib/api";
 import type { ID } from "@/types/common";
 import type {
   AcceptTargetDecisionInput,
+  ContractLine,
+  ContractLineParams,
   BasisKey,
   NotErrorDecision,
   SuspiciousCounts,
@@ -220,6 +222,16 @@ export const contractsApi = {
 
   importJobs: (id: number): Promise<ContractImportJob[]> =>
     api.get<ContractImportJob[]>(`/v1/contracts/${id}/import-jobs`).then((r) => r.data),
+
+  /** Ветка строки в смете договора (спека «Строка в смете договора» §2). */
+  line: (
+    contractId: number,
+    positionItemId: number,
+    params: ContractLineParams
+  ): Promise<ContractLine> =>
+    api
+      .get<ContractLine>(`/v1/contracts/${contractId}/lines/${positionItemId}`, { params })
+      .then((r) => r.data),
 
   create: (input: ContractInput): Promise<ContractCard> =>
     api.post<ContractCard>("/v1/contracts", input).then((r) => r.data),
