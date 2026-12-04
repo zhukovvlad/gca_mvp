@@ -359,9 +359,8 @@ def test_origin_without_prices(client, db_session, factories):
     assert origin["tender"] == {"id": tender.id, "tender_number": tender.tender_number, "title": tender.title}
     assert origin["round"] == {"id": rnd.id, "stage_no": 2}
     assert origin["contractor_title"]
-    assert "price" not in origin
-    assert Decimal(body["kp_rate"]) == Decimal("16.50")
-    assert body["target_month"] is None
+    assert Decimal(origin["kp_rate"]) == Decimal("16.50")
+    assert "kp_rate" not in body and "target_month" not in body
 
 
 def test_without_kp_line_origin_is_null(client, db_session, factories):
@@ -370,8 +369,21 @@ def test_without_kp_line_origin_is_null(client, db_session, factories):
     body = get_line(client, scene.contract.id, scene.item10.id).json()
 
     assert body["origin"] is None
-    assert body["kp_rate"] is None
-    assert body["target_month"] is None
+    assert "kp_rate" not in body and "target_month" not in body
+
+
+def test_contract_of_an_object_without_rate_class_is_not_a_missing_contract(
+    client, db_session, factories
+):
+    """`objects.rate_class_id` допускает NULL: внутреннее соединение дало бы ложный 404."""
+    scene = branch_scene(db_session, factories)
+    scene.contract.object.rate_class = None
+    db_session.flush()
+
+    response = get_line(client, scene.contract.id, scene.item10.id)
+
+    assert response.status_code == 200
+    assert response.json()["contract"]["rate_class_title"] is None
 
 
 # ---------------------------------------------------------------------------

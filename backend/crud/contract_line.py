@@ -1,19 +1,20 @@
 """Ветка строки сметы договора — чтение для страницы «Строка в смете договора»
 (спека `2026-12-04-contract-estimate-line-design.md` §2).
 
-Задача 1 плана: состав ответа без цен — договор, смета и плашка, цепочка разделов
-`path`, записи раздела `rows` (значения — как в файле, режим `own` без ряда: без
-арифметики и без округления), происхождение `origin` без цены и отказы по строке.
-Цены по режимам НДС и инфляция приходят задачей 2; параметры `vat_mode`,
-`single_rate`, `inflation_series_id`, `target_month` модуль уже разбирает и
-проверяет теми же правилами, что сравнение (`validate_display_params`), но
-деньги по ним не пересчитывает.
+Состав ответа — спека §2.3: договор, смета и плашка, цепочка разделов `path`,
+записи раздела `rows`, блоки `prices`, `inflation`, `inflation_refusal`, `origin`.
+Деньги считаются только функциями `money/vat.py`, `money/inflation.py` и
+`services/our_price_money.py` теми же вызовами, что панель строки КП (спека §2.4):
+`gross_to_net` → `adjust_amount` → `money_pair`; своих формул нет. Параметры
+`vat_mode`, `single_rate`, `inflation_series_id`, `target_month` проверяются теми же
+правилами, что у сравнения (`validate_display_params`).
 
 Всё — чтение; число операторов SQL не зависит от размера сметы: читаются только
 цепочка разделов и записи одного раздела.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Decimal
 
 import sqlalchemy as sa
@@ -23,6 +24,7 @@ from crud.analytics import get_latest_estimate
 from crud.common import DomainError, iso
 from crud.comparison import validate_display_params
 from crud.estimate_totals import estimate_declared_vat_rate, estimate_total_including_vat
+from crud.our_price_inflation import plan_history_inflation, round_target_month
 from crud.our_price_load import kp_vat_bases
 from models import (
     Contract,
@@ -38,13 +40,22 @@ from models import (
     TenderRound,
     UnitOfMeasure,
 )
-from money.inflation import YearMonth
+from money.inflation import YearMonth, adjust_amount, current_period
+from money.vat import gross_to_net, quantize_money
+from services.our_price_money import money_pair
 
 #: Коды отказов по строке (спека §2.2); клиент выбирает по ним поведение страницы.
 LINE_NOT_FOUND = "line_not_found"
 LINE_NOT_IN_CONTRACT = "line_not_in_contract"
 LINE_IS_CHAPTER = "line_is_chapter"
 KP_LINE_NOT_FOUND = "kp_line_not_found"
+
+#: Код отказа ряда индексов без собственного кода (`DomainError(404, …)` планировщика).
+INFLATION_SERIES_NOT_FOUND = "inflation_series_not_found"
+
+_VAT_OWN = "own"
+_VAT_SINGLE = "single"
+_VAT_NET = "net"
 
 #: Предел глубины подъёма по цепочке разделов — страховка от цикла в данных
 #: (составной FK держит принадлежность предложению, но не ацикличность).
@@ -60,7 +71,7 @@ def _contract_block(db: Session, contract_id: int) -> dict:
         sa.select(Contract, ObjectModel.title, Contractor.title, RateClass.title)
         .join(ObjectModel, ObjectModel.id == Contract.object_id)
         .join(Contractor, Contractor.id == Contract.contractor_id)
-        .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
+        .outerjoin(RateClass, RateClass.id == ObjectModel.rate_class_id)
         .where(Contract.id == contract_id)
     ).first()
     if row is None:
@@ -77,7 +88,18 @@ def _contract_block(db: Session, contract_id: int) -> dict:
     }
 
 
-def _kp_origin(db: Session, kp_line_id: int) -> tuple[dict, int] | None:
+@dataclass(frozen=True)
+class _KpLine:
+    """Строка КП, разрешённая по `kp_line`: полоса «откуда пришли» без цены, смета КП,
+    этап и цена за единицу из файла КП (валовая, как лежит в записи)."""
+
+    origin: dict
+    estimate_id: int
+    round_id: int
+    unit_gross: Decimal | None
+
+
+def _kp_origin(db: Session, kp_line_id: int) -> _KpLine | None:
     """Строка сметы КП и её цепочка `offer → round → tender`; `None` — строки КП
     нет или она не из сметы КП (`estimates.offer_id IS NULL`). Раздел КП
     «строкой панели» не бывает, поэтому тоже отвечает `None`."""
@@ -94,6 +116,7 @@ def _kp_origin(db: Session, kp_line_id: int) -> tuple[dict, int] | None:
             Tender.id,
             Tender.tender_number,
             Tender.title,
+            PositionItem.unit_cost_total,
         )
         .select_from(PositionItem)
         .join(Proposal, Proposal.id == PositionItem.proposal_id)
@@ -109,7 +132,7 @@ def _kp_origin(db: Session, kp_line_id: int) -> tuple[dict, int] | None:
     if row is None:
         return None
     (line_id, title, unit, contractor_title, estimate_id, offer_id, round_id, stage_no,
-     tender_id, tender_number, tender_title) = row
+     tender_id, tender_number, tender_title, unit_gross) = row
     origin = {
         "kp_line_id": line_id,
         "title": title,
@@ -119,7 +142,7 @@ def _kp_origin(db: Session, kp_line_id: int) -> tuple[dict, int] | None:
         "round": {"id": round_id, "stage_no": stage_no},
         "offer_id": offer_id,
     }
-    return origin, estimate_id
+    return _KpLine(origin, estimate_id, round_id, unit_gross)
 
 
 def _return_to(origin: dict) -> dict:
@@ -137,17 +160,47 @@ def _refuse(status: int, message: str, code: str, origin: dict | None) -> Domain
     return DomainError(status, message, code=code, context=context)
 
 
-def _chapter_row(item: PositionItem) -> dict:
+@dataclass(frozen=True)
+class _Pricing:
+    """Как считать цены ветки: действующий режим НДС, база записей `base`, ставка
+    показа `rate` (только `single`) и коэффициент сметы `factor` (или `None`)."""
+
+    mode: str
+    base: Decimal | None
+    rate: Decimal | None
+    factor: Decimal | None
+
+    def money(self, value: Decimal | None, *, unit: bool) -> Decimal | None:
+        """Значение записи `x` в режиме страницы (спека §2.4). `NULL` и не конечное —
+        `None`; ноль файла — число. Цена за единицу не округляется, сумма — до копеек,
+        кроме `own` без коэффициента: там значение файла как есть."""
+        if value is None or not value.is_finite():
+            return None
+        if self.mode == _VAT_OWN:
+            if self.factor is None:
+                return value
+            adjusted = adjust_amount(value, self.factor)
+            return adjusted if unit else quantize_money(adjusted)
+        assert self.base is not None  # режим без базы сводится к `own` выше по стеку
+        net = gross_to_net(value, self.base)
+        if self.factor is not None:
+            net = adjust_amount(net, self.factor)
+        pair = money_pair(net, self.rate if self.mode == _VAT_SINGLE else None, unit=unit)
+        assert pair is not None
+        return pair["shown"] if self.mode == _VAT_SINGLE else pair["net"]
+
+
+def _chapter_row(item: PositionItem, pricing: _Pricing) -> dict:
     return {
         "position_item_id": item.id,
         "kind": "chapter",
         "number": item.chapter_number_in_proposal,
         "title": item.job_title_in_proposal,
-        "total": item.total_cost_total,
+        "total": pricing.money(item.total_cost_total, unit=False),
     }
 
 
-def _item_row(item: PositionItem, unit: str | None, target_id: int) -> dict:
+def _item_row(item: PositionItem, unit: str | None, target_id: int, pricing: _Pricing) -> dict:
     return {
         "position_item_id": item.id,
         "kind": "item",
@@ -156,10 +209,10 @@ def _item_row(item: PositionItem, unit: str | None, target_id: int) -> dict:
         "unit": unit,
         # Дизайн §4.1: количество — предложенное подрядчиком, а без него — объём заказчика.
         "quantity": item.suggested_quantity if item.suggested_quantity is not None else item.quantity,
-        "unit_materials": item.unit_cost_materials,
-        "unit_works": item.unit_cost_works,
-        "unit_total": item.unit_cost_total,
-        "total": item.total_cost_total,
+        "unit_materials": pricing.money(item.unit_cost_materials, unit=True),
+        "unit_works": pricing.money(item.unit_cost_works, unit=True),
+        "unit_total": pricing.money(item.unit_cost_total, unit=True),
+        "total": pricing.money(item.total_cost_total, unit=False),
         "is_target": item.id == target_id,
     }
 
@@ -242,6 +295,46 @@ def _estimate_block(db: Session, estimate: Estimate) -> dict:
     }
 
 
+def _plan_inflation(
+    db: Session,
+    estimate_id: int,
+    series_id: int,
+    target_month: YearMonth | None,
+    stage_month: YearMonth | None,
+) -> tuple[Decimal | None, dict | None, dict | None]:
+    """Коэффициент сметы, блок `inflation` и блок `inflation_refusal` (спека §2.5).
+
+    Месяц без `target_month`: при строке КП — месяц этапа, иначе (и если у этапа его нет)
+    текущий период. Отказы планировщика страницу не роняют: коэффициента нет, блок
+    `inflation` пуст, причина — в `inflation_refusal`."""
+    month = target_month or stage_month or current_period()
+    try:
+        plan = plan_history_inflation(db, [estimate_id], series_id=series_id, target_month=month)
+    except DomainError as err:
+        code = err.code if err.code is not None else INFLATION_SERIES_NOT_FOUND
+        return None, None, {"code": code, "detail": err.detail}
+    factor = plan.factor_by_estimate[estimate_id]
+    block = {
+        "series_id": plan.series_id,
+        "series_name": plan.series_name,
+        "target_month": plan.target_month,
+        "factor": factor,
+    }
+    return factor, block, None
+
+
+def _origin_price(kp: _KpLine, kp_rate: Decimal | None, mode: str, rate: Decimal | None) -> Decimal | None:
+    """Цена за единицу строки КП в режиме страницы (спека §2.4): нетто — как `_net`
+    экрана участника (`None`, если цены, базы КП нет или значение не конечное); `own` —
+    в ставке КП, `single` — в ставке показа, `net` — нетто. По инфляции не приводится."""
+    gross = kp.unit_gross
+    if gross is None or kp_rate is None or not gross.is_finite():
+        return None
+    pair = money_pair(gross_to_net(gross, kp_rate), rate if mode == _VAT_SINGLE else kp_rate, unit=True)
+    assert pair is not None
+    return pair["net"] if mode == _VAT_NET else pair["shown"]
+
+
 def build_contract_line(
     db: Session,
     contract_id: int,
@@ -261,19 +354,19 @@ def build_contract_line(
     Поэтому, когда пропали обе строки, ответ — `line_not_found` без `return_to`:
     вернуться всё равно некуда.
 
-    Задача 1 отдаёт значения `own` без ряда; `vat_mode`, `single_rate` и ряд
-    только проверяются (цены по ним считает задача 2). Верхнеуровневые `kp_rate`
-    (ставка участника КП) и `target_month` (разобранный параметр) — то, что
-    известно без расчёта цен.
+    **Режим.** База записей `b` — `coalesce(vat_rate_base_override, vat_rate предложения)`
+    (то же выражение, что у `load_work_history`). Без базы действует только `own`
+    (`prices.own_only`). `single` без `single_rate` берёт ставку КП, а без КП — базу
+    строки; в остальных режимах `prices.single_rate` — то, что запросили.
     """
     validate_display_params(vat_mode, single_rate, inflation_series_id, target_month)
     contract = _contract_block(db, contract_id)
 
-    kp_resolved = _kp_origin(db, kp_line_id) if kp_line_id is not None else None
-    origin = None if kp_resolved is None else kp_resolved[0]
+    kp = _kp_origin(db, kp_line_id) if kp_line_id is not None else None
+    origin = None if kp is None else dict(kp.origin)
 
     found = db.execute(
-        sa.select(PositionItem, Estimate)
+        sa.select(PositionItem, Estimate, Proposal.vat_rate)
         .join(Proposal, Proposal.id == PositionItem.proposal_id)
         .join(Lot, Lot.id == Proposal.lot_id)
         .join(Estimate, Estimate.id == Lot.estimate_id)
@@ -281,7 +374,7 @@ def build_contract_line(
     ).first()
     if found is None:
         raise _refuse(404, f"Строка {position_item_id} не найдена.", LINE_NOT_FOUND, origin)
-    line, estimate = found
+    line, estimate, proposal_rate = found
     if estimate.contract_id != contract_id:
         raise _refuse(
             404,
@@ -291,27 +384,54 @@ def build_contract_line(
         )
     if line.is_chapter:
         raise _refuse(404, f"Запись {position_item_id} — раздел, а не строка.", LINE_IS_CHAPTER, origin)
-    if kp_line_id is not None and kp_resolved is None:
+    if kp_line_id is not None and kp is None:
         raise DomainError(
             404, f"Строка предложения {kp_line_id} не найдена.", code=KP_LINE_NOT_FOUND
         )
 
-    path = [_chapter_row(chapter) for chapter in _chain(db, line.chapter_item_id)]
+    base = estimate.vat_rate_base_override if estimate.vat_rate_base_override is not None else proposal_rate
+    kp_rate = None if kp is None else kp_vat_bases(db, [kp.estimate_id]).get(kp.estimate_id)
+
+    mode = vat_mode if base is not None else _VAT_OWN
+    rate = single_rate
+    if mode == _VAT_SINGLE and rate is None:
+        rate = kp_rate if kp_rate is not None else base
+
+    stage_month = None if kp is None else round_target_month(db, kp.round_id)
+    factor, inflation, refusal = None, None, None
+    if inflation_series_id is not None:
+        factor, inflation, refusal = _plan_inflation(
+            db, estimate.id, inflation_series_id, target_month, stage_month
+        )
+    pricing = _Pricing(mode=mode, base=base, rate=rate, factor=factor)
+
+    path = [_chapter_row(chapter, pricing) for chapter in _chain(db, line.chapter_item_id)]
     rows = [
-        _chapter_row(item) if item.is_chapter else _item_row(item, unit, line.id)
+        _chapter_row(item, pricing) if item.is_chapter else _item_row(item, unit, line.id, pricing)
         for item, unit in _branch_rows(db, line)
     ]
-    kp_rate = None
-    if kp_resolved is not None:
-        kp_rate = kp_vat_bases(db, [kp_resolved[1]]).get(kp_resolved[1])
 
+    if kp is not None:
+        assert origin is not None
+        origin["price"] = _origin_price(kp, kp_rate, mode, rate)
+        origin["kp_rate"] = kp_rate
+        origin["target_month"] = _month_text(stage_month)
+
+    options = {value for value in (base, kp_rate, rate) if value is not None}
     return {
         "contract": contract,
         "estimate": _estimate_block(db, estimate),
         "line_id": line.id,
         "path": path,
         "rows": rows,
+        "prices": {
+            "vat_mode": mode,
+            "single_rate": rate,
+            "base_rate": base,
+            "rate_options": sorted(options),
+            "own_only": base is None,
+        },
+        "inflation": inflation,
+        "inflation_refusal": refusal,
         "origin": origin,
-        "kp_rate": kp_rate,
-        "target_month": _month_text(target_month),
     }
