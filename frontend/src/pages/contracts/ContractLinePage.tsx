@@ -248,9 +248,16 @@ export default function ContractLinePage() {
         <PageHeader serif title={contractLineTitle(contract.number)} />
       </div>
 
-      <Surface role="region" aria-label="О договоре" className="mt-6">
-        <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <Fact label="Объект">{contract.object_title}</Fact>
+      <Surface role="region" aria-label="О договоре" padding="none" className="mt-6 px-6 py-5">
+        <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-[1.1fr_1.2fr_.9fr_.7fr_1fr_1.3fr]">
+          <Fact label="Объект">
+            <Link
+              to={`/objects/${contract.object_id}`}
+              className="text-accent-text hover:underline"
+            >
+              {contract.object_title}
+            </Link>
+          </Fact>
           <Fact label="Подрядчик">{contract.contractor_title}</Fact>
           <Fact label="Класс объекта">{contract.rate_class_title ?? NO_VALUE}</Fact>
           <Fact label="Подписан">
@@ -258,21 +265,26 @@ export default function ContractLinePage() {
           </Fact>
           <Fact label="Версия сметы">
             {estimate.amendment_no === null ? "Основная смета" : `ДС № ${estimate.amendment_no}`}
-            <div className="text-xs text-fg-secondary">
+            <div className="text-xs text-fg-tertiary">
               {`загружена ${formatDate(estimate.loaded_on)}`}
             </div>
           </Fact>
           <Fact label="Итого с НДС">
-            <MoneyCell value={estimate.total_with_vat} currency="₽" />
-            <div className="min-h-4 text-xs text-fg-secondary">
+            <MoneyCell
+              value={estimate.total_with_vat}
+              currency="₽"
+              className="text-[17px] font-semibold whitespace-nowrap"
+            />
+            <div className="min-h-4 text-xs text-fg-tertiary">
               {estimate.vat_rate === null ? "" : `ставка НДС ${rateText(estimate.vat_rate)}`}
             </div>
           </Fact>
         </dl>
-        {/* Место пометки есть всегда: у последней сметы оно пустое, и плашка не меняет высоту. */}
+        {/* Пустая у последней сметы — скрыта, как в макете. Высота плашки от этого не прыгает:
+            страница меняет только параметры цен своей строки, смета при этом та же. */}
         <p
           data-testid="line-estimate-not-latest"
-          className="mt-3 min-h-5 text-xs text-warning-text empty:mt-0"
+          className="mt-3 text-xs text-warning-text empty:hidden"
         >
           {estimate.latest || estimate.latest_estimate === null
             ? null
@@ -283,28 +295,28 @@ export default function ContractLinePage() {
       {origin !== null && (
         <section
           aria-label="Откуда пришли"
-          className="mt-4 grid gap-3 rounded-lg border border-border-subtle bg-surface-sunken p-4"
+          className="mt-4 grid grid-cols-[1fr_auto] items-center gap-x-8 gap-y-3 rounded-xl border border-l-[3px] border-accent-border border-l-action bg-accent-soft pt-4 pr-6 pb-3.5 pl-[21px]"
         >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-2xs font-semibold tracking-wide text-fg-tertiary uppercase">
-                {ORIGIN_LEAD}
-              </p>
-              <p className="mt-1 text-sm font-medium text-fg">{origin.title}</p>
-              <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-secondary">
-                <b className="font-mono font-semibold text-fg tabular-nums">
-                  {formatMoney(origin.price)}
-                  {origin.unit ? ` / ${origin.unit}` : ""}
-                </b>
-                {origin.contractor_title !== null && <span>{origin.contractor_title}</span>}
-                <span>
-                  {origin.tender.tender_number
-                    ? `Тендер № ${origin.tender.tender_number} «${origin.tender.title}»`
-                    : `Тендер «${origin.tender.title}»`}
-                  {`, этап ${origin.round.stage_no}`}
-                </span>
-              </p>
-            </div>
+          <div className="min-w-0">
+            <p className="text-xs text-accent-text">{ORIGIN_LEAD}</p>
+            <p className="mt-0.5 font-serif text-[25px] leading-[1.2] font-medium tracking-[-0.01em]">
+              {origin.title}
+            </p>
+            <p className="mt-1 flex flex-wrap items-baseline gap-x-3.5 gap-y-0.5 text-[13px] text-accent-text">
+              <b className="font-mono text-[15px] font-semibold text-fg tabular-nums">
+                {formatMoney(origin.price)}
+                {origin.unit ? ` / ${origin.unit}` : ""}
+              </b>
+              {origin.contractor_title !== null && <span>{origin.contractor_title}</span>}
+              <span>
+                {origin.tender.tender_number
+                  ? `Тендер № ${origin.tender.tender_number} «${origin.tender.title}»`
+                  : `Тендер «${origin.tender.title}»`}
+                {`, этап ${origin.round.stage_no}`}
+              </span>
+            </p>
+          </div>
+          <div className="self-start">
             <Link
               to={panelHref(
                 {
@@ -316,12 +328,17 @@ export default function ContractLinePage() {
                 panelVat,
                 panelInflation
               )}
-              className={buttonVariants({ variant: "outline" })}
+              // Фон — `surface`, как `.btn` макета: у `outline` фон страницы, и на зелёной
+              // полосе светлой темы кнопка терялась.
+              className={cn(buttonVariants({ variant: "outline" }), "bg-surface dark:bg-surface")}
             >
               {BACK_TO_PANEL}
             </Link>
           </div>
-          <p data-testid="line-origin-note" className="min-h-5 text-xs text-fg-secondary">
+          <p
+            data-testid="line-origin-note"
+            className="col-span-full min-h-[21px] truncate border-t border-accent-border pt-2.5 text-[12.5px] text-fg-secondary"
+          >
             {isSameAsPanel(line, panelVat, panelInflation)
               ? NOTE_SAME_AS_PANEL
               : panelNote(
@@ -401,13 +418,15 @@ function isSameAsPanel(
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
-      <dt className="text-2xs font-semibold tracking-wide text-fg-tertiary uppercase">{label}</dt>
-      <dd className="mt-1 text-sm text-fg">{children}</dd>
+      <dt className="text-xs text-fg-secondary">{label}</dt>
+      <dd className="mt-0.5 text-sm text-fg">{children}</dd>
     </div>
   );
 }
 
 const NUM_CELL = "text-right font-mono tabular-nums";
+/** Заголовок по макету: 12px, отступы 8px; у `TableHead` своя высота `h-10`, она снята. */
+const TH = "h-auto py-2 text-xs font-medium text-fg-secondary";
 
 /**
  * Таблица ветки: строки пути (разделы сверху вниз) и записи раздела строки. Колонки —
@@ -435,23 +454,29 @@ function LineTable({
         </colgroup>
         <TableHeader>
           <TableRow>
-            <TableHead rowSpan={2}>№</TableHead>
-            <TableHead rowSpan={2}>Наименование</TableHead>
-            <TableHead rowSpan={2}>Ед.</TableHead>
-            <TableHead rowSpan={2} className="text-right">
+            <TableHead rowSpan={2} className={cn(TH, "pb-1 align-bottom")}>
+              №
+            </TableHead>
+            <TableHead rowSpan={2} className={cn(TH, "pb-1 align-bottom")}>
+              Наименование
+            </TableHead>
+            <TableHead rowSpan={2} className={cn(TH, "pb-1 align-bottom")}>
+              Ед.
+            </TableHead>
+            <TableHead rowSpan={2} className={cn(TH, "pb-1 text-right align-bottom")}>
               Объём
             </TableHead>
-            <TableHead colSpan={3} className="text-center">
+            <TableHead colSpan={3} className={cn(TH, "border-b border-border-subtle pb-1 text-center")}>
               Цена за ед., ₽
             </TableHead>
-            <TableHead rowSpan={2} className="text-right">
+            <TableHead rowSpan={2} className={cn(TH, "pb-1 text-right align-bottom")}>
               Сумма, ₽
             </TableHead>
           </TableRow>
           <TableRow>
-            <TableHead className="text-right">материалы</TableHead>
-            <TableHead className="text-right">работы</TableHead>
-            <TableHead className="text-right">всего</TableHead>
+            <TableHead className={cn(TH, "pt-1 text-right font-normal")}>материалы</TableHead>
+            <TableHead className={cn(TH, "pt-1 text-right font-normal")}>работы</TableHead>
+            <TableHead className={cn(TH, "pt-1 text-right font-normal")}>всего</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -481,8 +506,10 @@ function indented(depth: number, children: ReactNode) {
 
 function ChapterLine({ row, depth }: { row: ContractLineChapterRow; depth: number }) {
   return (
-    <TableRow data-testid={`line-row-${row.position_item_id}`} className="bg-surface-sunken font-medium">
-      <TableCell className="font-mono text-fg-tertiary tabular-nums">{row.number ?? ""}</TableCell>
+    <TableRow data-testid={`line-row-${row.position_item_id}`} className="bg-section-header font-medium">
+      <TableCell className="font-mono text-xs font-medium text-fg-secondary tabular-nums">
+        {row.number ?? ""}
+      </TableCell>
       <TableCell className="whitespace-normal">{indented(depth, row.title)}</TableCell>
       <TableCell />
       <TableCell />
@@ -500,16 +527,24 @@ function ItemLine({ row, depth }: { row: ContractLineItemRow; depth: number }) {
       data-testid={`line-row-${row.position_item_id}`}
       data-target={row.is_target ? "true" : undefined}
       aria-current={row.is_target ? "true" : undefined}
-      className={cn(row.is_target && "bg-accent-soft shadow-[inset_3px_0_0_0_var(--accent-primary)]")}
+      className={cn(row.is_target && "bg-accent-soft shadow-[inset_3px_0_0_0_var(--action-primary)]")}
     >
-      <TableCell className="font-mono text-fg-tertiary tabular-nums">{row.number ?? ""}</TableCell>
-      <TableCell className="whitespace-normal">{indented(depth, row.title)}</TableCell>
-      <TableCell className="text-fg-secondary">{row.unit ?? ""}</TableCell>
+      <TableCell className="font-mono text-xs text-fg-tertiary tabular-nums">
+        {row.number ?? ""}
+      </TableCell>
+      <TableCell className={cn("whitespace-normal", row.is_target && "font-medium")}>
+        {indented(depth, row.title)}
+      </TableCell>
+      <TableCell className="text-xs text-fg-secondary">{row.unit ?? ""}</TableCell>
       <TableCell className={NUM_CELL}>
         {row.quantity === null ? NO_VALUE : formatQuantity(row.quantity)}
       </TableCell>
-      <TableCell className={NUM_CELL}>{formatMoney(row.unit_materials, "")}</TableCell>
-      <TableCell className={NUM_CELL}>{formatMoney(row.unit_works, "")}</TableCell>
+      <TableCell className={cn(NUM_CELL, "text-fg-secondary")}>
+        {formatMoney(row.unit_materials, "")}
+      </TableCell>
+      <TableCell className={cn(NUM_CELL, "text-fg-secondary")}>
+        {formatMoney(row.unit_works, "")}
+      </TableCell>
       <TableCell className={NUM_CELL}>{formatMoney(row.unit_total, "")}</TableCell>
       <TableCell className={NUM_CELL}>{formatMoney(row.total, "")}</TableCell>
     </TableRow>

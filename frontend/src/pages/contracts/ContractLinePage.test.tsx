@@ -117,6 +117,10 @@ describe("Строка в смете договора — состав и пор
 
     const facts = screen.getByRole("region", { name: "О договоре" });
     expect(within(facts).getByText("ЖК «Северный квартал», корпус 2")).toBeInTheDocument();
+    expect(within(facts).getByRole("link", { name: "ЖК «Северный квартал», корпус 2" })).toHaveAttribute(
+      "href",
+      "/objects/7"
+    );
     expect(within(facts).getByText("ООО «СтройМонолит»")).toBeInTheDocument();
     expect(within(facts).getByText("Жильё — комфорт")).toBeInTheDocument();
     expect(within(facts).getByText("14.03.2024")).toBeInTheDocument();
@@ -369,6 +373,9 @@ describe("Строка в смете договора — адрес и кадр
     expect(screen.getByRole("button", { name: "Без НДС" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Без НДС" })).toHaveAttribute("title", hint);
     expect(screen.getByRole("button", { name: "Своя ставка" })).toBeEnabled();
+    // Клик по недоступному сегменту адрес не меняет.
+    await userEvent.click(screen.getByRole("button", { name: "Без НДС" }));
+    expect(address().get("vat_mode")).toBe("own");
   });
 });
 

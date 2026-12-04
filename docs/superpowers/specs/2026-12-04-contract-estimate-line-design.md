@@ -68,7 +68,7 @@ target_month, kp_line_id) -> dict`. Маршрут — в `routers/contracts.py`
 ### 2.3. Состав ответа
 
 ```
-contract:  {id, number, object_title, contractor_title, rate_class_title, signed_date}
+contract:  {id, number, object_id, object_title, contractor_title, rate_class_title, signed_date}
 estimate:  {id, amendment_no, loaded_on, total_with_vat, vat_rate,
             latest: bool, latest_estimate: {amendment_no, loaded_on} | null}
 line_id:   int
@@ -190,7 +190,8 @@ origin:    null | Origin
 ### 3.3. Неподвижность
 
 - Переключение не меняет состав DOM: недоступные поля стоят всегда, пояснение полосы стоит всегда,
-  место пометки «Смета не последняя» в плашке — всегда (пустое у последней сметы).
+  элемент пометки «Смета не последняя» в плашке — всегда; у последней сметы он пустой и скрыт, как
+  в макете. Переключения не меняют смету строки, поэтому высота плашки от них не зависит.
 - Подпись цен — одна строка фиксированной высоты, `truncate`, полный текст — в `title`. Отказ
   приведения пишется в неё же: «Цены без приведения: {detail}».
 - На время запроса — прошлые цифры под серым слоем (`placeholderData` + `RecalcOverlay`, как экран

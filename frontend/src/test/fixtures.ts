@@ -4285,6 +4285,7 @@ export const sampleContractLine: ContractLine = {
   contract: {
     id: 1,
     number: "Д-2026-0412",
+    object_id: 7,
     object_title: "ЖК «Северный квартал», корпус 2",
     contractor_title: "ООО «СтройМонолит»",
     rate_class_title: "Жильё — комфорт",
