@@ -4803,6 +4803,8 @@ export interface ContractLine {
     vat_rate: Decimal | null;
     latest: boolean;
     latest_estimate: { amendment_no: number | null; loaded_on: string | null } | null;
+    /** Исходный файл сметы, в которой стоит строка; `null` — у сметы нет задания импорта. */
+    file: { import_job_id: number; filename: string; from_kp: boolean } | null;
   };
   line_id: number;
   path: ContractLineChapterRow[];

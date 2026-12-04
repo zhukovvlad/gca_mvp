@@ -4,6 +4,8 @@ import { sampleContractLine, sampleContractLineOrigin } from "@/test/fixtures";
 import type { ContractLine, ReturnTo } from "@/types/domain";
 
 import {
+  downloadHint,
+  downloadLabel,
   notLatestNote,
   panelHref,
   panelNote,
@@ -135,6 +137,22 @@ describe("пояснения полосы и пометка «Смета не п
     );
     expect(panelNote("net", sampleContractLineOrigin, null)).toBe(
       "В панели цены: без НДС, без приведения."
+    );
+  });
+});
+
+describe("кнопка скачивания исходного файла", () => {
+  it("подпись зависит от происхождения сметы", () => {
+    expect(downloadLabel(false)).toBe("Скачать файл сметы");
+    expect(downloadLabel(true)).toBe("Скачать файл тендера");
+  });
+
+  it("подсказка несёт имя файла", () => {
+    expect(downloadHint(false, "a.xlsx")).toBe(
+      "Исходный файл сметы, как его загрузили в договор: a.xlsx"
+    );
+    expect(downloadHint(true, "a.xlsx")).toBe(
+      "Смета договора взята из КП победителя. Файл — весь этап тендера, с предложениями всех участников: a.xlsx"
     );
   });
 });

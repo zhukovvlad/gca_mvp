@@ -70,7 +70,8 @@ target_month, kp_line_id) -> dict`. Маршрут — в `routers/contracts.py`
 ```
 contract:  {id, number, object_id, object_title, contractor_title, rate_class_title, signed_date}
 estimate:  {id, amendment_no, loaded_on, total_with_vat, vat_rate,
-            latest: bool, latest_estimate: {amendment_no, loaded_on} | null}
+            latest: bool, latest_estimate: {amendment_no, loaded_on} | null,
+            file: {import_job_id, filename, from_kp: bool} | null}
 line_id:   int
 path:      [ChapterRow]          — разделы от корня сметы до раздела строки, сверху вниз
 rows:      [ChapterRow | ItemRow] — записи раздела строки в порядке файла
@@ -96,6 +97,12 @@ origin:    null | Origin
   `coalesce(vat_rate_base_override, estimate_declared_vat_rate(...))` (там же, стр. 82). `loaded_on` — дата загрузки сметы. `latest` — смета среди
   `crud/analytics.latest_estimates()` (стр. 114, то же правило, что у панели и списка
   подозрительных строк); иначе `latest_estimate` называет последнюю.
+- `estimate.file` — исходный файл сметы, в которой стоит строка: `import_job_id` и `filename`
+  (оригинальное имя) задания `estimates.import_job_id`, `from_kp` — `import_jobs.source_award_id IS
+  NOT NULL` (смета договора — копия КП победителя). У строки базовой сметы это файл базовой сметы,
+  а не ДС. `null`, если у сметы нет задания (FK `ON DELETE SET NULL`). Статус задания не проверяется:
+  у сметы он `done`, а пропавший с диска файл выгрузка сама отдаёт как 410. Одно дополнительное
+  чтение `ImportJob`.
 
 **Состав ветки.** `path` — цепочка `chapter_item_id` вверх от строки. `rows` — все записи с тем же
 `chapter_item_id`, что у строки (у строки без раздела — записи корня её предложения без раздела), в
@@ -186,6 +193,17 @@ origin:    null | Origin
 разметки; сравнение переходит на него. Ниже — `InflationControls` как есть
 (`components/inflation/InflationControls.tsx`), без полосы уровней. При `prices.own_only` «Единая» и
 «Без НДС» недоступны (`disabled`) и подписаны пояснением в `title`.
+
+**Кнопка скачивания.** Справа от заголовка (`actions` у `PageHeader`) — кнопка «Скачать файл сметы»
+(«Скачать файл тендера» при `file.from_kp`): исходный XLSX той сметы, в которой стоит строка, через
+`GET /api/v1/import-jobs/{id}/file` и `useDownloadJobFile` (тексты отказов 404 и 410 — его). Подсказка:
+«Исходный файл сметы, как его загрузили в договор: {filename}» либо «Смета договора взята из КП
+победителя. Файл — весь этап тендера, с предложениями всех участников: {filename}» (копия КП
+победителя хранит файл этапа целиком, `crud/tender_awards._create_copy_job`); номера тендера и этапа
+в ней нет — их нет в ответе. Во время
+загрузки — `aria-busy`, крутящийся значок вместо иконки, повторный клик не вызывает запрос (`disabled`
+не ставится, чтобы подсказка не пропала). При `file = null` кнопки нет; на экранах ошибок и в скелетоне
+её нет.
 
 ### 3.3. Неподвижность
 

@@ -30,6 +30,7 @@ from models import (
     Contract,
     Contractor,
     Estimate,
+    ImportJob,
     Lot,
     ObjectModel,
     Offer,
@@ -293,6 +294,27 @@ def _estimate_block(db: Session, estimate: Estimate) -> dict:
                 "loaded_on": iso(latest.created_at.date()) if latest.created_at is not None else None,
             }
         ),
+        "file": _estimate_file(db, estimate),
+    }
+
+
+def _estimate_file(db: Session, estimate: Estimate) -> dict | None:
+    """Исходный файл сметы для кнопки скачивания: задание сметы, а не ДС и не последней.
+    `None` — у сметы нет задания (FK `ON DELETE SET NULL`). Статус задания не смотрим:
+    у сметы он всегда `done`, а пропавший с диска файл выгрузка сама отдаёт как 410."""
+    if estimate.import_job_id is None:
+        return None
+    row = db.execute(
+        sa.select(ImportJob.id, ImportJob.filename, ImportJob.source_award_id).where(
+            ImportJob.id == estimate.import_job_id
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return {
+        "import_job_id": row.id,
+        "filename": row.filename,
+        "from_kp": row.source_award_id is not None,
     }
 
 

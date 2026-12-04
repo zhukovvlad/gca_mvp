@@ -4299,6 +4299,11 @@ export const sampleContractLine: ContractLine = {
     vat_rate: "20",
     latest: true,
     latest_estimate: null,
+    file: {
+      import_job_id: 77,
+      filename: "Смета_Д-2026-0412_ЖК_Северный_квартал_к2.xlsx",
+      from_kp: false,
+    },
   },
   line_id: 29932,
   path: [
