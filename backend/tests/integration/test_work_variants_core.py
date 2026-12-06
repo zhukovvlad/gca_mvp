@@ -718,7 +718,29 @@ def _pending_world(db, factories, *, source="manual", params=((1, "Тип", ["а
     # если она `active` (спека вариантов §2.5 п. 6).
     family_b = _family(db, status="active", definition="Другая семья")
     schema_b = _frozen_schema(db, factories, family_b, [list(p) for p in params])
+    if source == "auto_suggestion":
+        # Автоожидание у закреплённого назначения не возникает: правило его не ставит,
+        # а `apply_values` такое ожидание снимает (спека пересмотра семей §5.3).
+        # Ручное назначение A в `_world` закрепляет его — снимаем закрепление.
+        db.execute(
+            sa.update(CatalogContext)
+            .where(CatalogContext.id == world.context_id)
+            .values(
+                family_pinned_at=None, family_pinned_by=None,
+                family_pin_reason=None, family_pin_action_id=None,
+            )
+        )
     suggestion = _set_pending(db, factories, world.context_id, family_b, source)
+    if source == "auto_suggestion":
+        # Ответ, по которому поставлено автоожидание, — на текущий запрос: иначе
+        # `apply_values` ожидание снимет (там же, §5.3).
+        from config import settings as app_settings
+        from services.family_change import UnitHashes
+        from services.semantic_request import load_request_material
+
+        material = load_request_material(db, [world.context_id])[world.context_id]
+        suggestion.request_hash = UnitHashes(db, settings=app_settings).request_hash(material)
+        db.flush()
     parameters, values = _row_ids(db, schema_b)
     return SimpleNamespace(
         **{
