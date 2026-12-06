@@ -487,17 +487,18 @@ LADDER_ROUTE_TEMPLATES: frozenset[tuple[str, str]] = frozenset(
 assert len(LADDER_ROUTE_TEMPLATES) == 7
 
 #: Маршруты «Журнала ИИ» (спека упрощения каталога §2.7): список, запись, отмена, «поправить»
-#: и «вернуть автоматику» — ШАБЛОНАМИ пути, независимо от `app.routes`.
+#: и «вернуть автоматику», отбор «ИИ сомневается» (спека пересмотра семей §7.3) — ШАБЛОНАМИ пути, независимо от `app.routes`.
 JOURNAL_ROUTE_TEMPLATES: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", f"{BASE}/journal"),
+        ("GET", f"{BASE}/journal/doubts"),
         ("GET", f"{BASE}/journal/{{item_id}}"),
         ("POST", f"{BASE}/journal/{{item_id}}/undo"),
         ("POST", f"{BASE}/journal/{{item_id}}/resplit"),
         ("POST", f"{BASE}/journal/{{item_id}}/restore-auto"),
     }
 )
-assert len(JOURNAL_ROUTE_TEMPLATES) == 5
+assert len(JOURNAL_ROUTE_TEMPLATES) == 6
 
 #: Маршруты связей семей (спека справочных аналогов §2.16): чтение связей семьи и запись
 #: связи — ШАБЛОНАМИ пути, независимо от `app.routes`. Права на них перебирает
