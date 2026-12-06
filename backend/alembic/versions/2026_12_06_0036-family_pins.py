@@ -69,6 +69,21 @@ PREVIOUS_AUTO_ACTION_KINDS = ("split", "value_added", "composite", "equated")
 NEW_AUTO_ACTION_KINDS = ("family_assigned", "family_changed")
 
 
+PREVIOUS_SEMANTIC_EVENT_TYPES_SQL = (
+    "'context_created', 'context_split', 'context_merged', 'members_moved', "
+    "'members_marked_stale', 'kind_set', 'name_role_set', 'context_family_assigned', "
+    "'context_archived', 'routing_rules_dropped', 'family_created', 'family_updated', "
+    "'family_activated', 'family_archived', 'family_merged', "
+    "'context_variant_assigned', 'context_family_pending', 'context_not_work', "
+    "'family_schema_frozen', 'family_schema_value_added', 'family_variants_merged', "
+    "'context_reopened', 'family_schema_edited'"
+)
+NEW_EVENT_TYPES = ("context_family_pinned", "context_family_ban_set", "context_family_ban_removed")
+SEMANTIC_EVENT_TYPES_SQL = (
+    PREVIOUS_SEMANTIC_EVENT_TYPES_SQL + ", " + ", ".join(f"'{t}'" for t in NEW_EVENT_TYPES)
+)
+
+
 def _kind_check(kinds) -> str:
     return "kind IN (" + ", ".join(f"'{k}'" for k in kinds) + ")"
 
@@ -260,6 +275,13 @@ def upgrade() -> None:
         "ck_catalog_auto_actions_kind", "catalog_auto_actions", CK_AUTO_ACTION_KIND
     )
 
+    # --- 4а. События журнала семей: закрепление и запреты (предмет — контекст) ------------------
+    op.drop_constraint("ck_semantic_events_event_type", "semantic_events", type_="check")
+    op.create_check_constraint(
+        "ck_semantic_events_event_type", "semantic_events",
+        f"event_type IN ({SEMANTIC_EVENT_TYPES_SQL})",
+    )
+
     # --- 5. Данные: закрепление исторических назначений ----------------------------------------
     _pin_historical_assignments(bind)
 
@@ -277,6 +299,24 @@ def downgrade() -> None:
             "Откат оставил бы виды, которых старая схема не допускает; схема не тронута. "
             "Записи журнала удаляет только человек."
         )
+
+    new_events = ", ".join(f"'{t}'" for t in NEW_EVENT_TYPES)
+    blocked_events = bind.execute(
+        sa.text(f"SELECT count(*) FROM semantic_events WHERE event_type IN ({new_events})")
+    ).scalar_one()
+    if blocked_events:
+        raise RuntimeError(
+            "Откат 0036 невозможен: в журнале семей есть события закрепления и запретов "
+            f"(context_family_pinned, context_family_ban_set, context_family_ban_removed): "
+            f"{blocked_events}. Откат оставил бы типы, которых старая схема не допускает; схема "
+            "не тронута. События удаляет только человек."
+        )
+
+    op.drop_constraint("ck_semantic_events_event_type", "semantic_events", type_="check")
+    op.create_check_constraint(
+        "ck_semantic_events_event_type", "semantic_events",
+        f"event_type IN ({PREVIOUS_SEMANTIC_EVENT_TYPES_SQL})",
+    )
 
     op.drop_constraint("ck_catalog_auto_actions_kind", "catalog_auto_actions", type_="check")
     op.create_check_constraint(

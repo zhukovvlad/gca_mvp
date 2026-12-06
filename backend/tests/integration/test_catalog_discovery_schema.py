@@ -107,6 +107,16 @@ def _load_migration_0024():
     return module
 
 
+def _load_migration_0036():
+    import importlib.util
+
+    path = next(BACKEND_ROOT.glob("alembic/versions/*0036-family_pins.py"))
+    spec = importlib.util.spec_from_file_location("_migration_0036_discovery_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _load_migration_0022():
     import importlib.util
 
@@ -1049,11 +1059,12 @@ class TestParityWithMigration:
             "context_variant_assigned", "context_family_pending", "context_not_work",
             "family_schema_frozen", "family_schema_value_added", "family_variants_merged",
             "context_reopened", "family_schema_edited",
+            "context_family_pinned", "context_family_ban_set", "context_family_ban_removed",
         }),
     ]
 
     #: Списки, которые миграция 0022 переписала: текущее значение живёт в ней.
-    _REWRITTEN_BY_0022 = frozenset({"SEMANTIC_EVENT_TYPES_SQL"})
+    _REWRITTEN_BY_0036 = frozenset({"SEMANTIC_EVENT_TYPES_SQL"})
     #: Список видов заданий переписала миграция 0025 (до неё — 0024).
     _REWRITTEN_BY_0025 = frozenset({"SEMANTIC_JOB_KINDS"})
 
@@ -1063,8 +1074,8 @@ class TestParityWithMigration:
     def test_in_list_matches_migration_and_independent_literal(self, model_expr, name, independent):
         if name in self._REWRITTEN_BY_0025:
             owner = _load_migration_0025()
-        elif name in self._REWRITTEN_BY_0022:
-            owner = _load_migration_0022()
+        elif name in self._REWRITTEN_BY_0036:
+            owner = _load_migration_0036()
         else:
             owner = _load_migration_0021()
         assert model_expr == getattr(owner, name)

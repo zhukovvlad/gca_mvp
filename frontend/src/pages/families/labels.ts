@@ -519,7 +519,10 @@ export type SemanticEventType =
   | "family_schema_value_added"
   | "family_variants_merged"
   | "context_reopened"
-  | "family_schema_edited";
+  | "family_schema_edited"
+  | "context_family_pinned"
+  | "context_family_ban_set"
+  | "context_family_ban_removed";
 
 /** Рантайм-список значений {@link SemanticEventType} — тот же порядок, для перебора тестами. */
 export const EVENT_TYPE_VALUES: readonly SemanticEventType[] = [
@@ -546,6 +549,9 @@ export const EVENT_TYPE_VALUES: readonly SemanticEventType[] = [
   "family_variants_merged",
   "context_reopened",
   "family_schema_edited",
+  "context_family_pinned",
+  "context_family_ban_set",
+  "context_family_ban_removed",
 ];
 
 export const EVENT_LABEL: Record<SemanticEventType, string> = {
@@ -572,6 +578,9 @@ export const EVENT_LABEL: Record<SemanticEventType, string> = {
   family_variants_merged: "значения схемы слиты",
   context_reopened: "возвращено в разбор",
   family_schema_edited: "схема изменена",
+  context_family_pinned: "закрепление семьи",
+  context_family_ban_set: "запрет семьи поставлен",
+  context_family_ban_removed: "запрет семьи снят",
 };
 
 /** Подпись события журнала; неизвестный код (будущее событие) — сам код, не падает. */

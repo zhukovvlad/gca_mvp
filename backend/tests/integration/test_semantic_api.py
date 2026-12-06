@@ -309,17 +309,17 @@ def _capturing_sql(session):
 #: Число SQL-запросов `GET /contexts/{id}` (всё, что `_capturing_sql` видит за
 #: время запроса) на контексте с членствами под одним разделом, после удаления
 #: членств поштучно из карточки (спека `2026-09-25-families-screen-design.md`
-#: §2.8 п. 5). Замер по `statements_small` — девять: загрузка корзины и строки
+#: §2.8 п. 5). Замер по `statements_small` — десять: загрузка корзины и строки
 #: каталога (сам контекст уже лежит в identity map сессии), представительное
 #: членство, счётчик членств, сводки групп членств (`GROUP BY` раздела), пути
-#: групп одним рекурсивным CTE, соседи по корзине, журнал, состояние задания значений (блок `variant`;
+#: групп одним рекурсивным CTE, соседи по корзине, журнал, запреты семьи, состояние задания значений (блок `variant`;
 #: ни варианта, ни ожидания у контекста нет). Статьи у корзины
 #: этого теста нет (`_bucket` без `work_category_id`), поэтому ни загрузки
 #: статьи, ни запроса её пути классификатора (`_work_category_path`) в числе
 #: нет — у корзины со статьёй их до двух сверх девяти, и тоже константой. Держит утверждение «число запросов карточки не растёт ни с числом членств,
 #: ни с числом уникальных путей, ни с их глубиной» (спека §2.8) в абсолютной
 #: форме — см. `test_card_members_query_count_independent_of_member_count`.
-_CARD_QUERY_COUNT = 9
+_CARD_QUERY_COUNT = 10
 
 
 # ---------------------------------------------------------------------------
@@ -518,6 +518,17 @@ ZONE_REQUIRED_ROUTE_TEMPLATES: frozenset[tuple[str, str]] = frozenset(
 )
 
 
+#: Закрепление назначения семьи и запреты (спека пересмотра семей §5.2, §5.4) — шаблонами пути.
+PIN_ROUTE_TEMPLATES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", f"{BASE}/contexts/{{context_id}}/pin"),
+        ("DELETE", f"{BASE}/contexts/{{context_id}}/pin"),
+        ("DELETE", f"{BASE}/contexts/{{context_id}}/family-bans/{{family_id}}"),
+    }
+)
+assert len(PIN_ROUTE_TEMPLATES) == 3
+
+
 def test_route_set_under_prefix_equals_twenty_one_literal():
     """Множество путей под `/api/v1/semantic`, собранное из `app.routes`,
     равно объединению литерала двадцати одного маршрута семей и контекстов
@@ -546,6 +557,7 @@ def test_route_set_under_prefix_equals_twenty_one_literal():
         | JOURNAL_ROUTE_TEMPLATES
         | FAMILY_LINK_ROUTE_TEMPLATES
         | ZONE_REQUIRED_ROUTE_TEMPLATES
+        | PIN_ROUTE_TEMPLATES
     )
     # Возврата семьи из архива нет; «Вернуть» бывает только у черновиков открытия.
     assert not any(

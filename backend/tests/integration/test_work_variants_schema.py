@@ -152,7 +152,13 @@ def _migration_0025():
     return _load_migration("*0025-catalog_simplify.py", "_migration_0025")
 
 
+def _migration_0036():
+    return _load_migration("*0036-family_pins.py", "_migration_0036")
+
+
 def _current_migration_for(name: str):
+    if name == "SEMANTIC_EVENT_TYPES_SQL":  # переписан миграцией 0036 (события закрепления)
+        return _migration_0036()
     if name in _REWRITTEN_BY_0025:
         return _migration_0025()
     if name in _REWRITTEN_BY_0024:
@@ -1369,7 +1375,7 @@ class TestJournalNewTypes:
         with rejected(db_session, contains='"ck_semantic_events_event_type"'):
             _event(db_session, "context_bogus", context_id=context.id)
 
-    def test_event_types_cover_the_spec_and_nothing_more_than_23(self):
+    def test_event_types_cover_the_spec_and_nothing_more_than_26(self):
         independent = {
             "context_created", "context_split", "context_merged", "members_moved",
             "members_marked_stale", "kind_set", "name_role_set", "context_family_assigned",
@@ -1378,10 +1384,11 @@ class TestJournalNewTypes:
             "context_variant_assigned", "context_family_pending", "context_not_work",
             "family_schema_frozen", "family_schema_value_added", "family_variants_merged",
             "context_reopened", "family_schema_edited",
+            "context_family_pinned", "context_family_ban_set", "context_family_ban_removed",
         }
-        assert len(independent) == 23
+        assert len(independent) == 26
         assert set(SEMANTIC_EVENT_TYPES) == independent
-        assert len(SEMANTIC_EVENT_TYPES) == 23
+        assert len(SEMANTIC_EVENT_TYPES) == 26
 
     def test_old_event_types_keep_their_subjects(self, db_session, factories):
         family = _family(db_session)
@@ -1745,6 +1752,7 @@ class TestParityWithMigration:
                 "context_variant_assigned", "context_family_pending", "context_not_work",
                 "family_schema_frozen", "family_schema_value_added", "family_variants_merged",
                 "context_reopened", "family_schema_edited",
+                "context_family_pinned", "context_family_ban_set", "context_family_ban_removed",
             },
         ),
     ]

@@ -156,6 +156,9 @@ catalog_auto_actions(id) ON DELETE RESTRICT`. Это отмена в журна�
   взяла, или нигде.
 - `AUTO_ACTION_KINDS` (`models.py`) и CHECK `CK_AUTO_ACTION_KIND` пополняются видами
   `family_assigned` и `family_changed` (§7).
+- CHECK `ck_semantic_events_event_type` пополняется событиями `context_family_pinned`,
+  `context_family_ban_set`, `context_family_ban_removed` (§5.2, §5.4); откат отказывает,
+  если такие события есть (уточнено при реализации плана 1, задача 3).
 - `ReconcileBatchSource` и его CHECK пополняются значением `wave`.
 - `family_suggestions` — два неизменяемых столбца для задетости (§6.3). Слияние их не
   переписывает, в отличие от `family_id`:
@@ -184,7 +187,10 @@ def answer_state(material: RequestMaterial | None, suggestion: FamilySuggestion,
 
 1. контекст неприменим или `material is None` → `not_applicable`;
 2. текущий `request_hash` равен `suggestion.request_hash` → `current`;
-3. текущий `input_hash` не равен `job.input_hash` → `input`;
+3. текущий `input_hash` не равен `job.input_hash` → `input`; так же — если вид контекста
+   (работа или система) не тот, для которого составлен запрос задания (метка
+   `prompt_version`, `system:` у систем): ответ на вопрос другого вида не принимается
+   (уточнено при реализации плана 1 по тесту `test_catalog_discovery_systems.py`);
 4. текущий `candidates_hash` не равен `suggestion.candidates_hash` → `family_list`;
 5. иначе → `config` (модель, параметры или текст промпта).
 

@@ -198,8 +198,8 @@ describe("labels: журнал событий (закрытый список ф�
     expect(label).not.toBe(value);
   });
 
-  it("EVENT_TYPE_VALUES несёт ровно 23 значения закрытого списка", () => {
-    expect(EVENT_TYPE_VALUES).toHaveLength(23);
+  it("EVENT_TYPE_VALUES несёт ровно 26 значений закрытого списка", () => {
+    expect(EVENT_TYPE_VALUES).toHaveLength(26);
   });
 
   // `EVENT_TYPE_VALUES` типизирован `readonly SemanticEventType[]`, а не выведен

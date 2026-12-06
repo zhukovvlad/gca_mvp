@@ -90,6 +90,7 @@ from services import (
     family_change,
     family_discovery,
     family_links,
+    family_pins,
     schema_edit,
     semantic_decisions,
     work_families,
@@ -125,6 +126,7 @@ _STATUS_NOT_FOUND = frozenset(
     {
         work_families.REFUSE_FAMILY_NOT_FOUND,
         work_families.REFUSE_CONTEXT_NOT_FOUND,
+        family_pins.REFUSE_BAN_NOT_FOUND,
         context_operations.REFUSE_CONTEXT_NOT_FOUND,
         work_variants.REFUSE_PARAMETER_NOT_FOUND,
         work_variants.REFUSE_VALUE_NOT_FOUND,
@@ -135,6 +137,7 @@ _STATUS_NOT_FOUND = frozenset(
 
 _STATUS_CONFLICT = frozenset(
     {
+        family_pins.REFUSE_PIN_NO_FAMILY,
         # Текст занят другим значением параметра: состояние, а не ввод (как journal_undo_conflict).
         schema_edit.REFUSE_VALUE_TEXT_TAKEN,
         work_families.REFUSE_UPDATE_ARCHIVED,
@@ -1029,6 +1032,53 @@ def assign_family_route(
         "family_id": outcome.family_id,
         "superseded_suggestion_id": outcome.superseded_suggestion_id,
     }
+
+
+@router.post("/contexts/{context_id}/pin")
+def pin_context_route(
+    context_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """«Закрепить» назначение семьи (спека пересмотра семей §5.2)."""
+    with _mutating(db):
+        family_pins.pin_context(db, context_id=context_id, actor_id=admin.id)
+    return _read_domain_errors(crud_semantic.context_card, db, context_id=context_id)
+
+
+@router.delete("/contexts/{context_id}/pin")
+def unpin_context_route(
+    context_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """«Открепить»: правило публикации применяется к текущему точному ответу сразу."""
+    with _mutating(db):
+        family_pins.unpin_context(
+            db, context_id=context_id, actor_id=admin.id, settings=app_settings
+        )
+    return _read_domain_errors(crud_semantic.context_card, db, context_id=context_id)
+
+
+@router.delete("/contexts/{context_id}/family-bans/{family_id}")
+def remove_family_ban_route(
+    context_id: int,
+    family_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """«Снять запрет» ИИ назначать семью контексту (спека §5.4)."""
+    with _mutating(db):
+        removed = family_pins.remove_ban(
+            db, context_id=context_id, family_id=family_id, actor_id=admin.id
+        )
+        if not removed:
+            raise WorkFamilyError(
+                family_pins.REFUSE_BAN_NOT_FOUND,
+                f"запрета семьи {family_id} у контекста {context_id} нет",
+                context_id=context_id, family_id=family_id,
+            )
+    return _read_domain_errors(crud_semantic.context_card, db, context_id=context_id)
 
 
 @router.delete("/contexts/{context_id}/pending-family")

@@ -188,6 +188,15 @@ class TestAnswerState:
 
         assert _state_of(db_session, sug.id) == "config"
 
+    def test_a_kind_change_since_the_answer_is_input(self, db_session, factories):
+        scene = _two_families(db_session, factories)
+        sug = _published(db_session, scene.context_ids[0], family_id=scene.family_b.id)
+        context = db_session.get(CatalogContext, scene.context_ids[0])
+        context.semantic_kind = "SYSTEM"
+        db_session.flush()
+
+        assert _state_of(db_session, sug.id) == "input"
+
     def test_input_and_family_list_diverged_together_is_input(self, db_session, factories):
         scene = _two_families(db_session, factories)
         sug = _published(db_session, scene.context_ids[0], family_id=scene.family_b.id)

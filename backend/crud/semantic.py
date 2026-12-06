@@ -55,6 +55,7 @@ from models import (
 )
 from services.context_routing import chapter_paths
 from services.family_discovery import _busy_count
+from services.family_pins import context_bans
 from services.semantic_rules import nearest_working_chapter
 from services.unit_resolution import UnitResolver
 from services.work_variants import is_reopenable
@@ -807,6 +808,16 @@ def list_contexts(db: Session, *, filters: ContextFilters, limit: int, offset: i
 #  Контексты — карточка
 # ---------------------------------------------------------------------------
 
+#: «История семьи» карточки: последние события назначения, закрепления и запретов.
+_FAMILY_HISTORY_EVENT_TYPES = frozenset(
+    {
+        "context_family_assigned", "context_family_pinned", "context_family_ban_set",
+        "context_family_ban_removed",
+    }
+)
+_FAMILY_HISTORY_LIMIT = 5
+
+
 def context_card(db: Session, *, context_id: int) -> dict | None:
     """Карточка контекста (спека §2.10): написание (нормализованное имя +
     единица), статья и её источник (`file`/`manual` — источник разноса
@@ -1002,6 +1013,26 @@ def context_card(db: Session, *, context_id: int) -> dict | None:
         "family_source": context.family_source,
         "family_by": context.family_by,
         "family_at": context.family_at,
+        "family_pin": (
+            {
+                "pinned_at": context.family_pinned_at,
+                "pinned_by": context.family_pinned_by,
+                "reason": context.family_pin_reason,
+            }
+            if context.family_pinned_at is not None
+            else None
+        ),
+        "family_bans": context_bans(db, context_id),
+        "family_history": [
+            {
+                "event_type": event.event_type,
+                "created_at": event.created_at,
+                "actor_id": event.actor_id,
+                "payload": event.payload,
+            }
+            for event in sorted(events, key=lambda e: e.id, reverse=True)
+            if event.event_type in _FAMILY_HISTORY_EVENT_TYPES
+        ][:_FAMILY_HISTORY_LIMIT],
         "variant": context_variant_out(db, context),
         "member_count": member_count,
         "work_category_path": work_category_path,

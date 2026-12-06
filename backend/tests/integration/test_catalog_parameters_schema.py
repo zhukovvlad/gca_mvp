@@ -91,6 +91,10 @@ def _migration_0021():
     return _load_migration("*0021-catalog_discovery.py", "_migration_0021_params_test")
 
 
+def _migration_0036():
+    return _load_migration("*0036-family_pins.py", "_migration_0036_params_test")
+
+
 def _migration_0022():
     return _load_migration("*0022-catalog_parameters.py", "_migration_0022_params_test")
 
@@ -731,6 +735,7 @@ _EVENT_TYPES_LITERAL = {
     "context_variant_assigned", "context_family_pending", "context_not_work",
     "family_schema_frozen", "family_schema_value_added", "family_variants_merged",
     "context_reopened", "family_schema_edited",
+    "context_family_pinned", "context_family_ban_set", "context_family_ban_removed",
 }
 
 
@@ -752,7 +757,8 @@ class TestParityWithMigration:
     def test_in_list_matches_migration_and_independent_literal(
         self, model_expr, name, independent
     ):
-        assert model_expr == getattr(_migration_0022(), name)
+        owner = _migration_0036() if name == "SEMANTIC_EVENT_TYPES_SQL" else _migration_0022()
+        assert model_expr == getattr(owner, name)
         parsed = {piece.strip().strip("'") for piece in model_expr.split(",")}
         assert parsed == independent
         assert len(parsed) == len(model_expr.split(","))
@@ -821,8 +827,8 @@ class TestParityWithMigration:
         }
         assert parsed == set(FAMILY_EVENT_TYPES)
 
-    def test_the_closed_event_list_has_twenty_three_types(self):
-        assert len(SEMANTIC_EVENT_TYPES) == 23
+    def test_the_closed_event_list_has_twenty_six_types(self):
+        assert len(SEMANTIC_EVENT_TYPES) == 26
         assert set(SEMANTIC_EVENT_TYPES) == _EVENT_TYPES_LITERAL
 
     def test_the_previous_literals_kept_for_downgrade_equal_the_earlier_migrations(self):

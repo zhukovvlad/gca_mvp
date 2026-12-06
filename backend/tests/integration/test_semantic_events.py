@@ -206,6 +206,11 @@ _SAMPLE_BUILDERS: dict[str, Callable[[int, int], dict[str, object]]] = {
         "schema_id": 3, "revision": 1, "changes": [{"op": "rename", "ordinal": 1}],
         "variants_before": 4, "variants_after": 4, "jobs_enqueued": 0,
     },
+    "context_family_pinned": lambda ctx_id, fam_id: {
+        "pinned": True, "reason": "button", "family_id": fam_id, "action_id": None,
+    },
+    "context_family_ban_set": lambda ctx_id, fam_id: {"family_id": fam_id, "action_id": 5},
+    "context_family_ban_removed": lambda ctx_id, fam_id: {"family_id": fam_id, "action_id": None},
 }
 
 
@@ -268,6 +273,9 @@ _EXPECTED_REQUIRED_KEYS: dict[str, frozenset[str]] = {
             "jobs_enqueued",
         }
     ),
+    "context_family_pinned": frozenset({"pinned", "reason", "family_id", "action_id"}),
+    "context_family_ban_set": frozenset({"family_id", "action_id"}),
+    "context_family_ban_removed": frozenset({"family_id", "action_id"}),
 }
 
 _EXPECTED_ENUM_VALUES: dict[tuple[str, str], frozenset[str]] = {
@@ -304,10 +312,11 @@ class TestExactlyTwentyThreeTypes:
             "context_variant_assigned", "context_family_pending", "context_not_work",
             "family_schema_frozen", "family_schema_value_added", "family_variants_merged",
             "context_reopened", "family_schema_edited",
+            "context_family_pinned", "context_family_ban_set", "context_family_ban_removed",
         }
-        assert len(expected_types) == 23
+        assert len(expected_types) == 26
         assert set(EVENT_REQUIRED_KEYS) == expected_types
-        assert len(EVENT_REQUIRED_KEYS) == 23
+        assert len(EVENT_REQUIRED_KEYS) == 26
 
 
 class TestRequiredKeysMatchIndependentLiteral:
@@ -319,7 +328,7 @@ class TestRequiredKeysMatchIndependentLiteral:
     равенство словарей."""
 
     def test_event_required_keys_equals_independent_literal(self):
-        assert len(_EXPECTED_REQUIRED_KEYS) == 23
+        assert len(_EXPECTED_REQUIRED_KEYS) == 26
         assert EVENT_REQUIRED_KEYS == _EXPECTED_REQUIRED_KEYS
 
 
@@ -703,7 +712,7 @@ class TestExternalCrossCheckWithSchema:
         parsed = {
             piece.strip().strip("'") for piece in SEMANTIC_EVENT_TYPES_SQL.split(",")
         }
-        assert len(parsed) == 23
+        assert len(parsed) == 26
         assert parsed == (FAMILY_EVENT_TYPES | CONTEXT_EVENT_TYPES)
 
     def test_family_and_context_types_are_disjoint(self):

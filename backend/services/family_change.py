@@ -53,7 +53,7 @@ from models import (
     SuggestionDecision,
     WorkFamily,
 )
-from services.family_pins import banned_families
+from services.family_pins import _delete_ban, banned_families, set_pin
 from services.semantic_events import record_event
 from services.semantic_reconcile import deferred_reconcile, reconcile_or_defer
 from services.semantic_request import (
@@ -111,7 +111,7 @@ PendingOutcome = Literal["superseded", "cancelled", "applied", "redirected"]
 #: `ck_catalog_contexts_pending`: все пусты либо заполнены согласованно).
 _PENDING_COLUMNS = (
     "pending_family_id", "pending_family_source", "pending_suggestion_id", "pending_by",
-    "pending_threshold", "pending_at",
+    "pending_threshold", "pending_at", "pending_pin_action_id",
 )
 
 #: Виды строки каталога, к которым применяется автопринятие: `HEADER` и
@@ -296,13 +296,17 @@ def answer_state(
 ) -> AnswerState:
     """Состояние ответа относительно контекста сейчас (спека пересмотра семей §3). Первая
     сработавшая проверка решает: контекст неприменим — `not_applicable`; тот же `request_hash` —
-    `current`; другой вход — `input` (и когда список семей разошёлся вместе с ним: это строже);
+    `current`; сменился вид контекста (система / не система) с ответа — `input`; другой вход —
+    `input` (и когда список семей разошёлся вместе с ним: это строже);
     другой список семей — `family_list`; иначе — `config` (модель, параметры или текст
     промпта). `input_hash` у предложения не хранится, он берётся у его задания."""
     if material is None or not is_applicable(material):
         return "not_applicable"
     if hashes.request_hash(material) == suggestion.request_hash:
         return "current"
+    answered_as_system = (job.prompt_version or "").startswith("system:")
+    if answered_as_system != (material.semantic_kind == SemanticKind.SYSTEM.value):
+        return "input"  # вид контекста сменился: на другой вопрос ответ не показывается
     if hashes.input_hash(material) != job.input_hash:
         return "input"
     if hashes.candidates_hash(material) != suggestion.candidates_hash:
@@ -324,12 +328,18 @@ def lock_and_recheck_suggestion_state(
     ).scalar_one_or_none()
     if suggestion is None or not suggestion.is_published or suggestion.decision is not None:
         return None
-    material = load_request_material(db, [suggestion.context_id]).get(suggestion.context_id)
-    job = db.get(SemanticJob, suggestion.job_id)
-    state = answer_state(material, suggestion, job, UnitHashes(db, settings=settings))
+    state = suggestion_answer_state(db, suggestion)
     if state not in allow:
         return None
     return suggestion, state
+
+
+def suggestion_answer_state(db: Session, suggestion: FamilySuggestion) -> AnswerState:
+    """Состояние ответа предложения относительно его контекста сейчас (без блокировок и без
+    требований к решению): для проверок, которые только читают."""
+    material = load_request_material(db, [suggestion.context_id]).get(suggestion.context_id)
+    job = db.get(SemanticJob, suggestion.job_id)
+    return answer_state(material, suggestion, job, UnitHashes(db, settings=settings))
 
 
 def lock_and_recheck_suggestion(
@@ -558,6 +568,21 @@ def _supersede(
     return None if state is None else state.suggestion_id
 
 
+def _pin_chosen_current(db: Session, context: CatalogContext, *, actor_id: int | None) -> None:
+    """Человек выбрал семью, которая уже текущая: закрепление `manual` (если ещё не закреплено)
+    и снятие запрета на неё, под замками вызывающего."""
+    if context.family_pinned_at is None:
+        set_pin(db, context, reason="manual", actor_id=actor_id)
+        record_event(
+            db, event_type="context_family_pinned", context_id=context.id, actor_id=actor_id,
+            payload={
+                "pinned": True, "reason": "manual", "family_id": context.work_family_id,
+                "action_id": None,
+            },
+        )
+    _delete_ban(db, context.id, context.work_family_id, actor_id=actor_id)
+
+
 def request_family_change(
     db: Session,
     *,
@@ -602,6 +627,14 @@ def request_family_change(
 
     if route == "unchanged":
         superseded: int | None = None
+        if (
+            source == FamilySource.manual.value
+            and family_id is not None
+            and context.work_family_id == family_id
+        ):
+            # Ручной выбор текущей семьи закрепляет её и снимает запрет без повторного
+            # назначения; «принять» подсказку той же семьи не закрепляет (спека §5.1).
+            _pin_chosen_current(db, context, actor_id=actor_id)
         if (
             family_id is not None
             and context.work_family_id == family_id
@@ -970,6 +1003,18 @@ def _apply_publication_rules(
     if row is None or row.family_id is None or not row.is_published or row.decision is not None:
         return None
     _acquire_single(db, row.context_id, row.family_id)
+    return apply_rules_to_current_answer(db, suggestion_id, thresholds)
+
+
+def apply_rules_to_current_answer(
+    db: Session, suggestion_id: int, thresholds: Thresholds
+) -> FamilyChangeOutcome | None:
+    """Таблица публикации к предложению под уже взятыми блокировками вызывающего (семьи по `id`,
+    контекст `FOR UPDATE`): перепроверка (опубликовано, решения нет, ответ `current`) и правило.
+    Не коммитит. Зовут правило публикации и «Открепить» (спека пересмотра семей §5.2).
+    `None` - предложение не тронуто."""
+    if thresholds.work is None and thresholds.system is None:
+        return None
     suggestion = lock_and_recheck_suggestion(db, suggestion_id, allow=_RULE_STATES)
     if suggestion is None:
         return None

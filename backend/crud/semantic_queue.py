@@ -368,7 +368,9 @@ def _verdicts(
         material = materials[row.context_id]
         context = contexts[row.context_id]
         state = answer_state(
-            material, row, SimpleNamespace(input_hash=row.job_input_hash), hashes  # type: ignore[arg-type]
+            material, row, SimpleNamespace(
+                input_hash=row.job_input_hash, prompt_version=row.job_prompt_version
+            ), hashes  # type: ignore[arg-type]
         )
         banned_at = (
             bans.get(row.context_id, {}).get(row.family_id) if row.family_id is not None else None
@@ -525,6 +527,7 @@ def _list_queue(
             FamilySuggestion.request_hash,
             FamilySuggestion.candidates_hash,
             SemanticJob.input_hash.label("job_input_hash"),
+            SemanticJob.prompt_version.label("job_prompt_version"),
             family.title.label("family_title"),
             family_unit.code.label("family_unit_code"),
             (owners >= 2).label("multi_owner"),
@@ -638,6 +641,7 @@ def _change_queue(
             FamilySuggestion.request_hash,
             FamilySuggestion.candidates_hash,
             SemanticJob.input_hash.label("job_input_hash"),
+            SemanticJob.prompt_version.label("job_prompt_version"),
             CatalogContext.work_family_id,
             CatalogContext.family_source,
             CatalogContext.work_variant_id,
@@ -745,6 +749,7 @@ def _new_queue(db: Session, *, unit_id: UnitFilter, multi_owner_only: bool) -> l
             FamilySuggestion.candidates_hash,
             FamilySuggestion.family_id,
             SemanticJob.input_hash.label("job_input_hash"),
+            SemanticJob.prompt_version.label("job_prompt_version"),
             (owners_of_suggestion >= 2).label("multi_owner"),
         )
         .join(SemanticJob, SemanticJob.id == FamilySuggestion.job_id)
@@ -885,6 +890,7 @@ def open_suggestion_queues(db: Session, context_ids: Collection[int]) -> dict[in
             FamilySuggestion.request_hash,
             FamilySuggestion.candidates_hash,
             SemanticJob.input_hash.label("job_input_hash"),
+            SemanticJob.prompt_version.label("job_prompt_version"),
         )
         .join(SemanticJob, SemanticJob.id == FamilySuggestion.job_id)
         .join(CatalogContext, CatalogContext.id == FamilySuggestion.context_id)
