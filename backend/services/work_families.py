@@ -919,6 +919,7 @@ def assign_family(
 
     if family_id is None:
         from services.family_change import clear_pending
+        from services.family_pins import clear_pin
         from services.work_variants import clear_variant
 
         # Ожидание, значения, подсказка о расхождении путей и вариант уходят
@@ -930,6 +931,7 @@ def assign_family(
         context.family_source = None
         context.family_by = None
         context.family_at = None
+        clear_pin(db, context)  # закрепление относится к назначению, а семьи больше нет
     else:
         check_family_assignable(db, context, family_id)  # ПЕРЕЧИТАННОЕ после лока
         context.work_family_id = family_id

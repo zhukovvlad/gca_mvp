@@ -87,7 +87,17 @@ def _migration_0027():
 _REWRITTEN_BY_0027 = frozenset({"CK_KP_TARGET_KIND", "CK_KP_TARGET_ANALOG"})
 
 
+def _migration_0036():
+    return _load("*0036-family_pins.py", "_migration_0036_simplify_test")
+
+
+#: Ограничения, чей действующий литерал переписала 0036 (два новых вида журнала).
+_REWRITTEN_BY_0036 = {"CK_AUTO_ACTION_KIND"}
+
+
 def _owner_of(name: str):
+    if name in _REWRITTEN_BY_0036:
+        return _migration_0036()
     return _migration_0027() if name in _REWRITTEN_BY_0027 else _migration_0025()
 
 
@@ -264,7 +274,9 @@ class TestTablesColumnsAndConstraintNames:
 
     def test_the_closed_sets(self):
         assert COMPOSITE_KINDS == ("all", "any")
-        assert AUTO_ACTION_KINDS == ("split", "value_added", "composite", "equated")
+        assert AUTO_ACTION_KINDS == (
+            "split", "value_added", "composite", "equated", "family_assigned", "family_changed",
+        )
         assert KP_TARGET_KINDS == ("freshest", "analog", "contractor", "reference")
         assert {kind.value for kind in SemanticJobKind} == {
             "family_suggestion", "family_schema", "context_values", "family_discovery",
@@ -505,7 +517,7 @@ class TestAutoActions:
         assert _action(db_session, kind=kind).kind == kind
 
     @pytest.mark.parametrize("bad", ["undo", "Split", ""])
-    def test_a_kind_outside_the_four_is_rejected(self, db_session, bad):
+    def test_a_kind_outside_the_six_is_rejected(self, db_session, bad):
         with rejected_by(db_session, "ck_catalog_auto_actions_kind"):
             _action(db_session, kind=bad)
 
@@ -706,7 +718,8 @@ class TestParityWithMigration:
         (CK_VALUE_PART_NOT_SELF, "CK_VALUE_PART_NOT_SELF", "value_id <> part_value_id"),
         (CK_COMPOSITE_VETO_KIND, "CK_COMPOSITE_VETO_KIND", "kind IN ('all', 'any')"),
         (CK_AUTO_ACTION_KIND, "CK_AUTO_ACTION_KIND",
-         "kind IN ('split', 'value_added', 'composite', 'equated')"),
+         "kind IN ('split', 'value_added', 'composite', 'equated', "
+         "'family_assigned', 'family_changed')"),
         (CK_AUTO_ACTION_UNDONE_PAIR, "CK_AUTO_ACTION_UNDONE_PAIR",
          "(undone_at IS NULL) = (undone_by IS NULL)"),
         (CK_CONTEXT_AUTO_SPLIT_BLOCKED_PAIR, "CK_CONTEXT_AUTO_SPLIT_BLOCKED_PAIR",

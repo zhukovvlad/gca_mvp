@@ -76,6 +76,7 @@ from services.family_change import (
     clear_pending,
     record_pending_outcome,
 )
+from services.family_pins import clear_pin
 from services.parameter_ranges import RangeValue, parse_single_number, range_for_number
 from services.releasable import refresh_inputs
 from services.semantic_answer import AnswerSchemaError
@@ -1856,6 +1857,7 @@ def take_context_off_work(
     context.family_source = None
     context.family_by = None
     context.family_at = None
+    clear_pin(db, context)  # закрепление относится к назначению, а семьи больше нет
     context.semantic_state = SemanticState.NOT_APPLICABLE.value
     db.flush()
     if was_clean:
