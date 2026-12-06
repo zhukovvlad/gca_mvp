@@ -48,14 +48,18 @@ from models import (
     FamilySource,
     FamilyStatus,
     FamilySuggestion,
+    SemanticJob,
     SemanticKind,
     SuggestionDecision,
     WorkFamily,
 )
+from services.family_pins import banned_families
 from services.semantic_events import record_event
 from services.semantic_reconcile import deferred_reconcile, reconcile_or_defer
 from services.semantic_request import (
     ContextRequestMaterial,
+    RequestHasher,
+    input_hash_of,
     is_applicable,
     load_request_material,
     render_context_request,
@@ -72,6 +76,10 @@ from services.work_families import (
 )
 
 __all__ = [
+    "HUMAN_DECISION_STATES",
+    "AnswerState",
+    "Disposition",
+    "UnitHashes",
     "AutoAcceptError",
     "AutoAcceptPreview",
     "FamilyChangeOutcome",
@@ -80,16 +88,20 @@ __all__ = [
     "PendingOutcome",
     "PendingState",
     "acquire_family_locks",
+    "answer_state",
     "apply_auto_accept",
     "apply_publication_rules",
     "cancel_pending_family",
     "clear_pending",
+    "disposition",
     "family_change_route",
     "lock_and_recheck_suggestion",
+    "lock_and_recheck_suggestion_state",
     "preview_auto_accept",
     "record_pending_outcome",
     "request_family_change",
     "rule_outcome",
+    "unapplied_suggestion_ids",
 ]
 
 FamilyChangeSource = Literal["manual", "suggestion", "auto_suggestion"]
@@ -237,11 +249,73 @@ def _acquire_single(
         raise FamilyLockMismatch(sorted(unstable))
 
 
-def lock_and_recheck_suggestion(db: Session, suggestion_id: int) -> FamilySuggestion | None:
-    """`FOR UPDATE` на предложение и перепроверка; `None` — не прошло:
-    опубликовано, решения нет, контекст применим, текущий отпечаток контекста
-    (материал -> рендер) равен `request_hash` предложения. Контекст к этому
-    моменту уже заблокирован вызывающим."""
+AnswerState = Literal["current", "family_list", "config", "input", "not_applicable"]
+
+#: Состояния, при которых решает человек (спека пересмотра семей §3): ответ устарел только по
+#: списку семей или по конфигурации, но по смыслу вход тот же.
+HUMAN_DECISION_STATES: frozenset[AnswerState] = frozenset({"current", "family_list", "config"})
+
+
+class UnitHashes:
+    """Отпечатки запроса контекстов по единицам: список семей у всех контекстов единицы один,
+    поэтому `candidates_hash` и голова тела считаются один раз на единицу и вид контекста (как у
+    `RequestHasher`), а `request_hash` и `input_hash` контекста — по его материалу без рендера
+    списка семей. `db` — сессия вызывающего, держится ради единого порядка вызова."""
+
+    def __init__(self, db: Session, *, settings: Settings) -> None:
+        self._db = db
+        self._settings = settings
+        self._by_unit: dict[int | None, tuple[str, RequestHasher]] = {}
+
+    def _entry(self, material: ContextRequestMaterial) -> tuple[str, RequestHasher]:
+        entry = self._by_unit.get(material.unit_id)
+        if entry is None:
+            rendered = render_context_request(material, settings=self._settings)
+            entry = (
+                rendered.candidates_hash,
+                RequestHasher(material, settings=self._settings),
+            )
+            self._by_unit[material.unit_id] = entry
+        return entry
+
+    def request_hash(self, material: ContextRequestMaterial) -> str:
+        return self._entry(material)[1].request_hash(material)
+
+    def candidates_hash(self, material: ContextRequestMaterial) -> str:
+        return self._entry(material)[0]
+
+    def input_hash(self, material: ContextRequestMaterial) -> str:
+        return input_hash_of(material)
+
+
+def answer_state(
+    material: ContextRequestMaterial | None,
+    suggestion: FamilySuggestion,
+    job: SemanticJob,
+    hashes: UnitHashes,
+) -> AnswerState:
+    """Состояние ответа относительно контекста сейчас (спека пересмотра семей §3). Первая
+    сработавшая проверка решает: контекст неприменим — `not_applicable`; тот же `request_hash` —
+    `current`; другой вход — `input` (и когда список семей разошёлся вместе с ним: это строже);
+    другой список семей — `family_list`; иначе — `config` (модель, параметры или текст
+    промпта). `input_hash` у предложения не хранится, он берётся у его задания."""
+    if material is None or not is_applicable(material):
+        return "not_applicable"
+    if hashes.request_hash(material) == suggestion.request_hash:
+        return "current"
+    if hashes.input_hash(material) != job.input_hash:
+        return "input"
+    if hashes.candidates_hash(material) != suggestion.candidates_hash:
+        return "family_list"
+    return "config"
+
+
+def lock_and_recheck_suggestion_state(
+    db: Session, suggestion_id: int, *, allow: frozenset[AnswerState]
+) -> tuple[FamilySuggestion, AnswerState] | None:
+    """`FOR UPDATE` на предложение и перепроверка; `None` — не прошло: опубликовано, решения
+    нет, состояние ответа (`answer_state`) входит в `allow`. Возвращает предложение и состояние,
+    в котором оно прошло. Контекст к этому моменту уже заблокирован вызывающим."""
     suggestion = db.execute(
         sa.select(FamilySuggestion)
         .where(FamilySuggestion.id == suggestion_id)
@@ -251,16 +325,31 @@ def lock_and_recheck_suggestion(db: Session, suggestion_id: int) -> FamilySugges
     if suggestion is None or not suggestion.is_published or suggestion.decision is not None:
         return None
     material = load_request_material(db, [suggestion.context_id]).get(suggestion.context_id)
-    if not _is_current(suggestion.request_hash, material):
+    job = db.get(SemanticJob, suggestion.job_id)
+    state = answer_state(material, suggestion, job, UnitHashes(db, settings=settings))
+    if state not in allow:
         return None
-    return suggestion
+    return suggestion, state
 
 
-def _is_current(request_hash: str, material: ContextRequestMaterial | None) -> bool:
+def lock_and_recheck_suggestion(
+    db: Session, suggestion_id: int, *, allow: frozenset[AnswerState]
+) -> FamilySuggestion | None:
+    """То же, что `lock_and_recheck_suggestion_state`, без состояния."""
+    found = lock_and_recheck_suggestion_state(db, suggestion_id, allow=allow)
+    return None if found is None else found[0]
+
+
+def _is_current(
+    request_hash: str, material: ContextRequestMaterial | None, hashes: UnitHashes | None = None
+) -> bool:
     """Контекст применим, и отпечаток его запроса (материал -> рендер) равен
-    `request_hash` предложения."""
+    `request_hash` предложения. `hashes` — общие отпечатки единиц набора: без них каждый вызов
+    рендерит запрос целиком."""
     if material is None or not is_applicable(material):
         return False
+    if hashes is not None:
+        return hashes.request_hash(material) == request_hash
     return render_context_request(material, settings=settings).request_hash == request_hash
 
 
@@ -478,6 +567,7 @@ def request_family_change(
     source: FamilyChangeSource,
     suggestion_id: int | None = None,
     threshold: Decimal | None = None,
+    event_extra: Mapping[str, object] | None = None,
 ) -> FamilyChangeOutcome:
     """Единая точка смены семьи контекста (спека §2.5): выбирает путь.
 
@@ -548,6 +638,7 @@ def request_family_change(
             actor_id=actor_id,
             source=FamilySource(source),
             suggestion_id=suggestion_id,
+            event_extra=event_extra,
             **assign_kwargs,  # type: ignore[arg-type]
         )
         return FamilyChangeOutcome("assigned", context_id, family_id, superseded)
@@ -567,12 +658,15 @@ def request_family_change(
     context.pending_threshold = state.threshold
     context.pending_at = _now()
     db.flush()
+    pending_payload = _pending_payload(state, "set")
+    if event_extra:
+        pending_payload.update(event_extra)
     record_event(
         db,
         event_type="context_family_pending",
         context_id=context_id,
         actor_id=actor_id,
-        payload=_pending_payload(state, "set"),
+        payload=pending_payload,
     )
     reconcile_or_defer(db, [context_id])
     return FamilyChangeOutcome("pending", context_id, family_id, superseded)
@@ -671,6 +765,9 @@ RULE_ASSIGN = "assign"
 RULE_PENDING = "pending"
 RULE_NONE = "none"
 
+#: Правило публикации и автопринятие применяются только к ответу на текущий запрос.
+_RULE_STATES: frozenset[AnswerState] = frozenset({"current"})
+
 #: Что должен вернуть `request_family_change` на исход правила.
 _ROUTE_OF_OUTCOME = {RULE_ASSIGN: "assigned", RULE_PENDING: "pending"}
 
@@ -680,27 +777,78 @@ def rule_outcome(
     family_id: int,
     confidence: Decimal,
     context,
-    threshold: Decimal,
+    threshold: Decimal | None,
     family_fits: bool,
+    banned: bool,
 ) -> str:
-    """Исход строки таблицы публикации (спека §2.5) для предложения семьи
-    `family_id` и состояния контекста - единственное место, где он считается:
-    правило публикации и массовое автопринятие зовут её же. `context` - всё,
-    у чего есть `work_family_id`, `family_source`, `work_variant_id`,
-    `pending_family_id`, `pending_family_source`. `family_fits` - семья годится
-    контексту (активна, единица та же); негодная семья (например, слитая или
-    заархивированная после ответа) правилом не применяется."""
-    auto_source = FamilySource.auto_suggestion.value
+    """Исход строки таблицы публикации (спека пересмотра семей §4.1) для предложения семьи
+    `family_id` и состояния контекста - единственное место, где он считается: правило
+    публикации и массовое автопринятие зовут её же. `context` - всё, у чего есть
+    `work_family_id`, `family_pinned_at`, `work_variant_id`, `pending_family_id`,
+    `pending_family_source`. `family_fits` - семья годится контексту (активна, единица та же);
+    негодная семья (слитая или заархивированная после ответа) правилом не применяется.
+    `banned` - на пару «контекст - семья» есть запрет. `threshold is None` читается как «ниже
+    порога».
+
+    Порядок: та же семья - подтверждение; негодная семья; ниже порога; запрет; закреплённое
+    назначение; ожидание человека (не вытесняется); иначе назначение или ожидание по маршруту.
+    Семью поставил человек или автоматика - значения не имеет: от автоматики защищает
+    закрепление, а не источник."""
     if context.work_family_id == family_id:
         return RULE_CONFIRM
-    if confidence < threshold:
+    if not family_fits:
         return RULE_NONE
-    if context.work_family_id is not None and context.family_source != auto_source:
-        return RULE_NONE  # привязка человека: очередь «смена семьи»
-    route = family_change_route(context, family_id, auto_source)
-    if route == "unchanged" or not family_fits:
+    if threshold is None or confidence < threshold:
+        return RULE_NONE
+    if banned:
+        return RULE_NONE
+    if context.work_family_id is not None and context.family_pinned_at is not None:
+        return RULE_NONE
+    route = family_change_route(context, family_id, FamilySource.auto_suggestion.value)
+    if route == "unchanged":
         return RULE_NONE  # ожидание человека правилом не вытесняется
     return RULE_PENDING if route == "pending" else RULE_ASSIGN
+
+
+Disposition = Literal["confirm", "unfit", "objection", "no_family", "yielded", "doubt", "auto"]
+
+
+def disposition(
+    *,
+    family_id: int | None,
+    confidence: Decimal,
+    context,
+    threshold: Decimal | None,
+    family_fits: bool,
+    banned: bool,
+    human_pending: bool,
+) -> Disposition:
+    """Куда идёт опубликованный ответ без решения (спека пересмотра семей §4.2, строка в строку
+    таблицы Д5.5). `family_id is None` - «нужна новая семья». `human_pending` - у контекста
+    ожидание человека (источник не `auto_suggestion`). Уверенность не ниже порога - при
+    `threshold is None` не бывает.
+
+    Строки 5 и 6 требуют семью ответа: «нужная новая» ни закреплению, ни ожиданию человека не
+    возражает и не уступает, это `doubt`. `auto` - правило применимо, но ещё не применилось."""
+    has_family = context.work_family_id is not None
+    confident = threshold is not None and confidence >= threshold
+    banned = banned and family_id is not None  # запрет относится к семье ответа
+    if family_id is not None and context.work_family_id == family_id:
+        return "confirm"
+    if family_id is not None and not family_fits:
+        return "unfit"
+    if not has_family and (family_id is None or not confident or banned):
+        return "no_family"
+    if has_family and banned and confident:
+        return "objection"
+    pinned = has_family and context.family_pinned_at is not None
+    if pinned and family_id is not None and confident:
+        return "objection"
+    if not pinned and human_pending and family_id is not None and confident:
+        return "yielded"
+    if has_family and (family_id is None or not confident):
+        return "doubt"
+    return "auto"
 
 
 def _apply_outcome(
@@ -767,12 +915,14 @@ def _apply_rules_locked(
     """Таблица публикации (спека §2.5) под блокировками."""
     family_id = suggestion.family_id
     assert family_id is not None
+    banned = family_id in banned_families(db, [context.id]).get(context.id, {})
     outcome = rule_outcome(
         family_id=family_id,
         confidence=suggestion.confidence,
         context=context,
         threshold=threshold,
         family_fits=(family_id, unit_id) in _fitting_families(db, [(family_id, unit_id)]),
+        banned=banned,
     )
     return _apply_outcome(db, suggestion, context, outcome, threshold)
 
@@ -820,7 +970,7 @@ def _apply_publication_rules(
     if row is None or row.family_id is None or not row.is_published or row.decision is not None:
         return None
     _acquire_single(db, row.context_id, row.family_id)
-    suggestion = lock_and_recheck_suggestion(db, suggestion_id)
+    suggestion = lock_and_recheck_suggestion(db, suggestion_id, allow=_RULE_STATES)
     if suggestion is None:
         return None
     context = _load_context(db, suggestion.context_id)
@@ -912,6 +1062,7 @@ def _load_candidates(db: Session, thresholds: Thresholds) -> list[_Candidate]:
             FamilySuggestion.context_id,
             CatalogContext.work_family_id,
             CatalogContext.family_source,
+            CatalogContext.family_pinned_at,
             CatalogContext.work_variant_id,
             CatalogContext.pending_family_id,
             CatalogContext.pending_family_source,
@@ -932,13 +1083,15 @@ def _load_candidates(db: Session, thresholds: Thresholds) -> list[_Candidate]:
     if not rows:
         return []
     material = load_request_material(db, sorted({row.context_id for row in rows}))
+    hashes = UnitHashes(db, settings=settings)
     current = [
         row
         for row in rows
         if threshold_for(row, thresholds) is not None
-        and _is_current(row.request_hash, material.get(row.context_id))
+        and _is_current(row.request_hash, material.get(row.context_id), hashes)
     ]
     fitting = _fitting_families(db, {(row.family_id, row.unit_id) for row in current})
+    bans = banned_families(db, {row.context_id for row in current})
     return [
         _Candidate(
             suggestion_id=row.id,
@@ -952,6 +1105,7 @@ def _load_candidates(db: Session, thresholds: Thresholds) -> list[_Candidate]:
                 context=row,
                 threshold=threshold_for(row, thresholds),
                 family_fits=(row.family_id, row.unit_id) in fitting,
+                banned=row.family_id in bans.get(row.context_id, {}),
             ),
             work_family_id=row.work_family_id,
             family_source=row.family_source,
@@ -960,6 +1114,20 @@ def _load_candidates(db: Session, thresholds: Thresholds) -> list[_Candidate]:
             pending_family_source=row.pending_family_source,
         )
         for row in current
+    ]
+
+
+def unapplied_suggestion_ids(db: Session, thresholds: Thresholds) -> list[int]:
+    """Опубликованные ответы без решения, которым правило применимо, но ещё не применилось:
+    `answer_state = current` и `disposition = auto` (спека пересмотра семей §6.2, шаг 0).
+    Публикация и применение — разные транзакции, и между ними ответ может остаться
+    неприменённым (остановка сервера, откат). `auto` ⇔ исход правила `assign` или `pending`
+    (одна функция исхода у обоих), поэтому берутся кандидаты автопринятия с такими исходами.
+    Чтение без блокировок, по возрастанию `id`."""
+    return [
+        c.suggestion_id
+        for c in _load_candidates(db, thresholds)
+        if c.outcome in (RULE_ASSIGN, RULE_PENDING)
     ]
 
 

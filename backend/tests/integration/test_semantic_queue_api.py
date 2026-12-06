@@ -27,6 +27,8 @@ import services.semantic_decisions as decisions
 from config import settings as app_settings
 from models import (
     CatalogContext,
+    CatalogPosition,
+    ContextBucket,
     ContextMember,
     FamilyParameterSchema,
     FamilySuggestion,
@@ -346,6 +348,9 @@ class TestListQueue:
             "multi_owner": False,
             "previously_rejected": None,
             "semantic_kind": "WORK",
+            "answer_state": "current",
+            "pinned_at": None,
+            "banned_at": None,
         }
         assert first["system_count"] == 0
 
@@ -368,29 +373,55 @@ class TestListQueue:
 
         assert [row["suggestion_id"] for row in _rows(payload)] == [visible.id]
 
-    def test_unresolved_suggestion_on_a_superseded_fingerprint_is_not_listed(
+    def test_unresolved_suggestion_on_another_configuration_is_listed_with_the_config_state(
         self, admin_client, db_session, factories
     ):
-        """Опубликованное нерешённое предложение, отпечаток запроса которого с тех
-        пор изменился, решить нельзя: в очереди его нет, а соседнее на текущем
-        отпечатке — на месте."""
+        """Раньше опубликованное нерешённое предложение на прежний отпечаток скрывалось. Теперь
+        скрывается только ответ на другой ВХОД контекста (`input`); ответ при том же входе и
+        списке семей, но другом отпечатке запроса (модель, параметры, промпт) — `config`:
+        показывается с состоянием, решает человек (спека пересмотра семей §3)."""
         scene = _scene(db_session, factories, admin_client.user, titles=("Текущее", "Прежнее"))
         current_ctx, old_ctx = scene.context_ids
         current = _published(db_session, current_ctx, family_id=scene.family.id)
-        _published(db_session, old_ctx, family_id=scene.family.id, superseded=True)
+        old = _published(db_session, old_ctx, family_id=scene.family.id, superseded=True)
+
+        payload = admin_client.get(f"{BASE}/suggestions", params={"queue": "list"}).json()
+
+        rows = _rows(payload)
+        assert {row["suggestion_id"]: row["answer_state"] for row in rows} == {
+            current.id: "current", old.id: "config",
+        }
+        assert [g["total"] for g in payload["groups"]] == [2]
+
+    def test_unresolved_suggestion_on_another_input_is_not_listed(
+        self, admin_client, db_session, factories
+    ):
+        """Наименование контекста изменилось после ответа: вход другой, решить ответ нельзя."""
+        scene = _scene(db_session, factories, admin_client.user, titles=("Текущее", "Прежнее"))
+        current_ctx, old_ctx = scene.context_ids
+        current = _published(db_session, current_ctx, family_id=scene.family.id)
+        _published(db_session, old_ctx, family_id=scene.family.id)
+        bucket = db_session.get(
+            ContextBucket, db_session.get(CatalogContext, old_ctx).bucket_id
+        )
+        db_session.get(CatalogPosition, bucket.catalog_position_id).standard_job_title = (
+            "Иное наименование работы"
+        )
+        db_session.flush()
 
         payload = admin_client.get(f"{BASE}/suggestions", params={"queue": "list"}).json()
 
         assert [row["suggestion_id"] for row in _rows(payload)] == [current.id]
         assert [g["total"] for g in payload["groups"]] == [1]
 
-    def test_unresolved_suggestion_is_dropped_when_the_family_list_changed_after_it(
+    def test_unresolved_suggestion_stays_listed_with_family_list_state_when_the_list_changed(
         self, admin_client, db_session, factories
     ):
-        """Тот же случай от причины: после ответа модели в единице появилась ещё
-        одна активная семья — список кандидатов, а с ним и запрос, стал другим."""
+        """Тот же случай от причины: после ответа модели в единице появилась ещё одна активная
+        семья — список кандидатов стал другим. Раньше строка пропадала до нового ответа; теперь
+        показывается с состоянием `family_list`."""
         scene = _scene(db_session, factories, admin_client.user)
-        _published(db_session, scene.context_ids[0], family_id=scene.family.id)
+        published = _published(db_session, scene.context_ids[0], family_id=scene.family.id)
         assert len(_rows(admin_client.get(f"{BASE}/suggestions").json())) == 1
         _active_family(
             db_session, title="Новая активная", unit_name="M2", actor_id=admin_client.user.id
@@ -398,7 +429,10 @@ class TestListQueue:
 
         payload = admin_client.get(f"{BASE}/suggestions", params={"queue": "list"}).json()
 
-        assert payload["groups"] == []
+        rows = _rows(payload)
+        assert [(row["suggestion_id"], row["answer_state"]) for row in rows] == [
+            (published.id, "family_list")
+        ]
 
     def test_unresolved_suggestion_of_a_context_that_is_no_longer_applicable_is_not_listed(
         self, admin_client, db_session, factories
@@ -920,23 +954,44 @@ class TestNewQueue:
 
         assert [i["suggestion_id"] for i in payload["items"]] == [visible.id]
 
-    def test_unresolved_new_answer_on_a_superseded_fingerprint_is_not_shown(
+    def test_unresolved_new_answer_on_another_configuration_is_shown_with_the_config_state(
         self, admin_client, db_session, factories
     ):
         scene = _scene(db_session, factories, admin_client.user, titles=("Текущая", "Прежняя"))
         current_ctx, old_ctx = scene.context_ids
         current = _published(db_session, current_ctx, family_id=None)
-        _published(db_session, old_ctx, family_id=None, superseded=True)
+        old = _published(db_session, old_ctx, family_id=None, superseded=True)
+
+        payload = admin_client.get(f"{BASE}/suggestions", params={"queue": "new"}).json()
+
+        assert {i["suggestion_id"]: i["answer_state"] for i in payload["items"]} == {
+            current.id: "current", old.id: "config",
+        }
+
+    def test_unresolved_new_answer_on_another_input_is_not_shown(
+        self, admin_client, db_session, factories
+    ):
+        scene = _scene(db_session, factories, admin_client.user, titles=("Текущая", "Прежняя"))
+        current_ctx, old_ctx = scene.context_ids
+        current = _published(db_session, current_ctx, family_id=None)
+        _published(db_session, old_ctx, family_id=None)
+        bucket = db_session.get(
+            ContextBucket, db_session.get(CatalogContext, old_ctx).bucket_id
+        )
+        db_session.get(CatalogPosition, bucket.catalog_position_id).standard_job_title = (
+            "Иное наименование работы"
+        )
+        db_session.flush()
 
         payload = admin_client.get(f"{BASE}/suggestions", params={"queue": "new"}).json()
 
         assert [i["suggestion_id"] for i in payload["items"]] == [current.id]
 
-    def test_unresolved_new_answer_is_dropped_when_the_family_list_changed_after_it(
+    def test_unresolved_new_answer_stays_shown_with_family_list_state_when_the_list_changed(
         self, admin_client, db_session, factories
     ):
         scene = _scene(db_session, factories, admin_client.user)
-        _published(db_session, scene.context_ids[0], family_id=None)
+        published = _published(db_session, scene.context_ids[0], family_id=None)
         assert len(admin_client.get(f"{BASE}/suggestions", params={"queue": "new"}).json()["items"]) == 1
         _active_family(
             db_session, title="Новая активная", unit_name="M2", actor_id=admin_client.user.id
@@ -944,7 +999,9 @@ class TestNewQueue:
 
         payload = admin_client.get(f"{BASE}/suggestions", params={"queue": "new"}).json()
 
-        assert payload["items"] == []
+        assert [(i["suggestion_id"], i["answer_state"]) for i in payload["items"]] == [
+            (published.id, "family_list")
+        ]
 
     def test_unresolved_new_answer_of_a_context_that_is_no_longer_applicable_is_not_shown(
         self, admin_client, db_session, factories
@@ -1717,7 +1774,7 @@ class TestStatus:
     ):
         """Число запросов и полных рендеров списка семей не растёт с числом
         контекстов: рендер один на единицу (их здесь две)."""
-        import crud.semantic_queue as queue_crud
+        import services.family_change as queue_crud  # отпечатки единиц считает `UnitHashes`
 
         renders = []
         real_render = queue_crud.render_context_request

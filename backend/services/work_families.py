@@ -58,6 +58,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -812,6 +813,7 @@ def assign_family(
     suggestion_id: int | None = None,
     threshold: Decimal | None = None,
     confidence: Decimal | None = None,
+    event_extra: Mapping[str, object] | None = None,
 ) -> CatalogContext:
     """Назначает семью контексту либо снимает её (`family_id=None`) — спека
     §2.7 «Назначение семьи контексту».
@@ -953,6 +955,8 @@ def assign_family(
     if source == FamilySource.auto_suggestion:
         payload["threshold"] = str(threshold)
         payload["confidence"] = str(confidence)
+    if event_extra:
+        payload.update(event_extra)  # например, `answer_state` решения по устаревшему ответу
     record_event(
         db,
         event_type="context_family_assigned",

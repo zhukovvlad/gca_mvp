@@ -134,6 +134,17 @@ def _bind_source(db, scene, context_id, family, source="manual"):
     return context
 
 
+def _pin_binding(db, scene, context_id):
+    """Закрепление назначения прямой записью столбцов (`pin_for` — в следующей задаче плана
+    пересмотра семей): от автоматики назначение защищает закрепление, а не источник семьи."""
+    context = db.get(CatalogContext, context_id)
+    context.family_pinned_at = dt.datetime.now(dt.UTC)
+    context.family_pin_reason = "manual"
+    context.family_pinned_by = scene.user.id
+    db.flush()
+    return context
+
+
 def _with_variant(db, scene, context_id, family, source="manual"):
     """Контекст на семье с активным вариантом по её текущей схеме."""
     _bind_source(db, scene, context_id, family, source)
@@ -1387,14 +1398,17 @@ class TestRowsFourToSevenAnotherFamily:
 
     @pytest.mark.parametrize("variant", [False, True])
     @pytest.mark.parametrize("source", ["manual", "suggestion"])
-    def test_row_7_a_human_family_is_not_touched_at_any_confidence(
+    def test_row_7_a_pinned_family_is_not_touched_at_any_confidence(
         self, db_session, factories, source, variant
     ):
+        """Раньше назначение человека (`manual`, `suggestion`) автоматика не трогала по самому
+        источнику; теперь так защищает закрепление (спека пересмотра семей §4.1, шаг 5)."""
         scene = _rules_scene(db_session, factories, confidence="0.99")
         if variant:
             _with_variant(db_session, scene, scene.context_id, scene.family, source)
         else:
             _bind_source(db_session, scene, scene.context_id, scene.family, source)
+        _pin_binding(db_session, scene, scene.context_id)
         before = _pending_columns(_ctx(db_session, scene.context_id))
 
         outcome = _rules(db_session, scene)
@@ -1405,6 +1419,28 @@ class TestRowsFourToSevenAnotherFamily:
         assert _pending_columns(context) == before
         suggestion = _sug(db_session, scene.suggestion.id)
         assert (suggestion.decision, suggestion.is_published) == (None, True)
+
+    @pytest.mark.parametrize("variant", [False, True])
+    @pytest.mark.parametrize("source", ["manual", "suggestion"])
+    def test_row_7_an_unpinned_human_family_is_changed_by_a_confident_answer(
+        self, db_session, factories, source, variant
+    ):
+        """Незакреплённое назначение человека правило меняет: у контекста с вариантом — через
+        ожидание, без варианта — сразу."""
+        scene = _rules_scene(db_session, factories, confidence="0.99")
+        if variant:
+            _with_variant(db_session, scene, scene.context_id, scene.family, source)
+        else:
+            _bind_source(db_session, scene, scene.context_id, scene.family, source)
+
+        outcome = _rules(db_session, scene)
+
+        assert outcome.kind == ("pending" if variant else "assigned")
+        context = _ctx(db_session, scene.context_id)
+        if variant:
+            assert context.pending_family_id == scene.family_b.id
+        else:
+            assert context.work_family_id == scene.family_b.id
 
     def test_a_human_pending_family_blocks_the_rule_from_a_new_pending(
         self, db_session, factories

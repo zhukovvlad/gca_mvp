@@ -32,6 +32,8 @@ import services.semantic_decisions as decisions
 from config import settings as app_settings
 from models import (
     CatalogContext,
+    CatalogPosition,
+    ContextBucket,
     FamilyParameterSchema,
     FamilySuggestion,
     SemanticJob,
@@ -232,6 +234,17 @@ def _make_stale(db, scene, title="Семья, меняющая отпечато�
     return _active_family(db, title=title, unit_name=scene.unit, actor_id=scene.user.id)
 
 
+def _make_input_changed(db, context_id):
+    """Вход контекста (наименование строки) изменился после ответа: `answer_state = input`.
+    Список семей не меняется. Устаревание по списку семей или конфигурации решений человека
+    больше не блокирует (спека пересмотра семей §3); блокирует только другой вход."""
+    context = db.get(CatalogContext, context_id)
+    bucket = db.get(ContextBucket, context.bucket_id)
+    db.get(CatalogPosition, bucket.catalog_position_id).standard_job_title = "Иное наименование"
+    db.flush()
+    db.expire_all()
+
+
 def _make_inapplicable(db, context_id):
     """Контекст неприменим, отпечаток прежний: `semantic_state` в тело запроса
     не входит, а назначение семьи его не проверяет — нарушено ровно условие
@@ -326,13 +339,9 @@ class TestConfirmSuggestions:
             bad = _published(db_session, bad_ctx, family_id=scene.family.id)
         good = _published(db_session, good_ctx, family_id=scene.family.id)
         if case == "stale":
-            # Устаревает только первое: у второго отпечаток берётся после смены.
-            _make_stale(db_session, scene)
-            good_job = db_session.get(SemanticJob, good.job_id)
-            new_hash = _rendered(db_session, good_ctx).request_hash
-            good.request_hash = new_hash
-            good_job.request_hash = new_hash
-            db_session.flush()
+            # Вход меняется только у первого контекста. (Устаревание по списку семей или
+            # конфигурации решение уже не блокирует: оно проходит с `answer_state`.)
+            _make_input_changed(db_session, bad_ctx)
 
         report = confirm_suggestions(
             db_session, suggestion_ids=[bad.id, good.id], actor_id=scene.user.id
@@ -470,7 +479,7 @@ class TestRejectSuggestion:
             _make_inapplicable(db_session, scene.context_ids[0])
         else:
             sug = _published(db_session, scene.context_ids[0], family_id=scene.family.id)
-            _make_stale(db_session, scene)
+            _make_input_changed(db_session, scene.context_ids[0])
 
         with pytest.raises(DecisionConflict) as caught:
             reject_suggestion(db_session, suggestion_id=sug.id, actor_id=scene.user.id)
@@ -495,10 +504,15 @@ class TestAssignOtherFamily:
         sug = _fresh(db_session, FamilySuggestion, sug.id)
         assert (sug.decision, sug.decided_by) == ("other_family", scene.user.id)
 
-    def test_stale_suggestion_conflicts_and_assigns_nothing(self, db_session, factories):
+    def test_not_applicable_suggestion_conflicts_and_assigns_nothing(self, db_session, factories):
+        """«Другая семья…» проходит при любом состоянии ответа, кроме `not_applicable`
+        (раньше любое устаревание давало 409; список семей и вход теперь проходят)."""
         scene = _scene(db_session, factories)
         sug = _published(db_session, scene.context_ids[0], family_id=scene.family.id)
-        other = _make_stale(db_session, scene)
+        other = _active_family(
+            db_session, title="Другая семья", unit_name="M2", actor_id=scene.user.id
+        )
+        _make_inapplicable(db_session, scene.context_ids[0])
 
         with pytest.raises(DecisionConflict) as caught:
             assign_other_family(
@@ -613,10 +627,10 @@ class TestCreateFamilyFromSuggestion:
         assert db_session.execute(sa.select(sa.func.count()).select_from(WorkFamily)).scalar_one() == families_before
         assert _fresh(db_session, FamilySuggestion, sug.id).decision is None
 
-    def test_stale_suggestion_conflicts_before_creating_the_family(self, db_session, factories):
+    def test_changed_input_conflicts_before_creating_the_family(self, db_session, factories):
         scene = _scene(db_session, factories)
         sug = _published(db_session, scene.context_ids[0], family_id=None)
-        _make_stale(db_session, scene)
+        _make_input_changed(db_session, scene.context_ids[0])
         families_before = db_session.execute(sa.select(sa.func.count()).select_from(WorkFamily)).scalar_one()
 
         with pytest.raises(DecisionConflict) as caught:

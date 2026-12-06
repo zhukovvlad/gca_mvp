@@ -57,7 +57,11 @@ from services.auto_split import (
     run_auto_split_job,
 )
 from services.discovery_result import apply_discovery
-from services.family_change import apply_publication_rules, thresholds_from
+from services.family_change import (
+    apply_publication_rules,
+    thresholds_from,
+    unapplied_suggestion_ids,
+)
 from services.family_discovery import (
     DiscoveryScope,
     chunk_bounds,
@@ -186,6 +190,9 @@ class Claim:
     candidates: tuple[CandidateFamily, ...]
     kind: SemanticJobKind
     synthesized: bool
+    #: Семья контекста на момент захвата (только у предложений): читается тем же чтением, что и
+    #: кандидаты, и пишется в `family_suggestions.context_family_id` для задетости.
+    context_family_id: int | None = None
     #: Охват открытия (только у открытия семей): из него строятся тела порций и
     #: проверяются ссылки их ответов; между порциями базу опросчик не читает.
     scope: DiscoveryScope | None = None
@@ -313,6 +320,7 @@ class JobRender:
     candidates: tuple[CandidateFamily, ...] = ()
     without_model: bool = False
     scope: DiscoveryScope | None = None
+    context_family_id: int | None = None
 
 
 def _not_renderable(reason: SemanticCancelReason) -> JobRender:
@@ -340,6 +348,7 @@ def render_job_request(db: Session, job: SemanticJob, *, settings: Settings) -> 
         return JobRender(
             rendered=render_context_request(material, settings=settings),
             candidates=material.candidates,
+            context_family_id=material.work_family_id,
         )
     if kind == SemanticJobKind.family_schema.value:
         family_status = db.execute(
@@ -562,6 +571,7 @@ def claim_next(
             candidates=current.candidates,
             kind=kind,
             synthesized=False,
+            context_family_id=current.context_family_id,
             scope=current.scope,
         )
         db.commit()
@@ -794,6 +804,8 @@ def record_result(
             candidates_hash=claim.rendered.candidates_hash,
             candidates_snapshot=_candidates_snapshot(claim.candidates),
             family_id=answer.family_id,
+            answered_family_id=answer.family_id,
+            context_family_id=claim.context_family_id,
             new_family_name=answer.new_family_name,
             confidence=answer.confidence,
             reason=answer.reason,
@@ -1519,28 +1531,63 @@ def _sweep_context_values(
     return context_ids[-1] if len(context_ids) >= SWEEP_CONTEXT_LIMIT else 0
 
 
+def reapply_unapplied(session_factory: Callable[[], Session], *, settings: Settings) -> int:
+    """Повторное применение недоприменённых ответов (спека пересмотра семей §6.2, шаг 0):
+    опубликован, без решения, `answer_state = current`, `disposition = auto`. Публикация и
+    применение — разные транзакции; если применение не случилось, ответ остался бы скрытым
+    навсегда (в очередь `auto` не идёт, нового запроса нет). Каждый кандидат — в своей сессии и
+    транзакции, пороги — из настроек прохода; отказ одного логируется и не мешает следующим.
+    Повтор идемпотентен: правило под блокировкой перепроверяет, что решения нет и ответ текущий.
+    Возвращает число применённых."""
+    thresholds = thresholds_from(settings)
+    if thresholds.work is None and thresholds.system is None:
+        return 0
+    with session_factory() as db:
+        suggestion_ids = unapplied_suggestion_ids(db, thresholds)
+    applied = 0
+    for suggestion_id in suggestion_ids:
+        try:
+            with session_factory() as db:
+                outcome = apply_publication_rules(
+                    db, suggestion_id=suggestion_id, thresholds=thresholds
+                )
+        except Exception:  # noqa: BLE001 — отказ одного не мешает следующим
+            logger.exception("Недоприменённый ответ %s не применён", suggestion_id)
+            continue
+        if outcome is not None:
+            applied += 1
+    return applied
+
+
 def sweep_semantic_queue(
     session_factory: Callable[[], Session], *, settings: Settings, after_context_id: int = 0
 ) -> int:
     """Проход «по кругу» (спека вариантов §2.7): гарантированный повтор для
     предметов, которые сверка операции пропустила под замком (`SKIP LOCKED`) или
-    не успела вызвать после записи. Две части, каждая в своей транзакции и со
+    не успела вызвать после записи. Три части, каждая в своей транзакции и со
     своим перехватом: схемы активных семей без строящейся версии, у которых нет
     текущей или она «не построена» (спека 3б §2.16; ставятся при наличии
-    наименований) и значения контекстов без задания в работе. Потолок события — из настроек
-    (сверх него — удержанная пачка, как всегда). Возвращает курсор следующего
-    прохода по значениям; исключение наружу не уходит."""
+    наименований); значения контекстов без задания в работе; недоприменённые ответы
+    (`reapply_unapplied`: правило публикации не сработало после записи ответа). Потолок
+    события — из настроек (сверх него — удержанная пачка, как всегда). Возвращает курсор
+    следующего прохода по значениям; исключение наружу не уходит, падение третьей части
+    курсор не меняет."""
     try:
         _sweep_family_schemas(session_factory, settings=settings)
     except Exception:  # noqa: BLE001 — исключение прохода наружу не уходит
         logger.exception("Проход очереди: сверка схем семей не удалась")
+    cursor = after_context_id
     try:
-        return _sweep_context_values(
+        cursor = _sweep_context_values(
             session_factory, settings=settings, after_context_id=after_context_id
         )
     except Exception:  # noqa: BLE001 — исключение прохода наружу не уходит
         logger.exception("Проход очереди: сверка значений контекстов не удалась")
-        return after_context_id
+    try:
+        reapply_unapplied(session_factory, settings=settings)
+    except Exception:  # noqa: BLE001 — исключение прохода наружу не уходит
+        logger.exception("Проход очереди: повтор недоприменённых ответов не удался")
+    return cursor
 
 
 def _reconcile_values_of_family(
