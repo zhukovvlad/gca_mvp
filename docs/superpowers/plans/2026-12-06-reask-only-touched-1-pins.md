@@ -92,12 +92,14 @@ shadcn/ui, MSW, Vitest.
   активации черновиков не меняются. `answer_state` в части 1 используют только решения, очереди и
   отбор. Уход `stale_units` и сужение `config_stale` — план 2 вместе с волнами.
 - **Повтор недоприменённых ответов в части 1** — третья часть `sweep_semantic_queue`
-  (`SEMANTIC_SWEEP_INTERVAL_S`, 300 с) функцией `reapply_unapplied(db) -> int`. Предикат — спека §6.2,
+  (`SEMANTIC_SWEEP_INTERVAL_S`, 300 с) функцией `reapply_unapplied(session_factory, *, settings)`.
+  Проход сохраняет курсор значений в переменную и возвращает его после третьей части; третья часть —
+  в своём `try`, каждый кандидат — в своей сессии. Предикат — спека §6.2,
   шаг 0. План 2 переносит вызов в тик волн, функция остаётся.
 - **`payload.wave_id`** записей журнала в части 1 всегда `null`; ключ присутствует.
-- **Модуль закреплений** — новый `services/family_pins.py`: `banned_families` (задача 2, её читает
-  правило), `pin_for`, `set_pin`, `clear_pin`, `pin_context`, `unpin_context`, `remove_ban`
-  (задача 3). `family_change.py` и
+- **Модуль закреплений** — новый `services/family_pins.py`: `clear_pin` (задача 1, совместимость
+  снятия семьи с миграцией), `banned_families` (задача 2, её читает правило), `pin_for`, `set_pin`,
+  `pin_context`, `unpin_context`, `remove_ban` (задача 3). `family_change.py` и
   `work_families.py` уже велики; закрепление — отдельная ответственность.
 - **Причина события закрепления** — `context_family_pinned` с `{pinned, reason, family_id,
   action_id}`; запреты — `context_family_ban_set` / `context_family_ban_removed` с
@@ -120,8 +122,11 @@ shadcn/ui, MSW, Vitest.
 - Create: `backend/alembic/versions/2026_12_06_0036-family_pins.py`,
   `backend/alembic/data/0036_script_assignments.csv`,
   `backend/tests/integration/test_reask_schema.py`, `backend/tests/integration/test_reask_migration.py`
+- Create: `backend/services/family_pins.py` (только `clear_pin`)
 - Edit: `backend/models.py` (`CatalogContext` `:2108`, `FamilySuggestion` `:2776`,
-  `AUTO_ACTION_KINDS` `:3708`, новая модель `ContextFamilyBan`)
+  `AUTO_ACTION_KINDS` `:3708`, новая модель `ContextFamilyBan`),
+  `backend/services/work_families.py` (`assign_family`, снятие семьи `:920`–`:931`),
+  `backend/services/work_variants.py` (`take_context_off_work`, `:1855`)
 
 **Interfaces**
 - Производит (модели):
@@ -147,9 +152,15 @@ class FamilySuggestion:  # новые столбцы
 
 - Ограничения: `CK_CONTEXT_FAMILY_PIN`, `CK_CONTEXT_PENDING_PIN` (спека §2.1);
   `ck_catalog_auto_actions_kind` пересоздаётся.
+- `clear_pin(db, context: CatalogContext) -> None` в `services/family_pins.py` обнуляет четыре
+  столбца закрепления. Задача 1 вызывает её в двух точках, где семья уходит
+  (`work_family_id = None`). Иначе после миграции снятие семьи у закреплённого контекста нарушит
+  `CK_CONTEXT_FAMILY_PIN`, и коммиты задач 1–2 не будут пригодны к запуску (Codex, ревью плана).
+  Остальную логику закрепления ставит задача 3.
 
 **Имена**
-- Заводит: `FAMILY_PIN_REASONS`, `ContextFamilyBan`, `CK_CONTEXT_FAMILY_PIN`,
+- Заводит: модуль `services/family_pins.py` с `clear_pin`, `FAMILY_PIN_REASONS`, `ContextFamilyBan`,
+  `CK_CONTEXT_FAMILY_PIN`,
   `CK_CONTEXT_PENDING_PIN`, пять столбцов контекста, два столбца подсказки, файл перечня.
 - Существуют (проверено `grep` 06.12.2026): `CatalogContext` — `models.py:2108`;
   `CK_CONTEXT_PENDING` — `models.py:1780`; `CK_CONTEXT_FAMILY_PROVENANCE` — `models.py:1597`;
@@ -187,6 +198,9 @@ class FamilySuggestion:  # новые столбцы
   - контекст без семьи и контекст с ожиданием человека: закрепления нет, ожидание на месте, запретов
     ноль.
 - `answered_family_id` старых подсказок равен `family_id`, `context_family_id` — `NULL`.
+- После подъёма миграции у контекста, закреплённого ею (`reason = 'migration'`), снятие семьи через
+  `assign_family(family_id=None)` и через `take_context_off_work` проходит: семьи и закрепления нет,
+  ограничение не нарушено.
 - Перечень в `alembic/data/` побайтно равен `script-assignments.csv` папки дизайна (314 строк данных).
 
 **Проверка**
@@ -200,8 +214,8 @@ class FamilySuggestion:  # новые столбцы
 ### Task 2: состояние ответа, правило, разбор и очереди
 
 **Files**
-- Create: `backend/services/family_pins.py` (только `banned_families`),
-  `backend/tests/integration/test_reask_disposition.py`
+- Create: `backend/tests/integration/test_reask_disposition.py`
+- Edit: `backend/services/family_pins.py` (заведён задачей 1; добавляется `banned_families`)
 - Edit: `backend/services/family_change.py` (`rule_outcome` `:678`, `_apply_rules_locked` `:759`,
   `_load_candidates` `:898`, `lock_and_recheck_suggestion` `:240`),
   `backend/services/semantic_worker.py` (создание подсказки `:789`, `sweep_semantic_queue` `:1522`),
@@ -235,7 +249,9 @@ def disposition(*, family_id: int | None, confidence: Decimal, context, threshol
                 family_fits: bool, banned: bool, human_pending: bool) -> Disposition
 def lock_and_recheck_suggestion(db: Session, suggestion_id: int, *,
                                 allow: frozenset[AnswerState]) -> FamilySuggestion | None
-def reapply_unapplied(db: Session) -> int   # число применённых
+def reapply_unapplied(session_factory: Callable[[], Session], *, settings: Settings) -> int
+    # число применённых; каждый кандидат — в своей сессии и транзакции, пороги —
+    # thresholds_from(settings); отказ одного логируется и не мешает следующим
 ```
 
 - Ответ очередей: `SuggestionRow` и `NewRow` получают `answer_state: AnswerState`,
@@ -244,7 +260,7 @@ def reapply_unapplied(db: Session) -> int   # число применённых
 
 **Имена**
 - Заводит: `AnswerState`, `Disposition`, `HUMAN_DECISION_STATES`, `UnitHashes`, `answer_state`,
-  `disposition`, `reapply_unapplied`, модуль `services/family_pins.py` с `banned_families`,
+  `disposition`, `reapply_unapplied`, `banned_families`,
   параметр `allow`, параметр `banned`, поля строк очереди.
 - Существуют (проверено `grep` 06.12.2026): `rule_outcome` — `services/family_change.py:678`;
   `RULE_CONFIRM` / `RULE_NONE` — `:669`, `:672`; `_apply_outcome` — `:706`; `_apply_rules_locked` —
@@ -253,7 +269,8 @@ def reapply_unapplied(db: Session) -> int   # число применённых
   `:399`; `_fitting_families` — `:618`; `Thresholds` — `:641`; `load_request_material`,
   `render_context_request`, `is_applicable` — `services/semantic_request.py:256`, `:458`, `:233`;
   `RequestHasher` — `services/semantic_request.py:508`;
-  `_publication_verdict` — `services/semantic_worker.py:686`; `_candidates_snapshot` —
+  `_publication_verdict` — `services/semantic_worker.py:686`; `_apply_rules_in_new_session` —
+  `services/semantic_worker.py:1400`; `thresholds_from` — `services/semantic_worker.py`; `_candidates_snapshot` —
   `services/semantic_worker.py:679`; `sweep_semantic_queue` — `services/semantic_worker.py:1522`;
   `_list_queue`, `_change_queue`, `_new_queue` — `crud/semantic_queue.py:416`, `:519`, `:644`;
   `confirm_suggestions`, `create_family_from_suggestion`, `reject_suggestion`,
@@ -290,9 +307,13 @@ Focus 1–3.
   (критерий 4).
 - Создание подсказки пишет `answered_family_id = family_id` и `context_family_id` = семья контекста,
   прочитанная захватом; слияние после этого `answered_family_id` не меняет.
-- Review Focus 3: опубликованный ответ `current` + `auto` без решения — `reapply_unapplied` применяет
-  его ровно один раз (повторный вызов — 0, запись решения одна); ответ `auto`, переставший быть
-  `current`, не применяется.
+- Review Focus 3 — через `sweep_semantic_queue`, а не прямым вызовом помощника. Два опубликованных
+  ответа `current` + `auto` без решения; применение первого падает (подмена
+  `apply_publication_rules` на исключение для его `id`). Второй применяется ровно один раз с порогами
+  `settings`, переданными проходу (порог в событии — из них). Сверки схем и значений этого прохода
+  отработали, возвращённый курсор — курсор значений. Повторный проход второй не трогает (запись
+  решения одна). Ответ `auto`, переставший быть `current`, не применяется. Падение всей третьей части
+  не меняет возвращаемый курсор.
 
 **Проверка**
 - `cd backend && uv run pytest -n 0 tests/integration/test_reask_disposition.py tests/integration/test_work_variants_auto_accept.py tests/integration/test_semantic_queue_api.py tests/integration/test_semantic_queue_decisions.py tests/integration/test_semantic_queue_worker.py tests/integration/test_semantic_queue_sweep.py`.
@@ -308,17 +329,18 @@ Focus 1–3.
 
 **Files**
 - Create: `backend/tests/integration/test_reask_pins.py`
-- Edit: `backend/services/family_pins.py` (заведён задачей 2)
+- Edit: `backend/services/family_pins.py` (заведён задачей 1)
 - Edit: `backend/services/work_families.py` (`assign_family` `:805`, `merge_families` `:1225`),
   `backend/services/work_variants.py` (`apply_values` `:1468`, рядом с `_pending_target_valid`
   `:1535`; `_switch_pending_family` `:1412`), `backend/services/auto_split.py` (`_inherit_family`
   `:688`), `backend/services/family_change.py` (`clear_pending` `:370` чистит
-  `pending_pin_action_id`), `backend/routers/semantic.py` (маршруты контекста `:1011`–`:1056`),
+  `pending_pin_action_id`; ветка `unchanged` в `request_family_change` `:513`),
+  `backend/routers/semantic.py` (маршруты контекста `:1011`–`:1056`),
   `backend/crud/semantic.py` (`context_card` `:810`)
 
 **Interfaces**
-- Потребляет: задачу 1 (столбцы, `ContextFamilyBan`), задачу 2 (`answer_state`, `rule_outcome`,
-  `banned_families`).
+- Потребляет: задачу 1 (столбцы, `ContextFamilyBan`, `clear_pin`), задачу 2 (`answer_state`,
+  `rule_outcome`, `banned_families`).
 - Производит:
 
 ```python
@@ -328,7 +350,6 @@ def pin_for(source: FamilySource, decision: SuggestionDecision | None,
             pending_pin_action_id: int | None) -> tuple[PinReason, int | None] | None
 def set_pin(db, context: CatalogContext, *, reason: PinReason, actor_id: int | None,
             action_id: int | None = None) -> None
-def clear_pin(db, context: CatalogContext) -> None
 def pin_context(db, *, context_id: int, actor_id: int) -> CatalogContext
 def unpin_context(db, *, context_id: int, actor_id: int, settings: Settings) -> CatalogContext
 def remove_ban(db, *, context_id: int, family_id: int, actor_id: int,
@@ -375,10 +396,20 @@ def _pending_auto_still_allowed(db, locked: _Locked) -> bool   # work_variants.p
   ожидание у контекста с вариантом) в той же транзакции.
 - Ручное назначение запрещённой семьи снимает запрет и закрепляет; `DELETE /family-bans/{id}`
   снимает запрет, событие `context_family_ban_removed`; несуществующий запрет — 404.
-- Review Focus 4 (сцены 13, 17): ожидание A→B, затем закрепление A, или запрет B, или правка
-  справочника (ответ ожидания не `current`) → `apply_values` значений B: ожидание снято, задание
-  значений закрыто `not_applicable`, строки `context_parameter_values` контекста побайтно прежние,
-  `work_variant_id` прежний, событий `context_variant_assigned` и `context_family_assigned` нет.
+- Ручной выбор **текущей** семьи (`request_family_change(source="manual")`, путь `unchanged`) под
+  тем же замком закрепляет её (`manual`) и снимает запрет, без повторного назначения, события
+  назначения и сброса варианта; после этого уверенная подсказка B семью не меняет. «Принять»
+  подсказку той же семьи (`source="suggestion"`, тоже `unchanged`) не закрепляет (Codex, ревью плана).
+- Review Focus 4, два разных порядка событий (сцены 13, 17). Во всех сценах строки
+  `context_parameter_values` контекста побайтно прежние, `work_variant_id` прежний, событий
+  `context_variant_assigned` и `context_family_assigned` нет; код отказа не утверждается, если путь
+  его не фиксирует:
+  - ожидание A→B уже снято (`POST /pin` закрепил A, или ручное назначение) → приходят значения B:
+    результат не применён любым путём — вердиктом захвата или отпечатка либо проверкой ожидания;
+  - ожидание A→B ещё живо, но назначение закреплено иным путём (миграция, слияние с закреплённым),
+    на B поставлен запрет, или ответ ожидания перестал быть `current` после правки справочника →
+    значения B: `_pending_auto_still_allowed` отказывает, ожидание снято (`cancelled`), задание
+    значений закрыто `not_applicable`.
   Ожидание человека этой проверкой не снимается.
 - Карточка отдаёт `family_pin`, `family_bans`, `family_history` (не больше пяти, по убыванию).
 
@@ -439,8 +470,10 @@ def list_doubts(db, *, unit_id: int | None, family_id: int | None, q: str | None
 - Отмена `family_changed` без варианта — A текущая, закрепление `undo` со ссылкой на запись; с
   вариантом — ожидание человека A с `pending_pin_action_id`, после значений — закрепление `undo` с
   той же ссылкой; не переключённое ожидание B — снято, A закреплена.
-- Отмена `family_assigned` — семья снята, запрет A с `action_id` записи; уверенный повтор A —
-  `objection`, не назначение (критерий 14).
+- Отмена `family_assigned` — семья снята, запрет A с `action_id` записи. Дальше два состояния
+  (критерий 14, сцена 23): пока семьи нет, уверенный ответ A — `no_family`, строка в «Семье из
+  списка» с пометкой запрета, не назначение; после того как правило назначило B, уверенный ответ A —
+  `objection` в «Смене семьи», B на месте.
 - Review Focus 5: две отмены одной семьи на одном контексте; «Вернуть автоматику» у первой не снимает
   закрепление и запрет, поставленные второй; у второй — снимает своё; при отмене через ожидание
   снимает своё ожидание. Если снимать нечего — 200, `restored_at` поставлен.
@@ -467,8 +500,10 @@ def list_doubts(db, *, unit_id: int | None, family_id: int | None, q: str | None
   (`useContextCard` `:2013`, `useJournal` `:2882`, новые хуки), `frontend/src/test/fixtures.ts`,
   `frontend/src/test/handlers.ts`, `frontend/src/pages/families/SuggestionGroups.tsx`,
   `SuggestionsTab.tsx`, `ContextCard.tsx`, `JournalTab.tsx`, `JournalCard.tsx`, `labels.ts`
-  (`JOURNAL_KIND_LABEL` `:307`, `JOURNAL_KIND_FILTER_LABEL` `:315`); тесты — рядом, в существующих
-  файлах `*.test.tsx` этих компонентов.
+  (`JOURNAL_KIND_LABEL` `:307`, `JOURNAL_KIND_FILTER_LABEL` `:315`),
+  `frontend/src/services/api/domain.ts` (`semanticApi.listJournal` `:1198` и новые методы маршрутов
+  задач 3–4); тесты — рядом, в существующих файлах `*.test.tsx` этих компонентов и в
+  `frontend/src/services/queries.semanticQueue.test.tsx`.
 
 **Interfaces**
 - Потребляет: ответы задач 2–4.
@@ -497,6 +532,11 @@ def list_doubts(db, *, unit_id: int | None, family_id: int | None, q: str | None
   «ИИ сомневается N» переключает ленту на `DoubtCard`, действия — «Сменить на «X»», «Закрепить «A»»,
   «Создать семью…».
 - Тексты — дословно из `mockup.html`.
+- Запрос журнала на уровне HTTP (MSW): при отборе «Семья» `searchParams.getAll("kind")` равен
+  `["family_assigned", "family_changed"]`; одиночный отбор прежних видов уходит одним `kind`, как
+  раньше.
+- Отмена и «Вернуть автоматику» семейных записей инвалидируют карточку контекста записи и очереди
+  предложений (общий хук успеха журнала `queries.ts:2902` сейчас инвалидирует только схему семьи).
 
 **Проверка**
 - `cd C:\Users\zhukov_v\Projects\GCA_MVP\frontend && npx vitest run src/pages/families/SuggestionGroups.test.tsx src/pages/families/SuggestionsTab.queues.test.tsx src/pages/families/ContextCard.test.tsx src/pages/families/JournalTab.test.tsx`.
@@ -511,3 +551,18 @@ def list_doubts(db, *, unit_id: int | None, family_id: int | None, q: str | None
 - По задаче: указаны в самой задаче.
 - По части 1 целиком: GitHub Actions (`just ci`) на пуше ветки; стенд 5175 — экраны задачи 5.
 - После части 1 — devlog части, вопрос пользователю о мерже части 1 отдельно.
+
+## Ревью Codex
+
+**План 1 (9138ba5), 06.12.** Принято всё:
+
+1. Ручной выбор текущей семьи закрепляет её в ветке `unchanged` (задача 3).
+2. Повтор `unapplied` проверяется через `sweep_semantic_queue`: курсор сохраняется, каждый кандидат —
+   в своей сессии, пороги — из `settings` прохода (задача 2).
+3. Отмена ∅→A разведена на два состояния: `no_family` до назначения B и `objection` после
+   (задача 4).
+4. Поздние значения — два порядка событий, код отказа не утверждается (задача 3).
+5. Фронт: API-клиент, проверка `getAll("kind")`, инвалидация карточки и очередей (задача 5).
+
+Порядок задач: `clear_pin` в точках снятия семьи перенесён в задачу 1 вместе с миграцией. Сцена
+снятия семьи у контекста, закреплённого миграцией, — там же.
