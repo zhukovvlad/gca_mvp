@@ -539,8 +539,8 @@ def list_doubts(db, *, unit_id: int | None, family_id: int | None, q: str | None
   предложений (общий хук успеха журнала `queries.ts:2902` сейчас инвалидирует только схему семьи).
 
 **Проверка**
-- `cd C:\Users\zhukov_v\Projects\GCA_MVP\frontend && npx vitest run src/pages/families/SuggestionGroups.test.tsx src/pages/families/SuggestionsTab.queues.test.tsx src/pages/families/ContextCard.test.tsx src/pages/families/JournalTab.test.tsx`.
-  ДО: 235 (`npx vitest list` тех же файлов). ПОСЛЕ: не меньше 255, все зелёные.
+- `cd C:\Users\zhukov_v\Projects\GCA_MVP\frontend && npx vitest run src/pages/families/SuggestionGroups.test.tsx src/pages/families/SuggestionsTab.queues.test.tsx src/pages/families/ContextCard.test.tsx src/pages/families/JournalTab.test.tsx src/services/queries.semanticQueue.test.tsx`.
+  ДО: 235 + 26 (`npx vitest list` тех же файлов). ПОСЛЕ: не меньше 255 + 28, все зелёные.
 - `npx tsc --noEmit`, `npx eslint src/pages/families src/services src/types`.
 - Приёмка оркестратором: снимок стенда 5175 рядом с `mockup.html`, та же ширина, обе темы, ховер.
 
@@ -550,6 +550,10 @@ def list_doubts(db, *, unit_id: int | None, family_id: int | None, q: str | None
 
 - По задаче: указаны в самой задаче.
 - По части 1 целиком: GitHub Actions (`just ci`) на пуше ветки; стенд 5175 — экраны задачи 5.
+- Стенд с работающей автоматикой — только после задач 2 и 3 вместе: после задачи 2 правило уже
+  доверяет закреплению, а новые ручные назначения получают его только с задачи 3. Проверка ручного
+  назначения — на двух наборах: данные, закреплённые миграцией, и назначения, сделанные штатным
+  маршрутом после миграции (Codex, ревью правок плана).
 - После части 1 — devlog части, вопрос пользователю о мерже части 1 отдельно.
 
 ## Ревью Codex
@@ -566,3 +570,7 @@ def list_doubts(db, *, unit_id: int | None, family_id: int | None, q: str | None
 
 Порядок задач: `clear_pin` в точках снятия семьи перенесён в задачу 1 вместе с миграцией. Сцена
 снятия семьи у контекста, закреплённого миграцией, — там же.
+
+**Правки плана 1 (1b8a1ed), 06.12.** Codex: «план можно брать в работу». Два уточнения внесены:
+в команду задачи 5 добавлен `queries.semanticQueue.test.tsx` (ДО 26); проверка стенда с
+автоматикой — после задач 2 и 3 вместе, на мигрированных и новых ручных назначениях.
