@@ -2248,7 +2248,9 @@ def auto_accept_route(
 
 @router.get("/journal")
 def list_journal_route(
-    kind: Literal["split", "value_added", "composite", "equated"] | None = Query(default=None),
+    kind: list[
+        Literal["split", "value_added", "composite", "equated", "family_assigned", "family_changed"]
+    ] | None = Query(default=None),
     family_id: int | None = Query(default=None),
     state: Literal["active", "undone", "locked"] | None = Query(default=None),
     q: str | None = Query(default=None),
@@ -2258,9 +2260,25 @@ def list_journal_route(
     db: Session = Depends(get_db),
 ):
     """Страница журнала: `{items, total, counts}`; `counts` — по видам при всех отборах,
-    кроме вида."""
+    кроме вида. `kind` можно повторять: `kind=family_assigned&kind=family_changed`."""
     return crud_ai_journal.list_journal(
-        db, kind=kind, family_id=family_id, state=state, q=q or None, limit=limit, offset=offset
+        db, kind=kind or None, family_id=family_id, state=state, q=q or None, limit=limit, offset=offset
+    )
+
+
+@router.get("/journal/doubts")
+def journal_doubts_route(
+    unit_id: int | None = Query(default=None),
+    family_id: int | None = Query(default=None),
+    q: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(default=0, ge=0),
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Отбор «ИИ сомневается»: `{items, total}` (спека пересмотра семей §7.3)."""
+    return crud_ai_journal.list_doubts(
+        db, unit_id=unit_id, family_id=family_id, q=q or None, limit=limit, offset=offset
     )
 
 

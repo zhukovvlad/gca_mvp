@@ -48,11 +48,13 @@ from models import (
     FamilySource,
     FamilyStatus,
     FamilySuggestion,
+    SemanticEvent,
     SemanticJob,
     SemanticKind,
     SuggestionDecision,
     WorkFamily,
 )
+from services.ai_journal import record_action
 from services.family_pins import _delete_ban, banned_families, set_pin
 from services.semantic_events import record_event
 from services.semantic_reconcile import deferred_reconcile, reconcile_or_defer
@@ -571,7 +573,10 @@ def _supersede(
 def _pin_chosen_current(db: Session, context: CatalogContext, *, actor_id: int | None) -> None:
     """Человек выбрал семью, которая уже текущая: закрепление `manual` (если ещё не закреплено)
     и снятие запрета на неё, под замками вызывающего."""
-    if context.family_pinned_at is None:
+    if context.family_pinned_at is None or context.family_pin_reason in ("undo", "migration"):
+        # Закрепление `undo` или `migration` на человеческий выбор ставится заново по таблице
+        # (спека §5.1): иначе «Вернуть автоматику» по записи отмены сняла бы закрепление,
+        # которое человек только что подтвердил.
         set_pin(db, context, reason="manual", actor_id=actor_id)
         record_event(
             db, event_type="context_family_pinned", context_id=context.id, actor_id=actor_id,
@@ -921,6 +926,7 @@ def _apply_outcome(
         else SuggestionDecision.auto_accepted,
     )
     db.flush()
+    from_family_id = context.work_family_id
     result = request_family_change(
         db,
         context_id=context.id,
@@ -934,7 +940,44 @@ def _apply_outcome(
         raise RuntimeError(
             f"исход правила {outcome!r} разошёлся с путём смены семьи {result.kind!r}"
         )
+    _record_family_action(
+        db, suggestion, context_id=context.id, from_family_id=from_family_id,
+        threshold=threshold, via_pending=outcome == RULE_PENDING,
+    )
     return result
+
+
+def _record_family_action(
+    db: Session, suggestion: FamilySuggestion, *, context_id: int, from_family_id: int | None,
+    threshold: Decimal, via_pending: bool,
+) -> None:
+    """Запись «Журнала ИИ» о назначении или смене семьи правилом (спека пересмотра семей §7.1):
+    ∅ -> A - `family_assigned`, A -> B (сразу или ожиданием) - `family_changed`. Пишется в той же
+    транзакции, что и применение. Волны - часть 2: `wave_id` пока всегда `null`."""
+    kind = "family_assigned" if from_family_id is None else "family_changed"
+    # Якорь запертости (спека §7.2): последнее событие, записанное правилом под замком контекста.
+    # Порядок `id` событий контекста совпадает с порядком фиксации, а `created_at` - время начала
+    # транзакции, и человек, ждавший замка, пишет событие с меньшим временем.
+    event_id = db.execute(
+        sa.select(sa.func.max(SemanticEvent.id)).where(
+            SemanticEvent.context_id == context_id,
+            SemanticEvent.event_type
+            == ("context_family_pending" if via_pending else "context_family_assigned"),
+        )
+    ).scalar_one()
+    record_action(
+        db, kind=kind, family_id=suggestion.family_id, context_id=context_id,
+        payload={
+            "from_family_id": from_family_id,
+            "to_family_id": suggestion.family_id,
+            "suggestion_id": suggestion.id,
+            "confidence": str(suggestion.confidence),
+            "threshold": str(threshold),
+            "wave_id": None,
+            "via_pending": via_pending,
+            "event_id": event_id,
+        },
+    )
 
 
 def _apply_rules_locked(

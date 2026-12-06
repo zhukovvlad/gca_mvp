@@ -181,6 +181,35 @@ def _lock(db: Session, context_id: int, family_ids: Collection[int] = ()) -> Cat
     return context
 
 
+def lock_context(db: Session, context_id: int, family_ids: Collection[int] = ()) -> CatalogContext:
+    """Блокировки как у смены семьи и контекст из базы (для «Журнала ИИ»)."""
+    return _lock(db, context_id, family_ids)
+
+
+def set_ban(db: Session, context_id: int, family_id: int, *, actor_id: int, action_id: int) -> None:
+    """Ставит запрет семьи контексту отменой записи журнала `action_id` и пишет событие; запрет
+    уже есть - им теперь владеет эта запись. Блокировок не берёт."""
+    ban = db.execute(
+        sa.select(ContextFamilyBan)
+        .where(ContextFamilyBan.context_id == context_id, ContextFamilyBan.family_id == family_id)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if ban is None:
+        db.add(
+            ContextFamilyBan(
+                context_id=context_id, family_id=family_id, created_by=actor_id,
+                action_id=action_id,
+            )
+        )
+    else:
+        ban.action_id = action_id
+    db.flush()
+    record_event(
+        db, event_type="context_family_ban_set", context_id=context_id, actor_id=actor_id,
+        payload={"family_id": family_id, "action_id": action_id},
+    )
+
+
 def remove_ban(
     db: Session, *, context_id: int, family_id: int, actor_id: int,
     only_action_id: int | None = None,
@@ -237,18 +266,28 @@ def unpin_context(
         WorkFamilyError: контекст не найден."""
     from services.family_change import apply_rules_to_current_answer, thresholds_from
 
-    answer = db.execute(
-        sa.select(FamilySuggestion.id, FamilySuggestion.family_id)
-        .where(
-            FamilySuggestion.context_id == context_id,
-            FamilySuggestion.is_published.is_(True),
-            FamilySuggestion.decision.is_(None),
-            FamilySuggestion.family_id.is_not(None),
-        )
-        .order_by(FamilySuggestion.id.desc())
-        .limit(1)
-    ).one_or_none()
-    context = _lock(db, context_id, [answer.family_id] if answer is not None else ())
+    def current_answer():
+        return db.execute(
+            sa.select(FamilySuggestion.id, FamilySuggestion.family_id)
+            .where(
+                FamilySuggestion.context_id == context_id,
+                FamilySuggestion.is_published.is_(True),
+                FamilySuggestion.decision.is_(None),
+                FamilySuggestion.family_id.is_not(None),
+            )
+            .order_by(FamilySuggestion.id.desc())
+            .limit(1)
+        ).one_or_none()
+
+    # Семью ответа надо знать, чтобы взять её замок раньше контекста; сам ответ для правила
+    # выбирается заново под замками, иначе его могли сменить между чтением и замком.
+    guess = current_answer()
+    context = _lock(db, context_id, [guess.family_id] if guess is not None else ())
+    answer = current_answer()
+    if answer is not None and (guess is None or answer.family_id != guess.family_id):
+        from services.family_change import FamilyLockMismatch
+
+        raise FamilyLockMismatch([context_id])
     if context.work_family_id is None or context.family_pinned_at is None:
         return context
     reason = context.family_pin_reason

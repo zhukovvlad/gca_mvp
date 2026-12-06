@@ -640,8 +640,8 @@ locked_later_ai, locked_state_changed, preview_hash}`, затем `POST …/roll
 
 | Вид | Когда | `family_id` | `payload` |
 |---|---|---|---|
-| `family_assigned` | ∅ → A | A | `{from_family_id: null, to_family_id, suggestion_id, confidence, threshold, wave_id, via_pending: false}` |
-| `family_changed` | A → B (сразу или через ожидание) | B | `{from_family_id, to_family_id, suggestion_id, confidence, threshold, wave_id, via_pending}` |
+| `family_assigned` | ∅ → A | A | `{from_family_id: null, to_family_id, suggestion_id, confidence, threshold, wave_id, via_pending: false, event_id}` |
+| `family_changed` | A → B (сразу или через ожидание) | B | `{from_family_id, to_family_id, suggestion_id, confidence, threshold, wave_id, via_pending, event_id}` |
 
 `context_id` задан всегда. `record_action` вызывается из `_apply_outcome`.
 `payload.wave_id` — `wave_id` попытки ответа (`suggestion.attempt_id`, §2.4). У
@@ -651,8 +651,13 @@ locked_later_ai, locked_state_changed, preview_hash}`, затем `POST …/roll
 
 ### 7.2. Отмена и «вернуть автоматику»
 
-**Заперта** (`state = locked`) запись семейного вида, если после её `created_at` у
-контекста есть событие из списка ниже. Запертость определяется по **происхождению**
+**Заперта** (`state = locked`) запись семейного вида, если после её события у
+контекста есть событие из списка ниже. «После» — по `semantic_events.id`, а не по
+`created_at`: `payload.event_id` записи — id события `context_family_assigned` или
+`context_family_pending` (`set`), которое правило написало той же транзакцией, и запирают
+события контекста с бо́льшим id. `created_at` — время начала транзакции: транзакция
+человека, начатая раньше правила и ждавшая замка контекста, получила бы время раньше
+записи и её не заперла (уточнено при реализации плана 1, ревью задачи 4). Запертость определяется по **происхождению**
 события (`payload.source`), а не по автору. Решения «Принять» и «Создать семью» идут с
 источником `suggestion`, и их переключение после значений пишется без автора
 (`pending_by` ставится только у `manual`), поэтому автор события ненадёжен (Codex, ревью
@@ -673,7 +678,7 @@ locked_later_ai, locked_state_changed, preview_hash}`, затем `POST …/roll
 - `family_changed` без ожидания и `family_assigned`: `work_family_id = to_family_id` и
   `family_source = auto_suggestion`;
 - `family_changed` с ожиданием, не переключённым: `pending_suggestion_id =
-  payload.suggestion_id`;
+  payload.suggestion_id` и `work_family_id = from_family_id`;
 - `family_changed` с ожиданием, уже переключённым: как в первом пункте.
 
 Если состояние не совпадает, а события в списке выше нет (например, семью поглотило
