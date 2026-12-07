@@ -127,9 +127,9 @@ def apply_rule(db, suggestion) -> None:
     apply_publication_rules(db, suggestion_id=suggestion.id, thresholds=Thresholds(_THRESHOLD, None))
 
 
-def counts_of(db, wave, *, blocked=False):
+def counts_of(db, wave):
     db.expire_all()
-    return wave_counts(db, [wave], blocked=blocked)[wave.id]
+    return wave_counts(db, [wave], now=_now())[wave.id]
 
 
 def _scene(db, factories, titles=("Пол 1",)):
@@ -381,6 +381,8 @@ class TestSpendAndWork:
         waiting, held, moved = scene.context_ids
         for context_id, status in ((waiting, "pending"), (held, "privacy_hold"), (moved, "pending")):
             job = _job_in(db_session, context_id, status)
+            if context_id == waiting:
+                waiting_job = job
             job.wave_id, job.wave_generation = wave.id, 0
         db_session.flush()
         db_session.execute(  # «Повторить»: новое поколение, волне задание больше не принадлежит
@@ -390,7 +392,8 @@ class TestSpendAndWork:
         counts = counts_of(db_session, wave)
 
         assert (counts["sending"], counts["budget_wait"], counts["held"]) == (1, 0, 1)
-        blocked = counts_of(db_session, wave, blocked=True)
+        _pause_with(db_session, db_session.get(SemanticJob, waiting_job.id), on=True)
+        blocked = counts_of(db_session, wave)
         assert (blocked["sending"], blocked["budget_wait"]) == (0, 1)
 
 
@@ -517,6 +520,26 @@ class TestWaveInfos:
         [info] = [i for i in wave_infos(db_session, now=_now()) if i["unit_id"] == scene.unit_id]
         assert info["state"] == "running"
         assert (info["counts"]["budget_wait"], info["counts"]["sending"]) == (0, 1)
+
+    @pytest.mark.parametrize(("paused", "expected"), [(True, (1, 0)), (False, (0, 1))])
+    def test_a_done_wave_with_an_owned_pending_job_splits_by_the_actual_pause(
+        self, db_session, factories, paused, expected
+    ):
+        """Codex 2, P2: волна `done` может получить задание обратно из `privacy_hold`; сводка
+        одной такой волны делит `pending` по паузе, а состояние остаётся `done`."""
+        scene = _scene(db_session, factories)
+        _drop_waiting(db_session)
+        done = make_wave(db_session, scene.unit_id, status="done")
+        job = _job_in(db_session, scene.cid, "pending")
+        job.wave_id, job.wave_generation = done.id, job.retry_generation
+        db_session.flush()
+        if paused:
+            _pause_with(db_session, job, on=True)
+
+        [info] = [i for i in wave_infos(db_session, now=_now()) if i["unit_id"] == scene.unit_id]
+
+        assert info["state"] == "done"
+        assert (info["counts"]["budget_wait"], info["counts"]["sending"]) == expected
 
     def test_an_expired_pause_does_not_make_budget(self, db_session, factories):
         scene = _scene(db_session, factories)

@@ -430,12 +430,23 @@ class TestEditRaceWithTwoStepStart:
                 )
             ).scalar_one()
             assert edited in waiting.edit_event_ids
-            running = db.execute(
+            # Запущенная волна: её первая проверка передачи прошла до коммита правки (правка ждала
+            # отметки), сверка ждала замков правки и прочла уже свежий вход, а повторная проверка
+            # увидела новую ждущую волну и откатила сверку: контексты ушли к ней, запущенная волна
+            # без заданий - `done` (§6.2, шаг 5). Ни одного задания по свежему отпечатку нет.
+            started = db.execute(
                 sa.select(FamilyWave).where(
-                    FamilyWave.unit_id == scene.unit_id, FamilyWave.status == "running"
+                    FamilyWave.unit_id == scene.unit_id, FamilyWave.status.in_(("running", "done"))
                 )
             ).scalar_one()
-            assert edited not in running.edit_event_ids
+            assert edited not in started.edit_event_ids and started.id < waiting.id
+            assert (started.status, started.planned_count, started.deferred_context_ids) == (
+                "done", 0, [],
+            )
+            jobs = db.execute(
+                sa.select(SemanticJob.id).where(SemanticJob.context_id.in_(scene.context_ids))
+            ).scalars().all()
+            assert sorted(jobs) == sorted(job_ids)  # только задания сцены, свежих сверка не оставила
 
 
 def _now_plus_a_minute():
@@ -1122,3 +1133,80 @@ class TestHandOverAndRevision:
             assert job.wave_id == report.wave_id and job.wave_id != waiting
             wave = db.get(FamilyWave, report.wave_id)
             assert wave.asked_count == 1 and wave.deferred_context_ids == []
+
+
+class TestEditBetweenTheHandOverCheckAndTheCommit:
+    """Codex 2, P1: правка (список семей и ждущая волна W2 - одной транзакцией) коммитится после
+    первой проверки передачи у W1, но до чтения входа сверкой. Повторная проверка после сверки
+    откатывает записи сверки по контексту до коммита."""
+
+    def test_the_reconcile_of_a_context_handed_over_meanwhile_is_rolled_back(
+        self, committing_session_factory, committing_factories, committing_db, monkeypatch
+    ):
+        import services.family_waves as family_waves
+
+        factory = committing_session_factory
+        scene = _two_families(committing_db, committing_factories)
+        (context,) = scene.context_ids
+        committing_db.execute(sa.delete(FamilyWave).where(FamilyWave.status == "waiting"))
+        now = datetime.datetime.now(datetime.UTC)
+        w1 = FamilyWave(
+            unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
+            edit_event_ids=[], due_at=now, started_at=now, deferred_context_ids=[context],
+            planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
+            skipped_answered=0, skipped_error=0, skipped_declined=0,
+        )
+        committing_db.add(w1)
+        committing_db.flush()
+        w1_id = w1.id
+        committing_db.commit()
+
+        reached, release = threading.Event(), threading.Event()
+        original = family_waves._handed_over
+        calls: list[int] = []
+
+        def paused_after_first_check(db, wave, context_ids):
+            result = original(db, wave, context_ids)
+            calls.append(1)
+            if len(calls) == 1:
+                reached.set()
+                assert release.wait(_T), "барьер не отпустили"
+            return result
+
+        monkeypatch.setattr(family_waves, "_handed_over", paused_after_first_check)
+
+        def body(db):
+            wave = db.execute(
+                sa.select(FamilyWave).where(FamilyWave.id == w1_id).with_for_update()
+            ).scalar_one()
+            return launch_deferred(db, wave)
+
+        runner = _Thread(factory, body).start()
+        try:
+            assert reached.wait(_T), "W1 не дошла до первой проверки"
+            with factory() as db:  # настоящая правка единицы: список семей и ждущая волна
+                update_family(
+                    db, family_id=scene.family_b.id, definition="changed meanwhile",
+                    actor_id=scene.user.id,
+                )
+                db.commit()
+        finally:
+            release.set()
+        runner.join()
+
+        assert runner.error is None, repr(runner.error)
+        assert len(calls) >= 2, "повторной проверки после сверки не было"
+        with factory() as db:
+            jobs = list(
+                db.execute(sa.select(SemanticJob).where(SemanticJob.context_id == context)).scalars()
+            )
+            assert [j for j in jobs if j.status == "pending"] == []
+            wave = db.get(FamilyWave, w1_id)
+            assert wave.deferred_context_ids == []
+            assert (wave.asked_count, wave.attached_count, wave.skipped_answered) == (0, 0, 0)
+            waiting = db.execute(
+                sa.select(FamilyWave).where(
+                    FamilyWave.unit_id == scene.unit_id, FamilyWave.status == "waiting"
+                )
+            ).scalar_one()
+            assert waiting.id != w1_id

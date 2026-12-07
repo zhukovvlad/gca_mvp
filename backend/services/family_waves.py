@@ -324,14 +324,31 @@ def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> L
         if handed:
             pending = [cid for cid in pending if cid not in handed]
             wave.deferred_context_ids = pending
-    if pending:
+    while pending:
+        # Сверка и разбор - в SAVEPOINT: правка справочника коммитит изменение списка семей и
+        # ждущую волну одной транзакцией, поэтому если повторная проверка передачи (следующий
+        # оператор под READ COMMITTED) новой волны не видит, правка не была закоммичена и к
+        # моменту чтения входа сверкой - задание несёт старый отпечаток, это законно работа
+        # этой волны; если видит - записи сверки по контексту откатываются до коммита, и захват
+        # их не увидит. Каждый круг строго сужает список, цикл конечен. Откат к SAVEPOINT
+        # снимает и замки, взятые внутри (строчные и advisory); следующий круг берёт их заново
+        # в том же порядке.
+        savepoint = db.begin_nested()
         report = reconcile_semantic_jobs(
             db, pending, cap=NO_CAP, source=source,
             kinds=frozenset({SemanticJobKind.family_suggestion}),
             lock_current_suggestions=True,
         )
         outcome, remaining = _classify(db, wave, pending, report)
-        wave.deferred_context_ids = remaining
+        handed = _handed_over(db, wave, pending) if wave.kind != "revision" else set()
+        if not handed:
+            savepoint.commit()
+            wave.deferred_context_ids = remaining
+            break
+        savepoint.rollback()  # сессия сбрасывает состояние объектов; `wave` перечитается
+        pending = [cid for cid in pending if cid not in handed]
+        outcome = LaunchOutcome(pinned=wave.pinned_count or 0)
+        wave.deferred_context_ids = pending
     wave.asked_count += outcome.asked
     wave.attached_count += outcome.attached
     wave.skipped_answered += outcome.skipped_answered
@@ -720,13 +737,13 @@ def _blank_counts(wave: FamilyWave) -> WaveCounts:
 
 
 def wave_counts(
-    db: Session, waves: Sequence[FamilyWave], *, blocked: bool
+    db: Session, waves: Sequence[FamilyWave], *, now: datetime
 ) -> dict[int, WaveCounts]:
     """Разбивка сводки (§6.5; план 2, «Разбивка сводки») по волнам одним набором запросов.
 
     Расход и ответы - по попыткам с `wave_id` волны; текущая работа (`budget_wait`, `held`) - по
-    заданиям волны её поколения (`pending` - `budget_wait` при `blocked`, иначе
-    `sending`); исходы плана - столбцы самой волны. Каждый ответ волны
+    заданиям волны её поколения (`pending` - `budget_wait` при блокировке захвата
+    на `now`, иначе `sending`); исходы плана - столбцы самой волны. Каждый ответ волны
     (предложение, чья попытка несёт `wave_id`) считается один раз: решённый правилом с записью
     журнала - по записи (отменённая не считается), без записи (`auto_accepted`) - `confirmed`,
     решённый человеком - только в `checked`, опубликованный без решения - `unapplied` по
@@ -760,6 +777,11 @@ def wave_counts(
         )
         .group_by(SemanticJob.wave_id, SemanticJob.status)
     ).all()
+    # Пауза по факту - для любой волны с `pending` заданиями, а не только `running` (волна
+    # `done` может получить задание обратно из `privacy_hold`); запрос паузы - один и только
+    # если есть что делить.
+    has_pending = any(status == SemanticJobStatus.pending.value for _w, status, _c in jobs)
+    blocked = _budget_blocks(db, now) if has_pending else False
     for wave_id, status, count in jobs:
         pending_key = "budget_wait" if blocked else "sending"
         key = pending_key if status == SemanticJobStatus.pending.value else "held"
@@ -869,13 +891,12 @@ def _unit_codes(db: Session, waves: Sequence[FamilyWave]) -> dict[int, str]:
 def _infos(
     db: Session, waves: Sequence[FamilyWave], *, now: datetime
 ) -> list[WaveInfo]:
-    blocked = _budget_blocks(db, now) if any(w.status == "running" for w in waves) else False
-    counts = wave_counts(db, waves, blocked=blocked)
+    counts = wave_counts(db, waves, now=now)
     codes = _unit_codes(db, waves)
     infos: list[WaveInfo] = []
     for wave in waves:
         state = wave.status
-        if state == "running" and blocked and counts[wave.id]["budget_wait"] > 0:
+        if state == "running" and counts[wave.id]["budget_wait"] > 0:
             state = "budget"
         infos.append(
             WaveInfo(
