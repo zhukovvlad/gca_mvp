@@ -2523,6 +2523,31 @@ export interface StaleGroup {
   target_category_title: string | null;
 }
 
+/** Причина закрепления (`services/family_pins.py::PinReason`). */
+export type FamilyPinReason = "manual" | "family_created" | "undo" | "button" | "migration";
+
+export interface FamilyPin {
+  pinned_at: string;
+  pinned_by: number | null;
+  reason: FamilyPinReason | null;
+}
+
+/** Запрет ИИ назначать семью контексту; `action_id` — запись журнала, поставившая запрет. */
+export interface FamilyBan {
+  family_id: number;
+  family_title: string;
+  created_at: string;
+  action_id: number | null;
+}
+
+/** Событие «Истории семьи»: `payload` — как у события журнала контекста. */
+export interface FamilyHistoryEvent {
+  event_type: string;
+  created_at: string;
+  actor_id: number | null;
+  payload: Record<string, unknown>;
+}
+
 /** `GET /v1/semantic/contexts/:id` (`crud/semantic.py::context_card`). */
 export interface ContextCardData {
   id: number;
@@ -2560,6 +2585,12 @@ export interface ContextCardData {
   family_source: FamilySource | null;
   family_by: number | null;
   family_at: string | null;
+  /** Закрепление назначения (спека пересмотра семей §5.2); `null` — не закреплено. */
+  family_pin: FamilyPin | null;
+  /** Запреты ИИ назначать семьи этому контексту (спека §5.4). */
+  family_bans: FamilyBan[];
+  /** «История семьи»: до пяти последних событий назначения, закрепления и запретов, новые первыми. */
+  family_history: FamilyHistoryEvent[];
   /** Вариант контекста, ожидание и пометка «к делению» (спека вариантов §2.12). */
   variant: ContextVariantData;
   member_count: number;
@@ -2787,6 +2818,9 @@ export interface AcceptTargetDecisionResult {
 
 export type SuggestionBand = "high" | "mid" | "low";
 
+/** Состояние ответа ИИ относительно нынешних входов (`services/family_change.py::AnswerState`). */
+export type AnswerState = "current" | "family_list" | "config" | "input" | "not_applicable";
+
 export interface RejectedMark {
   family_id: number;
   family_title: string;
@@ -2806,6 +2840,12 @@ export interface SuggestionRow {
   previously_rejected: RejectedMark | null;
   /** Вид контекста строки: у системы экран ставит метку «система» (спека 3б §2.6). */
   semantic_kind: SemanticKind;
+  /** Состояние ответа (спека пересмотра семей §3): у `family_list` и `config` строка несёт пометку. */
+  answer_state: AnswerState;
+  /** Контекст закреплён с этого момента (ISO), иначе `null`. */
+  pinned_at: string | null;
+  /** Семью предложения запретили этому контексту с этого момента (ISO), иначе `null`. */
+  banned_at: string | null;
 }
 
 /** Группа очереди «Семья из списка»: пара «семья + полоса», у группы ровно одна полоса. */
@@ -2845,6 +2885,9 @@ export interface NewRow {
   confidence: string | null;
   reason: string | null;
   multi_owner: boolean;
+  answer_state: AnswerState;
+  pinned_at: string | null;
+  banned_at: string | null;
 }
 
 export interface SuggestionQueue {
@@ -4435,7 +4478,13 @@ export interface SchemaComposite {
 // ---------------------------------------------------------------------------
 
 /** Вид записи журнала: деление контекста, новое значение, склейка в составное, приравнивание. */
-export type JournalKind = "split" | "value_added" | "composite" | "equated";
+export type JournalKind =
+  | "split"
+  | "value_added"
+  | "composite"
+  | "equated"
+  | "family_assigned"
+  | "family_changed";
 
 /** Состояние записи: действует, отменена, отмена недоступна (`locked` — только у деления). */
 export type JournalState = "active" | "undone" | "locked";
@@ -4448,6 +4497,21 @@ export interface JournalLockedBy {
   event_type: string | null;
   actor_email: string | null;
   at: string | null;
+}
+
+/** Почему отмена семейной записи заперта: человек после неё, более поздний ответ ИИ, состояние контекста изменилось. */
+export type JournalFamilyLock = "human" | "later_ai" | "state_changed";
+
+/** «Было → стало» записи вида `family_assigned` / `family_changed` (`crud/ai_journal.py::_change`). */
+export interface JournalChange {
+  from_family: { id: number; title: string | null } | null;
+  to_family: { id: number; title: string | null };
+  suggestion_id: number | null;
+  confidence: string | null;
+  threshold: string | null;
+  wave_id: number | null;
+  via_pending: boolean;
+  undo_decision: { pinned_family_id?: number; ban_family_id?: number } | null;
 }
 
 export interface JournalItem {
@@ -4463,9 +4527,12 @@ export interface JournalItem {
   /** Значения записи: части деления, части склейки, «текст, значение» приравнивания, текст нового значения. */
   summary_values: string[];
   state: JournalState;
-  undo: { available: boolean; locked_by: JournalLockedBy | null };
+  /** `locked_by`: у деления — событие человека, у семейных видов — строка причины. */
+  undo: { available: boolean; locked_by: JournalLockedBy | JournalFamilyLock | null };
   undone: { at: string; by_email: string | null } | null;
   restored_at: string | null;
+  /** Только у `family_assigned` / `family_changed`. */
+  change?: JournalChange;
 }
 
 /** Часть деления с нынешним числом строк и числом после отмены. */
@@ -4505,9 +4572,39 @@ export interface JournalPage {
 }
 
 export interface JournalParams {
-  kind?: JournalKind;
+  /** Список видов уходит повторяющимся `kind=` (отбор «Семья» — два вида). */
+  kind?: JournalKind | JournalKind[];
   family_id?: number;
   state?: JournalState;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** Элемент отбора «ИИ сомневается» (`crud/ai_journal.py::list_doubts`, спека пересмотра семей §7.3). */
+export interface JournalDoubt {
+  suggestion_id: number;
+  context: { id: number; title: string; article: string | null; path: string[] };
+  current_family: { id: number; title: string };
+  /** `null` — ИИ предлагает новую семью (`new_family_name`). */
+  suggested_family: { id: number; title: string } | null;
+  new_family_name: string | null;
+  confidence: string;
+  threshold: string | null;
+  reason: string;
+  wave_id: number | null;
+  answer_state: AnswerState;
+  created_at: string;
+}
+
+export interface JournalDoubtsPage {
+  items: JournalDoubt[];
+  total: number;
+}
+
+export interface JournalDoubtsParams {
+  unit_id?: number;
+  family_id?: number;
   q?: string;
   limit?: number;
   offset?: number;

@@ -6,6 +6,7 @@ import type {
   ContextsParams,
   GroupSelector,
   GroupState,
+  JournalDoubtsParams,
   JournalParams,
   MatrixParams,
   RateStandardParams,
@@ -346,6 +347,8 @@ export const qk = {
     all: ["semantic-journal"] as const,
     list: (params: JournalParams) => ["semantic-journal", "list", params] as const,
     item: (id: number) => ["semantic-journal", "item", id] as const,
+    /** Отбор «ИИ сомневается» (спека пересмотра семей §7.3). */
+    doubts: (params: JournalDoubtsParams) => ["semantic-journal", "doubts", params] as const,
   },
 
   /** Экран «Предложения»: очередь предложений и сводка шапки (спека semantic-suggestions §2.12). */

@@ -15,6 +15,8 @@ import type {
   LinkInvalidReason,
   LinkKind,
   JournalKind,
+  JournalDoubt,
+  JournalFamilyLock,
   JournalLockedBy,
   JournalState,
   NameRole,
@@ -309,6 +311,8 @@ export const JOURNAL_KIND_LABEL: Record<JournalKind, string> = {
   composite: "Склейка → составное",
   value_added: "Новое значение",
   equated: "Приравнено",
+  family_assigned: "Семья назначена",
+  family_changed: "Семья сменена",
 };
 
 /** Те же виды во множественном числе: подписи переключателя отбора, где рядом стоит число записей. */
@@ -317,9 +321,19 @@ export const JOURNAL_KIND_FILTER_LABEL: Record<JournalKind, string> = {
   composite: "Склейки",
   value_added: "Новые значения",
   equated: "Приравнено",
+  // Оба семейных вида стоят одной кнопкой «Семья» (спека пересмотра семей §8).
+  family_assigned: "Семья",
+  family_changed: "Семья",
 };
 
+/** Виды вкладки по порядку кнопок отбора, без «Семьи»: она объединяет два вида и стоит первой. */
 export const JOURNAL_KIND_ORDER: JournalKind[] = ["split", "composite", "value_added", "equated"];
+
+/** Семейные виды: отбор «Семья» шлёт оба повторяющимся `kind=`. */
+export const JOURNAL_FAMILY_KINDS: JournalKind[] = ["family_assigned", "family_changed"];
+
+/** Все виды журнала: сумма «Все» считается по ним. */
+export const JOURNAL_ALL_KINDS: JournalKind[] = [...JOURNAL_FAMILY_KINDS, ...JOURNAL_KIND_ORDER];
 
 /** Состояние записи, когда его выбирают в отборе. */
 export const JOURNAL_STATE_FILTER_LABEL: Record<JournalState, string> = {
@@ -334,6 +348,8 @@ export const JOURNAL_KIND_TINT: Record<JournalKind, string> = {
   composite: "bg-warning-soft text-warning-text",
   value_added: "bg-info-soft text-info-text",
   equated: "bg-source-classifier-soft text-source-classifier-text",
+  family_assigned: "bg-info-soft text-info-text",
+  family_changed: "bg-info-soft text-info-text",
 };
 
 /** Что сделал человек после деления (`semantic_events.event_type` из замка отмены). */
@@ -346,11 +362,29 @@ const JOURNAL_LOCK_EVENT_LABEL: Record<string, string> = {
   context_family_assigned: "назначение семьи",
 };
 
+/** Одной строкой для ленты отбора «ИИ сомневается»: что предлагал ИИ и в какой семье контекст сейчас (макет, «Журнал ИИ»). */
+export function doubtLineLabel(item: JournalDoubt): string {
+  const proposal = item.suggested_family === null ? "нужна новая семья?" : `«${item.suggested_family.title}»?`;
+  return `«${item.context.title}» — ${proposal} (сейчас «${item.current_family.title}»)`;
+}
+
+/** Почему отмена семейной записи заперта (спека пересмотра семей §7.2): три причины `locked_by`. */
+export const JOURNAL_FAMILY_LOCK_LABEL: Record<JournalFamilyLock, string> = {
+  human: "Отмена недоступна: после записи семью контекста назначил, сменил или закрепил человек.",
+  later_ai: "Отмена недоступна: после записи ИИ назначил контексту семью по более позднему ответу.",
+  state_changed:
+    "Отмена недоступна: семья контекста уже не та, что поставила запись (например, её поглотило слияние).",
+};
+
 /**
  * Причина недоступности отмены деления: кто, что и когда. У замка без события (строки перенесены
  * вручную, часть в архиве) поля пусты — подпись нейтральная, без пропусков.
  */
-export function journalLockedLabel(lockedBy: JournalLockedBy | null, whenLabel: string | null): string {
+export function journalLockedLabel(
+  lockedBy: JournalLockedBy | JournalFamilyLock | null,
+  whenLabel: string | null
+): string {
+  if (typeof lockedBy === "string") return JOURNAL_FAMILY_LOCK_LABEL[lockedBy];
   const event = lockedBy?.event_type ? JOURNAL_LOCK_EVENT_LABEL[lockedBy.event_type] : undefined;
   const details = [event, lockedBy?.actor_email, whenLabel].filter(Boolean);
   const tail = details.length > 0 ? ` — ${details.join(", ")}` : "";

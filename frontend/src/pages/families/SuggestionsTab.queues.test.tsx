@@ -441,3 +441,54 @@ describe("SuggestionsTab — очередь «Смена семьи»", () => {
     expect(screen.getByRole("tab", { name: /Семья из списка/ })).toHaveTextContent("6");
   });
 });
+
+describe("SuggestionsTab — пересмотр семей: пояснения очередей и пометки", () => {
+  it("над «Семьёй из списка» — пояснение из макета: только контексты без семьи, сомнение видно в журнале", async () => {
+    await renderTab();
+
+    expect(screen.getByTestId("queue-note")).toHaveTextContent(
+      "Здесь только контексты без семьи, которым ИИ не смог уверенно подобрать семью. Контексты с семьёй сюда больше не попадают: если ИИ в них сомневается, семья остаётся, а сомнение видно в Журнале ИИ, отбор «ИИ сомневается»."
+    );
+  });
+
+  it("над «Сменой семьи» — своё пояснение: уверенное возражение закреплённому или отменённому решению", async () => {
+    const user = userEvent.setup();
+    await renderTab();
+    await openQueue(user, /Смена семьи/);
+
+    expect(screen.getByTestId("queue-note")).toHaveTextContent(
+      "Здесь только случаи, где ИИ уверенно возражает вашему решению: семью вы закрепили или отменили ИИ, а он с уверенностью не ниже порога предлагает другую. Незакреплённые контексты ИИ меняет сам и пишет об этом в журнал."
+    );
+  });
+
+  it("у остальных очередей пояснения нет", async () => {
+    const user = userEvent.setup();
+    await renderTab();
+    await openQueue(user, /Новая/);
+    await screen.findByTestId("new-queue");
+
+    expect(screen.queryByTestId("queue-note")).not.toBeInTheDocument();
+  });
+
+  it("«Смена семьи»: pinned_at ответа сервера превращается в «закреплено вами ДД.ММ» на строке", async () => {
+    const user = userEvent.setup();
+    handlerState.changeGroups[0].rows[0].pinned_at = "2026-11-21T10:05:00+00:00";
+    await renderTab();
+    await openQueue(user, /Смена семьи/);
+    const groups = await screen.findAllByTestId("suggestion-group");
+
+    expect(await within(groups[0]).findByTestId("row-pinned-mark")).toHaveTextContent("закреплено вами 21.11");
+  });
+
+  it("«Новая»: строка с ответом на прежнюю конфигурацию несёт пометку, строка с текущим ответом — нет", async () => {
+    const user = userEvent.setup();
+    handlerState.newRows[0].answer_state = "config";
+    await renderTab();
+    await openQueue(user, /Новая/);
+    await screen.findByTestId("new-queue");
+
+    const rows = screen.getAllByTestId("new-row");
+    expect(within(rows[0]).getByTestId("row-stale-note")).toHaveTextContent("Ответ дан на прежней конфигурации");
+    expect(within(rows[1]).queryByTestId("row-stale-note")).not.toBeInTheDocument();
+  });
+});

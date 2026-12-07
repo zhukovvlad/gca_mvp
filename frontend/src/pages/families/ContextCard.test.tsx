@@ -2811,3 +2811,123 @@ describe("ContextCard — список семей строго по единиц
     expect(await screen.findByText("Нет активных семей без единицы")).toBeInTheDocument();
   });
 });
+
+describe("ContextCard — закрепление, запреты и история семьи (пересмотр семей)", () => {
+  const PINNED_AT = "2026-12-04T12:00:00+00:00";
+
+  function pinned(reason: "undo" | "button" | "manual" | "family_created" | "migration" = "undo") {
+    contextFixture(ORDINARY_CONTEXT_ID).family_pin = { pinned_at: PINNED_AT, pinned_by: 1, reason };
+  }
+
+  it("семья не закреплена: «не закреплена», пояснение и «Закрепить»; «Открепить» нет", async () => {
+    renderWithProviders(<ContextCard contextId={ORDINARY_CONTEXT_ID} />);
+
+    expect(await screen.findByText("не закреплена")).toBeInTheDocument();
+    expect(screen.getByText("ИИ может сменить семью при следующих правках справочника.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Закрепить" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Открепить" })).not.toBeInTheDocument();
+  });
+
+  it("«Закрепить» шлёт POST …/pin и после перечитывания карточки показывает «закреплено вами ДД.ММ» и «Открепить»", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ContextCard contextId={ORDINARY_CONTEXT_ID} />);
+
+    await user.click(await screen.findByRole("button", { name: "Закрепить" }));
+
+    await waitFor(() =>
+      expect(handlerState.pinRequests).toEqual([{ method: "POST", contextId: ORDINARY_CONTEXT_ID, familyId: null }])
+    );
+    expect(await screen.findByText(/закреплено вами \d\d\.\d\d/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Открепить" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Закрепить" })).not.toBeInTheDocument();
+  });
+
+  it("закреплённая семья: «закреплено вами 04.12», причина словами; «Открепить» шлёт DELETE …/pin", async () => {
+    const user = userEvent.setup();
+    pinned("undo");
+    renderWithProviders(<ContextCard contextId={ORDINARY_CONTEXT_ID} />);
+
+    expect(await screen.findByText("закреплено вами 04.12")).toBeInTheDocument();
+    expect(screen.getByText("отменили смену ИИ в журнале. ИИ эту семью не меняет.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Открепить" }));
+
+    await waitFor(() =>
+      expect(handlerState.pinRequests).toEqual([{ method: "DELETE", contextId: ORDINARY_CONTEXT_ID, familyId: null }])
+    );
+    expect(await screen.findByText("не закреплена")).toBeInTheDocument();
+  });
+
+  it("контекст без семьи и без запретов: блока закрепления нет", async () => {
+    renderWithProviders(<ContextCard contextId={INSUFFICIENT_DESCRIPTION_CONTEXT_ID} />);
+
+    await screen.findByText("семья не назначена, потому что состав не описан");
+    expect(screen.queryByRole("button", { name: "Закрепить" })).not.toBeInTheDocument();
+    expect(screen.queryByText("не закреплена")).not.toBeInTheDocument();
+  });
+
+  it("запрет: «ИИ не назначит «X»: вы отменили это ДД.ММ.» и «Снять запрет» шлёт DELETE …/family-bans/:id", async () => {
+    const user = userEvent.setup();
+    contextFixture(INSUFFICIENT_DESCRIPTION_CONTEXT_ID).family_bans = [
+      { family_id: 3, family_title: "Семья работ №3", created_at: PINNED_AT, action_id: 77 },
+    ];
+    renderWithProviders(<ContextCard contextId={INSUFFICIENT_DESCRIPTION_CONTEXT_ID} />);
+
+    expect(await screen.findByText("ИИ не назначит «Семья работ №3»: вы отменили это 04.12.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Снять запрет" }));
+
+    await waitFor(() =>
+      expect(handlerState.pinRequests).toEqual([
+        { method: "DELETE", contextId: INSUFFICIENT_DESCRIPTION_CONTEXT_ID, familyId: 3 },
+      ])
+    );
+    await waitFor(() => expect(screen.queryByText(/ИИ не назначит/)).not.toBeInTheDocument());
+  });
+
+  it("«История семьи»: события по-русски, семьи названиями, уверенность ИИ запятой; кодов событий нет", async () => {
+    contextFixture(ORDINARY_CONTEXT_ID).family_history = [
+      { event_type: "context_family_assigned", created_at: PINNED_AT, actor_id: null, payload: { from_family_id: 2, to_family_id: 43, source: "auto_suggestion", confidence: "0.97", threshold: "0.95", suggestion_id: 9 } },
+      { event_type: "context_family_pinned", created_at: PINNED_AT, actor_id: 1, payload: { pinned: true, reason: "button", family_id: 43, action_id: null } },
+      { event_type: "context_family_ban_set", created_at: PINNED_AT, actor_id: 1, payload: { family_id: 3, action_id: 5 } },
+      { event_type: "context_family_ban_removed", created_at: PINNED_AT, actor_id: 1, payload: { family_id: 3, action_id: 5 } },
+      { event_type: "context_family_assigned", created_at: PINNED_AT, actor_id: 1, payload: { from_family_id: null, to_family_id: 2, source: "suggestion" } },
+    ];
+    renderWithProviders(<ContextCard contextId={ORDINARY_CONTEXT_ID} />);
+
+    await screen.findByText("История семьи");
+    const items = await screen.findAllByTestId("family-history-item");
+    expect(items).toHaveLength(5);
+    expect(items[0]).toHaveTextContent("04.12");
+    expect(items[0]).toHaveTextContent("ИИ сменил «Устройство покрытий полов» → «Кровельные работы» (0,97)");
+    expect(items[1]).toHaveTextContent("вы закрепили «Кровельные работы»");
+    expect(items[2]).toHaveTextContent("вы отменили назначение «Семья работ №3»: ИИ не назначит её снова");
+    expect(items[3]).toHaveTextContent("вы сняли запрет на «Семья работ №3»");
+    expect(items[4]).toHaveTextContent("вы приняли подсказку ИИ «Устройство покрытий полов»");
+    expect(screenText()).not.toMatch(/context_family|auto_suggestion|button/);
+  });
+
+  it("без событий семьи заголовка «История семьи» нет", async () => {
+    renderWithProviders(<ContextCard contextId={ORDINARY_CONTEXT_ID} />);
+
+    await screen.findByText("не закреплена");
+    expect(screen.queryByText("История семьи")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Закрепить", false],
+    ["Открепить", true],
+  ])("«%s»: перечитываются карточка контекста и очереди предложений", async (name, alreadyPinned) => {
+    const user = userEvent.setup();
+    if (alreadyPinned) pinned("button");
+    const queryClient = createTestQueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    renderWithProviders(<ContextCard contextId={ORDINARY_CONTEXT_ID} />, { queryClient });
+
+    await user.click(await screen.findByRole("button", { name }));
+
+    await waitFor(() => {
+      const keys = invalidate.mock.calls.map((call) => JSON.stringify((call[0] as { queryKey: unknown }).queryKey));
+      expect(keys).toContain(JSON.stringify(["semantic-contexts", "card", ORDINARY_CONTEXT_ID]));
+      expect(keys).toContain(JSON.stringify(["semantic-queue", "suggestions"]));
+    });
+  });
+});

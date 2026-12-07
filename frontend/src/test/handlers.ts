@@ -45,7 +45,7 @@ import {
   ourPriceOfferFixture,
   ourPriceRoundFixture,
 } from "./fixtures";
-import { initialJournal } from "./journalFixtures";
+import { initialJournal, initialJournalDoubts } from "./journalFixtures";
 import type {
   ContractCandidate,
   FamilyLinkBody,
@@ -100,7 +100,9 @@ import type {
   UnitHoldGroup,
   TenderCard,
   JournalItem,
+  JournalDoubt,
   JournalItemDetail,
+  JournalKind,
   ObjectImage,
   WorkCategoryPathEntry,
   WorkType,
@@ -125,7 +127,14 @@ import type {
  * форма ответа бэкенда, не более.
  */
 interface SemanticContextFixture
-  extends Omit<ContextCardData, "variant" | "catalog_kind" | "reopenable"> {
+  extends Omit<
+    ContextCardData,
+    "variant" | "catalog_kind" | "reopenable" | "family_pin" | "family_bans" | "family_history"
+  > {
+  /** Закрепление, запреты и «История семьи»; без полей — не закреплено, запретов и истории нет. */
+  family_pin?: ContextCardData["family_pin"];
+  family_bans?: ContextCardData["family_bans"];
+  family_history?: ContextCardData["family_history"];
   /** Вид строки каталога; без поля — `POSITION`. `reopenable` считается так же, как у сервера. */
   catalog_kind?: string;
   /** Вариант, ожидание и пометка «к делению»; без поля — контекст без варианта (как у сервера без значений). */
@@ -560,6 +569,11 @@ interface HandlerState {
   journal: JournalItemDetail[];
   journalRequests: string[];
   journalActions: Array<{ id: number; action: "undo" | "resplit" | "restore-auto"; body: unknown }>;
+  /** Отбор «ИИ сомневается» (`/semantic/journal/doubts`): элементы по форме провода и query-строки запросов. */
+  journalDoubts: JournalDoubt[];
+  journalDoubtRequests: string[];
+  /** Закрепление и запреты контекста: `POST`/`DELETE` по порядку (`familyId` — у «Снять запрет»). */
+  pinRequests: Array<{ method: "POST" | "DELETE"; contextId: number; familyId: number | null }>;
   /** Отказ, который получит ближайшее действие журнала (один раз). */
   journalRefusal: { action: "undo" | "resplit" | "restore-auto"; status: number; code: string } | null;
   /** Запросы справочника: `POST`/`PATCH`/`DELETE` по порядку. */
@@ -929,6 +943,9 @@ function suggestionRowFixture(
     multi_owner: false,
     previously_rejected: null,
     semantic_kind: "WORK",
+    answer_state: "current",
+    pinned_at: null,
+    banned_at: null,
     ...extra,
   };
 }
@@ -1018,6 +1035,9 @@ function newRowFixture(id: number, title: string, extra: Partial<NewRow> = {}): 
     confidence: "0.87",
     reason: "Такой работы в списке нет.",
     multi_owner: false,
+    answer_state: "current",
+    pinned_at: null,
+    banned_at: null,
     ...extra,
   };
 }
@@ -2048,6 +2068,9 @@ function toContextCard(fixture: SemanticContextFixture): ContextCardData {
     family_source: fixture.family_source,
     family_by: fixture.family_by,
     family_at: fixture.family_at,
+    family_pin: fixture.family_pin ?? null,
+    family_bans: fixture.family_bans ?? [],
+    family_history: fixture.family_history ?? [],
     variant: fixture.variant ?? { variant_id: null, values: [], split_hint: false, pending: null, values_job_status: null },
     member_count: fixture.member_count,
     work_category_path: fixture.work_category_path,
@@ -2178,6 +2201,9 @@ export const handlerState: HandlerState = {
   journal: initialJournal(),
   journalRequests: [],
   journalActions: [],
+  journalDoubts: initialJournalDoubts(),
+  journalDoubtRequests: [],
+  pinRequests: [],
   journalRefusal: null,
   categoryRequests: [],
   reopenRequests: [],
@@ -2446,6 +2472,13 @@ function journalAction(
   item.state = "undone";
   item.undo = { available: false, locked_by: null };
   item.undone = { at: "2026-09-11T12:59:00+00:00", by_email: "test@example.com" };
+  if (item.change !== undefined) {
+    // Решение отмены, как его пишет сервер (спека пересмотра семей §7.2): прежняя семья закреплена или назначенной поставлен запрет.
+    item.change.undo_decision =
+      item.kind === "family_changed" && item.change.from_family !== null
+        ? { pinned_family_id: item.change.from_family.id }
+        : { ban_family_id: item.change.to_family.id };
+  }
   return item;
 }
 
@@ -2880,6 +2913,9 @@ export function resetHandlerState() {
   handlerState.journal = initialJournal();
   handlerState.journalRequests = [];
   handlerState.journalActions = [];
+  handlerState.journalDoubts = initialJournalDoubts();
+  handlerState.journalDoubtRequests = [];
+  handlerState.pinRequests = [];
   handlerState.journalRefusal = null;
   handlerState.categoryRequests = [];
   handlerState.reopenRequests = [];
@@ -5091,18 +5127,43 @@ export const handlers = [
     const url = new URL(request.url);
     handlerState.journalRequests.push(url.search);
     const params = url.searchParams;
-    const kind = params.get("kind");
+    const kinds = params.getAll("kind");
     const limit = Number(params.get("limit") ?? 50);
     const offset = Number(params.get("offset") ?? 0);
     const common = journalOrdered().filter((item) => journalMatches(item, params));
-    const selected = common.filter((item) => kind === null || item.kind === kind);
-    const counts = { split: 0, value_added: 0, composite: 0, equated: 0 };
+    const selected = common.filter((item) => kinds.length === 0 || kinds.includes(item.kind));
+    const counts: Record<JournalKind, number> = {
+      split: 0,
+      value_added: 0,
+      composite: 0,
+      equated: 0,
+      family_assigned: 0,
+      family_changed: 0,
+    };
     for (const item of common) counts[item.kind] += 1;
     return HttpResponse.json({
       items: selected.slice(offset, offset + limit).map(journalListItem),
       total: selected.length,
       counts,
     });
+  }),
+  // Раньше `/journal/:id`: иначе «doubts» разобрался бы как id записи.
+  http.get("/api/v1/semantic/journal/doubts", ({ request }) => {
+    const url = new URL(request.url);
+    handlerState.journalDoubtRequests.push(url.search);
+    const params = url.searchParams;
+    const limit = Number(params.get("limit") ?? 50);
+    const offset = Number(params.get("offset") ?? 0);
+    const familyId = params.get("family_id");
+    const q = (params.get("q") ?? "").toLowerCase();
+    const matched = handlerState.journalDoubts.filter(
+      (item) =>
+        (familyId === null ||
+          String(item.current_family.id) === familyId ||
+          String(item.suggested_family?.id) === familyId) &&
+        (q === "" || [item.context.title, item.current_family.title].join(" ").toLowerCase().includes(q))
+    );
+    return HttpResponse.json({ items: matched.slice(offset, offset + limit), total: matched.length });
   }),
   http.get("/api/v1/semantic/journal/:id", ({ params }) => {
     const item = handlerState.journal.find((entry) => entry.id === Number(params.id));
@@ -5554,6 +5615,39 @@ export const handlers = [
     context.family_by = 1;
     context.family_at = isoNow();
     return HttpResponse.json({ outcome: "assigned", context_id: contextId, family_id: family.id, superseded_suggestion_id: null });
+  }),
+
+  // Закрепление назначения и запреты (спека пересмотра семей §5.2, §5.4): ответ — карточка контекста.
+  http.post("/api/v1/semantic/contexts/:id/pin", ({ params }) => {
+    const contextId = Number(params.id);
+    handlerState.pinRequests.push({ method: "POST", contextId, familyId: null });
+    const context = handlerState.semanticContexts.find((c) => c.id === contextId);
+    if (!context) return HttpResponse.json({ detail: `Контекст ${contextId} не найден.` }, { status: 404 });
+    if (context.work_family_id === null) {
+      return HttpResponse.json(
+        { detail: { code: "pin_no_family", message: "server text must not reach the screen" } },
+        { status: 409 }
+      );
+    }
+    context.family_pin ??= { pinned_at: "2026-12-07T09:00:00+00:00", pinned_by: 1, reason: "button" };
+    return HttpResponse.json(toContextCard(context));
+  }),
+  http.delete("/api/v1/semantic/contexts/:id/pin", ({ params }) => {
+    const contextId = Number(params.id);
+    handlerState.pinRequests.push({ method: "DELETE", contextId, familyId: null });
+    const context = handlerState.semanticContexts.find((c) => c.id === contextId);
+    if (!context) return HttpResponse.json({ detail: `Контекст ${contextId} не найден.` }, { status: 404 });
+    context.family_pin = null;
+    return HttpResponse.json(toContextCard(context));
+  }),
+  http.delete("/api/v1/semantic/contexts/:id/family-bans/:familyId", ({ params }) => {
+    const contextId = Number(params.id);
+    const familyId = Number(params.familyId);
+    handlerState.pinRequests.push({ method: "DELETE", contextId, familyId });
+    const context = handlerState.semanticContexts.find((c) => c.id === contextId);
+    if (!context) return HttpResponse.json({ detail: `Контекст ${contextId} не найден.` }, { status: 404 });
+    context.family_bans = (context.family_bans ?? []).filter((ban) => ban.family_id !== familyId);
+    return HttpResponse.json(toContextCard(context));
   }),
 
   http.delete("/api/v1/semantic/contexts/:id/pending-family", ({ params }) => {

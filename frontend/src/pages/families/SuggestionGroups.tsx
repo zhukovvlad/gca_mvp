@@ -24,6 +24,7 @@ import {
 } from "@/services/queries";
 import type { SuggestionBand, SuggestionGroup, SuggestionRow } from "@/types/domain";
 
+import { BannedMark, PinnedMark, StaleAnswerNote } from "./answerMarks";
 import { BAND_LABEL, SEMANTIC_KIND_LABEL } from "./labels";
 import { SourceChip } from "./SourceChip";
 
@@ -194,6 +195,17 @@ function GroupCard({ group, unitLabel, defaultOpen, mode, highlightContextId }: 
   const visibleRows = showAll ? group.rows : group.rows.slice(0, VISIBLE_ROWS);
   const hidden = group.rows.length - visibleRows.length;
 
+  const otherButton = (row: SuggestionRow) => (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={confirm.isPending || reject.isPending}
+      onClick={() => setOtherRow(row)}
+    >
+      Другая семья…
+    </Button>
+  );
+
   function toggle(id: number, checked: boolean) {
     setUnchecked((prev) => {
       const next = new Set(prev);
@@ -289,6 +301,8 @@ function GroupCard({ group, unitLabel, defaultOpen, mode, highlightContextId }: 
                         {SEMANTIC_KIND_LABEL.SYSTEM}
                       </Badge>
                     )}
+                    {row.pinned_at !== null && <PinnedMark pinnedAt={row.pinned_at} />}
+                    {row.banned_at !== null && <BannedMark bannedAt={row.banned_at} />}
                   </div>
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-fg-tertiary">
                     {row.article && (
@@ -307,6 +321,12 @@ function GroupCard({ group, unitLabel, defaultOpen, mode, highlightContextId }: 
                     )}
                   </div>
                   <div className="text-xs text-fg-secondary italic">Пояснение ИИ: {row.reason}</div>
+                  <StaleAnswerNote
+                    state={row.answer_state}
+                    unitLabel={unitLabel}
+                    tail={`${change ? "Сменить" : "Принять"} можно и сейчас — назначение не закрепится.`}
+                    testId="row-stale-note"
+                  />
                   {row.previously_rejected && (
                     <div className="text-xs text-warning-text">
                       ранее отклонено admin: {row.previously_rejected.family_title},{" "}
@@ -314,15 +334,25 @@ function GroupCard({ group, unitLabel, defaultOpen, mode, highlightContextId }: 
                     </div>
                   )}
                 </div>
-                <div className="flex flex-none gap-1.5">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={confirm.isPending || reject.isPending}
-                    onClick={() => setOtherRow(row)}
-                  >
-                    Другая семья…
-                  </Button>
+                <div className="flex flex-none flex-wrap justify-end gap-1.5">
+                  {change && (
+                    <Button
+                      size="sm"
+                      disabled={confirm.isPending || reject.isPending}
+                      loading={confirm.isPending && confirm.variables?.ids[0] === row.suggestion_id}
+                      onClick={() =>
+                        confirm.mutate({
+                          ids: [row.suggestion_id],
+                          familyTitle: group.family_title,
+                          leftCount: 0,
+                          change: true,
+                        })
+                      }
+                    >
+                      {`Сменить на «${group.family_title}»`}
+                    </Button>
+                  )}
+                  {!change && otherButton(row)}
                   <Button
                     variant="outline"
                     size="sm"
@@ -332,8 +362,9 @@ function GroupCard({ group, unitLabel, defaultOpen, mode, highlightContextId }: 
                       reject.mutate(change ? { suggestionId: row.suggestion_id, change } : row.suggestion_id)
                     }
                   >
-                    Отклонить
+                    {change ? "Оставить как есть" : "Отклонить"}
                   </Button>
+                  {change && otherButton(row)}
                 </div>
               </div>
             );

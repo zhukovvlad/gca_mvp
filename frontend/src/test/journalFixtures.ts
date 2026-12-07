@@ -1,4 +1,4 @@
-import type { JournalItemDetail } from "@/types/domain";
+import type { JournalDoubt, JournalFamilyLock, JournalItemDetail } from "@/types/domain";
 
 /**
  * Записи «Журнала ИИ» по форме провода (`backend/crud/ai_journal.py`): у замка без события поля
@@ -197,6 +197,158 @@ export function initialJournal(): JournalItemDetail[] {
         contexts: [{ id: 641, title: "Монтаж металлочерепицы", parameter_value: "металлочерепица Монтеррей" }],
         undo_text: "металлочерепица Монтеррей",
       },
+    },
+  ];
+}
+
+/** Записи семейных видов (спека пересмотра семей §7.1): в общую ленту `initialJournal` не входят, тест добавляет их сам. */
+export const JOURNAL_FAMILY_CHANGED_ID = 201;
+export const JOURNAL_FAMILY_ASSIGNED_ID = 202;
+/** Смена, отменённая человеком: прежняя семья закреплена. */
+export const JOURNAL_FAMILY_UNDONE_ID = 203;
+/** Запертые записи: человек после неё / более поздний ответ ИИ / состояние контекста изменилось. */
+export const JOURNAL_FAMILY_LOCKED_HUMAN_ID = 204;
+export const JOURNAL_FAMILY_LOCKED_AI_ID = 205;
+export const JOURNAL_FAMILY_LOCKED_STATE_ID = 206;
+
+const FAMILY_FENCES = { id: 811, title: "Монтаж ограждений" };
+const FAMILY_ROOF_FENCES = { id: 812, title: "Ограждения кровли" };
+const FAMILY_GUTTERS = { id: 813, title: "Монтаж водосточных желобов" };
+
+function familyEntry(
+  id: number,
+  createdAt: string,
+  kind: "family_assigned" | "family_changed",
+  contextTitle: string,
+  from: { id: number; title: string } | null,
+  to: { id: number; title: string },
+  {
+    confidence = "0.97",
+    undoDecision = null,
+    ...extra
+  }: Partial<JournalItemDetail> & { confidence?: string; undoDecision?: { pinned_family_id: number } | null } = {}
+): JournalItemDetail {
+  return {
+    id,
+    kind,
+    created_at: createdAt,
+    family: to,
+    context: { id: 9000 + id, title: contextTitle },
+    parameter: null,
+    value: null,
+    text: null,
+    summary_values: [],
+    state: "active",
+    undo: { available: true, locked_by: null },
+    undone: null,
+    restored_at: null,
+    change: {
+      from_family: from,
+      to_family: to,
+      suggestion_id: 5000 + id,
+      confidence,
+      threshold: "0.95",
+      wave_id: null,
+      via_pending: false,
+      undo_decision: undoDecision,
+    },
+    ...extra,
+  };
+}
+
+function locked(reason: JournalFamilyLock): JournalItemDetail["undo"] {
+  return { available: false, locked_by: reason };
+}
+
+export function familyJournalItems(): JournalItemDetail[] {
+  return [
+    familyEntry(
+      JOURNAL_FAMILY_CHANGED_ID,
+      "2026-12-04T12:17:00+00:00",
+      "family_changed",
+      "Ограждение кровли h=1200 из оцинкованной трубы",
+      FAMILY_FENCES,
+      FAMILY_ROOF_FENCES
+    ),
+    familyEntry(
+      JOURNAL_FAMILY_ASSIGNED_ID,
+      "2026-12-04T12:15:00+00:00",
+      "family_assigned",
+      "Желоб водосточный оцинкованный Ø125",
+      null,
+      FAMILY_GUTTERS,
+      { confidence: "0.98" }
+    ),
+    familyEntry(
+      JOURNAL_FAMILY_UNDONE_ID,
+      "2026-12-04T12:11:00+00:00",
+      "family_changed",
+      "Поручень из нержавеющей стали Ø42",
+      FAMILY_FENCES,
+      { id: 814, title: "Монтаж поручней" },
+      {
+        state: "undone",
+        undo: { available: false, locked_by: null },
+        undone: { at: "2026-12-04T15:02:00+00:00", by_email: JOURNAL_ADMIN_EMAIL },
+        undoDecision: { pinned_family_id: FAMILY_FENCES.id },
+      }
+    ),
+    familyEntry(JOURNAL_FAMILY_LOCKED_HUMAN_ID, "2026-12-03T12:10:00+00:00", "family_changed", "Ограждение лестницы", FAMILY_FENCES, FAMILY_ROOF_FENCES, {
+      state: "locked",
+      undo: locked("human"),
+    }),
+    familyEntry(JOURNAL_FAMILY_LOCKED_AI_ID, "2026-12-03T12:09:00+00:00", "family_changed", "Ограждение балкона", FAMILY_FENCES, FAMILY_ROOF_FENCES, {
+      state: "locked",
+      undo: locked("later_ai"),
+    }),
+    familyEntry(JOURNAL_FAMILY_LOCKED_STATE_ID, "2026-12-03T12:08:00+00:00", "family_assigned", "Ограждение террасы", null, FAMILY_ROOF_FENCES, {
+      state: "locked",
+      undo: locked("state_changed"),
+    }),
+  ];
+}
+
+/** Отбор «ИИ сомневается» (спека §7.3): ответ с другой семьёй ниже порога и ответ «нужна новая семья». */
+export const DOUBT_SUGGESTION_ID = 7001;
+export const DOUBT_NEW_FAMILY_SUGGESTION_ID = 7002;
+
+export function initialJournalDoubts(): JournalDoubt[] {
+  return [
+    {
+      suggestion_id: DOUBT_SUGGESTION_ID,
+      context: {
+        id: 9501,
+        title: "Отлив оконный из оцинкованной стали",
+        article: "Кровля",
+        path: ["Корпус 2", "Кровля", "Отливы"],
+      },
+      current_family: { id: 815, title: "Монтаж отливов" },
+      suggested_family: FAMILY_GUTTERS,
+      new_family_name: null,
+      confidence: "0.71",
+      threshold: "0.95",
+      reason: "отлив из того же металла, что и желоба; возможно, относится к водостоку.",
+      wave_id: null,
+      answer_state: "current",
+      created_at: "2026-12-04T12:09:00+00:00",
+    },
+    {
+      suggestion_id: DOUBT_NEW_FAMILY_SUGGESTION_ID,
+      context: {
+        id: 9502,
+        title: "Парапетная крышка из оцинкованной стали",
+        article: null,
+        path: [],
+      },
+      current_family: { id: 815, title: "Монтаж отливов" },
+      suggested_family: null,
+      new_family_name: "Парапетные крышки",
+      confidence: "0.60",
+      threshold: null,
+      reason: "парапетная крышка — отдельный элемент кровли, ни одна семья его прямо не описывает.",
+      wave_id: null,
+      answer_state: "family_list",
+      created_at: "2026-12-04T12:06:00+00:00",
     },
   ];
 }

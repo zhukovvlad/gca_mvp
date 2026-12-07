@@ -13,7 +13,11 @@ import {
   useQueueStatus,
   useReaskConfirm,
   useJobs,
+  useJournalDoubts,
+  usePinContext,
   useRejectSuggestion,
+  useRemoveBan,
+  useUnpinContext,
   useResumeWorker,
   useSuggestions,
   useRetryJob,
@@ -316,5 +320,55 @@ describe("очереди и задания: опрос раз в минуту", 
       focusManager.setFocused(undefined);
       vi.useRealTimers();
     }
+  });
+});
+
+describe("закрепление, запреты и журнал сомнений: какие запросы перечитываются", () => {
+  const CARD = JSON.stringify(["semantic-contexts", "card", 7]);
+  const CONTEXTS = JSON.stringify(["semantic-contexts"]);
+  const JOURNAL = JSON.stringify(["semantic-journal"]);
+
+  function answerCard() {
+    server.use(
+      http.post("/api/v1/semantic/contexts/:id/pin", () => HttpResponse.json({ id: 7 })),
+      http.delete("/api/v1/semantic/contexts/:id/pin", () => HttpResponse.json({ id: 7 })),
+      http.delete("/api/v1/semantic/contexts/:id/family-bans/:familyId", () => HttpResponse.json({ id: 7 }))
+    );
+  }
+
+  it.each([
+    ["закрепить", () => invalidatedBy(usePinContext, { contextId: 7 })],
+    ["открепить", () => invalidatedBy(useUnpinContext, { contextId: 7 })],
+    ["снять запрет", () => invalidatedBy(useRemoveBan, { contextId: 7, familyId: 3 })],
+  ])("%s: карточка контекста, очереди предложений и журнал", async (_name, run) => {
+    answerCard();
+    const keys = await run();
+
+    expect(keys).toContain(CARD);
+    expect(keys).toContain(CONTEXTS);
+    expect(keys).toContain(SUGGESTIONS);
+    expect(keys).toContain(JOURNAL);
+  });
+
+  it("useJournalDoubts: параметры уходят query-строкой, ответ — {items, total}", async () => {
+    let seen: URLSearchParams | null = null;
+    server.use(
+      http.get("/api/v1/semantic/journal/doubts", ({ request }) => {
+        seen = new URL(request.url).searchParams;
+        return HttpResponse.json({ items: [], total: 4 });
+      })
+    );
+    const queryClient = createTestQueryClient();
+    const { result } = renderHook(() => useJournalDoubts({ family_id: 5, q: "отлив", limit: 20, offset: 40 }), {
+      wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+    });
+
+    await waitFor(() => expect(result.current.data?.total).toBe(4));
+    expect(Object.fromEntries((seen as unknown as URLSearchParams).entries())).toEqual({
+      family_id: "5",
+      q: "отлив",
+      limit: "20",
+      offset: "40",
+    });
   });
 });

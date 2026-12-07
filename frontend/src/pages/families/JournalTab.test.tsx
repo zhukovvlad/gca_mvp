@@ -1,20 +1,29 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { SCHEMA_FAMILY_ID, handlerState, schemaParameter, schemaValue } from "@/test/handlers";
 import {
+  DOUBT_NEW_FAMILY_SUGGESTION_ID,
+  DOUBT_SUGGESTION_ID,
   JOURNAL_ADMIN_EMAIL,
   JOURNAL_BARE_LOCK_SPLIT_ID,
   JOURNAL_COMPOSITE_ID,
   JOURNAL_EQUATED_ID,
+  JOURNAL_FAMILY_ASSIGNED_ID,
+  JOURNAL_FAMILY_CHANGED_ID,
+  JOURNAL_FAMILY_LOCKED_AI_ID,
+  JOURNAL_FAMILY_LOCKED_HUMAN_ID,
+  JOURNAL_FAMILY_LOCKED_STATE_ID,
+  JOURNAL_FAMILY_UNDONE_ID,
   JOURNAL_LOCKED_SPLIT_ID,
   JOURNAL_RESTORED_EQUATED_ID,
   JOURNAL_SPLIT_ID,
   JOURNAL_UNDONE_COMPOSITE_ID,
   JOURNAL_VALUE_ADDED_ID,
+  familyJournalItems,
 } from "@/test/journalFixtures";
-import { renderWithProviders, waitForDialogFocus } from "@/test/utils";
+import { createTestQueryClient, renderWithProviders, waitForDialogFocus } from "@/test/utils";
 
 import { JournalTab } from "./JournalTab";
 
@@ -476,5 +485,275 @@ describe("JournalTab: отменённые записи", () => {
     await screen.findByRole("heading", { name: /стало составным значением/ }, LATER);
 
     expect(handlerState.journalActions).toEqual([]);
+  });
+});
+
+describe("JournalTab — семейные записи и отбор «Семья» (пересмотр семей)", () => {
+  function withFamilyEntries() {
+    handlerState.journal.push(...familyJournalItems());
+  }
+
+  function kindsOfLastRequest(): string[] {
+    return lastRequest().getAll("kind");
+  }
+
+  it("«Семья» — одна кнопка с суммой двух видов; отбор шлёт kind дважды: family_assigned и family_changed", async () => {
+    const user = userEvent.setup();
+    withFamilyEntries();
+    renderTab();
+    await listed();
+
+    // Фикстура: четыре записи «Семья сменена» и две «Семья назначена»; кнопка считает обе.
+    const chip = screen.getByRole("button", { name: /^Семья \d+$/ });
+    expect(chip).toHaveTextContent("Семья 6");
+    expect(screen.getByRole("button", { name: "Все 14" })).toBeInTheDocument();
+    await user.click(chip);
+
+    await waitFor(() => expect(kindsOfLastRequest()).toEqual(["family_assigned", "family_changed"]), LATER);
+    await waitFor(() => expect(rowIds()).toHaveLength(6), LATER);
+    expect(rowIds()).toEqual(expect.arrayContaining([JOURNAL_FAMILY_CHANGED_ID, JOURNAL_FAMILY_ASSIGNED_ID]));
+  });
+
+  it("одиночный отбор прежних видов уходит одним kind, «Все» — без kind", async () => {
+    const user = userEvent.setup();
+    withFamilyEntries();
+    renderTab();
+    await listed();
+
+    await user.click(screen.getByRole("button", { name: "Склейки 2" }));
+    await waitFor(() => expect(kindsOfLastRequest()).toEqual(["composite"]), LATER);
+
+    await user.click(screen.getByRole("button", { name: "Все 14" }));
+    await waitFor(() => expect(kindsOfLastRequest()).toEqual([]), LATER);
+  });
+
+  it("строка ленты: «было → стало» смены, назначение без «было», метка вида словами", async () => {
+    withFamilyEntries();
+    renderTab();
+    await listed();
+
+    expect(within(rowOf(JOURNAL_FAMILY_CHANGED_ID)).getByText("Семья сменена")).toBeInTheDocument();
+    expect(rowOf(JOURNAL_FAMILY_CHANGED_ID)).toHaveTextContent(
+      "«Ограждение кровли h=1200 из оцинкованной трубы» — «Монтаж ограждений» → «Ограждения кровли»"
+    );
+    expect(within(rowOf(JOURNAL_FAMILY_ASSIGNED_ID)).getByText("Семья назначена")).toBeInTheDocument();
+    expect(rowOf(JOURNAL_FAMILY_ASSIGNED_ID)).toHaveTextContent(
+      "«Желоб водосточный оцинкованный Ø125» — «Монтаж водосточных желобов»"
+    );
+    expect(rowOf(JOURNAL_FAMILY_UNDONE_ID)).toHaveTextContent("отменено, закреплено");
+  });
+
+  it("карточка смены: было → стало, уверенность при пороге, отмена с последствием из макета", async () => {
+    const user = userEvent.setup();
+    withFamilyEntries();
+    renderTab();
+    const card = await open(user, JOURNAL_FAMILY_CHANGED_ID);
+
+    expect(await within(card).findByText("Ограждение кровли h=1200 из оцинкованной трубы", {}, LATER)).toBeInTheDocument();
+    expect(within(card).getByText("было")).toBeInTheDocument();
+    expect(within(card).getByText("Монтаж ограждений")).toBeInTheDocument();
+    expect(within(card).getByText("стало")).toBeInTheDocument();
+    expect(within(card).getByText("Ограждения кровли")).toBeInTheDocument();
+    expect(within(card).getByText("0,97 при пороге 0,95")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Отменить — вернуть «Монтаж ограждений» и закрепить" })).toBeEnabled();
+    expect(
+      within(card).getByText(
+        "Следующие волны не будут менять семью этого контекста, пока вы его не открепите. Если ИИ снова будет уверен в другой семье, вы увидите это в очереди «Смена семьи»."
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("карточка назначения: «без семьи» → семья; «Отменить — оставить без семьи» и последствие про запрет", async () => {
+    const user = userEvent.setup();
+    withFamilyEntries();
+    renderTab();
+    const card = await open(user, JOURNAL_FAMILY_ASSIGNED_ID);
+
+    expect(await within(card).findByText("без семьи", {}, LATER)).toBeInTheDocument();
+    expect(within(card).getByText("0,98 при пороге 0,95")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Отменить — оставить без семьи" })).toBeEnabled();
+    expect(
+      within(card).getByText(
+        "Контекст вернётся без семьи, и ИИ больше не назначит ему «Монтаж водосточных желобов». Другую семью он назначить сможет."
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("«Отменить» смены без диалога шлёт undo; карточка становится «отменено, закреплено» с «Открепить»", async () => {
+    const user = userEvent.setup();
+    withFamilyEntries();
+    renderTab();
+    const card = await open(user, JOURNAL_FAMILY_CHANGED_ID);
+
+    await user.click(await within(card).findByRole("button", { name: "Отменить — вернуть «Монтаж ограждений» и закрепить" }, LATER));
+
+    await waitFor(
+      () => expect(handlerState.journalActions).toEqual([{ id: JOURNAL_FAMILY_CHANGED_ID, action: "undo", body: null }]),
+      LATER
+    );
+    expect(await within(card).findByText("отменено, закреплено", {}, LATER)).toBeInTheDocument();
+    expect(within(card).getByText(/Вы отменили смену/)).toBeInTheDocument();
+    expect(within(card).getByText(/Семья закреплена: волны её не меняют\./)).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "Открепить" }));
+    await waitFor(
+      () => expect(handlerState.pinRequests).toEqual([{ method: "DELETE", contextId: 9000 + JOURNAL_FAMILY_CHANGED_ID, familyId: null }]),
+      LATER
+    );
+  });
+
+  it.each([
+    [JOURNAL_FAMILY_LOCKED_HUMAN_ID, "после записи семью контекста назначил, сменил или закрепил человек"],
+    [JOURNAL_FAMILY_LOCKED_AI_ID, "после записи ИИ назначил контексту семью по более позднему ответу"],
+    [JOURNAL_FAMILY_LOCKED_STATE_ID, "семья контекста уже не та, что поставила запись"],
+  ])("запертая запись %i: locked_by-строка превращается в подпись, отмена недоступна", async (id, fragment) => {
+    const user = userEvent.setup();
+    withFamilyEntries();
+    renderTab();
+    const card = await open(user, id);
+
+    expect(await within(card).findByText(new RegExp(fragment), {}, LATER)).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: /^Отменить — / })).toBeDisabled();
+    expect(card).not.toHaveTextContent(/human|later_ai|state_changed/);
+  });
+
+  it("отказ journal_undo_locked с locked_by-строкой печатает ту же подпись", async () => {
+    const user = userEvent.setup();
+    withFamilyEntries();
+    renderTab();
+    const card = await open(user, JOURNAL_FAMILY_CHANGED_ID);
+    await within(card).findByRole("button", { name: /^Отменить — / }, LATER);
+    // Запись заперта уже после показа карточки: сервер отвечает 409 с `locked_by`-строкой.
+    const entry = handlerState.journal.find((e) => e.id === JOURNAL_FAMILY_CHANGED_ID)!;
+    entry.state = "locked";
+    entry.undo = { available: true, locked_by: "later_ai" };
+
+    await user.click(within(card).getByRole("button", { name: /^Отменить — / }));
+
+    expect(await within(card).findByRole("alert", {}, LATER)).toHaveTextContent(
+      "после записи ИИ назначил контексту семью по более позднему ответу"
+    );
+  });
+
+  it("отмена семейной записи перечитывает карточку контекста записи и очереди предложений", async () => {
+    const user = userEvent.setup();
+    withFamilyEntries();
+    const queryClient = createTestQueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    renderWithProviders(<JournalTab />, { initialRoute: "/families?tab=journal", queryClient });
+    await listed();
+    await user.click(rowOf(JOURNAL_FAMILY_CHANGED_ID));
+    const card = await screen.findByRole("region", { name: "Запись журнала" }, LATER);
+
+    await user.click(await within(card).findByRole("button", { name: /^Отменить — / }, LATER));
+
+    await waitFor(() => {
+      const keys = invalidate.mock.calls.map((call) => JSON.stringify((call[0] as { queryKey: unknown }).queryKey));
+      expect(keys).toContain(JSON.stringify(["semantic-contexts", "card", 9000 + JOURNAL_FAMILY_CHANGED_ID]));
+      expect(keys).toContain(JSON.stringify(["semantic-queue", "suggestions"]));
+    }, LATER);
+  });
+
+  it("«Вернуть автоматику» отменённой семейной записи тоже перечитывает карточку и очереди", async () => {
+    const user = userEvent.setup();
+    withFamilyEntries();
+    const queryClient = createTestQueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    renderWithProviders(<JournalTab />, { initialRoute: "/families?tab=journal", queryClient });
+    await listed();
+    await user.click(rowOf(JOURNAL_FAMILY_UNDONE_ID));
+    const card = await screen.findByRole("region", { name: "Запись журнала" }, LATER);
+
+    await user.click(await within(card).findByRole("button", { name: "Вернуть автоматику" }, LATER));
+
+    await waitFor(() => {
+      const keys = invalidate.mock.calls.map((call) => JSON.stringify((call[0] as { queryKey: unknown }).queryKey));
+      expect(keys).toContain(JSON.stringify(["semantic-contexts", "card", 9000 + JOURNAL_FAMILY_UNDONE_ID]));
+      expect(keys).toContain(JSON.stringify(["semantic-queue", "suggestions"]));
+    }, LATER);
+  });
+});
+
+describe("JournalTab — отбор «ИИ сомневается» и DoubtCard", () => {
+  async function openDoubts(user: ReturnType<typeof userEvent.setup>) {
+    renderTab();
+    await listed();
+    await user.click(await screen.findByRole("button", { name: "ИИ сомневается 2" }, LATER));
+    return screen.findByTestId("doubt-card", {}, LATER);
+  }
+
+  it("кнопка «ИИ сомневается N» несёт total ответа; нажатие переключает ленту на элементы отбора", async () => {
+    const user = userEvent.setup();
+    const card = await openDoubts(user);
+
+    expect(screen.getByRole("button", { name: "ИИ сомневается 2" })).toHaveAttribute("aria-pressed", "true");
+    expect(document.querySelectorAll("[data-doubt-id]")).toHaveLength(2);
+    expect(rowIds()).toHaveLength(0);
+    expect(card).toBeInTheDocument();
+    expect(handlerState.journalDoubtRequests.length).toBeGreaterThan(0);
+  });
+
+  it("DoubtCard: сейчас → ИИ предлагает, уверенность ниже порога, пояснение, последствие и три действия", async () => {
+    const user = userEvent.setup();
+    const card = await openDoubts(user);
+
+    expect(within(card).getByText("Отлив оконный из оцинкованной стали")).toBeInTheDocument();
+    expect(within(card).getByText("сейчас")).toBeInTheDocument();
+    expect(within(card).getByText("Монтаж отливов")).toBeInTheDocument();
+    expect(within(card).getByText("ИИ предлагает")).toBeInTheDocument();
+    expect(within(card).getByText("0,71 — ниже порога 0,95")).toBeInTheDocument();
+    expect(within(card).getByText(/Пояснение ИИ: отлив из того же металла/)).toBeInTheDocument();
+    expect(
+      within(card).getByText("Делать ничего не обязательно: семья остаётся прежней. Следующая волна спросит ИИ снова.")
+    ).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Сменить на «Монтаж водосточных желобов»" })).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Закрепить «Монтаж отливов»" })).toBeInTheDocument();
+  });
+
+  it("«Сменить на «X»» подтверждает предложение (suggestions/confirm) этим id", async () => {
+    const user = userEvent.setup();
+    const card = await openDoubts(user);
+
+    await user.click(within(card).getByRole("button", { name: "Сменить на «Монтаж водосточных желобов»" }));
+
+    await waitFor(() => expect(handlerState.confirmSuggestionsRequests).toEqual([[DOUBT_SUGGESTION_ID]]), LATER);
+  });
+
+  it("«Закрепить «A»» шлёт POST …/pin контекста сомнения", async () => {
+    const user = userEvent.setup();
+    const card = await openDoubts(user);
+
+    await user.click(within(card).getByRole("button", { name: "Закрепить «Монтаж отливов»" }));
+
+    await waitFor(
+      () => expect(handlerState.pinRequests).toEqual([{ method: "POST", contextId: 9501, familyId: null }]),
+      LATER
+    );
+  });
+
+  it("сомнение «нужна новая семья»: «Создать семью…» открывает окно с именем от ИИ, «Сменить на» нет, пометка о прежнем списке", async () => {
+    const user = userEvent.setup();
+    await openDoubts(user);
+    await user.click(document.querySelector<HTMLElement>(`[data-doubt-id="${DOUBT_NEW_FAMILY_SUGGESTION_ID}"]`)!);
+    const card = await screen.findByTestId("doubt-card", {}, LATER);
+
+    await waitFor(() => expect(within(card).getByText("Парапетная крышка из оцинкованной стали")).toBeInTheDocument(), LATER);
+    expect(within(card).getByText("новую семью «Парапетные крышки»")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /^Сменить на/ })).not.toBeInTheDocument();
+    expect(within(card).getByTestId("doubt-stale-note")).toHaveTextContent("Ответ дан на прежний список семей");
+    await user.click(within(card).getByRole("button", { name: "Создать семью…" }));
+
+    const dialog = await screen.findByRole("dialog", {}, LATER);
+    expect(within(dialog).getByLabelText("Имя")).toHaveValue("Парапетные крышки");
+  });
+
+  it("повторное нажатие на «ИИ сомневается» и выбор вида возвращают ленту журнала", async () => {
+    const user = userEvent.setup();
+    await openDoubts(user);
+
+    await user.click(screen.getByRole("button", { name: "Приравнено 2" }));
+
+    await waitFor(() => expect(rowIds()).toHaveLength(2), LATER);
+    expect(screen.queryByTestId("doubt-card")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "ИИ сомневается 2" })).toHaveAttribute("aria-pressed", "false");
   });
 });

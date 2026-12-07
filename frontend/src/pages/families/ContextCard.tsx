@@ -94,6 +94,7 @@ import {
   eventLabel,
 } from "./labels";
 import { ContextVariant } from "./ContextVariant";
+import { FamilyHistory, FamilyPinBlock } from "./FamilyPinBlock";
 import { MarkPositionDialog } from "./MarkPositionDialog";
 import { PendingFamilyBlock } from "./PendingFamilyBlock";
 import { FetchingBar, ListSkeleton } from "./pending";
@@ -742,8 +743,11 @@ export function ContextCard({ contextId }: ContextCardProps) {
                 {familySourceCaption && (
                   <span className="text-fg-tertiary"> · {familySourceCaption}</span>
                 )}
+                <FamilyPinBlock card={card} />
               </div>
             </div>
+
+            <FamilyHistory events={card.family_history} />
 
             <ContextVariant
               variant={card.variant}

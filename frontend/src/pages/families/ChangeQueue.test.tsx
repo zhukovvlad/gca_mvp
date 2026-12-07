@@ -9,7 +9,7 @@ import { ChangeQueue } from "./ChangeQueue";
 
 /**
  * Очередь «Смена семьи» (спека `2026-10-02-catalog-variants-design.md` §2.12): группы
- * «семья → семья + полоса», «Подтвердить» и «Отклонить» — как в очереди «Семья из списка».
+ * «семья → семья + полоса», «Подтвердить» и «Оставить как есть» (отклонение) — как в очереди «Семья из списка».
  * Данные — `handlerState.changeGroups`: «Кровельные работы → Геотекстиль» (≥ 0,9, две строки)
  * и «Геотекстиль → Кровельные работы» (< 0,7, одна).
  */
@@ -83,13 +83,30 @@ describe("ChangeQueue", () => {
     expect(screen.queryByText(/получили семью/)).not.toBeInTheDocument();
   });
 
-  it("«Отклонить» шлёт отклонение строки", async () => {
+  it("у строки три кнопки в порядке макета; «Сменить на «X»» шлёт confirm с одним id этой строки", async () => {
     const user = userEvent.setup();
     renderQueue();
 
     const second = screen.getAllByTestId("suggestion-group")[1];
     await user.click(within(second).getByRole("button", { name: "Раскрыть группу" }));
-    await user.click(within(second).getByRole("button", { name: "Отклонить" }));
+    const row = within(second).getAllByTestId("suggestion-row")[0];
+    const names = within(row)
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+    expect(names).toEqual(["Сменить на «Кровельные работы»", "Оставить как есть", "Другая семья…"]);
+
+    await user.click(within(row).getByRole("button", { name: "Сменить на «Кровельные работы»" }));
+
+    await waitFor(() => expect(handlerState.confirmSuggestionsRequests).toEqual([[23]]), LATER);
+  });
+
+  it("«Оставить как есть» шлёт отклонение строки", async () => {
+    const user = userEvent.setup();
+    renderQueue();
+
+    const second = screen.getAllByTestId("suggestion-group")[1];
+    await user.click(within(second).getByRole("button", { name: "Раскрыть группу" }));
+    await user.click(within(second).getByRole("button", { name: "Оставить как есть" }));
 
     await waitFor(() => expect(handlerState.rejectSuggestionRequests).toEqual([23]), LATER);
     expect(await screen.findByText(/Семья контекста остаётся прежней/, {}, LATER)).toBeInTheDocument();
