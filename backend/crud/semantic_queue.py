@@ -70,6 +70,7 @@ from services.family_change import (
 )
 from services.family_discovery import discovery_scope, render_discovery_request
 from services.family_pins import banned_families
+from services.family_waves import WaveInfo, wave_infos
 from services.releasable import current_proposals
 from services.semantic_answer import is_system_name
 from services.semantic_cost import spent_last_24h
@@ -218,6 +219,7 @@ class QueueStatus(TypedDict):
     budget_pause: BudgetPauseInfo | None
     held_batches: list[HeldBatchInfo]
     stale_units: list[StaleUnitInfo]
+    waves: list[WaveInfo]
     config_stale: ConfigStaleInfo | None
     catalog_to_review: int
     catalog_position: int
@@ -233,6 +235,7 @@ class HeavyStatusParts(TypedDict):
     (`services/status_cache.py`); типы — как у одноимённых полей `QueueStatus`."""
 
     stale_units: list[StaleUnitInfo]
+    waves: list[WaveInfo]
     config_stale: ConfigStaleInfo | None
     releasable_open: int
 
@@ -1308,6 +1311,7 @@ def heavy_status_parts(db: Session) -> HeavyStatusParts:
     stale_units, config_stale = _stale_scan(db)
     return HeavyStatusParts(
         stale_units=stale_units,
+        waves=wave_infos(db, now=dt.datetime.now(dt.UTC)),
         config_stale=config_stale,
         releasable_open=len(current_proposals(db, family_ids=None, page=None)),
     )
@@ -1369,6 +1373,7 @@ def queue_status(db: Session, *, heavy: HeavyStatusParts | None = None) -> Queue
         budget_pause=budget_pause,
         held_batches=held,
         stale_units=heavy["stale_units"],
+        waves=heavy["waves"],
         config_stale=heavy["config_stale"],
         zones_disputed=db.execute(
             sa.select(sa.func.count(SectionChain.id)).where(

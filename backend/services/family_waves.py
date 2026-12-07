@@ -1,11 +1,15 @@
-"""Волны пересмотра семей: отметка единицы и запуск (спека `2026-12-04-reask-only-touched-design.md`
-§6.1-§6.3; план 2, задачи 1 и 2). Тик, сводка и откат волны строят на ней следующие задачи."""
+"""Волны пересмотра семей: отметка единицы, запуск, тик, состояние в статусе, сводка и откат
+(спека `2026-12-04-reask-only-touched-design.md` §6.1-§6.7; план 2, задачи 1-4)."""
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Literal, TypedDict
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import INTERVAL
@@ -13,20 +17,28 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from config import Settings
+from config import settings as app_settings
+from crud.common import DomainError
 from models import (
+    CatalogAutoAction,
     CatalogContext,
     CatalogPosition,
     ContextBucket,
     FamilySuggestion,
     FamilyWave,
     SemanticCancelReason,
+    SemanticEvent,
     SemanticJob,
     SemanticJobAttempt,
     SemanticJobKind,
     SemanticJobStatus,
+    SemanticWorkerState,
+    UnitOfMeasure,
+    WorkFamily,
 )
 from services.semantic_reconcile import NO_CAP, reconcile_semantic_jobs
 from services.semantic_request import ContextRequestMaterial, is_applicable, load_request_material
+from services.status_cache import status_cache
 
 logger = logging.getLogger(__name__)
 
@@ -366,7 +378,8 @@ def _start_phase_a(session_factory: Callable[[], Session], wave_id: int, now: da
             return False
         _begin_wave(db, wave, plan_wave(db, wave))
         db.commit()
-        return True
+    status_cache.invalidate()  # после коммита: кэш статуса не запомнит состояние до него
+    return True
 
 
 def _start_phase_b(session_factory: Callable[[], Session], wave_id: int) -> None:
@@ -383,6 +396,7 @@ def _start_phase_b(session_factory: Callable[[], Session], wave_id: int) -> None
             return
         launch_deferred(db, wave, source="wave")
         db.commit()
+    status_cache.invalidate()
 
 
 def start_due_waves(
@@ -451,6 +465,7 @@ def _finish_one(session_factory: Callable[[], Session], wave_id: int, thresholds
         if wave is None:
             db.rollback()
             return False
+        changed = bool(wave.deferred_context_ids)
         if wave.deferred_context_ids:
             launch_deferred(db, wave, source="wave")
         if wave.status != "done":
@@ -472,11 +487,14 @@ def _finish_one(session_factory: Callable[[], Session], wave_id: int, thresholds
             )
             if held:
                 db.commit()
+                if changed:
+                    status_cache.invalidate()
                 return False
             wave.status = "done"
             wave.finished_at = sa.func.now()
         db.commit()
-        return True
+    status_cache.invalidate()
+    return True
 
 
 def finish_waves(session_factory: Callable[[], Session], *, settings: Settings) -> int:
@@ -522,3 +540,529 @@ def tick_waves(
     except Exception:
         logger.exception("тик волн: завершение волн не удалось")
     return TickReport(reapplied=reapplied, started=started, finished=finished)
+
+
+# ---------------------------------------------------------------------------
+#  Состояние, сводка, «Начать сейчас» (спека §6.4, §6.5)
+# ---------------------------------------------------------------------------
+
+CODE_WAVE_NOT_FOUND = "wave_not_found"
+CODE_WAVE_NOT_WAITING = "wave_not_waiting"
+CODE_WAVE_ROLLBACK_BUSY = "wave_rollback_busy"
+CODE_PREVIEW_CHANGED = "preview_changed"
+
+#: Волны старше этого срока (по завершению) в статусе не показываются (§6.4).
+WAVE_VISIBLE_DAYS = 7
+
+FAMILY_KINDS = ("family_assigned", "family_changed")
+
+
+class WaveCounts(TypedDict):
+    requests: int
+    cost_usd: str
+    checked: int
+    pinned: int
+    assigned: int
+    changed: int
+    pending: int
+    queued: int
+    queued_no_family: int
+    queued_objection: int
+    doubt: int
+    yielded: int
+    unfit: int
+    confirmed: int
+    unapplied: int
+    stale: int
+    asked: int
+    attached: int
+    skipped_answered: int
+    skipped_error: int
+    skipped_declined: int
+    budget_wait: int
+    held: int
+
+
+class WaveInfo(TypedDict):
+    wave_id: int
+    unit_id: int | None
+    unit_code: str | None
+    kind: Literal["auto", "revision"]
+    state: Literal["waiting", "running", "budget", "done"]
+    last_edit_at: str
+    due_at: str
+    started_at: str | None
+    finished_at: str | None
+    planned: int | None
+    answered: int
+    counts: WaveCounts
+
+
+class WaveEdit(TypedDict):
+    event_id: int
+    event_type: str
+    family_id: int | None
+    family_title: str | None
+    created_at: str
+
+
+class WaveRollbackState(TypedDict):
+    allowed: bool
+    reason: Literal["not_done", "running", "held", "unapplied"] | None
+    count: int
+
+
+class WaveSummary(WaveInfo):
+    edits: list[WaveEdit]
+    rollback: WaveRollbackState
+    undoable: int
+
+
+def _error(status_code: int, code: str, detail: str, **context) -> DomainError:
+    return DomainError(status_code, detail, code=code, context=context)
+
+
+def _wave_missing(wave_id: int) -> DomainError:
+    return _error(404, CODE_WAVE_NOT_FOUND, f"волна {wave_id} не найдена")
+
+
+def _iso(value: datetime | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def _record_wave(column=CatalogAutoAction.payload):
+    """`payload.wave_id` записи журнала как число (JSON `null` и отсутствие дают SQL `NULL`)."""
+    return column["wave_id"].astext.cast(sa.BigInteger)
+
+
+def _blank_counts(wave: FamilyWave) -> WaveCounts:
+    return WaveCounts(
+        requests=0, cost_usd="0", checked=0, pinned=wave.pinned_count or 0,
+        assigned=0, changed=0, pending=0, queued=0, queued_no_family=0, queued_objection=0,
+        doubt=0, yielded=0, unfit=0, confirmed=0, unapplied=0, stale=0,
+        asked=wave.asked_count or 0, attached=wave.attached_count or 0,
+        skipped_answered=wave.skipped_answered or 0, skipped_error=wave.skipped_error or 0,
+        skipped_declined=wave.skipped_declined or 0, budget_wait=0, held=0,
+    )
+
+
+def wave_counts(db: Session, waves: Sequence[FamilyWave]) -> dict[int, WaveCounts]:
+    """Разбивка сводки (§6.5; план 2, «Разбивка сводки») по волнам одним набором запросов.
+
+    Расход и ответы - по попыткам с `wave_id` волны; текущая работа (`budget_wait`, `held`) - по
+    заданиям волны её поколения; исходы плана - столбцы самой волны. Каждый ответ волны
+    (предложение, чья попытка несёт `wave_id`) считается один раз: решённый правилом с записью
+    журнала - по записи (отменённая не считается), без записи (`auto_accepted`) - `confirmed`,
+    решённый человеком - только в `checked`, опубликованный без решения - `unapplied` по
+    единому предикату правила, иначе `stale` (состояние не `current`) или по `disposition`."""
+    ids = [wave.id for wave in waves]
+    result = {wave.id: _blank_counts(wave) for wave in waves}
+    if not ids:
+        return result
+    attempts = db.execute(
+        sa.select(
+            SemanticJobAttempt.wave_id,
+            sa.func.count(),
+            sa.func.coalesce(sa.func.sum(SemanticJobAttempt.cost_usd), 0),
+            sa.func.count().filter(SemanticJobAttempt.outcome == "ok"),
+        )
+        .where(SemanticJobAttempt.wave_id.in_(ids))
+        .group_by(SemanticJobAttempt.wave_id)
+    ).all()
+    for wave_id, requests, cost, checked in attempts:
+        result[wave_id]["requests"] = requests
+        result[wave_id]["cost_usd"] = format(Decimal(cost), "f")
+        result[wave_id]["checked"] = checked
+    jobs = db.execute(
+        sa.select(SemanticJob.wave_id, SemanticJob.status, sa.func.count())
+        .where(
+            SemanticJob.wave_id.in_(ids),
+            SemanticJob.retry_generation == SemanticJob.wave_generation,
+            SemanticJob.status.in_(
+                (SemanticJobStatus.pending.value, SemanticJobStatus.privacy_hold.value)
+            ),
+        )
+        .group_by(SemanticJob.wave_id, SemanticJob.status)
+    ).all()
+    for wave_id, status, count in jobs:
+        key = "budget_wait" if status == SemanticJobStatus.pending.value else "held"
+        result[wave_id][key] = count
+    _count_answers(db, ids, result)
+    return result
+
+
+def _count_answers(db: Session, wave_ids: list[int], result: dict[int, WaveCounts]) -> None:
+    from crud.semantic_queue import _verdicts  # цикл импорта: статус очереди зовёт сводку волн
+    from services.family_change import UnitHashes, thresholds_from, unapplied_suggestion_ids
+
+    rows = db.execute(
+        sa.select(
+            FamilySuggestion.id,
+            FamilySuggestion.context_id,
+            FamilySuggestion.family_id,
+            FamilySuggestion.confidence,
+            FamilySuggestion.request_hash,
+            FamilySuggestion.candidates_hash,
+            FamilySuggestion.is_published,
+            FamilySuggestion.decision,
+            SemanticJob.input_hash.label("job_input_hash"),
+            SemanticJob.prompt_version.label("job_prompt_version"),
+            SemanticJobAttempt.wave_id,
+        )
+        .join(SemanticJobAttempt, SemanticJobAttempt.id == FamilySuggestion.attempt_id)
+        .join(SemanticJob, SemanticJob.id == FamilySuggestion.job_id)
+        .where(SemanticJobAttempt.wave_id.in_(wave_ids))
+    ).all()
+    if not rows:
+        return
+    records = {
+        record.payload.get("suggestion_id"): record
+        for record in db.execute(
+            sa.select(CatalogAutoAction.kind, CatalogAutoAction.payload, CatalogAutoAction.undone_at)
+            .where(CatalogAutoAction.kind.in_(FAMILY_KINDS), _record_wave().in_(wave_ids))
+            .order_by(CatalogAutoAction.id)
+        )
+    }
+    open_rows = [row for row in rows if row.is_published and row.decision is None]
+    verdicts = {}
+    unapplied: dict[int, set[int]] = {}
+    if open_rows:
+        materials = load_request_material(db, {row.context_id for row in open_rows})
+        verdicts = _verdicts(db, open_rows, materials, UnitHashes(db, settings=app_settings))
+        thresholds = thresholds_from(app_settings)
+        for wave_id in {row.wave_id for row in open_rows if row.family_id is not None}:
+            unapplied[wave_id] = set(unapplied_suggestion_ids(db, thresholds, wave_id=wave_id))
+    rule_decisions = ("auto_accepted", "auto_pending")
+    for row in rows:
+        counts = result[row.wave_id]
+        if row.decision in rule_decisions:
+            record = records.get(row.id)
+            if record is None:
+                if row.decision == "auto_accepted":
+                    counts["confirmed"] += 1
+            elif record.undone_at is None:
+                if record.kind == "family_assigned":
+                    counts["assigned"] += 1
+                elif record.payload.get("via_pending") and row.decision == "auto_pending":
+                    counts["pending"] += 1
+                else:
+                    counts["changed"] += 1
+            continue
+        if row.decision is not None or not row.is_published:
+            continue  # решён человеком или снят: только в `checked`
+        verdict = verdicts[row.id]
+        if row.id in unapplied.get(row.wave_id, ()):
+            counts["unapplied"] += 1
+        elif verdict.state != "current":
+            counts["stale"] += 1
+        elif verdict.disposition == "no_family":
+            counts["queued"] += 1
+            counts["queued_no_family"] += 1
+        elif verdict.disposition == "objection":
+            counts["queued"] += 1
+            counts["queued_objection"] += 1
+        elif verdict.disposition == "confirm":
+            counts["confirmed"] += 1
+        elif verdict.disposition in ("doubt", "yielded", "unfit"):
+            counts[verdict.disposition] += 1
+        # `auto` вне предиката правила (архивный контекст и т. п.) ни в одну строку не входит
+
+
+def _budget_blocks(db: Session, now: datetime) -> bool:
+    """Захват не берёт задания: действующая пауза по времени или исчерпанный суточный бюджет."""
+    from services.semantic_cost import spent_last_24h
+
+    state = db.get(SemanticWorkerState, 1)
+    if state is not None and state.budget_paused_until is not None and state.budget_paused_until > now:
+        return True
+    return spent_last_24h(db, now=now) >= app_settings.SEMANTIC_DAILY_BUDGET_USD
+
+
+def _unit_codes(db: Session, waves: Sequence[FamilyWave]) -> dict[int, str]:
+    unit_ids = {wave.unit_id for wave in waves if wave.unit_id is not None}
+    if not unit_ids:
+        return {}
+    return dict(
+        db.execute(
+            sa.select(UnitOfMeasure.id, UnitOfMeasure.code).where(UnitOfMeasure.id.in_(unit_ids))
+        ).all()
+    )
+
+
+def _infos(
+    db: Session, waves: Sequence[FamilyWave], *, now: datetime
+) -> list[WaveInfo]:
+    counts = wave_counts(db, waves)
+    codes = _unit_codes(db, waves)
+    blocked = _budget_blocks(db, now) if any(w.status == "running" for w in waves) else False
+    infos: list[WaveInfo] = []
+    for wave in waves:
+        state = wave.status
+        if state == "running" and blocked:
+            state = "budget"
+        infos.append(
+            WaveInfo(
+                wave_id=wave.id,
+                unit_id=wave.unit_id,
+                unit_code=codes.get(wave.unit_id) if wave.unit_id is not None else None,
+                kind=wave.kind,
+                state=state,
+                last_edit_at=wave.last_edit_at.isoformat(),
+                due_at=wave.due_at.isoformat(),
+                started_at=_iso(wave.started_at),
+                finished_at=_iso(wave.finished_at),
+                planned=wave.planned_count,
+                answered=counts[wave.id]["checked"],
+                counts=counts[wave.id],
+            )
+        )
+    return infos
+
+
+def wave_infos(db: Session, *, now: datetime) -> list[WaveInfo]:
+    """Последняя волна по каждой единице (и по контекстам без единицы), если за последние семь
+    дней она не завершилась раньше (§6.4); отменённые не показываются. `budget` - `running` при
+    действующей паузе по времени или исчерпанном суточном бюджете."""
+    unit_key = sa.func.coalesce(FamilyWave.unit_id, sa.literal_column("-1"))
+    latest = db.execute(
+        sa.select(FamilyWave)
+        .where(FamilyWave.status != "cancelled")
+        .distinct(unit_key)
+        .order_by(unit_key, FamilyWave.id.desc())
+    ).scalars().all()
+    cutoff = now - timedelta(days=WAVE_VISIBLE_DAYS)
+    shown = sorted(
+        (w for w in latest if w.status != "done" or w.finished_at >= cutoff), key=lambda w: w.id
+    )
+    return _infos(db, shown, now=now)
+
+
+def _lock_wave(db: Session, wave_id: int) -> FamilyWave:
+    """Строка волны под `FOR NO KEY UPDATE`: вставка попытки со ссылкой на волну берёт на ней
+    `KEY SHARE`, и `FOR UPDATE` дал бы цикл с захватом задания."""
+    wave = db.execute(
+        sa.select(FamilyWave)
+        .where(FamilyWave.id == wave_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if wave is None:
+        raise _wave_missing(wave_id)
+    return wave
+
+
+def _read_wave(db: Session, wave_id: int) -> FamilyWave:
+    wave = db.get(FamilyWave, wave_id)
+    if wave is None:
+        raise _wave_missing(wave_id)
+    return wave
+
+
+def _edits(db: Session, wave: FamilyWave) -> list[WaveEdit]:
+    ids = list(wave.edit_event_ids or [])
+    if not ids:
+        return []
+    found = {
+        row.id: row
+        for row in db.execute(
+            sa.select(
+                SemanticEvent.id, SemanticEvent.event_type, SemanticEvent.family_id,
+                SemanticEvent.created_at, WorkFamily.title,
+            )
+            .outerjoin(WorkFamily, WorkFamily.id == SemanticEvent.family_id)
+            .where(SemanticEvent.id.in_(ids))
+        )
+    }
+    return [
+        WaveEdit(
+            event_id=event_id, event_type=found[event_id].event_type,
+            family_id=found[event_id].family_id, family_title=found[event_id].title,
+            created_at=found[event_id].created_at.isoformat(),
+        )
+        for event_id in ids
+        if event_id in found
+    ]
+
+
+def _rollback_state(db: Session, wave: FamilyWave) -> WaveRollbackState:
+    """Допустимость отката (§6.7): волна `done`, у неё нет заданий её поколения в `pending` /
+    `running` (причина `running`) и `privacy_hold` (`held`), нет недоприменённых ответов
+    (`unapplied`, тот же предикат, что у шага 0 тика)."""
+    from services.family_change import thresholds_from, unapplied_suggestion_ids
+
+    if wave.status != "done":
+        return WaveRollbackState(allowed=False, reason="not_done", count=0)
+    by_status = dict(
+        db.execute(
+            sa.select(SemanticJob.status, sa.func.count())
+            .where(
+                SemanticJob.wave_id == wave.id,
+                SemanticJob.retry_generation == SemanticJob.wave_generation,
+            )
+            .group_by(SemanticJob.status)
+        ).all()
+    )
+    running = by_status.get(SemanticJobStatus.pending.value, 0) + by_status.get(
+        SemanticJobStatus.running.value, 0
+    )
+    if running:
+        return WaveRollbackState(allowed=False, reason="running", count=running)
+    held = by_status.get(SemanticJobStatus.privacy_hold.value, 0)
+    if held:
+        return WaveRollbackState(allowed=False, reason="held", count=held)
+    unapplied = len(unapplied_suggestion_ids(db, thresholds_from(app_settings), wave_id=wave.id))
+    if unapplied:
+        return WaveRollbackState(allowed=False, reason="unapplied", count=unapplied)
+    return WaveRollbackState(allowed=True, reason=None, count=0)
+
+
+def wave_summary(db: Session, wave_id: int) -> WaveSummary:
+    """Сводка волны без кэша (§6.5): состояние, разбивка, повод (события правок), допустимость
+    отката и число записей, которые откат отменил бы сейчас. Чтение, ничего не пишет."""
+    wave = _read_wave(db, wave_id)
+    [info] = _infos(db, [wave], now=datetime.now(UTC))
+    outcomes = _rollback_outcomes(db, _rollback_rows(db, wave.id))
+    return WaveSummary(
+        **info,
+        edits=_edits(db, wave),
+        rollback=_rollback_state(db, wave),
+        undoable=sum(1 for outcome in outcomes.values() if outcome == "undo"),
+    )
+
+
+def start_wave_now(db: Session, wave_id: int, *, actor_id: int) -> FamilyWave:
+    """«Начать сейчас» (§6.4): ждущая волна получает `due_at = now()`, следующий тик её запускает.
+    Волна не `waiting` - 409 `wave_not_waiting`. Строка под `FOR NO KEY UPDATE`: тик, держащий
+    её (`SKIP LOCKED`), либо запустит волну раньше, либо пропустит её до следующего тика.
+    Коммитит вызывающий; кэш статуса сбрасывает прослойка запросов на изменение после ответа.
+    `actor_id` - кто нажал (для журнала запросов вызывающего), в волне не хранится."""
+    wave = _lock_wave(db, wave_id)
+    if wave.status != "waiting":
+        raise _error(
+            409, CODE_WAVE_NOT_WAITING, f"волна {wave_id} уже запущена или завершена",
+            status=wave.status,
+        )
+    wave.due_at = sa.func.now()
+    db.flush()
+    db.refresh(wave)
+    return wave
+
+
+# ---------------------------------------------------------------------------
+#  Откат волны (спека §6.7)
+# ---------------------------------------------------------------------------
+
+_LOCK_KEYS = {
+    "human": "locked_human", "later_ai": "locked_later_ai", "state_changed": "locked_state_changed",
+}
+
+
+def _rollback_rows(db: Session, wave_id: int, *, lock: bool = False) -> list[CatalogAutoAction]:
+    """Неотменённые записи `family_assigned` / `family_changed` с `payload.wave_id` волны по
+    возрастанию `id`. С `lock` - `FOR NO KEY UPDATE`: порядок «запись, затем контекст» общий с
+    отменой одной записи, а проверка внешнего ключа деления (`KEY SHARE`) с ним совместима."""
+    query = (
+        sa.select(CatalogAutoAction)
+        .where(
+            CatalogAutoAction.kind.in_(FAMILY_KINDS),
+            CatalogAutoAction.undone_at.is_(None),
+            _record_wave() == wave_id,
+        )
+        .order_by(CatalogAutoAction.id)
+    )
+    if lock:
+        query = query.with_for_update(key_share=True).execution_options(populate_existing=True)
+    return list(db.execute(query).scalars())
+
+
+def _rollback_outcomes(db: Session, rows: Sequence[CatalogAutoAction]) -> dict[int, str]:
+    """Исход каждой записи: `undo` либо причина запертости (`family_action_locks`)."""
+    from crud.ai_journal import family_action_locks
+
+    locks = family_action_locks(db, rows)
+    return {row.id: locks.get(row.id, "undo") for row in rows}
+
+
+def _preview_of(outcomes: Mapping[int, str]) -> dict:
+    counts = {"undone": 0, "locked_human": 0, "locked_later_ai": 0, "locked_state_changed": 0}
+    for outcome in outcomes.values():
+        counts["undone" if outcome == "undo" else _LOCK_KEYS[outcome]] += 1
+    canonical = json.dumps(sorted([action_id, outcome] for action_id, outcome in outcomes.items()))
+    return {**counts, "preview_hash": hashlib.sha256(canonical.encode()).hexdigest()}
+
+
+def _require_rollback_allowed(db: Session, wave: FamilyWave) -> None:
+    state = _rollback_state(db, wave)
+    if not state["allowed"]:
+        raise _error(
+            409, CODE_WAVE_ROLLBACK_BUSY, "волну пока нельзя откатить",
+            reason=state["reason"], count=state["count"],
+        )
+
+
+def rollback_preview(db: Session, wave_id: int) -> dict:
+    """Предпросмотр отката: `{undone, locked_human, locked_later_ai, locked_state_changed,
+    preview_hash}`. Хэш - sha256 канонического JSON отсортированных `(action_id, исход)`: одинаковые
+    числа не подтвердят другой набор. Волна занята - 409 `wave_rollback_busy` с `{reason, count}`.
+    Блокировок не берёт."""
+    wave = _read_wave(db, wave_id)
+    _require_rollback_allowed(db, wave)
+    return _preview_of(_rollback_outcomes(db, _rollback_rows(db, wave_id)))
+
+
+def rollback_wave(db: Session, wave_id: int, *, preview_hash: str, actor_id: int) -> dict:
+    """Откат волны в одной транзакции (§6.7). Порядок замков: волна (`FOR NO KEY UPDATE`), записи
+    волны по возрастанию `id` (`FOR NO KEY UPDATE`), контексты записей одним `acquire_family_locks`,
+    затем задания волны по возрастанию `id` (`FOR NO KEY UPDATE`: выпуск из `privacy_hold`,
+    «Повторить», «Вернуть в разбор» и захват берут ту же строку `FOR UPDATE`). Под замками
+    допустимость и набор пересчитываются; не совпал хэш - 409 `preview_changed`. Незапертые записи
+    отменяются в порядке убывания `id` (как одиночная отмена: закрепление или запрет), запертые -
+    не трогаются и считаются по причинам. Коммитит вызывающий; кэш статуса сбрасывает прослойка
+    запросов на изменение после ответа.
+
+    От ответа нового поколения защищает правило поколения (§2.4), а не замок заданий: всякий
+    переход задания `done` / `error` в `pending` идёт новым поколением и волне не принадлежит."""
+    from crud.ai_journal import _undo_family, stamp_undone
+    from services.family_change import FamilyLockMismatch, acquire_family_locks
+
+    wave = _lock_wave(db, wave_id)
+    rows = _rollback_rows(db, wave_id, lock=True)
+    context_ids = sorted({row.context_id for row in rows if row.context_id is not None})
+    if context_ids:
+        unstable = acquire_family_locks(
+            db, [(context_id, None) for context_id in context_ids], release_on_failure=True
+        )
+        if unstable:
+            raise FamilyLockMismatch(sorted(unstable))
+    db.execute(
+        sa.select(SemanticJob.id)
+        .where(SemanticJob.wave_id == wave_id)
+        .order_by(SemanticJob.id)
+        .with_for_update(key_share=True)
+    ).all()
+    _require_rollback_allowed(db, wave)
+    outcomes = _rollback_outcomes(db, rows)
+    if _preview_of(outcomes)["preview_hash"] != preview_hash:
+        raise _error(
+            409, CODE_PREVIEW_CHANGED, "набор записей волны изменился после предпросмотра"
+        )
+    result = {"undone": 0, "locked_human": 0, "locked_later_ai": 0, "locked_state_changed": 0}
+    for row in sorted(rows, key=lambda r: r.id, reverse=True):
+        reason = outcomes[row.id]
+        if reason == "undo":
+            try:
+                with db.begin_nested():
+                    decision = _undo_family(db, row, actor_id)
+            except DomainError as exc:
+                # Запись волны, отменённая раньше в этом же откате, могла запереть эту (цепочка
+                # внутри одной волны): считается по причине, а не роняет откат.
+                if exc.code != "journal_undo_locked":
+                    raise
+                reason = exc.context["locked_by"]
+            else:
+                stamp_undone(row, actor_id, decision)
+                result["undone"] += 1
+                continue
+        result[_LOCK_KEYS[reason]] += 1
+    db.flush()
+    return result

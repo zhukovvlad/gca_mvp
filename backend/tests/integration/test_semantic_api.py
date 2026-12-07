@@ -529,6 +529,18 @@ PIN_ROUTE_TEMPLATES: frozenset[tuple[str, str]] = frozenset(
 )
 assert len(PIN_ROUTE_TEMPLATES) == 3
 
+#: Волны пересмотра семей (спека пересмотра семей §6.4, §6.5, §6.7): сводка, «Начать сейчас»,
+#: предпросмотр и подтверждение отката — шаблонами пути.
+WAVE_ROUTE_TEMPLATES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", f"{BASE}/waves/{{wave_id}}"),
+        ("POST", f"{BASE}/waves/{{wave_id}}/start-now"),
+        ("POST", f"{BASE}/waves/{{wave_id}}/rollback/preview"),
+        ("POST", f"{BASE}/waves/{{wave_id}}/rollback"),
+    }
+)
+assert len(WAVE_ROUTE_TEMPLATES) == 4
+
 
 def test_route_set_under_prefix_equals_twenty_one_literal():
     """Множество путей под `/api/v1/semantic`, собранное из `app.routes`,
@@ -559,6 +571,7 @@ def test_route_set_under_prefix_equals_twenty_one_literal():
         | FAMILY_LINK_ROUTE_TEMPLATES
         | ZONE_REQUIRED_ROUTE_TEMPLATES
         | PIN_ROUTE_TEMPLATES
+        | WAVE_ROUTE_TEMPLATES
     )
     # Возврата семьи из архива нет; «Вернуть» бывает только у черновиков открытия.
     assert not any(

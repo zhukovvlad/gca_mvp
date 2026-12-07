@@ -1382,6 +1382,7 @@ class TestStatus:
             "budget_pause": None,
             "held_batches": [],
             "stale_units": [],
+            "waves": [],
             "config_stale": None,
             "catalog_to_review": 0,
             "catalog_position": 0,
