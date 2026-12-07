@@ -265,6 +265,15 @@ shadcn/ui, MSW, Vitest.
   `acquire_family_locks` и перечитывает снова, пока набор не перестанет расти. Набор конечен:
   деление контекста, уже взятого под замок, ждёт снятия, а значит, новых частей от него не будет.
   Удаляет снятие только после того, как набор устоялся.
+- **Запись журнала — `FOR NO KEY UPDATE`** (Codex, третье ревью, P1). `_locked_row`
+  (`crud/ai_journal.py:567`) берёт запись `FOR UPDATE`, затем отмена и «Вернуть автоматику» ждут
+  контекст. Деление, которое держит этот контекст, пишет части `family_pin_action_id = X` (уже в
+  части 1) и запрет с `action_id = X` (план 2). Проверка внешнего ключа берёт `KEY SHARE` на
+  записи X, а это несовместимо с `FOR UPDATE`, и получается цикл. `_locked_row` переходит на
+  `FOR NO KEY UPDATE` (`with_for_update(key_share=True)`) для всех трёх входов: отмены, повторного
+  деления и «Вернуть автоматику». Ни один из них не меняет `id` записи и не удаляет её. Такой замок
+  по-прежнему сериализует конкурирующие отмены и возвраты, а с проверкой внешнего ключа
+  совместим. Это исправляет и цикл части 1 (копирование закрепления).
 - **Откат** берёт контексты всех своих записей одним `acquire_family_locks` по возрастанию `id`,
   затем задания волны `FOR UPDATE` по возрастанию `id`, затем пересчитывает набор и хэш; отмены — в
   порядке убывания `id` записи. Кэш статуса сбрасывается.
@@ -760,7 +769,7 @@ Review Focus 4.
   `backend/routers/semantic.py` (`/unit-reask*` `:1711`–`:1735`, `/discovery/{job_id}/activate`
   `:1864`–`:1890`), `backend/services/auto_split.py` (`_inherit_family` `:688`),
   `backend/services/family_pins.py` (`set_ban` `:191`, `_delete_ban` `:139`, новый
-  `remove_bans_of_action`), `backend/crud/ai_journal.py` (`_restore_family` `:702`); тесты, ссылающиеся
+  `remove_bans_of_action`), `backend/crud/ai_journal.py` (`_locked_row` `:567`, `_restore_family` `:702`); тесты, ссылающиеся
   на удаляемое: `test_semantic_queue_api.py`, `test_semantic_queue_decisions.py`,
   `test_catalog_discovery_activate.py`, `test_catalog_discovery_api.py`,
   `test_catalog_discovery_schema_timing.py`, `test_catalog_discovery_systems.py`,
@@ -856,10 +865,17 @@ def remove_bans_of_action(db: Session, action_id: int, *, actor_id: int) -> int 
     завершается → часть не получила запрета X, запрет Y получила. Снятие — читать запреты исходного
     контекста до `_acquire_domain_locks` — роняет сцену.
 
+  Обе сцены идут через штатные входы: `restore_auto` записи X и `auto_split_context`, с
+  реальной вставкой запрета части (Codex, третье ревью). Утверждается, что обе транзакции
+  завершаются без `DeadlockDetected`, копия X снята, запрет Y на месте. Третья сцена — тот же
+  порядок для `undo_action` записи `family_changed` X: отмена держит запись и ждёт контекст,
+  деление копирует части закрепление с `family_pin_action_id = X`; обе завершаются. Снятие —
+  вернуть `_locked_row` на `FOR UPDATE` — роняет первую и третью сцены.
+
 **Проверка**
 - `cd backend && uv run pytest -n 0 tests/integration/test_waves_revision.py tests/integration/test_semantic_queue_api.py tests/integration/test_semantic_queue_decisions.py tests/integration/test_catalog_discovery_activate.py tests/integration/test_catalog_discovery_api.py tests/integration/test_catalog_discovery_schema_timing.py tests/integration/test_catalog_discovery_systems.py tests/integration/test_work_variants_family_change.py tests/integration/test_semantic_queue_hooks_auto_split.py`.
   ДО: новый — файла нет; 199 + 112 + 61 + 62; прочие — снять `--collect-only` до правки. ПОСЛЕ: новый
-  — не меньше 17; прочие — не меньше прежнего минус тесты, проверявшие удалённое (`stale_units`,
+  — не меньше 18; прочие — не меньше прежнего минус тесты, проверявшие удалённое (`stale_units`,
   `reask_unit_id`, полный охват `unit_reask`), — их список и замена в отчёте задачи; все зелёные.
 - `uv run ruff check .`
 
@@ -1001,3 +1017,10 @@ def remove_bans_of_action(db: Session, action_id: int, *, actor_id: int) -> int 
    запреты под ним, `remove_bans_of_action` перечитывает набор под замками до неподвижной точки;
    сцены обоих порядков с барьером (задача 5, спека §5.4).
 3. Спека §6.2 шаг 4: немедленный `done` — только при пустом `deferred_context_ids`.
+
+**План 2 (a572b9b), третье ревью, 07.12.** Принято:
+
+1. [P1] Цикл «запись журнала `FOR UPDATE` → контекст» против «контекст → `KEY SHARE` записи по
+   внешнему ключу при копировании частью запрета или закрепления». `_locked_row` переходит на
+   `FOR NO KEY UPDATE`. Сцены через `restore_auto` / `undo_action` и штатное автоделение, в обоих
+   порядках. Цикл с закреплением был и в части 1 (задача 5, спека §5.4).
