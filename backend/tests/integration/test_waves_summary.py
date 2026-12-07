@@ -407,6 +407,12 @@ def _paused(db, scene, *, until):
     db.flush()
 
 
+def _drop_waiting(db):
+    """Ждущая волна, заведённая активациями семей сцены, убрана: тест строит волны сам."""
+    db.execute(sa.delete(FamilyWave).where(FamilyWave.status == "waiting"))
+    db.flush()
+
+
 class TestWaveInfos:
     def test_the_last_wave_of_each_unit_is_shown_with_its_state_and_due_time(
         self, db_session, factories
@@ -425,6 +431,7 @@ class TestWaveInfos:
 
     def test_waves_older_than_seven_days_are_hidden(self, db_session, factories):
         scene = _scene(db_session, factories)
+        _drop_waiting(db_session)
         make_wave(db_session, scene.unit_id, status="done", finished_days_ago=8)
 
         assert [i for i in wave_infos(db_session, now=_now()) if i["unit_id"] == scene.unit_id] == []
@@ -435,6 +442,7 @@ class TestWaveInfos:
 
     def test_a_running_wave_is_running_a_done_one_is_done(self, db_session, factories):
         scene = _scene(db_session, factories)
+        _drop_waiting(db_session)
         make_wave(db_session, scene.unit_id, status="running", planned_count=2, asked_count=2)
 
         [info] = [i for i in wave_infos(db_session, now=_now()) if i["unit_id"] == scene.unit_id]
@@ -446,6 +454,7 @@ class TestWaveInfos:
         self, db_session, factories
     ):
         scene = _scene(db_session, factories)
+        _drop_waiting(db_session)
         make_wave(db_session, scene.unit_id, status="running")
         _paused(db_session, scene, until=_now() + dt.timedelta(hours=1))
 
@@ -453,11 +462,12 @@ class TestWaveInfos:
         assert info["state"] == "budget"
 
         make_wave(db_session, scene.unit_id, status="waiting", due_minutes=5)
-        [waiting] = [i for i in wave_infos(db_session, now=_now()) if i["unit_id"] == scene.unit_id]
-        assert waiting["state"] == "waiting"
+        both = [i for i in wave_infos(db_session, now=_now()) if i["unit_id"] == scene.unit_id]
+        assert [i["state"] for i in both] == ["budget", "waiting"]
 
     def test_an_expired_pause_does_not_make_budget(self, db_session, factories):
         scene = _scene(db_session, factories)
+        _drop_waiting(db_session)
         make_wave(db_session, scene.unit_id, status="running")
         _paused(db_session, scene, until=_now() - dt.timedelta(hours=1))
 
@@ -467,6 +477,7 @@ class TestWaveInfos:
 
     def test_an_exhausted_daily_budget_makes_budget(self, db_session, factories, monkeypatch):
         scene = _scene(db_session, factories)
+        _drop_waiting(db_session)
         make_wave(db_session, scene.unit_id, status="running")
         job = _job_in(db_session, scene.cid, "pending")
         attempt = _make_attempt(db_session, job.id)

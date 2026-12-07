@@ -137,7 +137,7 @@ def banned_families(
 
 
 def _delete_ban(
-    db: Session, context_id: int, family_id: int, *, actor_id: int | None,
+    db: Session, context_id: int, family_id: int | None, *, actor_id: int | None,
     only_action_id: int | None = None,
 ) -> bool:
     """Удаляет запрет и пишет событие; блокировок не берёт. `only_action_id` - снять, только если
@@ -222,6 +222,47 @@ def remove_ban(
     return _delete_ban(
         db, context_id, family_id, actor_id=actor_id, only_action_id=only_action_id
     )
+
+
+def remove_bans_of_action(
+    db: Session, action_id: int, *, actor_id: int, extra_context_ids: Collection[int] = ()
+) -> int:
+    """«Вернуть автоматику» записи журнала: снимает все запреты с этим `action_id` (спека §5.4) -
+    у контекста записи и у частей его деления, получивших копию. Запрет той же семьи, которым
+    после `set_ban` владеет другая запись, не трогается. Возвращает число снятых запретов.
+
+    Контексты запретов берутся одним `acquire_family_locks` по возрастанию `id`; после захвата
+    набор перечитывается: деление, закоммитившее новую часть до наших замков, добавило запрет,
+    которого первое чтение не видело. Новые контексты берутся следующим вызовом, и так до тех
+    пор, пока набор не перестанет расти (он конечен: деление взятого контекста ждёт снятия).
+    Удаляет только устоявшийся набор. `extra_context_ids` (контекст записи) берутся в тот же первый
+    захват, чтобы порядок «семьи -> контексты по возрастанию id» не нарушался."""
+    from services.family_change import FamilyLockMismatch, acquire_family_locks
+
+    locked: set[int] = set()
+    extra = set(extra_context_ids)
+    while True:
+        found = set(
+            db.execute(
+                sa.select(ContextFamilyBan.context_id).where(ContextFamilyBan.action_id == action_id)
+            ).scalars()
+        )
+        fresh = sorted((found | extra) - locked)
+        if not fresh:
+            break
+        unstable = acquire_family_locks(
+            db, [(context_id, None) for context_id in fresh], release_on_failure=True
+        )
+        if unstable:
+            raise FamilyLockMismatch(sorted(unstable))
+        locked |= set(fresh)
+        extra = set()
+    removed = 0
+    for context_id in sorted(locked):
+        # Семья не нужна: запрет ищется по (контекст, запись).
+        if _delete_ban(db, context_id, None, actor_id=actor_id, only_action_id=action_id):
+            removed += 1
+    return removed
 
 
 def pin_context(db: Session, *, context_id: int, actor_id: int) -> CatalogContext:

@@ -182,8 +182,8 @@ class TestQueueMarks:
         assert list_suggestions(db_session, queue="list")["groups"] == []
 
 
-class TestStaleScanOfSystems:
-    def test_system_without_a_covering_job_makes_its_unit_stale(
+class TestCoverageScanOfSystems:
+    def test_system_without_a_covering_job_lists_its_unit_for_revision(
         self, db_session, factories, admin_user
     ):
         scene = _scene(db_session, factories, admin_user, titles=("Работа", "Система"))
@@ -193,8 +193,8 @@ class TestStaleScanOfSystems:
 
         status = queue_status(db_session)
 
-        assert status["stale_units"] == [
-            {"unit_id": scene.unit_id, "unit_code": "M2", "stale_count": 1}
+        assert status["revision_units"] == [
+            {"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 1}
         ]
 
     def test_system_with_a_covering_job_keeps_the_unit_current(
@@ -208,7 +208,7 @@ class TestStaleScanOfSystems:
 
         status = queue_status(db_session)
 
-        assert (status["stale_units"], status["config_stale"]) == ([], None)
+        assert (status["revision_units"], status["config_stale"]) == ([], None)
 
 
 class TestSystemFromSuggestionToPromotion:

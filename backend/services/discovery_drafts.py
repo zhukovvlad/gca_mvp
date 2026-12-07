@@ -322,15 +322,13 @@ def restore_draft(db: Session, *, draft_id: int, actor_id: int) -> FamilyDraft:
 @dataclass(frozen=True)
 class ActivationOutcome:
     """Итог активации: заведённые семьи (по `ordinal` черновиков), применённые и
-    пропущенные пары категорий, применённые и пропущенные строки «не работы»,
-    единица открытия для перезапроса (`None` — единица «без единицы»)."""
+    пропущенные пары категорий, применённые и пропущенные строки «не работы»."""
 
     created_family_ids: tuple[int, ...]
     categories_applied: tuple[int, ...]
     categories_skipped: tuple[int, ...]
     not_work_applied: tuple[int, ...]
     not_work_skipped: tuple[int, ...]
-    reask_unit_id: int | None
 
 
 def _not_open_id(draft_id: int) -> WorkFamilyError:
@@ -588,5 +586,4 @@ def activate_discovery(
         categories_skipped=tuple(skipped_categories),
         not_work_applied=tuple(applied_not_work),
         not_work_skipped=tuple(skipped_not_work),
-        reask_unit_id=unit_id,
     )

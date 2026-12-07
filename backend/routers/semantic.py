@@ -1385,7 +1385,12 @@ def _serialize_preview(preview: semantic_decisions.Preview) -> dict:
 
 
 def _serialize_reconcile(report) -> dict:
-    return dataclasses.asdict(report)
+    """Прежняя форма отчёта сверки: служебные поля волн (`suggestion_enqueued_ids`,
+    `suggestion_request_hashes`, `wave_id`) наружу не идут; `wave_id` добавляет «Ревизия единицы»."""
+    result = dataclasses.asdict(report)
+    for name in ("suggestion_enqueued_ids", "suggestion_request_hashes", "wave_id"):
+        result.pop(name, None)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1796,7 +1801,8 @@ def unit_reask_route(
         report = semantic_decisions.confirm_unit_reask(
             db, unit_id=body.unit_id, preview_hash=body.preview_hash, actor_id=admin.id
         )
-    return _serialize_reconcile(report)
+    # Прежняя форма ответа плюс `wave_id` (`null`, если спрашивать было нечего).
+    return {**_serialize_reconcile(report), "wave_id": report.wave_id}
 
 
 # ---------------------------------------------------------------------------
@@ -1954,7 +1960,6 @@ def discovery_activate_route(
             "categories_skipped": list(outcome.categories_skipped),
             "not_work_applied": list(outcome.not_work_applied),
             "not_work_skipped": list(outcome.not_work_skipped),
-            "reask_unit_id": outcome.reask_unit_id,
         }
     return result
 

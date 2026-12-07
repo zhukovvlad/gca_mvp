@@ -203,6 +203,8 @@ class ReconcileReport:
     # сравнении отчётов не участвуют: прежние наборы сверяют отчёты целиком.
     suggestion_enqueued_ids: frozenset[int] = field(default=frozenset(), compare=False)
     suggestion_request_hashes: Mapping[int, str] = field(default_factory=dict, compare=False)
+    # Волна ревизии единицы, заведённая подтверждением (`confirm_unit_reask`); прочие вызовы — None.
+    wave_id: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -1596,14 +1598,18 @@ def _estimate_entries(
 
 
 def estimate_enqueue(
-    db: Session, context_ids: Collection[int], family_ids: Collection[int] = ()
+    db: Session,
+    context_ids: Collection[int],
+    family_ids: Collection[int] = (),
+    *,
+    kinds: frozenset[SemanticJobKind] = ALL_RECONCILE_KINDS,
 ) -> tuple[list[Fingerprint], Decimal, Decimal]:
     """Набор постановки `E` контекстов (те же отпечатки, что у
     `held_fingerprints`) и его оценка `(отпечатки, резерв, ожидаемая цена при
     попадании в кэш)` — те же суммы, что сверка кладёт в удержанную пачку.
     `family_ids` добавляют схемы семей (подтверждение пачки с отпечатками
-    схем). Ничего не пишет."""
-    full = _plan_all(db, context_ids, family_ids)
+    схем). `kinds` сужает виды (ревизия единицы считает только подсказки). Ничего не пишет."""
+    full = _plan_all(db, context_ids, family_ids, kinds=kinds)
     entries = sorted(full.entries(), key=lambda entry: _fingerprint_sort_key(entry[0]))
     reserve_total, cached_total = _estimate_entries(db, entries, full.free_fingerprints())
     return [fingerprint for fingerprint, _rendered in entries], reserve_total, cached_total

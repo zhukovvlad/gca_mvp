@@ -399,7 +399,7 @@ class TestActivateRoute:
         assert len(body["created_family_ids"]) == 1
         assert body["categories_applied"] == [act.fa.id] and body["categories_skipped"] == []
         assert body["not_work_applied"] == [act.n1] and body["not_work_skipped"] == []
-        assert body["reask_unit_id"] == act.unit
+        assert "reask_unit_id" not in body
         assert _state(act.db, act.n1) == "NOT_APPLICABLE"
 
     def test_unit_null_passes_through_the_activation(self, admin_client, world):
@@ -415,7 +415,7 @@ class TestActivateRoute:
         )
 
         assert response.status_code == 200, response.text
-        assert response.json()["reask_unit_id"] is None
+        assert "reask_unit_id" not in response.json()
 
     @pytest.mark.parametrize(
         ("code", "status"),

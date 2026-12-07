@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal, TypedDict
@@ -106,6 +106,9 @@ class LaunchOutcome:
     skipped_answered: int = 0
     skipped_error: int = 0
     skipped_declined: int = 0
+    # Отпечатки поставленных (созданных или оживлённых) этим запуском заданий: пары
+    # `(context_id, request_hash)`. Ревизия сверяет их с отпечатками предпросмотра (§6.6).
+    asked_pairs: frozenset[tuple[int, str]] = field(default=frozenset(), compare=False)
 
 
 def _same_record(candidate, snapshot: Mapping) -> bool:
@@ -334,6 +337,7 @@ def _classify(db: Session, wave: FamilyWave, context_ids: list[int], report):
         LaunchOutcome(
             asked=len(asked), attached=len(attached), pinned=wave.pinned_count or 0,
             skipped_answered=answered, skipped_error=errors, skipped_declined=declined,
+            asked_pairs=frozenset((job.context_id, job.request_hash) for job in asked),
         ),
         remaining,
     )
@@ -820,20 +824,29 @@ def _infos(
 
 
 def wave_infos(db: Session, *, now: datetime) -> list[WaveInfo]:
-    """Последняя волна по каждой единице (и по контекстам без единицы), если за последние семь
-    дней она не завершилась раньше (§6.4); отменённые не показываются. `budget` - `running` при
-    действующей паузе по времени или исчерпанном суточном бюджете."""
+    """Волны для шапки (§6.4): по каждой единице (и по контекстам без единицы) все незавершённые
+    (`waiting`, `running`, в том числе `budget`); последняя `done` - только если незавершённых у
+    единицы нет и она завершилась за последние семь дней. Отменённые не показываются. Порядок:
+    по единице, внутри - идущая раньше ждущей. `budget` - `running` при действующей паузе по
+    времени или исчерпанном суточном бюджете."""
     unit_key = sa.func.coalesce(FamilyWave.unit_id, sa.literal_column("-1"))
-    latest = db.execute(
+    rows = db.execute(
         sa.select(FamilyWave)
         .where(FamilyWave.status != "cancelled")
-        .distinct(unit_key)
         .order_by(unit_key, FamilyWave.id.desc())
     ).scalars().all()
     cutoff = now - timedelta(days=WAVE_VISIBLE_DAYS)
-    shown = sorted(
-        (w for w in latest if w.status != "done" or w.finished_at >= cutoff), key=lambda w: w.id
-    )
+    by_unit: dict[int, list[FamilyWave]] = {}
+    for wave in rows:
+        by_unit.setdefault(-1 if wave.unit_id is None else wave.unit_id, []).append(wave)
+    shown: list[FamilyWave] = []
+    for key in sorted(by_unit):
+        waves = by_unit[key]
+        open_waves = [w for w in waves if w.status != "done"]
+        if open_waves:
+            shown.extend(sorted(open_waves, key=lambda w: (w.status != "running", w.id)))
+        elif waves[0].finished_at >= cutoff:
+            shown.append(waves[0])
     return _infos(db, shown, now=now)
 
 

@@ -66,7 +66,7 @@ from services.family_change import (
     threshold_for,
     thresholds_from,
 )
-from services.family_pins import _delete_ban, lock_context, set_ban, set_pin
+from services.family_pins import lock_context, remove_bans_of_action, set_ban, set_pin
 from services.human_decisions import add_not_duplicate, add_veto
 from services.semantic_events import record_event
 from services.semantic_reconcile import reconcile_or_defer
@@ -603,10 +603,15 @@ def get_journal_item(db: Session, item_id: int) -> JournalItem:
 # ---------------------------------------------------------------------------
 
 def _locked_row(db: Session, item_id: int) -> CatalogAutoAction:
+    """Запись журнала под `FOR NO KEY UPDATE`: отмена, повторное деление и «Вернуть автоматику»
+    не меняют `id` записи и не удаляют её, а проверка внешнего ключа вставки (закрепление
+    части, запрет части — `action_id = X`) берёт на записи `KEY SHARE`, несовместимый с
+    `FOR UPDATE`: деление, держащее контекст, и отмена, ждущая контекст, замыкались в цикл.
+    Конкурирующие отмены и возвраты по-прежнему сериализуются."""
     row = db.execute(
         sa.select(CatalogAutoAction)
         .where(CatalogAutoAction.id == item_id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if row is None:
@@ -742,6 +747,10 @@ def _restore_family(db: Session, row: CatalogAutoAction, user_id: int, decision:
     узнаёт своё по ссылке на запись (закрепление, ожидание, запрет), а не по семье."""
     if row.context_id is None or not ({"pinned_family_id", "ban_family_id"} & decision.keys()):
         return
+    if "pinned_family_id" not in decision:
+        # Только запреты: контекст записи берётся тем же захватом, что контексты частей.
+        remove_bans_of_action(db, row.id, actor_id=user_id, extra_context_ids=[row.context_id])
+        return
     context = lock_context(db, row.context_id)
     if "pinned_family_id" in decision:
         if context.family_pin_action_id == row.id and context.family_pinned_at is not None:
@@ -754,9 +763,8 @@ def _restore_family(db: Session, row: CatalogAutoAction, user_id: int, decision:
             clear_pending(db, context, outcome="cancelled", actor_id=user_id)
             reconcile_or_defer(db, [context.id])
     if "ban_family_id" in decision:
-        _delete_ban(
-            db, context.id, decision["ban_family_id"], actor_id=user_id, only_action_id=row.id
-        )
+        # Запрет записи есть и у частей её деления: снимаются все с этим `action_id`.
+        remove_bans_of_action(db, row.id, actor_id=user_id)
 
 
 def undo_action(db: Session, item_id: int, *, user_id: int) -> JournalItem:
