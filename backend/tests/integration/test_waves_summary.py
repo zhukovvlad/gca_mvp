@@ -127,9 +127,9 @@ def apply_rule(db, suggestion) -> None:
     apply_publication_rules(db, suggestion_id=suggestion.id, thresholds=Thresholds(_THRESHOLD, None))
 
 
-def counts_of(db, wave):
+def counts_of(db, wave, *, blocked=False):
     db.expire_all()
-    return wave_counts(db, [wave])[wave.id]
+    return wave_counts(db, [wave], blocked=blocked)[wave.id]
 
 
 def _scene(db, factories, titles=("Пол 1",)):
@@ -371,7 +371,7 @@ class TestSpendAndWork:
         assert (counts["skipped_answered"], counts["skipped_error"], counts["skipped_declined"]) == (
             3, 1, 4,
         )
-        assert counts_of(db_session, second)["budget_wait"] == 1
+        assert counts_of(db_session, second)["sending"] == 1
 
     def test_pending_and_held_jobs_of_the_wave_generation_are_counted_others_are_not(
         self, db_session, factories
@@ -389,7 +389,9 @@ class TestSpendAndWork:
 
         counts = counts_of(db_session, wave)
 
-        assert (counts["budget_wait"], counts["held"]) == (1, 1)
+        assert (counts["sending"], counts["budget_wait"], counts["held"]) == (1, 0, 1)
+        blocked = counts_of(db_session, wave, blocked=True)
+        assert (blocked["sending"], blocked["budget_wait"]) == (0, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -404,6 +406,31 @@ def _paused(db, scene, *, until):
             budget_pause_source="provider_credits",
         )
     )
+    db.flush()
+
+
+def _own_pending(db, wave, context_id):
+    """Задание контекста (оно в `pending`) принадлежит волне её поколения."""
+    db.execute(
+        sa.update(SemanticJob)
+        .where(SemanticJob.context_id == context_id)
+        .values(wave_id=wave.id, wave_generation=SemanticJob.retry_generation)
+    )
+    db.flush()
+
+
+def _pause_with(db, job, *, on):
+    """Пауза по времени включается (её тройка требует попытку) или снимается целиком."""
+    values = dict(
+        budget_paused_until=None, budget_pause_attempt_id=None, budget_pause_source=None
+    )
+    if on:
+        values = dict(
+            budget_paused_until=_now() + dt.timedelta(hours=1),
+            budget_pause_attempt_id=_make_attempt(db, job.id).id,
+            budget_pause_source="provider_credits",
+        )
+    db.execute(sa.update(SemanticWorkerState).where(SemanticWorkerState.id == 1).values(**values))
     db.flush()
 
 
@@ -427,7 +454,7 @@ class TestWaveInfos:
         assert info["kind"] == "auto" and info["unit_code"] == "M2"
         assert info["due_at"] == waiting.due_at.isoformat()
         assert info["started_at"] is None and info["finished_at"] is None and info["planned"] is None
-        assert set(info["counts"]) >= {"requests", "cost_usd", "unapplied", "budget_wait", "held"}
+        assert set(info["counts"]) >= {"requests", "cost_usd", "unapplied", "sending", "budget_wait", "held"}
 
     def test_waves_older_than_seven_days_are_hidden(self, db_session, factories):
         scene = _scene(db_session, factories)
@@ -455,8 +482,9 @@ class TestWaveInfos:
     ):
         scene = _scene(db_session, factories)
         _drop_waiting(db_session)
-        make_wave(db_session, scene.unit_id, status="running")
+        running = make_wave(db_session, scene.unit_id, status="running")
         _paused(db_session, scene, until=_now() + dt.timedelta(hours=1))
+        _own_pending(db_session, running, scene.cid)
 
         [info] = [i for i in wave_infos(db_session, now=_now()) if i["unit_id"] == scene.unit_id]
         assert info["state"] == "budget"
@@ -464,6 +492,31 @@ class TestWaveInfos:
         make_wave(db_session, scene.unit_id, status="waiting", due_minutes=5)
         both = [i for i in wave_infos(db_session, now=_now()) if i["unit_id"] == scene.unit_id]
         assert [i["state"] for i in both] == ["budget", "waiting"]
+
+    def test_a_budget_block_without_pending_jobs_is_not_budget_and_pending_splits_by_the_block(
+        self, db_session, factories
+    ):
+        scene = _scene(db_session, factories)
+        _drop_waiting(db_session)
+        running = make_wave(db_session, scene.unit_id, status="running")
+        job = _job_in(db_session, scene.cid, "running")
+        job.wave_id, job.wave_generation = running.id, 0
+        db_session.flush()
+        _pause_with(db_session, job, on=True)
+
+        [info] = [i for i in wave_infos(db_session, now=_now()) if i["unit_id"] == scene.unit_id]
+        assert info["state"] == "running"  # блок есть, но `pending` нет
+
+        job.status, job.claim_token = "pending", None
+        db_session.flush()
+        [info] = [i for i in wave_infos(db_session, now=_now()) if i["unit_id"] == scene.unit_id]
+        assert info["state"] == "budget"
+        assert (info["counts"]["budget_wait"], info["counts"]["sending"]) == (1, 0)
+
+        _pause_with(db_session, job, on=False)
+        [info] = [i for i in wave_infos(db_session, now=_now()) if i["unit_id"] == scene.unit_id]
+        assert info["state"] == "running"
+        assert (info["counts"]["budget_wait"], info["counts"]["sending"]) == (0, 1)
 
     def test_an_expired_pause_does_not_make_budget(self, db_session, factories):
         scene = _scene(db_session, factories)
@@ -478,11 +531,12 @@ class TestWaveInfos:
     def test_an_exhausted_daily_budget_makes_budget(self, db_session, factories, monkeypatch):
         scene = _scene(db_session, factories)
         _drop_waiting(db_session)
-        make_wave(db_session, scene.unit_id, status="running")
+        running = make_wave(db_session, scene.unit_id, status="running")
         job = _job_in(db_session, scene.cid, "pending")
         attempt = _make_attempt(db_session, job.id)
         attempt.cost_usd = Decimal("5")
         db_session.flush()
+        _own_pending(db_session, running, scene.cid)
         monkeypatch.setattr(app_settings, "SEMANTIC_DAILY_BUDGET_USD", Decimal("5"))
 
         [info] = [i for i in wave_infos(db_session, now=_now()) if i["unit_id"] == scene.unit_id]

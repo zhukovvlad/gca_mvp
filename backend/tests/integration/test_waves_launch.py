@@ -451,8 +451,18 @@ class TestLaunchOutcomes:
         job = _job_in(
             db_session, context, "cancelled", cancel_reason="input_changed", unit_id=scene.unit_id
         )
-        job.wave_id = _wave(db_session, scene.unit_id, status="waiting").id
+        old_wave = _wave(db_session, scene.unit_id, status="waiting")
+        job.wave_id = old_wave.id
         job.wave_generation = 0
+        db_session.flush()
+        # прежний владелец завершён: ждущая волна единицы передала бы контекст новой волне (§6.2)
+        db_session.execute(
+            sa.update(FamilyWave).where(FamilyWave.id == old_wave.id).values(
+                status="done", started_at=sa.func.now(), finished_at=sa.func.now(),
+                planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
+                skipped_answered=0, skipped_error=0, skipped_declined=0,
+            )
+        )
         db_session.flush()
         wave = _wave(db_session, None)  # другая единица: не мешает уникальности ждущих
 

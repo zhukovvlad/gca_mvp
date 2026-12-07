@@ -2955,6 +2955,7 @@ export interface WaveCounts {
   skipped_answered: number;
   skipped_error: number;
   skipped_declined: number;
+  sending: number;
   budget_wait: number;
   held: number;
 }

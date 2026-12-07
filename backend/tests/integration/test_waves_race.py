@@ -9,6 +9,7 @@
 # ruff: noqa: F811 — фикстуры, импортированные из соседних наборов
 from __future__ import annotations
 
+import datetime
 import logging
 import threading
 import time
@@ -18,9 +19,28 @@ import sqlalchemy as sa
 from sqlalchemy import event
 
 import services.work_families as work_families
-from models import FamilyWave, SemanticEvent, SemanticJob, SemanticJobAttempt
+from models import (
+    CatalogContext,
+    CatalogPosition,
+    ContextBucket,
+    FamilyWave,
+    SemanticEvent,
+    SemanticJob,
+    SemanticJobAttempt,
+)
 from services.family_change import acquire_family_locks
-from services.family_waves import LaunchOutcome, WavePlan, launch_deferred, launch_wave, start_due_waves
+from services.family_waves import (
+    LaunchOutcome,
+    WavePlan,
+    _handed_over,
+    finish_waves,
+    launch_deferred,
+    launch_wave,
+    mark_unit_edited,
+    start_due_waves,
+    tick_waves,
+)
+from services.semantic_decisions import confirm_unit_reask, preview_unit_reask
 from services.semantic_reconcile import NO_CAP, _lock_jobs, reconcile_semantic_jobs
 from services.work_families import update_family
 from tests.integration.test_semantic_queue_decisions import _make_job
@@ -601,3 +621,504 @@ class TestDeferredListAgainstClaimOfTheWaveJob:
                 .order_by(SemanticJobAttempt.id.desc())
             ).scalars().first()
             assert attempt.wave_id == wave_id
+
+
+class TestOlderWaveDoesNotTakeTheJobOfANewerOne:
+    """Codex, ревью 1, P1: отложенный контекст старой волны W1 не должен поставить задание по
+    свежему отпечатку раньше тихого окна новой волны W2 и не должен забрать задание и открытую
+    попытку у W2 (§6.2, шаг 5)."""
+
+    QUIET_S = 600
+
+    def _jobs(self, factory, context):
+        with factory() as db:
+            return list(
+                db.execute(sa.select(SemanticJob).where(SemanticJob.context_id == context)).scalars()
+            )
+
+    def _scene_with_w1_deferring_c(self, factory, committing_db, committing_factories):
+        scene = _two_families(committing_db, committing_factories)
+        (context,) = scene.context_ids
+        w1 = _wave(committing_db, scene.unit_id).id
+        committing_db.commit()
+        holder = factory()
+        try:
+            acquire_family_locks(holder, [(context, None)], release_on_failure=False)
+            assert start_due_waves(factory, settings=_settings(), now=_now_plus_a_minute()) == 1
+            with factory() as db:
+                assert db.get(FamilyWave, w1).deferred_context_ids == [context]
+            # правка единицы по настоящему пути отметки: W2 ждёт, тихое окно — QUIET_S
+            quiet = _settings().model_copy(update={"SEMANTIC_WAVE_QUIET_S": self.QUIET_S})
+            with factory() as db:
+                w2 = mark_unit_edited(db, scene.unit_id, 1, settings=quiet)
+                db.commit()
+        finally:
+            holder.rollback()
+            holder.close()
+        return scene, context, w1, w2
+
+    def _w1_counters(self, factory, w1):
+        with factory() as db:
+            wave = db.get(FamilyWave, w1)
+            return (
+                wave.deferred_context_ids, wave.asked_count, wave.attached_count,
+                wave.skipped_answered, wave.skipped_error, wave.skipped_declined,
+            )
+
+    def test_before_the_quiet_window_of_w2_ends_no_job_is_made_and_w1_drops_the_context(
+        self, committing_session_factory, committing_factories, committing_db, caplog
+    ):
+        factory = committing_session_factory
+        scene, context, w1, w2 = self._scene_with_w1_deferring_c(
+            factory, committing_db, committing_factories
+        )
+
+        with caplog.at_level(logging.ERROR, logger="services.family_waves"):
+            tick_waves(factory, settings=_settings(), now=datetime.datetime.now(datetime.UTC))
+        _no_wave_errors(caplog)
+
+        assert self._jobs(factory, context) == []
+        assert self._w1_counters(factory, w1) == ([], 0, 0, 0, 0, 0)
+        with factory() as db:
+            assert db.get(FamilyWave, w2).status == "waiting"
+
+    def test_after_the_quiet_window_the_job_and_its_open_attempt_stay_with_w2(
+        self, committing_session_factory, committing_factories, committing_db, caplog
+    ):
+        factory = committing_session_factory
+        scene, context, w1, w2 = self._scene_with_w1_deferring_c(
+            factory, committing_db, committing_factories
+        )
+        later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=self.QUIET_S + 60)
+
+        with caplog.at_level(logging.ERROR, logger="services.family_waves"):
+            tick_waves(factory, settings=_settings(), now=later)
+        _no_wave_errors(caplog)
+
+        (job,) = self._jobs(factory, context)
+        assert (job.wave_id, job.wave_generation) == (w2, job.retry_generation)
+        assert self._w1_counters(factory, w1) == ([], 0, 0, 0, 0, 0)
+
+        with factory() as db:
+            claim = claim_next(db, settings=S, now=later)
+            db.commit()
+        assert claim is not None and claim.job_id == job.id
+        with caplog.at_level(logging.ERROR, logger="services.family_waves"):
+            finish_waves(factory, settings=_settings())
+            tick_waves(factory, settings=_settings(), now=later)
+        _no_wave_errors(caplog)
+
+        with factory() as db:
+            current = db.get(SemanticJob, job.id)
+            attempts = list(
+                db.execute(
+                    sa.select(SemanticJobAttempt).where(
+                        SemanticJobAttempt.job_id == job.id, SemanticJobAttempt.finished_at.is_(None)
+                    )
+                ).scalars()
+            )
+            assert current.wave_id == w2 and len(attempts) == 1
+            assert attempts[0].wave_id == w2
+            assert db.get(FamilyWave, w2).status == "running"
+
+    def test_a_job_owned_by_a_running_wave_started_later_is_not_taken_without_the_hand_over(
+        self, committing_session_factory, committing_factories, committing_db, monkeypatch
+    ):
+        """Защита 2 отдельно: W2 `running`, начата позже W1 и владеет заданием текущего отпечатка
+        в `pending`. Передача (защита 1) заменена пустой: окно «правка между чтением передачи и
+        сверкой» оставляет именно такое состояние."""
+        calls: list[int] = []
+        monkeypatch.setattr(
+            "services.family_waves._handed_over", lambda *_a, **_k: calls.append(1) or set()
+        )
+        factory = committing_session_factory
+        scene = _two_families(committing_db, committing_factories)
+        (context,) = scene.context_ids
+        now = datetime.datetime.now(datetime.UTC)
+        plan = dict(
+            planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
+            skipped_answered=0, skipped_error=0, skipped_declined=0,
+        )
+        w1 = FamilyWave(
+            unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
+            edit_event_ids=[], due_at=now, started_at=now, deferred_context_ids=[context], **plan,
+        )
+        committing_db.add(w1)
+        committing_db.flush()
+        w2 = FamilyWave(
+            unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
+            edit_event_ids=[], due_at=now, started_at=now + datetime.timedelta(seconds=5), **plan,
+        )
+        committing_db.add(w2)
+        committing_db.flush()
+        committing_db.commit()
+        with factory() as db:
+            reconcile_semantic_jobs(db, [context], cap=NO_CAP, source="operation")
+            db.commit()
+        (job,) = self._jobs(factory, context)
+        with factory() as db:
+            db.execute(
+                sa.update(SemanticJob).where(SemanticJob.id == job.id).values(
+                    wave_id=w2.id, wave_generation=SemanticJob.retry_generation
+                )
+            )
+            db.commit()
+
+        with factory() as db:
+            wave = db.execute(
+                sa.select(FamilyWave).where(FamilyWave.id == w1.id).with_for_update()
+            ).scalar_one()
+            outcome = launch_deferred(db, wave)
+            db.commit()
+
+        assert calls, "guard 1 stub was not called: the test no longer isolates guard 2"
+        assert outcome == LaunchOutcome()
+        (job,) = self._jobs(factory, context)
+        assert job.wave_id == w2.id
+        assert self._w1_counters(factory, w1.id) == ([], 0, 0, 0, 0, 0)
+
+    def test_a_job_in_privacy_hold_of_a_finished_wave_started_later_is_not_taken(
+        self, committing_session_factory, committing_factories, committing_db
+    ):
+        """Реревью: защита 2 без подмены защиты 1. W2 `done` (передача её не видит), начата позже
+        W1 и владеет заданием текущего отпечатка в `privacy_hold` (волну `done` оно не держит,
+        §6.2, шаг 5): W1 его не присоединяет и исхода не даёт."""
+        factory = committing_session_factory
+        scene = _two_families(committing_db, committing_factories)
+        (context,) = scene.context_ids
+        committing_db.execute(sa.delete(FamilyWave).where(FamilyWave.status == "waiting"))
+        now = datetime.datetime.now(datetime.UTC)
+        plan = dict(
+            planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
+            skipped_answered=0, skipped_error=0, skipped_declined=0,
+        )
+        w1 = FamilyWave(
+            unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
+            edit_event_ids=[], due_at=now, started_at=now, deferred_context_ids=[context], **plan,
+        )
+        committing_db.add(w1)
+        committing_db.flush()
+        later = now + datetime.timedelta(seconds=5)
+        w2 = FamilyWave(
+            unit_id=scene.unit_id, status="done", kind="auto", policy_version=1,
+            edit_event_ids=[], due_at=now, started_at=later, finished_at=later, **plan,
+        )
+        committing_db.add(w2)
+        committing_db.flush()
+        committing_db.commit()
+        with factory() as db:
+            reconcile_semantic_jobs(db, [context], cap=NO_CAP, source="operation")
+            db.commit()
+        (job,) = self._jobs(factory, context)
+        with factory() as db:
+            db.execute(
+                sa.update(SemanticJob).where(SemanticJob.id == job.id).values(
+                    status="privacy_hold", privacy_matches=[{"match": "x"}],
+                    wave_id=w2.id, wave_generation=SemanticJob.retry_generation,
+                )
+            )
+            db.commit()
+
+        with factory() as db:
+            wave = db.execute(
+                sa.select(FamilyWave).where(FamilyWave.id == w1.id).with_for_update()
+            ).scalar_one()
+            assert _handed_over(db, wave, [context]) == set()  # передача здесь не срабатывает
+            outcome = launch_deferred(db, wave)
+            db.commit()
+
+        assert outcome == LaunchOutcome()
+        (job,) = self._jobs(factory, context)
+        assert (job.status, job.wave_id) == ("privacy_hold", w2.id)
+        assert self._w1_counters(factory, w1.id) == ([], 0, 0, 0, 0, 0)
+
+    def test_a_job_of_a_wave_with_a_larger_id_but_started_earlier_is_attached(
+        self, committing_session_factory, committing_factories, committing_db
+    ):
+        """Реревью: защита 2 упорядочивает по `(started_at, id)`, а не по `id`. Ревизия R создана
+        позже W1 (больший `id`), но начата раньше: её задание текущего отпечатка W1 присоединяет,
+        как задание более старой волны (§6.2, шаг 5)."""
+        factory = committing_session_factory
+        scene = _two_families(committing_db, committing_factories)
+        (context,) = scene.context_ids
+        committing_db.execute(sa.delete(FamilyWave).where(FamilyWave.status == "waiting"))
+        now = datetime.datetime.now(datetime.UTC)
+        plan = dict(
+            planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
+            skipped_answered=0, skipped_error=0, skipped_declined=0,
+        )
+        w1 = FamilyWave(
+            unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
+            edit_event_ids=[], due_at=now, started_at=now, deferred_context_ids=[context], **plan,
+        )
+        committing_db.add(w1)
+        committing_db.flush()
+        earlier = now - datetime.timedelta(seconds=5)
+        revision = FamilyWave(
+            unit_id=scene.unit_id, status="running", kind="revision", policy_version=1,
+            edit_event_ids=[], due_at=earlier, started_at=earlier, **plan,
+        )
+        committing_db.add(revision)
+        committing_db.flush()
+        assert revision.id > w1.id
+        committing_db.commit()
+        with factory() as db:
+            reconcile_semantic_jobs(db, [context], cap=NO_CAP, source="operation")
+            db.commit()
+        (job,) = self._jobs(factory, context)
+        with factory() as db:
+            db.execute(
+                sa.update(SemanticJob).where(SemanticJob.id == job.id).values(
+                    wave_id=revision.id, wave_generation=SemanticJob.retry_generation
+                )
+            )
+            db.commit()
+
+        with factory() as db:
+            wave = db.execute(
+                sa.select(FamilyWave).where(FamilyWave.id == w1.id).with_for_update()
+            ).scalar_one()
+            outcome = launch_deferred(db, wave)
+            db.commit()
+
+        assert outcome == LaunchOutcome(attached=1)
+        (job,) = self._jobs(factory, context)
+        assert (job.wave_id, job.wave_generation) == (w1.id, job.retry_generation)
+
+    def test_w1_finishing_after_the_request_of_w2_was_claimed_leaves_the_open_attempt_with_w2(
+        self, committing_session_factory, committing_factories, committing_db, caplog
+    ):
+        """Ревью: развилка «после срока» тиком целиком завершает W1 раньше захвата, и попытка там
+        не под угрозой. Здесь W1 ещё держит C в списке, когда запрос W2 уже взят захватом: без
+        защит доисполнение W1 присоединило бы `running`-задание и перенесло бы открытую попытку."""
+        factory = committing_session_factory
+        scene, context, w1, w2 = self._scene_with_w1_deferring_c(
+            factory, committing_db, committing_factories
+        )
+        later = datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=self.QUIET_S + 60)
+
+        with caplog.at_level(logging.ERROR, logger="services.family_waves"):
+            assert start_due_waves(factory, settings=_settings(), now=later) == 1
+        _no_wave_errors(caplog)
+        (job,) = self._jobs(factory, context)
+        assert job.wave_id == w2
+        with factory() as db:
+            claim = claim_next(db, settings=S, now=later)
+            db.commit()
+        assert claim is not None and claim.job_id == job.id
+        with factory() as db:  # сцена кражи: W1 идёт и всё ещё держит C
+            wave = db.get(FamilyWave, w1)
+            assert (wave.status, wave.deferred_context_ids) == ("running", [context])
+
+        with caplog.at_level(logging.ERROR, logger="services.family_waves"):
+            finish_waves(factory, settings=_settings())
+        _no_wave_errors(caplog)
+
+        with factory() as db:
+            current = db.get(SemanticJob, job.id)
+            (attempt,) = db.execute(
+                sa.select(SemanticJobAttempt).where(
+                    SemanticJobAttempt.job_id == job.id, SemanticJobAttempt.finished_at.is_(None)
+                )
+            ).scalars()
+            assert (current.status, current.wave_id) == ("running", w2)
+            assert attempt.wave_id == w2
+            assert db.get(FamilyWave, w2).status == "running"
+        assert self._w1_counters(factory, w1) == ([], 0, 0, 0, 0, 0)
+
+    @pytest.mark.parametrize(
+        ("owner", "stale_generation"),
+        [("older", False), ("newer", True)],
+        ids=["owned-by-an-older-wave", "newer-owner-of-a-past-generation"],
+    )
+    def test_a_job_of_an_older_wave_or_of_a_past_generation_is_still_attached(
+        self, committing_session_factory, committing_factories, committing_db, owner, stale_generation
+    ):
+        """Ревью: граница защиты 2. Задание старшей волны и задание более новой волны, но прежнего
+        поколения («Повторить»), волна присоединяет, как прежде (§6.2, шаг 5)."""
+        factory = committing_session_factory
+        scene = _two_families(committing_db, committing_factories)
+        (context,) = scene.context_ids
+        # ждущая волна, заведённая активациями семей сцены, передала бы контекст до сверки
+        committing_db.execute(sa.delete(FamilyWave).where(FamilyWave.status == "waiting"))
+        now = datetime.datetime.now(datetime.UTC)
+        plan = dict(
+            planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
+            skipped_answered=0, skipped_error=0, skipped_declined=0,
+        )
+
+        def done_wave():
+            return FamilyWave(
+                unit_id=scene.unit_id, status="done", kind="auto", policy_version=1,
+                edit_event_ids=[], due_at=now, started_at=now, finished_at=now, **plan,
+            )
+
+        older = (
+            FamilyWave(
+                unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
+                edit_event_ids=[], due_at=now, started_at=now, **plan,
+            )
+            if owner == "older"
+            else None
+        )
+        if older is not None:
+            committing_db.add(older)
+            committing_db.flush()
+        w1 = FamilyWave(
+            unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
+            edit_event_ids=[], due_at=now, started_at=now, deferred_context_ids=[context], **plan,
+        )
+        committing_db.add(w1)
+        committing_db.flush()
+        newer = done_wave() if owner == "newer" else None
+        if newer is not None:
+            committing_db.add(newer)
+            committing_db.flush()
+        owner_id = (older or newer).id
+        committing_db.commit()
+        with factory() as db:
+            reconcile_semantic_jobs(db, [context], cap=NO_CAP, source="operation")
+            db.commit()
+        (job,) = self._jobs(factory, context)
+        with factory() as db:
+            db.execute(
+                sa.update(SemanticJob).where(SemanticJob.id == job.id).values(
+                    wave_id=owner_id,
+                    wave_generation=SemanticJob.retry_generation,
+                    retry_generation=SemanticJob.retry_generation + (1 if stale_generation else 0),
+                )
+            )
+            db.commit()
+
+        with factory() as db:
+            wave = db.execute(
+                sa.select(FamilyWave).where(FamilyWave.id == w1.id).with_for_update()
+            ).scalar_one()
+            outcome = launch_deferred(db, wave)
+            db.commit()
+
+        assert outcome == LaunchOutcome(attached=1)
+        (job,) = self._jobs(factory, context)
+        assert (job.wave_id, job.wave_generation) == (w1.id, job.retry_generation)
+
+
+class TestHandOverMatchesTheUnitOfTheContext:
+    """Ревью: защита 1 сопоставляет нынешнюю единицу контекста с единицей более новой волны так
+    же, как `plan_wave`: `NULL` с `NULL`, другая единица контекст не забирает."""
+
+    def test_null_matches_null_and_a_newer_wave_of_another_unit_does_not_take_the_context(
+        self, db_session, factories
+    ):
+        scene = _two_families(db_session, factories)
+        (context,) = scene.context_ids
+        db_session.execute(sa.delete(FamilyWave).where(FamilyWave.status == "waiting"))
+        now = datetime.datetime.now(datetime.UTC)
+        w1 = FamilyWave(
+            unit_id=None, status="running", kind="auto", policy_version=1, edit_event_ids=[],
+            due_at=now, started_at=now, deferred_context_ids=[context], planned_count=0,
+            asked_count=0, attached_count=0, pinned_count=0, skipped_answered=0,
+            skipped_error=0, skipped_declined=0,
+        )
+        db_session.add(w1)
+        db_session.flush()
+        other_unit = FamilyWave(
+            unit_id=scene.unit_id, status="waiting", kind="auto", policy_version=1,
+            edit_event_ids=[], due_at=now,
+        )
+        db_session.add(other_unit)
+        db_session.flush()
+        assert _handed_over(db_session, w1, [context]) == {context}  # единица контекста — M2
+
+        position_id = db_session.execute(
+            sa.select(ContextBucket.catalog_position_id)
+            .join(CatalogContext, CatalogContext.bucket_id == ContextBucket.id)
+            .where(CatalogContext.id == context)
+        ).scalar_one()
+        db_session.execute(
+            sa.update(CatalogPosition).where(CatalogPosition.id == position_id).values(unit_id=None)
+        )
+        db_session.flush()
+        assert _handed_over(db_session, w1, [context]) == set()  # волна M2 контекст без единицы не забирает
+
+        db_session.add(
+            FamilyWave(
+                unit_id=None, status="waiting", kind="auto", policy_version=1,
+                edit_event_ids=[], due_at=now,
+            )
+        )
+        db_session.flush()
+        assert _handed_over(db_session, w1, [context]) == {context}
+
+
+class TestHandOverAndRevision:
+    """Ревью 1, I1 и m1: «новее» — ждущая волна или идущая, начатая позже; ревизии передача не
+    касается."""
+
+    def test_an_edit_merged_into_an_older_waiting_wave_while_a_revision_runs_is_asked_by_it(
+        self, committing_session_factory, committing_factories, committing_db
+    ):
+        factory = committing_session_factory
+        scene = _two_families(committing_db, committing_factories)
+        (context,) = scene.context_ids
+        waiting = _wave(committing_db, scene.unit_id, due_minutes=10).id
+        committing_db.commit()
+
+        preview = preview_unit_reask(committing_db, unit_id=scene.unit_id)
+        report = confirm_unit_reask(
+            committing_db, unit_id=scene.unit_id, preview_hash=preview.preview_hash,
+            actor_id=scene.user.id,
+        )
+        committing_db.commit()
+        revision = report.wave_id
+        assert revision is not None and revision > waiting
+
+        with factory() as db:  # правка списка семей единицы, пока ревизия идёт
+            update_family(
+                db, family_id=scene.family_b.id, definition="changed after the revision",
+                actor_id=scene.user.id,
+            )
+            db.commit()
+        with factory() as db:
+            assert db.get(FamilyWave, waiting).status == "waiting"
+            assert preview_unit_reask(db, unit_id=scene.unit_id).context_count == 1
+
+        far = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1)
+        tick_waves(factory, settings=_settings(), now=far)
+
+        with factory() as db:
+            wave = db.get(FamilyWave, waiting)
+            assert wave.status == "running" and wave.asked_count == 1
+            jobs = list(
+                db.execute(
+                    sa.select(SemanticJob).where(SemanticJob.context_id == context)
+                ).scalars()
+            )
+            assert [j.wave_id for j in jobs if j.status == "pending"] == [waiting]
+            assert preview_unit_reask(db, unit_id=scene.unit_id).context_count == 0
+
+    def test_a_revision_launched_while_an_auto_wave_waits_still_asks_its_contexts(
+        self, committing_session_factory, committing_factories, committing_db
+    ):
+        factory = committing_session_factory
+        scene = _two_families(committing_db, committing_factories)
+        (context,) = scene.context_ids
+        waiting = _wave(committing_db, scene.unit_id, due_minutes=10).id
+        committing_db.commit()
+
+        preview = preview_unit_reask(committing_db, unit_id=scene.unit_id)
+        report = confirm_unit_reask(
+            committing_db, unit_id=scene.unit_id, preview_hash=preview.preview_hash,
+            actor_id=scene.user.id,
+        )
+        committing_db.commit()
+
+        assert report.wave_id is not None
+        with factory() as db:
+            (job,) = list(
+                db.execute(
+                    sa.select(SemanticJob).where(SemanticJob.context_id == context)
+                ).scalars()
+            )
+            assert job.wave_id == report.wave_id and job.wave_id != waiting
+            wave = db.get(FamilyWave, report.wave_id)
+            assert wave.asked_count == 1 and wave.deferred_context_ids == []

@@ -172,7 +172,8 @@ function outcomesOf(counts: WaveCounts, links: OutcomeLinks): Outcome[] {
     counts.held > 0
       ? { key: "held", count: counts.held, label: "ждут решения по приватности", note: "задания в очереди «Ошибки»" }
       : null,
-    { key: "budget", count: counts.budget_wait, label: "ждут бюджета" },
+    counts.sending > 0 ? { key: "sending", count: counts.sending, label: "в очереди на отправку" } : null,
+    counts.budget_wait > 0 ? { key: "budget", count: counts.budget_wait, label: "ждут бюджета" } : null,
     { key: "confirmed", count: counts.confirmed, label: "без изменений", note: "ИИ подтвердил прежнюю семью" },
   ];
   return rows.filter((row): row is Outcome => row !== null);

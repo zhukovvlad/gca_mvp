@@ -127,7 +127,6 @@ describe("WaveSummarySheet — строки исходов", () => {
     expect(outcome("doubt")).toHaveTextContent("семья осталась прежней, ИИ предлагал другую ниже порога");
     expect(outcome("yielded")).toHaveTextContent("1уступил вашему решению");
     expect(outcome("yielded")).toHaveTextContent("у контекста уже ждёт ваша смена семьи");
-    expect(outcome("budget")).toHaveTextContent("0ждут бюджета");
     expect(outcome("confirmed")).toHaveTextContent("258без изменений");
     expect(outcome("confirmed")).toHaveTextContent("ИИ подтвердил прежнюю семью");
   });
@@ -141,6 +140,29 @@ describe("WaveSummarySheet — строки исходов", () => {
     ).toBe(false);
     expect(outcome("unapplied")).toHaveTextContent("3");
     expect(outcome("stale")).toHaveTextContent("2");
+  });
+});
+
+describe("WaveSummarySheet — очередь на отправку и бюджет", () => {
+  const has = (key: string) =>
+    screen.getAllByTestId("wave-outcome").some((el) => el.getAttribute("data-outcome") === key);
+
+  it("задания в очереди без блокировки — «в очереди на отправку», без «ждут бюджета»", async () => {
+    renderSheet(waveSummaryFixture({ counts: { sending: 3, budget_wait: 0 } }));
+    await panel();
+
+    expect(outcome("sending")).toHaveTextContent("3в очереди на отправку");
+    expect(has("budget")).toBe(false);
+    expect(screen.queryByText("ждут бюджета")).not.toBeInTheDocument();
+  });
+
+  it("задания при блокировке бюджета — «ждут бюджета», без «в очереди на отправку»", async () => {
+    renderSheet(waveSummaryFixture({ counts: { sending: 0, budget_wait: 2 } }));
+    await panel();
+
+    expect(outcome("budget")).toHaveTextContent("2ждут бюджета");
+    expect(has("sending")).toBe(false);
+    expect(screen.queryByText("в очереди на отправку")).not.toBeInTheDocument();
   });
 });
 

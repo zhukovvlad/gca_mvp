@@ -257,6 +257,56 @@ def _attach_jobs(db: Session, wave: FamilyWave, jobs: list[SemanticJob]) -> None
         )
 
 
+def _handed_over(db: Session, wave: FamilyWave, context_ids: list[int]) -> set[int]:
+    """Контексты списка, чья нынешняя единица (`NULL` сопоставляется с `NULL`) имеет более новую
+    волну: `waiting` (её план ещё впереди) либо `running`, начатую позже `wave` по паре
+    `(started_at, id)`. Сравнение по одному `id` неверно: ревизия создаётся `running` с новым
+    `id`, пока у единицы ждёт более старая волна. Один запрос на весь список."""
+    newer = (
+        sa.select(sa.literal(1))
+        .select_from(FamilyWave)
+        .where(
+            FamilyWave.unit_id.is_not_distinct_from(CatalogPosition.unit_id),
+            sa.or_(
+                FamilyWave.status == "waiting",
+                sa.and_(
+                    FamilyWave.status == "running",
+                    sa.tuple_(FamilyWave.started_at, FamilyWave.id)
+                    > sa.tuple_(sa.literal(wave.started_at), sa.literal(wave.id)),
+                ),
+            ),
+        )
+        .exists()
+    )
+    return set(
+        db.execute(
+            sa.select(CatalogContext.id)
+            .join(ContextBucket, ContextBucket.id == CatalogContext.bucket_id)
+            .join(CatalogPosition, CatalogPosition.id == ContextBucket.catalog_position_id)
+            .where(CatalogContext.id.in_(context_ids), newer)
+        ).scalars()
+    )
+
+
+def _newer_owner_ids(db: Session, wave: FamilyWave, owner_ids: set[int]) -> set[int]:
+    """Среди волн `owner_ids` — более новые, чем `wave`: `waiting` либо начатые (`running`,
+    `done`) позже по паре `(started_at, id)`."""
+    if not owner_ids:
+        return set()
+    rows = db.execute(
+        sa.select(FamilyWave.id, FamilyWave.status, FamilyWave.started_at).where(
+            FamilyWave.id.in_(owner_ids)
+        )
+    ).all()
+    mine = (wave.started_at, wave.id)
+    return {
+        row.id
+        for row in rows
+        if row.status == "waiting"
+        or (row.started_at is not None and (row.started_at, row.id) > mine)
+    }
+
+
 def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> LaunchOutcome:
     """Доисполняет `deferred_context_ids` волны (волна `running` под `FOR NO KEY UPDATE` у вызывающего):
     сверка только подсказок с замком живых заданий текущего отпечатка, исход по заданию,
@@ -266,6 +316,14 @@ def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> L
     при `planned = 0` и пустом списке волна — `done`."""
     pending = sorted(set(wave.deferred_context_ids))
     outcome = LaunchOutcome(pinned=wave.pinned_count or 0)
+    if pending:
+        # Передача новой волне (§6.2, шаг 5; ревизии не касается): контекст, чья нынешняя единица
+        # имеет более новую волну (ждущую или начатую позже), уходит из списка без исхода, иначе
+        # сверка поставила бы задание по свежему отпечатку раньше тихого окна новой волны.
+        handed = _handed_over(db, wave, pending) if wave.kind != "revision" else set()
+        if handed:
+            pending = [cid for cid in pending if cid not in handed]
+            wave.deferred_context_ids = pending
     if pending:
         report = reconcile_semantic_jobs(
             db, pending, cap=NO_CAP, source=source,
@@ -303,6 +361,10 @@ def _classify(db: Session, wave: FamilyWave, context_ids: list[int], report):
         .execution_options(populate_existing=True)
     ).scalars()
     current = {job.context_id: job for job in jobs if job.request_hash == hashes[job.context_id]}
+    newer_owners = _newer_owner_ids(
+        db, wave,
+        {job.wave_id for job in current.values() if job.wave_id not in (None, wave.id)},
+    )
     asked: list[SemanticJob] = []
     attached: list[SemanticJob] = []
     answered = errors = declined = 0
@@ -313,6 +375,12 @@ def _classify(db: Session, wave: FamilyWave, context_ids: list[int], report):
         job = current.get(context_id)
         if job is None:
             remaining.append(context_id)  # вставку пропустила `_free_parents`
+        elif (
+            job.id not in report.suggestion_enqueued_ids
+            and job.wave_id in newer_owners
+            and job.wave_generation == job.retry_generation
+        ):
+            continue  # задание держит более новая волна: владелец и попытки остаются за ней
         elif job.id in report.suggestion_enqueued_ids:
             asked.append(job)
         elif job.status in (
@@ -583,6 +651,7 @@ class WaveCounts(TypedDict):
     skipped_answered: int
     skipped_error: int
     skipped_declined: int
+    sending: int
     budget_wait: int
     held: int
 
@@ -646,15 +715,18 @@ def _blank_counts(wave: FamilyWave) -> WaveCounts:
         doubt=0, yielded=0, unfit=0, confirmed=0, unapplied=0, stale=0,
         asked=wave.asked_count or 0, attached=wave.attached_count or 0,
         skipped_answered=wave.skipped_answered or 0, skipped_error=wave.skipped_error or 0,
-        skipped_declined=wave.skipped_declined or 0, budget_wait=0, held=0,
+        skipped_declined=wave.skipped_declined or 0, sending=0, budget_wait=0, held=0,
     )
 
 
-def wave_counts(db: Session, waves: Sequence[FamilyWave]) -> dict[int, WaveCounts]:
+def wave_counts(
+    db: Session, waves: Sequence[FamilyWave], *, blocked: bool
+) -> dict[int, WaveCounts]:
     """Разбивка сводки (§6.5; план 2, «Разбивка сводки») по волнам одним набором запросов.
 
     Расход и ответы - по попыткам с `wave_id` волны; текущая работа (`budget_wait`, `held`) - по
-    заданиям волны её поколения; исходы плана - столбцы самой волны. Каждый ответ волны
+    заданиям волны её поколения (`pending` - `budget_wait` при `blocked`, иначе
+    `sending`); исходы плана - столбцы самой волны. Каждый ответ волны
     (предложение, чья попытка несёт `wave_id`) считается один раз: решённый правилом с записью
     журнала - по записи (отменённая не считается), без записи (`auto_accepted`) - `confirmed`,
     решённый человеком - только в `checked`, опубликованный без решения - `unapplied` по
@@ -689,7 +761,8 @@ def wave_counts(db: Session, waves: Sequence[FamilyWave]) -> dict[int, WaveCount
         .group_by(SemanticJob.wave_id, SemanticJob.status)
     ).all()
     for wave_id, status, count in jobs:
-        key = "budget_wait" if status == SemanticJobStatus.pending.value else "held"
+        pending_key = "budget_wait" if blocked else "sending"
+        key = pending_key if status == SemanticJobStatus.pending.value else "held"
         result[wave_id][key] = count
     _count_answers(db, ids, result)
     return result
@@ -796,13 +869,13 @@ def _unit_codes(db: Session, waves: Sequence[FamilyWave]) -> dict[int, str]:
 def _infos(
     db: Session, waves: Sequence[FamilyWave], *, now: datetime
 ) -> list[WaveInfo]:
-    counts = wave_counts(db, waves)
-    codes = _unit_codes(db, waves)
     blocked = _budget_blocks(db, now) if any(w.status == "running" for w in waves) else False
+    counts = wave_counts(db, waves, blocked=blocked)
+    codes = _unit_codes(db, waves)
     infos: list[WaveInfo] = []
     for wave in waves:
         state = wave.status
-        if state == "running" and blocked:
+        if state == "running" and blocked and counts[wave.id]["budget_wait"] > 0:
             state = "budget"
         infos.append(
             WaveInfo(
@@ -828,7 +901,7 @@ def wave_infos(db: Session, *, now: datetime) -> list[WaveInfo]:
     (`waiting`, `running`, в том числе `budget`); последняя `done` - только если незавершённых у
     единицы нет и она завершилась за последние семь дней. Отменённые не показываются. Порядок:
     по единице, внутри - идущая раньше ждущей. `budget` - `running` при действующей паузе по
-    времени или исчерпанном суточном бюджете."""
+    времени или исчерпанном суточном бюджете и заданиях волны в `pending`."""
     unit_key = sa.func.coalesce(FamilyWave.unit_id, sa.literal_column("-1"))
     rows = db.execute(
         sa.select(FamilyWave)

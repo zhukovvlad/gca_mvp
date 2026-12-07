@@ -4423,6 +4423,7 @@ export function waveCountsFixture(overrides: Partial<WaveCounts> = {}): WaveCoun
     skipped_answered: 0,
     skipped_error: 0,
     skipped_declined: 0,
+    sending: 0,
     budget_wait: 0,
     held: 0,
     ...overrides,
