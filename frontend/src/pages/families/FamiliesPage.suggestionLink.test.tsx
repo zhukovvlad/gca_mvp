@@ -361,6 +361,21 @@ describe("FamiliesPage: заметка «не найдено» и жизнь ц�
     expect(screen.queryByTestId("zone-entry-card")).not.toBeInTheDocument();
   });
 
+  it("?tab=suggestions&queue=change открывает «Смену семьи» (закрывает долг №81)", async () => {
+    renderAt("/families?tab=suggestions&queue=change");
+
+    expect(screen.getByRole("tab", { name: "Предложения" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Смена семьи/ })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByTestId("queue-note")).toHaveTextContent("уверенно возражает вашему решению");
+  });
+
+  it("?tab=suggestions&queue=list&unit=5 открывает очередь с отбором единицы", async () => {
+    renderAt("/families?tab=suggestions&queue=list&unit=5");
+
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Единица" })).toHaveTextContent("м²"));
+    expect(new URLSearchParams(handlerState.suggestionsRequests.at(-1)).get("unit")).toBe("5");
+  });
+
   it("вход без контекста: смена адреса на queue=new меняет очередь", async () => {
     const user = userEvent.setup();
     renderWithProviders(

@@ -73,7 +73,7 @@ function cardOf(title: string) {
 }
 
 const activateButton = () =>
-  screen.getByRole("button", { name: "Активировать отмеченные и перезапросить «м³»…" });
+  screen.getByRole("button", { name: "Активировать отмеченные" });
 
 describe("DiscoveryDrafts — ожидание действий", () => {
   it("«Активировать»: кнопка занята, отметки и действия экрана заблокированы; ответ пришёл — снова доступны", async () => {

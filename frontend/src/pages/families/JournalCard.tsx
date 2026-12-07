@@ -24,6 +24,7 @@ import {
   useJournalRestore,
   useJournalResplit,
   useJournalUndo,
+  useUnits,
 } from "@/services/queries";
 import type {
   JournalContextDetail,
@@ -40,6 +41,7 @@ import {
   JOURNAL_RESPLIT_LEVELS,
   journalLockedLabel,
   journalRefusalLabel,
+  waveTag,
 } from "./labels";
 import { ListSkeleton } from "./pending";
 
@@ -83,6 +85,8 @@ function undoOutcomeLabel(pinned: boolean, viaPending: boolean): string {
  */
 function FamilyCardBody({ item }: { item: JournalItemDetail }) {
   const change = item.change as NonNullable<JournalItemDetail["change"]>;
+  const unitsQ = useUnits();
+  const symbolOf = (code: string) => unitsQ.data?.find((u) => u.code === code)?.symbol ?? code;
   const undo = useJournalUndo();
   const restore = useJournalRestore();
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -118,6 +122,7 @@ function FamilyCardBody({ item }: { item: JournalItemDetail }) {
           </span>
         )}
         <span className="tabular-nums">{formatDateTime(item.created_at)}</span>
+        {item.wave != null && <span>{waveTag(item.wave, symbolOf)}</span>}
       </div>
 
       <h3 className="text-[15px] leading-snug font-semibold text-fg">{item.context?.title ?? "Контекст"}</h3>

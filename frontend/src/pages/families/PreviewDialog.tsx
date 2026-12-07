@@ -38,7 +38,7 @@ const PREVIEW_CHANGED_NOTICE =
 function titleOf(target: PreviewTarget, unitLabel: string): string {
   switch (target.kind) {
     case "unit":
-      return `Перезапросить ${unitLabel}?`;
+      return `Ревизия единицы ${unitLabel}`;
     case "config":
       return "Перезапросить всё?";
     case "batch":
@@ -51,7 +51,7 @@ function titleOf(target: PreviewTarget, unitLabel: string): string {
 function descriptionOf(target: PreviewTarget, unitLabel: string): string {
   switch (target.kind) {
     case "unit":
-      return `Модель заново выберет семью для контекстов единицы ${unitLabel}, у которых нет семьи, назначенной человеком. Подтверждённые контексты не трогаются.`;
+      return `Модель заново ответит, какая семья подходит контекстам единицы ${unitLabel}, у которых нет ответа на текущий список семей. Закреплённое вами назначение не меняется; уверенные ответы по незакреплённым ИИ применит сам.`;
     case "config":
       return "Промпт, модель или параметры изменились: заново будут запрошены все применимые контексты. Подтверждённые человеком не трогаются.";
     case "batch":

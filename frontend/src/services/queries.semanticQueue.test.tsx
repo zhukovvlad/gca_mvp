@@ -157,7 +157,8 @@ describe("useQueueStatus", () => {
           daily_budget_usd: "10",
           claim_paused: null,
           held_batches: [],
-          stale_units: [],
+          waves: [],
+          revision_units: [],
           config_stale: null,
         });
       })
@@ -186,7 +187,8 @@ describe("useQueueStatus", () => {
           daily_budget_usd: "10",
           claim_paused: null,
           held_batches: [],
-          stale_units: [],
+          waves: [],
+          revision_units: [],
           config_stale: null,
         });
       })
@@ -222,7 +224,8 @@ describe("useQueueStatus", () => {
           daily_budget_usd: "10",
           claim_paused: null,
           held_batches: [],
-          stale_units: [],
+          waves: [],
+          revision_units: [],
           config_stale: null,
         });
       })

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { handlerState } from "@/test/handlers";
 import { renderWithProviders } from "@/test/utils";
+import { waveInfoFixture, waveSummaryFixture } from "@/test/fixtures";
 import type { HeldBatchInfo, QueueStatus } from "@/types/domain";
 
 import { SuggestionsHeader } from "./SuggestionsHeader";
@@ -21,7 +22,8 @@ function status(overrides: Partial<QueueStatus> = {}): QueueStatus {
     claim_paused: null,
     budget_pause: null,
     held_batches: [],
-    stale_units: [],
+    waves: [],
+    revision_units: [],
     config_stale: null,
     catalog_to_review: 0,
     catalog_position: 0,
@@ -48,7 +50,7 @@ function heldBatch(overrides: Partial<HeldBatchInfo> = {}): HeldBatchInfo {
   };
 }
 
-const BANNER_IDS = ["banner-paused", "banner-held", "banner-config", "banner-stale-unit"] as const;
+const BANNER_IDS = ["banner-paused", "banner-held", "banner-config"] as const;
 
 function shownBanners(): string[] {
   return BANNER_IDS.filter((id) => screen.queryAllByTestId(id).length > 0);
@@ -95,7 +97,6 @@ describe("SuggestionsHeader — плашки, каждая при своём у�
     ["остановка захвата", status({ claim_paused: { reason: "reserve_exceeded", attempt_id: 5, paused_at: "2026-09-28T09:00:00+00:00" } }), ["banner-paused"]],
     ["удержанная пачка", status({ held_batches: [heldBatch()] }), ["banner-held"]],
     ["конфигурация изменена", status({ config_stale: { stale_count: 12, prompt_version_current: 4 } }), ["banner-config"]],
-    ["список семей единицы изменён", status({ stale_units: [{ unit_id: 5, unit_code: "M2", stale_count: 82 }] }), ["banner-stale-unit"]],
   ])("%s: одно условие — ровно своя плашка", (_name, input, expected) => {
     renderWithProviders(<SuggestionsHeader status={input} onPreview={vi.fn()} />);
     expect(shownBanners()).toEqual(expected);
@@ -186,58 +187,78 @@ describe("SuggestionsHeader — плашки, каждая при своём у�
     expect(onPreview).toHaveBeenCalledWith({ kind: "config" });
   });
 
-  it("«Список семей единицы изменён»: подпись единицы символом, кнопка открывает preview этой единицы", async () => {
-    const user = userEvent.setup();
-    const onPreview = vi.fn();
-    renderWithProviders(
-      <SuggestionsHeader
-        status={status({ stale_units: [{ unit_id: 5, unit_code: "M2", stale_count: 82 }] })}
-        onPreview={onPreview}
-      />
-    );
-
-    // Символ приходит из справочника единиц, поэтому плашка появляется с кнопкой сразу,
-    // а подпись дозагружается: ждём символ.
-    const button = await screen.findByRole("button", { name: "Перезапросить м²…" });
-    const banner = screen.getByTestId("banner-stale-unit");
-    expect(banner).toHaveTextContent("м²: список семей изменён, к перезапросу 82 контекста");
-    await user.click(button);
-    expect(onPreview).toHaveBeenCalledWith({ kind: "unit", unitId: 5, unitCode: "M2" }, "м²");
-  });
-
-  it("устаревшие «без единицы» и единица — две плашки; «без единицы» шлёт unitId null", async () => {
-    const user = userEvent.setup();
-    const onPreview = vi.fn();
-    renderWithProviders(
-      <SuggestionsHeader
-        status={status({
-          stale_units: [
-            { unit_id: null, unit_code: null, stale_count: 3 },
-            { unit_id: 3, unit_code: "M3", stale_count: 1 },
-          ],
-        })}
-        onPreview={onPreview}
-      />
-    );
-
-    expect(screen.getAllByTestId("banner-stale-unit")).toHaveLength(2);
-    await user.click(screen.getByRole("button", { name: "Перезапросить без единицы…" }));
-    expect(onPreview).toHaveBeenCalledWith({ kind: "unit", unitId: null, unitCode: null }, "без единицы");
-  });
-
-  it("все четыре условия сразу — четыре вида плашек", () => {
+  it("все три условия сразу — три вида плашек", () => {
     renderWithProviders(
       <SuggestionsHeader
         status={status({
           claim_paused: { reason: "reserve_exceeded", attempt_id: 5, paused_at: "2026-09-28T09:00:00+00:00" },
           held_batches: [heldBatch()],
           config_stale: { stale_count: 12, prompt_version_current: 4 },
-          stale_units: [{ unit_id: 5, unit_code: "M2", stale_count: 82 }],
         })}
         onPreview={vi.fn()}
       />
     );
     expect(shownBanners()).toEqual([...BANNER_IDS]);
+  });
+});
+
+describe("SuggestionsHeader — «Пересмотр семей» вместо баннера «список семей изменён»", () => {
+  it("баннера «список семей изменён» нет ни при каких данных статуса", () => {
+    renderWithProviders(
+      <SuggestionsHeader
+        status={status({
+          waves: [waveInfoFixture(), waveInfoFixture({ wave_id: 12, unit_id: 5, unit_code: "M2", state: "done" })],
+          revision_units: [{ unit_id: 5, unit_code: "M2", unanswered: 82 }],
+          config_stale: { stale_count: 12, prompt_version_current: 4 },
+        })}
+        onPreview={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByTestId("banner-stale-unit")).not.toBeInTheDocument();
+    expect(screen.queryByText(/список семей изменён/)).not.toBeInTheDocument();
+    // «Конфигурация изменена…» на месте: её кнопка — «Перезапросить всё…».
+    expect(screen.getByRole("button", { name: "Перезапросить всё…" })).toBeInTheDocument();
+    expect(screen.getByTestId("banner-config")).toHaveTextContent("Конфигурация изменена");
+  });
+
+  it("пустой waves — блока нет", () => {
+    renderWithProviders(<SuggestionsHeader status={status()} onPreview={vi.fn()} />);
+    expect(screen.queryByTestId("waves-block")).not.toBeInTheDocument();
+  });
+
+  it("непустой waves — блок со строкой на единицу, бюджетная пауза доходит до строки", () => {
+    const until = "2026-12-05T00:00:00+00:00";
+    renderWithProviders(
+      <SuggestionsHeader
+        status={status({
+          waves: [waveInfoFixture({ state: "budget", planned: 100, answered: 40 })],
+          budget_pause: { until, source: "openrouter_key_limit", limit_usd: null, spend_usd: null, attempt_id: 3 },
+        })}
+        onPreview={vi.fn()}
+      />
+    );
+
+    const row = within(screen.getByTestId("waves-block")).getByTestId("wave-row");
+    expect(row).toHaveTextContent("Ждёт бюджета");
+    expect(row).toHaveTextContent("осталось 60 из 100");
+    expect(row).toHaveTextContent("продолжим");
+  });
+
+  it("«Сводка» открывает панель этой волны", async () => {
+    const user = userEvent.setup();
+    handlerState.waveSummaries[12] = waveSummaryFixture();
+    renderWithProviders(
+      <SuggestionsHeader
+        status={status({ waves: [waveInfoFixture({ wave_id: 12, unit_id: 5, unit_code: "M2", state: "done" })] })}
+        onPreview={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: "Сводка" }));
+
+    expect(await screen.findByRole("dialog", { name: "Пересмотр семей м²" })).toBeInTheDocument();
+    expect(handlerState.waveRequests).toEqual(["summary:12"]);
   });
 });
 

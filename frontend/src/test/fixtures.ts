@@ -10,6 +10,9 @@ import type {
   SuspiciousCounts,
   SuspiciousLinesResponse,
   ExcludedAnalog,
+  WaveCounts,
+  WaveInfo,
+  WaveSummary,
   MarkView,
   InflationSeries,
   InflationSeriesValue,
@@ -4395,3 +4398,110 @@ export const sampleContractLineOrigin: NonNullable<ContractLine["origin"]> = {
   kp_rate: "22",
   target_month: "2025-08",
 };
+
+/** Разбивка сводки волны: нули, поверх — то, что нужно сцене. */
+export function waveCountsFixture(overrides: Partial<WaveCounts> = {}): WaveCounts {
+  return {
+    requests: 0,
+    cost_usd: "0",
+    checked: 0,
+    pinned: 0,
+    assigned: 0,
+    changed: 0,
+    pending: 0,
+    queued: 0,
+    queued_no_family: 0,
+    queued_objection: 0,
+    doubt: 0,
+    yielded: 0,
+    unfit: 0,
+    confirmed: 0,
+    unapplied: 0,
+    stale: 0,
+    asked: 0,
+    attached: 0,
+    skipped_answered: 0,
+    skipped_error: 0,
+    skipped_declined: 0,
+    budget_wait: 0,
+    held: 0,
+    ...overrides,
+  };
+}
+
+/** Волна единицы в статусе: по умолчанию идёт, 1 246 из 2 010 (макет пересмотра семей); единицы — из справочника тестов (`м³`, `м²`). */
+export function waveInfoFixture(
+  overrides: Partial<Omit<WaveInfo, "counts">> & { counts?: Partial<WaveCounts> } = {}
+): WaveInfo {
+  const { counts, ...rest } = overrides;
+  return {
+    wave_id: 11,
+    unit_id: 3,
+    unit_code: "M3",
+    kind: "auto",
+    state: "running",
+    last_edit_at: "2026-12-04T10:56:00+00:00",
+    due_at: "2026-12-04T11:01:00+00:00",
+    started_at: "2026-12-04T11:02:00+00:00",
+    finished_at: null,
+    planned: 2010,
+    answered: 1246,
+    ...rest,
+    counts: waveCountsFixture({ checked: rest.answered ?? 1246, changed: 21, queued: 2, doubt: 17, ...counts }),
+  };
+}
+
+/** Сводка волны по макету: готова, 292 проверено, откат допустим. */
+export function waveSummaryFixture(
+  overrides: Partial<Omit<WaveSummary, "counts">> & { counts?: Partial<WaveCounts> } = {}
+): WaveSummary {
+  const { counts, ...rest } = overrides;
+  return {
+    wave_id: 12,
+    unit_id: 5,
+    unit_code: "M2",
+    kind: "auto",
+    state: "done",
+    last_edit_at: "2026-12-04T10:56:00+00:00",
+    due_at: "2026-12-04T11:01:00+00:00",
+    started_at: "2026-12-04T11:02:00+00:00",
+    finished_at: "2026-12-04T11:20:00+00:00",
+    planned: 292,
+    answered: 292,
+    edits: [
+      {
+        event_id: 501,
+        event_type: "family_activated",
+        family_id: 811,
+        family_title: "Монтаж водосточных желобов",
+        created_at: "2026-12-04T10:41:00+00:00",
+      },
+      {
+        event_id: 502,
+        event_type: "family_updated",
+        family_id: 812,
+        family_title: "Монтаж ограждений",
+        created_at: "2026-12-04T10:56:00+00:00",
+      },
+    ],
+    rollback: { allowed: true, reason: null, count: 0 },
+    undoable: 19,
+    ...rest,
+    counts: waveCountsFixture({
+      requests: 292,
+      cost_usd: "0.41",
+      checked: 292,
+      pinned: 4,
+      assigned: 12,
+      changed: 7,
+      pending: 2,
+      queued: 3,
+      queued_no_family: 2,
+      queued_objection: 1,
+      doubt: 9,
+      yielded: 1,
+      confirmed: 258,
+      ...counts,
+    }),
+  };
+}

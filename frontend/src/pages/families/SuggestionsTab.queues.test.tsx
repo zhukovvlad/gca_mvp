@@ -101,7 +101,7 @@ describe("SuggestionsTab — переключатель очередей", () =>
 });
 
 describe("SuggestionsTab — решения в очередях «Новая» и «Ошибки»", () => {
-  it("«Завести семью…»: строка уходит из очереди, счётчик убывает, в шапке — «список семей изменён»", async () => {
+  it("«Завести семью…»: строка уходит из очереди, счётчик убывает, баннера «список семей изменён» нет", async () => {
     const user = userEvent.setup();
     const { invalidate } = await renderTab();
     await openQueue(user, /Новая/);
@@ -121,7 +121,8 @@ describe("SuggestionsTab — решения в очередях «Новая» �
     await waitFor(() => expect(screen.getAllByTestId("new-row")).toHaveLength(3));
     expect(screen.queryByText(/Гидрошпонка ТЕХНОНИКОЛЬ/)).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Новая/ })).toHaveTextContent("3");
-    expect(await screen.findByTestId("banner-stale-unit")).toHaveTextContent("список семей изменён");
+    expect(screen.queryByTestId("banner-stale-unit")).not.toBeInTheDocument();
+    expect(screen.queryByText(/список семей изменён/)).not.toBeInTheDocument();
     expect(invalidatedKeys(invalidate)).toEqual(
       expect.arrayContaining([
         JSON.stringify(["semantic-queue","suggestions"]),
@@ -490,5 +491,126 @@ describe("SuggestionsTab — пересмотр семей: пояснения �
     const rows = screen.getAllByTestId("new-row");
     expect(within(rows[0]).getByTestId("row-stale-note")).toHaveTextContent("Ответ дан на прежней конфигурации");
     expect(within(rows[1]).queryByTestId("row-stale-note")).not.toBeInTheDocument();
+  });
+});
+
+describe("SuggestionsTab — «Ревизия единицы…»", () => {
+  const REVISION_UNITS = [
+    { unit_id: 5, unit_code: "M2", unanswered: 82 },
+    { unit_id: 3, unit_code: "M3", unanswered: 1 },
+    { unit_id: null, unit_code: null, unanswered: 3 },
+  ];
+
+  it("кнопка стоит справа от отборов и несёт число единиц из revision_units", async () => {
+    handlerState.queueStatus.revision_units = REVISION_UNITS;
+    await renderTab();
+
+    const button = await screen.findByRole("button", { name: /Ревизия единицы…/ });
+    expect(button).toHaveTextContent("3");
+    expect(
+      screen.getByLabelText("Единица").compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it("revision_units пуст — кнопка без числа", async () => {
+    await renderTab();
+
+    const button = await screen.findByRole("button", { name: /Ревизия единицы…/ });
+    expect(button.textContent).toBe("Ревизия единицы…");
+  });
+
+  it("окно со списком единиц: «<ед.> — N контекстов без ответа на текущий список семей», склонение по числу", async () => {
+    const user = userEvent.setup();
+    handlerState.queueStatus.revision_units = REVISION_UNITS;
+    await renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /Ревизия единицы…/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Ревизия единицы" });
+    const items = within(dialog).getAllByRole("button", { name: /без ответа на текущий список семей/ });
+    expect(items.map((b) => b.textContent)).toEqual([
+      "м² — 82 контекста без ответа на текущий список семей",
+      "м³ — 1 контекст без ответа на текущий список семей",
+      "без единицы — 3 контекста без ответа на текущий список семей",
+    ]);
+  });
+
+  it("список пуст — так и написано", async () => {
+    const user = userEvent.setup();
+    await renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /Ревизия единицы…/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Ревизия единицы" });
+    expect(within(dialog).getByText("Единиц без точного ответа нет.")).toBeInTheDocument();
+  });
+
+  it("путь «список → единица → предпросмотр» не шлёт подтверждения; подтверждение шлёт id единицы и показанный хэш", async () => {
+    const user = userEvent.setup();
+    handlerState.queueStatus.revision_units = REVISION_UNITS;
+    await renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /Ревизия единицы…/ }));
+    const list = await screen.findByRole("dialog", { name: "Ревизия единицы" });
+    await user.click(within(list).getByRole("button", { name: /^м² — 82/ }));
+
+    const preview = await screen.findByRole("dialog", { name: "Ревизия единицы м²" });
+    await within(preview).findByText(/Ожидаемая цена при попадании в кэш/);
+    expect(handlerState.previewRequests).toEqual(["unit:5"]);
+    // До кнопки подтверждения платного запроса нет.
+    expect(handlerState.reaskConfirmRequests).toEqual([]);
+
+    await waitFor(() => expect(within(preview).getByRole("button", { name: "Поставить в очередь" })).toBeEnabled());
+    await user.click(within(preview).getByRole("button", { name: "Поставить в очередь" }));
+    await waitFor(() =>
+      expect(handlerState.reaskConfirmRequests).toEqual([
+        { path: "/unit-reask", body: { unit_id: 5, preview_hash: "preview-hash-1" } },
+      ])
+    );
+  });
+
+  it("«без единицы» из списка шлёт unit_id null", async () => {
+    const user = userEvent.setup();
+    handlerState.queueStatus.revision_units = REVISION_UNITS;
+    await renderTab();
+
+    await user.click(await screen.findByRole("button", { name: /Ревизия единицы…/ }));
+    const list = await screen.findByRole("dialog", { name: "Ревизия единицы" });
+    await user.click(within(list).getByRole("button", { name: /^без единицы — 3/ }));
+
+    await screen.findByRole("dialog", { name: "Ревизия единицы без единицы" });
+    await waitFor(() => expect(handlerState.previewRequests).toEqual(["unit:null"]));
+  });
+
+  it("единица выбрана в отборе — окно сразу открывает её предпросмотр, без списка", async () => {
+    const user = userEvent.setup();
+    handlerState.queueStatus.revision_units = REVISION_UNITS;
+    await renderTab();
+    await user.click(screen.getByRole("combobox", { name: "Единица" }));
+    await user.click(await screen.findByRole("option", { name: "м³" }));
+
+    await user.click(await screen.findByRole("button", { name: /Ревизия единицы…/ }));
+
+    expect(await screen.findByRole("dialog", { name: "Ревизия единицы м³" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Ревизия единицы" })).not.toBeInTheDocument();
+    await waitFor(() => expect(handlerState.previewRequests).toEqual(["unit:3"]));
+    expect(handlerState.reaskConfirmRequests).toEqual([]);
+  });
+});
+
+describe("SuggestionsTab — вход по адресу", () => {
+  it("initialQueue=change открывает «Смену семьи» и пояснение этой очереди", async () => {
+    renderWithProviders(<SuggestionsTab initialQueue="change" />);
+
+    expect(await screen.findByTestId("queue-note")).toHaveTextContent("уверенно возражает вашему решению");
+    expect(screen.getByRole("tab", { name: /Смена семьи/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("initialUnit из адреса выставляет отбор единицы", async () => {
+    renderWithProviders(<SuggestionsTab initialQueue="list" initialUnit={3} />);
+
+    await screen.findAllByTestId("suggestion-group");
+    expect(screen.getByRole("combobox", { name: "Единица" })).toHaveTextContent("м³");
+    expect(new URLSearchParams(handlerState.suggestionsRequests.at(-1)).get("unit")).toBe("3");
   });
 });

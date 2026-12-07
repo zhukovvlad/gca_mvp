@@ -142,7 +142,7 @@ describe("DiscoveryBlock — выбор человека и смена откр�
       "Работа"
     );
     await user.click(
-      screen.getByRole("button", { name: "Активировать отмеченные и перезапросить «м³»…" })
+      screen.getByRole("button", { name: "Активировать отмеченные" })
     );
     await waitFor(() => expect(handlerState.discovery.activateRequests).toHaveLength(1));
     expect(handlerState.discovery.activateRequests[0]).toEqual({

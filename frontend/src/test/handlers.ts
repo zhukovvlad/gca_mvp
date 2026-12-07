@@ -107,6 +107,8 @@ import type {
   WorkCategoryPathEntry,
   WorkType,
   WorkFamily,
+  WaveRollbackPreview,
+  WaveSummary,
 } from "@/types/domain";
 
 /**
@@ -645,6 +647,15 @@ interface HandlerState {
    */
   suggestionGroups: SuggestionGroup[];
   queueStatus: QueueStatus;
+  /**
+   * Волны пересмотра семей (`/semantic/waves/:id`): сводки по id; обращения по порядку —
+   * `summary:<id>`, `start-now:<id>`, `rollback-preview:<id>`, `rollback:<id>:<hash>`.
+   */
+  waveSummaries: Record<number, WaveSummary>;
+  waveRequests: string[];
+  waveRollbackPreview: WaveRollbackPreview;
+  /** Сколько ближайших подтверждений отката получат `409 preview_changed` (хэш после этого меняется). */
+  waveRollbackConflictsLeft: number;
   /** Строки запроса (`?queue=list&unit=…`) каждого `GET /suggestions`. */
   suggestionsRequests: string[];
   /** Очередь «Новая» (`queue=new`) — мутируемая: «Завести семью…» убирает строку. */
@@ -1162,6 +1173,10 @@ function initialUnitHoldGroups(): UnitHoldGroup[] {
   ];
 }
 
+function initialWaveRollbackPreview(): WaveRollbackPreview {
+  return { undone: 19, locked_human: 1, locked_later_ai: 0, locked_state_changed: 0, preview_hash: "rollback-hash-1" };
+}
+
 function initialQueueStatus(): QueueStatus {
   return {
     spent_24h_usd: "4.2",
@@ -1169,7 +1184,8 @@ function initialQueueStatus(): QueueStatus {
     claim_paused: null,
     budget_pause: null,
     held_batches: [],
-    stale_units: [],
+    waves: [],
+    revision_units: [],
     config_stale: null,
     catalog_to_review: 1384,
     catalog_position: 210,
@@ -2239,6 +2255,10 @@ export const handlerState: HandlerState = {
   groupMemberIdsRequests: [],
   suggestionGroups: initialSuggestionGroups(),
   queueStatus: initialQueueStatus(),
+  waveSummaries: {},
+  waveRequests: [],
+  waveRollbackPreview: initialWaveRollbackPreview(),
+  waveRollbackConflictsLeft: 0,
   suggestionsRequests: [],
   newRows: initialNewRows(),
   errorJobs: initialErrorJobs(),
@@ -2438,6 +2458,8 @@ function journalMatches(item: JournalItemDetail, params: URLSearchParams): boole
   if (familyId !== null && String(item.family.id) !== familyId) return false;
   const state = params.get("state");
   if (state !== null && item.state !== state) return false;
+  const waveId = params.get("wave_id");
+  if (waveId !== null && String(item.wave?.wave_id) !== waveId) return false;
   const q = (params.get("q") ?? "").toLowerCase();
   if (q !== "") {
     const haystack = [item.text ?? "", item.family.title, ...item.summary_values].join(" ").toLowerCase();
@@ -2800,6 +2822,11 @@ function nextPreview(): ReaskPreview {
   };
 }
 
+/** Кодированный отказ волны: поля контекста лежат рядом с `code` (как у прочих отказов `semantic`). */
+function waveRefusal(code: string, status: number, context: Record<string, unknown> = {}) {
+  return HttpResponse.json({ detail: { code, message: code, ...context } }, { status });
+}
+
 function reaskConfirmResponse(path: string, body: Record<string, unknown>) {
   handlerState.reaskConfirmRequests.push({ path, body });
   if (handlerState.reaskConflictsLeft > 0) {
@@ -2809,7 +2836,8 @@ function reaskConfirmResponse(path: string, body: Record<string, unknown>) {
       { status: 409 }
     );
   }
-  return HttpResponse.json({ enqueued: 1 });
+  // Форма ответа ревизии (`unit-reask`); прочие подтверждения форму не разбирают.
+  return HttpResponse.json({ created: 1, revived: 0, cancelled: 0, republished: 0, unpublished: 0, held_batch_id: null, wave_id: 31, enqueued: 1 });
 }
 
 /** Отказ `409 job_changed`; каждый такой ответ считается — повтор запроса виден тесту. */
@@ -2951,6 +2979,10 @@ export function resetHandlerState() {
   handlerState.groupMemberIdsRequests = [];
   handlerState.suggestionGroups = initialSuggestionGroups();
   handlerState.queueStatus = initialQueueStatus();
+  handlerState.waveSummaries = {};
+  handlerState.waveRequests = [];
+  handlerState.waveRollbackPreview = initialWaveRollbackPreview();
+  handlerState.waveRollbackConflictsLeft = 0;
   handlerState.suggestionsRequests = [];
   handlerState.newRows = initialNewRows();
   handlerState.errorJobs = initialErrorJobs();
@@ -6007,16 +6039,7 @@ export const handlers = [
         { status: 409 }
       );
     }
-    const row = handlerState.newRows.find((r) => r.suggestion_id === id);
     handlerState.newRows = handlerState.newRows.filter((r) => r.suggestion_id !== id);
-    // Сервер помечает единицу «список семей изменён» — приходит со статусом шапки.
-    if (row && !handlerState.queueStatus.stale_units.some((u) => u.unit_code === row.unit_code)) {
-      handlerState.queueStatus.stale_units.push({
-        unit_id: row.unit_code === "M2" ? 5 : null,
-        unit_code: row.unit_code,
-        stale_count: 82,
-      });
-    }
     return HttpResponse.json({ suggestion_id: id, decision: "family_created", family_id: 900 });
   }),
 
@@ -6220,7 +6243,6 @@ export const handlers = [
       categories_skipped: [],
       not_work_applied: body.not_work_context_ids,
       not_work_skipped: [],
-      reask_unit_id: view?.unit_id ?? null,
     };
     if (view) {
       // Как сервер: активированные черновики уходят в «активированные», применённые строки и пары
@@ -6249,6 +6271,60 @@ export const handlers = [
     const body = (await request.json()) as { unit_id: number | null };
     handlerState.previewRequests.push(`unit:${body.unit_id}`);
     return HttpResponse.json(nextPreview());
+  }),
+  http.get("/api/v1/semantic/waves/:id", ({ params }) => {
+    const id = Number(params.id);
+    handlerState.waveRequests.push(`summary:${id}`);
+    const summary = handlerState.waveSummaries[id];
+    if (!summary) return waveRefusal("wave_not_found", 404);
+    return HttpResponse.json(summary);
+  }),
+  http.post("/api/v1/semantic/waves/:id/start-now", ({ params }) => {
+    const id = Number(params.id);
+    handlerState.waveRequests.push(`start-now:${id}`);
+    const summary = handlerState.waveSummaries[id];
+    if (!summary) return waveRefusal("wave_not_found", 404);
+    if (summary.state !== "waiting") return waveRefusal("wave_not_waiting", 409);
+    // Как сервер: ждущая волна становится идущей, статус перечитывается уже с ней.
+    summary.state = "running";
+    summary.started_at = new Date().toISOString();
+    const inStatus = handlerState.queueStatus.waves.find((w) => w.wave_id === id);
+    if (inStatus) {
+      inStatus.state = "running";
+      inStatus.started_at = summary.started_at;
+    }
+    return HttpResponse.json(summary);
+  }),
+  http.post("/api/v1/semantic/waves/:id/rollback/preview", ({ params }) => {
+    const id = Number(params.id);
+    handlerState.waveRequests.push(`rollback-preview:${id}`);
+    const summary = handlerState.waveSummaries[id];
+    if (!summary) return waveRefusal("wave_not_found", 404);
+    if (!summary.rollback.allowed) {
+      return waveRefusal("wave_rollback_busy", 409, {
+        reason: summary.rollback.reason,
+        count: summary.rollback.count,
+      });
+    }
+    return HttpResponse.json(handlerState.waveRollbackPreview);
+  }),
+  http.post("/api/v1/semantic/waves/:id/rollback", async ({ params, request }) => {
+    const id = Number(params.id);
+    const body = (await request.json()) as { preview_hash: string };
+    handlerState.waveRequests.push(`rollback:${id}:${body.preview_hash}`);
+    if (!handlerState.waveSummaries[id]) return waveRefusal("wave_not_found", 404);
+    if (handlerState.waveRollbackConflictsLeft > 0) {
+      handlerState.waveRollbackConflictsLeft -= 1;
+      handlerState.waveRollbackPreview = {
+        ...handlerState.waveRollbackPreview,
+        undone: handlerState.waveRollbackPreview.undone - 1,
+        preview_hash: `${handlerState.waveRollbackPreview.preview_hash}-next`,
+      };
+      return waveRefusal("preview_changed", 409);
+    }
+    const { preview_hash: _hash, ...result } = handlerState.waveRollbackPreview;
+    void _hash;
+    return HttpResponse.json(result);
   }),
   http.post("/api/v1/semantic/reask-all/preview", () => {
     handlerState.previewRequests.push("config");

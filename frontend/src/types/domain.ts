@@ -2926,10 +2926,92 @@ export interface HeldBatchInfo {
   created_at: string;
 }
 
-export interface StaleUnitInfo {
+/** Состояние волны пересмотра семей в статусе (спека пересмотра семей §6.4). */
+export type WaveState = "waiting" | "running" | "budget" | "done";
+
+/**
+ * Разбивка сводки волны (`family_waves.WaveCounts`, спека §6.5): целые числа, кроме `cost_usd`
+ * (десятичная строка).
+ */
+export interface WaveCounts {
+  requests: number;
+  cost_usd: string;
+  checked: number;
+  pinned: number;
+  assigned: number;
+  changed: number;
+  pending: number;
+  queued: number;
+  queued_no_family: number;
+  queued_objection: number;
+  doubt: number;
+  yielded: number;
+  unfit: number;
+  confirmed: number;
+  unapplied: number;
+  stale: number;
+  asked: number;
+  attached: number;
+  skipped_answered: number;
+  skipped_error: number;
+  skipped_declined: number;
+  budget_wait: number;
+  held: number;
+}
+
+/** Последняя волна единицы (`WaveInfo`); времена — ISO-строки, `answered` = `counts.checked`. */
+export interface WaveInfo {
+  wave_id: number;
   unit_id: number | null;
   unit_code: string | null;
-  stale_count: number;
+  kind: "auto" | "revision";
+  state: WaveState;
+  last_edit_at: string;
+  due_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  planned: number | null;
+  answered: number;
+  counts: WaveCounts;
+}
+
+/** Правка справочника, давшая повод волне (`edit_event_ids` по порядку). */
+export interface WaveEdit {
+  event_id: number;
+  event_type: string;
+  family_id: number | null;
+  family_title: string | null;
+  created_at: string;
+}
+
+/** Почему откат недопустим: `not_done` — волна не закончена, `running` — есть работа, `held` — задания ждут решения по приватности, `unapplied` — есть неприменённые ответы. */
+export type WaveRollbackReason = "not_done" | "running" | "held" | "unapplied";
+
+/** `GET /waves/{id}` и ответ `POST /waves/{id}/start-now`. */
+export interface WaveSummary extends WaveInfo {
+  edits: WaveEdit[];
+  rollback: { allowed: boolean; reason: WaveRollbackReason | null; count: number };
+  /** Сколько записей откат отменил бы сейчас. */
+  undoable: number;
+}
+
+/** `POST /waves/{id}/rollback/preview`; `POST /waves/{id}/rollback` отвечает теми же числами без хэша. */
+export interface WaveRollbackResult {
+  undone: number;
+  locked_human: number;
+  locked_later_ai: number;
+  locked_state_changed: number;
+}
+
+export interface WaveRollbackPreview extends WaveRollbackResult {
+  preview_hash: string;
+}
+
+/** Единица, у которой есть контексты без ответа на текущий список семей (окно «Ревизия единицы…»). */
+export interface RevisionUnitInfo {
+  unit_id: number | null;
+  unit_code: string | null;
+  unanswered: number;
 }
 
 export interface ConfigStaleInfo {
@@ -2958,7 +3040,10 @@ export interface QueueStatus {
   /** Пауза по времени; `null` — паузы нет или её срок прошёл. */
   budget_pause: BudgetPause | null;
   held_batches: HeldBatchInfo[];
-  stale_units: StaleUnitInfo[];
+  /** Последняя волна единицы; пусто — блок «Пересмотр семей» не показывается. */
+  waves: WaveInfo[];
+  /** Единицы для окна «Ревизия единицы…», по коду единицы. */
+  revision_units: RevisionUnitInfo[];
   config_stale: ConfigStaleInfo | null;
   /** Строки каталога `TO_REVIEW` (ждут решения). */
   catalog_to_review: number;
@@ -3373,7 +3458,6 @@ export interface ActivationOutcome {
   categories_skipped: number[];
   not_work_applied: number[];
   not_work_skipped: number[];
-  reask_unit_id: number | null;
 }
 
 /** Тело `POST /suggestions/:id/create-family`; единицу сервер берёт у контекста предложения. */
@@ -4533,6 +4617,8 @@ export interface JournalItem {
   restored_at: string | null;
   /** Только у `family_assigned` / `family_changed`. */
   change?: JournalChange;
+  /** Волна записи (`null` — записи без волны); только у семейных видов. */
+  wave?: { wave_id: number; unit_code: string | null } | null;
 }
 
 /** Часть деления с нынешним числом строк и числом после отмены. */
@@ -4577,6 +4663,8 @@ export interface JournalParams {
   family_id?: number;
   state?: JournalState;
   q?: string;
+  /** Записи одной волны пересмотра семей. */
+  wave_id?: number;
   limit?: number;
   offset?: number;
 }
