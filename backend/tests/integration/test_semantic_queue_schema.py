@@ -29,7 +29,6 @@ from models import (
     CK_WORKER_STATE_PAUSED_REASON_PAIR,
     CK_WORKER_STATE_RESUMED_PAIR,
     CK_WORKER_STATE_SINGLETON_ID,
-    RECONCILE_BATCH_SOURCES,
     RECONCILE_BATCH_STATUSES,
     SEMANTIC_CANCEL_REASONS,
     SEMANTIC_JOB_STATUSES,
@@ -694,7 +693,10 @@ class TestParityWithMigration:
         # прежнего литерала; `models.py` против 0019 — test_work_variants_schema.py.
         ("'accepted', 'rejected', 'other_family', 'family_created'", "SUGGESTION_DECISIONS",
          {"accepted", "rejected", "other_family", "family_created"}),
-        (RECONCILE_BATCH_SOURCES, "RECONCILE_BATCH_SOURCES",
+        # Расширено миграцией 0037 (значение `wave`): здесь замороженная редакция 0018 против её
+        # прежнего литерала; `models.py` против 0037 — test_waves_schema.py.
+        ("'import', 'operation', 'mass', 'unit_reask', 'config_reask'",
+         "RECONCILE_BATCH_SOURCES",
          {"import", "operation", "mass", "unit_reask", "config_reask"}),
         (RECONCILE_BATCH_STATUSES, "RECONCILE_BATCH_STATUSES", {"held", "approved", "discarded"}),
     ]

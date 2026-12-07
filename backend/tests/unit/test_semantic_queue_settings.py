@@ -32,6 +32,8 @@ _INT_AT_LEAST_0 = [
     "SEMANTIC_SHUTDOWN_WAIT_S",
     "SEMANTIC_EVENT_MAX_CONTEXTS",
     "SEMANTIC_SWEEP_INTERVAL_S",
+    "SEMANTIC_WAVE_QUIET_S",
+    "SEMANTIC_WAVE_TICK_S",
 ]
 _DECIMAL_AT_LEAST_0 = [
     "SEMANTIC_PRICE_INPUT_PER_M",
@@ -90,3 +92,12 @@ def test_semantic_queue_settings_concurrency_zero_from_environment(monkeypatch):
 
 def test_semantic_queue_settings_sweep_interval_defaults_to_five_minutes():
     assert _load().SEMANTIC_SWEEP_INTERVAL_S == 300
+
+
+def test_semantic_queue_settings_wave_defaults(monkeypatch):
+    # conftest.py ставит обе настройки в 0 для тестов: умолчания проверяются без них.
+    monkeypatch.delenv("SEMANTIC_WAVE_QUIET_S", raising=False)
+    monkeypatch.delenv("SEMANTIC_WAVE_TICK_S", raising=False)
+    settings = _load()
+    assert settings.SEMANTIC_WAVE_QUIET_S == 300
+    assert settings.SEMANTIC_WAVE_TICK_S == 30
