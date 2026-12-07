@@ -37,6 +37,7 @@ from tests.integration.test_our_price_round_api import _get as _round_get
 from tests.integration.test_our_price_round_api import _ok as _round_ok
 from tests.integration.test_our_price_signal import _job, _pause
 from tests.integration.test_semantic_queue_api import _published
+from tests.integration.test_semantic_queue_decisions import _make_input_changed
 
 pytestmark = pytest.mark.integration
 
@@ -855,6 +856,9 @@ class TestWaitingAdmin:
         part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
         item = stage.kp(part, D("100"), variant=False)
         _published(db_session, item.context_id, family_id=stage.family.id, superseded=True)
+        # Очередь скрывает ответ на прежний вход контекста (`answer_state = input`); ответ на
+        # прежнюю настройку или список семей она показывает (спека пересмотра семей §3).
+        _make_input_changed(db_session, item.context_id)
 
         line = _line_of(_ok(member_client, stage.tender, rnd, part), item)
 

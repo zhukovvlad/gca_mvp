@@ -89,6 +89,9 @@ CONTEXT_EVENT_TYPES: frozenset[str] = frozenset(
         "context_archived",
         "routing_rules_dropped",
         "context_reopened",
+        "context_family_pinned",
+        "context_family_ban_set",
+        "context_family_ban_removed",
     }
 )
 
@@ -128,6 +131,10 @@ EVENT_REQUIRED_KEYS: dict[str, frozenset[str]] = {
     "context_not_work": frozenset({"reason", "cleared_family_id", "cleared_variant_id"}),
     # Спека 3б §2.14: «Вернуть в разбор» — состояние контекста до и после.
     "context_reopened": frozenset({"from_state", "to_state"}),
+    # Пересмотр семей §5.2, §5.4: закрепление и запреты.
+    "context_family_pinned": frozenset({"pinned", "reason", "family_id", "action_id"}),
+    "context_family_ban_set": frozenset({"family_id", "action_id"}),
+    "context_family_ban_removed": frozenset({"family_id", "action_id"}),
     "family_schema_frozen": frozenset(
         {"schema_id", "version", "origin", "parameters", "job_id"}
     ),

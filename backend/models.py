@@ -1558,6 +1558,10 @@ SEMANTIC_EVENT_TYPES = (
     # Параметры семьи без предела (миграция 0022, спека 3в §2.5): правка схемы на
     # месте; предмет — семья.
     "family_schema_edited",
+    # Закрепление и запреты (миграция 0036, спека пересмотра семей §5): предмет — контекст.
+    "context_family_pinned",
+    "context_family_ban_set",
+    "context_family_ban_removed",
 )
 
 #: Десять списков значений `IN (...)` — тоже продублированы в миграции 0017
@@ -1785,6 +1789,30 @@ CK_CONTEXT_PENDING = (
     "AND (pending_family_source = 'manual') = (pending_by IS NOT NULL) "
     "AND (pending_family_source <> 'manual') = (pending_suggestion_id IS NOT NULL) "
     "AND (pending_family_source = 'auto_suggestion') = (pending_threshold IS NOT NULL))"
+)
+
+#: Причины закрепления назначения семьи (спека пересмотра семей §2.1): ручное назначение и
+#: «Другая семья» (`manual`), «Создать семью из подсказки» (`family_created`), отмена автосмены
+#: в журнале (`undo`), «Закрепить» (`button`), миграция 0036 (`migration`). Литерал продублирован
+#: в миграции 0036; паритет держит `test_reask_schema.py`.
+FAMILY_PIN_REASONS = ("manual", "family_created", "undo", "button", "migration")
+#: ОДИН тотальный предикат из двух полных ветвей, как `CK_CONTEXT_FAMILY_PROVENANCE`: либо все
+#: четыре столбца закрепления пусты, либо закрепление целиком — с семьёй, автором тогда и только
+#: тогда, когда причина не `migration`, и записью журнала тогда и только тогда, когда `undo`.
+CK_CONTEXT_FAMILY_PIN = (
+    "(family_pinned_at IS NULL AND family_pinned_by IS NULL AND family_pin_reason IS NULL "
+    "AND family_pin_action_id IS NULL) "
+    "OR (family_pinned_at IS NOT NULL AND family_pin_reason IS NOT NULL "
+    "AND work_family_id IS NOT NULL "
+    "AND family_pin_reason IN ('manual', 'family_created', 'undo', 'button', 'migration') "
+    "AND (family_pinned_by IS NULL) = (family_pin_reason = 'migration') "
+    "AND (family_pin_action_id IS NOT NULL) = (family_pin_reason = 'undo'))"
+)
+#: Запись журнала, поставившая ожидание, бывает только у ожидания человека. `IS NOT NULL` перед
+#: сравнением — иначе при пустом источнике предикат вычислился бы в `NULL` и строка прошла бы.
+CK_CONTEXT_PENDING_PIN = (
+    "pending_pin_action_id IS NULL "
+    "OR (pending_family_source IS NOT NULL AND pending_family_source = 'manual')"
 )
 
 
@@ -2174,6 +2202,32 @@ class CatalogContext(Base):
         ),
         nullable=True,
     )
+    # Закрепление назначения семьи (миграция 0036, спека пересмотра семей §2.1): относится к
+    # текущему назначению, а не к семье. `CK_CONTEXT_FAMILY_PIN`.
+    family_pinned_at = Column(DateTime(timezone=True), nullable=True)
+    family_pinned_by = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="RESTRICT", name="fk_catalog_contexts_family_pinned_by"),
+        nullable=True,
+    )
+    family_pin_reason = Column(Text, nullable=True)
+    # use_alter: `catalog_auto_actions.context_id` ссылается обратно на контекст.
+    family_pin_action_id = Column(
+        BigInteger,
+        ForeignKey(
+            "catalog_auto_actions.id", ondelete="RESTRICT",
+            use_alter=True, name="fk_catalog_contexts_family_pin_action",
+        ),
+        nullable=True,
+    )
+    pending_pin_action_id = Column(
+        BigInteger,
+        ForeignKey(
+            "catalog_auto_actions.id", ondelete="RESTRICT",
+            use_alter=True, name="fk_catalog_contexts_pending_pin_action",
+        ),
+        nullable=True,
+    )
 
     bucket = relationship("ContextBucket")
     work_family = relationship("WorkFamily", foreign_keys=[work_family_id])
@@ -2238,6 +2292,8 @@ class CatalogContext(Base):
             CK_CONTEXT_SPLIT_HINT_NEEDS_VARIANT, name="ck_catalog_contexts_split_hint_needs_variant"
         ),
         CheckConstraint(CK_CONTEXT_PENDING, name="ck_catalog_contexts_pending"),
+        CheckConstraint(CK_CONTEXT_FAMILY_PIN, name="ck_catalog_contexts_family_pin"),
+        CheckConstraint(CK_CONTEXT_PENDING_PIN, name="ck_catalog_contexts_pending_pin"),
         CheckConstraint(
             CK_CONTEXT_AUTO_SPLIT_BLOCKED_PAIR, name="ck_catalog_contexts_auto_split_blocked_pair"
         ),
@@ -2805,6 +2861,23 @@ class FamilySuggestion(Base):
     decision = Column(Text, nullable=True)
     decided_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     decided_at = Column(DateTime(timezone=True), nullable=True)
+    # Неизменяемые для задетости (миграция 0036, спека пересмотра семей §2.4): слияние семей их
+    # не переписывает, в отличие от `family_id`. `answered_family_id` — семья, которую назвала
+    # модель; `context_family_id` — текущая семья контекста на момент захвата.
+    answered_family_id = Column(
+        BigInteger,
+        ForeignKey(
+            "work_families.id", ondelete="RESTRICT", name="fk_family_suggestions_answered_family"
+        ),
+        nullable=True,
+    )
+    context_family_id = Column(
+        BigInteger,
+        ForeignKey(
+            "work_families.id", ondelete="RESTRICT", name="fk_family_suggestions_context_family"
+        ),
+        nullable=True,
+    )
     created_at = _created_at()
 
     __table_args__ = (
@@ -3705,8 +3778,11 @@ class FamilyLink(Base):
 # ---------------------------------------------------------------------------
 
 #: Вид действия журнала ИИ (спека §2.7).
-AUTO_ACTION_KINDS = ("split", "value_added", "composite", "equated")
+AUTO_ACTION_KINDS = (
+    "split", "value_added", "composite", "equated", "family_assigned", "family_changed",
+)
 
+#: Виды `family_assigned` и `family_changed` — миграция 0036 (пересмотр семей §2.4).
 #: Литералы CHECK продублированы в миграции 0025 (она не импортирует `models.py`);
 #: паритет держит `test_simplify_schema.py`.
 CK_VALUE_PART_NOT_SELF = "value_id <> part_value_id"
@@ -3857,6 +3933,39 @@ class CatalogAutoAction(Base):
         ),
         CheckConstraint(CK_AUTO_ACTION_KIND, name="ck_catalog_auto_actions_kind"),
         CheckConstraint(CK_AUTO_ACTION_UNDONE_PAIR, name="ck_catalog_auto_actions_undone_pair"),
+    )
+
+
+class ContextFamilyBan(Base):
+    """Запрет семьи контексту (миграция 0036, спека пересмотра семей §2.2): пара «контекст —
+    семья», которую автоматика больше не назначает. Снятый запрет удаляется строкой; история — в
+    `semantic_events`. `action_id` — запись журнала, отмена которой поставила запрет."""
+    __tablename__ = "context_family_bans"
+
+    context_id = Column(BigInteger, nullable=False)
+    family_id = Column(BigInteger, nullable=False)
+    created_at = _created_at()
+    created_by = Column(Integer, nullable=False)
+    action_id = Column(BigInteger, nullable=True)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("context_id", "family_id", name="pk_context_family_bans"),
+        ForeignKeyConstraint(
+            ["context_id"], ["catalog_contexts.id"], ondelete="CASCADE",
+            name="fk_context_family_bans_context",
+        ),
+        ForeignKeyConstraint(
+            ["family_id"], ["work_families.id"], ondelete="RESTRICT",
+            name="fk_context_family_bans_family",
+        ),
+        ForeignKeyConstraint(
+            ["created_by"], ["users.id"], ondelete="RESTRICT",
+            name="fk_context_family_bans_created_by",
+        ),
+        ForeignKeyConstraint(
+            ["action_id"], ["catalog_auto_actions.id"], ondelete="SET NULL",
+            name="fk_context_family_bans_action",
+        ),
     )
 
 

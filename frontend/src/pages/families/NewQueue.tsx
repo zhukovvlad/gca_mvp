@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { formatConfidence } from "@/lib/format";
 import type { NewRow } from "@/types/domain";
 
+import { StaleAnswerNote } from "./answerMarks";
 import { CreateFamilyDialog } from "./CreateFamilyDialog";
 import { SourceChip } from "./SourceChip";
 import { usePersistedPageSize } from "./usePersistedPageSize";
@@ -23,7 +24,7 @@ interface NewQueueProps {
 }
 
 /** Строка контекста: наименование, статья и путь — как в очереди «Семья из списка». */
-function RowTitle({ row }: { row: NewRow }) {
+function RowTitle({ row, unitLabel }: { row: NewRow; unitLabel: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <div className="text-fg">{row.title}</div>
@@ -43,6 +44,7 @@ function RowTitle({ row }: { row: NewRow }) {
           </>
         )}
       </div>
+      <StaleAnswerNote state={row.answer_state} unitLabel={unitLabel} tail={null} testId="row-stale-note" />
     </div>
   );
 }
@@ -120,7 +122,7 @@ export function NewQueue({ rows, unitLabel, onOpenFamily, highlightContextId = n
           >
             <div className="text-fg-tertiary">{unitLabel(row.unit_code)}</div>
             <AiAnswer row={row} />
-            <RowTitle row={row} />
+            <RowTitle row={row} unitLabel={unitLabel(row.unit_code)} />
             <div className="font-mono text-[13px] tabular-nums text-fg-secondary">
               {formatConfidence(row.confidence)}
             </div>

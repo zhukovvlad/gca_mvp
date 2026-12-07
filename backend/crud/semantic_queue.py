@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Collection
+from dataclasses import dataclass
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Literal, TypedDict
 
 import sqlalchemy as sa
@@ -32,6 +34,7 @@ from models import (
     ContextMember,
     Estimate,
     FamilyParameterSchema,
+    FamilySource,
     FamilyStatus,
     FamilySuggestion,
     Lot,
@@ -54,18 +57,27 @@ from models import (
     UnitOfMeasure,
     WorkFamily,
 )
-from services.family_change import _fitting_families
+from services.family_change import (
+    HUMAN_DECISION_STATES,
+    AnswerState,
+    Disposition,
+    UnitHashes,
+    _fitting_families,
+    answer_state,
+    disposition,
+    threshold_for,
+    thresholds_from,
+)
 from services.family_discovery import discovery_scope, render_discovery_request
+from services.family_pins import banned_families
 from services.releasable import current_proposals
 from services.semantic_answer import is_system_name
 from services.semantic_cost import spent_last_24h
 from services.semantic_request import (
     PROMPT_VERSION,
     ContextRequestMaterial,
-    RequestHasher,
     is_applicable,
     load_request_material,
-    render_context_request,
     top_path,
 )
 from services.variant_request import load_schema_material
@@ -104,6 +116,13 @@ class SuggestionRow(TypedDict):
     multi_owner: bool
     previously_rejected: RejectedMark | None
     semantic_kind: str
+    #: Состояние ответа (спека пересмотра семей §3): у `family_list` и `config` экран ставит
+    #: пометку «ответ на прежний список семей / прежнюю настройку».
+    answer_state: AnswerState
+    #: Контекст закреплён с этого момента (ISO) либо `None`.
+    pinned_at: str | None
+    #: Семью предложения запретили этому контексту с этого момента (ISO) либо `None`.
+    banned_at: str | None
 
 
 class SuggestionGroup(TypedDict):
@@ -131,6 +150,9 @@ class NewRow(TypedDict):
     confidence: str | None
     reason: str | None
     multi_owner: bool
+    answer_state: AnswerState
+    pinned_at: str | None
+    banned_at: str | None
 
 
 class ChangeGroup(TypedDict):
@@ -294,33 +316,106 @@ def _unit_clause(unit: int | str):
     return CatalogPosition.unit_id == unit
 
 
-class _UnitFingerprints:
-    """Текущие отпечатки запроса контекстов по единицам. Список семей у всех
-    контекстов единицы один, поэтому `candidates_hash` считается одним рендером на
-    единицу, а `request_hash` контекста — `RequestHasher` единицы без повторного
-    рендера списка семей."""
+@dataclass(frozen=True)
+class _Verdict:
+    """Состояние ответа и его разбор (`disposition`) для строки очереди, а также метки
+    закрепления и запрета."""
 
-    def __init__(self) -> None:
-        self._by_unit: dict[int | None, tuple[str, RequestHasher]] = {}
+    state: AnswerState
+    disposition: Disposition
+    pinned_at: dt.datetime | None
+    banned_at: dt.datetime | None
 
-    def _entry(self, material: ContextRequestMaterial) -> tuple[str, RequestHasher]:
-        entry = self._by_unit.get(material.unit_id)
-        if entry is None:
-            rendered = render_context_request(material, settings=settings)
-            entry = (rendered.candidates_hash, RequestHasher(material, settings=settings))
-            self._by_unit[material.unit_id] = entry
-        return entry
 
-    def candidates_hash(self, material: ContextRequestMaterial) -> str:
-        return self._entry(material)[0]
+def _verdicts(
+    db: Session,
+    rows: Collection,
+    materials: dict[int, ContextRequestMaterial],
+    hashes: UnitHashes,
+) -> dict[int, _Verdict]:
+    """Вердикт по каждой строке предложений (`suggestion_id -> _Verdict`): состояние ответа и
+    `disposition` по текущему состоянию контекста. Строка несёт `id`, `context_id`,
+    `family_id`, `confidence`, `request_hash`, `candidates_hash` и `job_input_hash`. Запросов
+    фиксированное число: контексты, запреты и пригодность семей читаются на весь набор."""
+    if not rows:
+        return {}
+    context_ids = {row.context_id for row in rows}
+    contexts = {
+        c.id: c
+        for c in db.execute(
+            sa.select(
+                CatalogContext.id,
+                CatalogContext.work_family_id,
+                CatalogContext.family_pinned_at,
+                CatalogContext.pending_family_id,
+                CatalogContext.pending_family_source,
+                CatalogContext.semantic_kind,
+            ).where(CatalogContext.id.in_(context_ids))
+        )
+    }
+    bans = banned_families(db, context_ids)
+    fitting = _fitting_families(
+        db,
+        {
+            (row.family_id, materials[row.context_id].unit_id)
+            for row in rows
+            if row.family_id is not None
+        },
+    )
+    thresholds = thresholds_from(settings)
+    verdicts: dict[int, _Verdict] = {}
+    for row in rows:
+        material = materials[row.context_id]
+        context = contexts[row.context_id]
+        state = answer_state(
+            material, row, SimpleNamespace(
+                input_hash=row.job_input_hash, prompt_version=row.job_prompt_version
+            ), hashes  # type: ignore[arg-type]
+        )
+        banned_at = (
+            bans.get(row.context_id, {}).get(row.family_id) if row.family_id is not None else None
+        )
+        human_pending = (
+            context.pending_family_id is not None
+            and context.pending_family_source != FamilySource.auto_suggestion.value
+        )
+        verdicts[row.id] = _Verdict(
+            state=state,
+            disposition=disposition(
+                family_id=row.family_id,
+                confidence=row.confidence,
+                context=context,
+                threshold=threshold_for(context, thresholds),
+                family_fits=row.family_id is None
+                or (row.family_id, material.unit_id) in fitting,
+                banned=banned_at is not None,
+                human_pending=human_pending,
+            ),
+            pinned_at=context.family_pinned_at if context.work_family_id is not None else None,
+            banned_at=banned_at,
+        )
+    return verdicts
 
-    def request_hash(self, material: ContextRequestMaterial) -> str:
-        return self._entry(material)[1].request_hash(material)
 
-    def is_current(self, material: ContextRequestMaterial, request_hash: str) -> bool:
-        """Опубликованное предложение на `request_hash` ещё актуально: контекст
-        применим, и отпечаток его запроса сегодня тот же (спека §2.8)."""
-        return is_applicable(material) and self.request_hash(material) == request_hash
+def _shown(
+    db: Session,
+    rows: Collection,
+    materials: dict[int, ContextRequestMaterial],
+    hashes: UnitHashes,
+    *,
+    disposition_is: Disposition,
+) -> tuple[list, dict[int, _Verdict]]:
+    """Строки очереди: ответ в состоянии, где решает человек (`current`, `family_list`,
+    `config`), и с `disposition`, который ведёт в эту очередь (спека §4.3). Остальные ответы
+    очередь не показывает."""
+    verdicts = _verdicts(db, rows, materials, hashes)
+    kept = [
+        row
+        for row in rows
+        if verdicts[row.id].state in HUMAN_DECISION_STATES
+        and verdicts[row.id].disposition == disposition_is
+    ]
+    return kept, verdicts
 
 
 def _path_list(material: ContextRequestMaterial) -> list[str]:
@@ -383,7 +478,7 @@ def _rejected_marks(
 
 def _suggestion_row(
     r, material: ContextRequestMaterial, *, family_id: int, family_title: str,
-    decided_at: dt.datetime | None,
+    decided_at: dt.datetime | None, verdict: _Verdict,
 ) -> SuggestionRow:
     """Строка очередей `list` и `change`: одна форма на обе очереди."""
     return SuggestionRow(
@@ -406,6 +501,9 @@ def _suggestion_row(
             else None
         ),
         semantic_kind=material.semantic_kind,
+        answer_state=verdict.state,
+        pinned_at=_iso(verdict.pinned_at),
+        banned_at=_iso(verdict.banned_at),
     )
 
 
@@ -427,10 +525,14 @@ def _list_queue(
             FamilySuggestion.confidence,
             FamilySuggestion.reason,
             FamilySuggestion.request_hash,
+            FamilySuggestion.candidates_hash,
+            SemanticJob.input_hash.label("job_input_hash"),
+            SemanticJob.prompt_version.label("job_prompt_version"),
             family.title.label("family_title"),
             family_unit.code.label("family_unit_code"),
             (owners >= 2).label("multi_owner"),
         )
+        .join(SemanticJob, SemanticJob.id == FamilySuggestion.job_id)
         .join(family, family.id == FamilySuggestion.family_id)
         .outerjoin(family_unit, family_unit.id == family.unit_id)
         .where(
@@ -462,14 +564,13 @@ def _list_queue(
     if not found:
         return []
 
-    # Опубликованное предложение на прежний отпечаток (вход контекста или список
-    # семей изменились) решить нельзя: его не показываем до нового ответа модели.
+    # Ответ на прежний вход контекста (`input`) или неприменимый контекст решить нельзя: его
+    # не показываем до нового ответа модели. Ответ на прежний список семей или настройку
+    # (`family_list`, `config`) показывается с пометкой. В очередь идёт только `no_family`.
     materials = load_request_material(db, {row.context_id for row in found})
-    fingerprints = _UnitFingerprints()
-    found = [
-        row for row in found
-        if fingerprints.is_current(materials[row.context_id], row.request_hash)
-    ]
+    found, verdicts = _shown(
+        db, found, materials, UnitHashes(db, settings=settings), disposition_is="no_family"
+    )
     if not found:
         return []
     rejected = _rejected_marks(db, {(row.context_id, row.family_id) for row in found})
@@ -489,7 +590,7 @@ def _list_queue(
             built.append(
                 _suggestion_row(
                     r, material, family_id=family_id, family_title=r.family_title,
-                    decided_at=decided_at,
+                    decided_at=decided_at, verdict=verdicts[r.id],
                 )
             )
         groups.append(
@@ -519,16 +620,13 @@ def _list_queue(
 def _change_queue(
     db: Session, *, unit_id: UnitFilter, band: Band | None, multi_owner_only: bool
 ) -> list[ChangeGroup]:
-    """Опубликованные предложения другой семьи контексту С семьёй на текущем
-    отпечатке, по которым ещё нет решения (`decision IS NULL`; спека вариантов
-    §2.5, таблица и п. 4; §2.12). Отбор идёт по фактически записанному решению,
-    а не по исходу правила: предложение, которое правило принять должно было, но
-    его транзакция не состоялась, остаётся у человека. Обычно же правило своё
-    решение проставляет, и очередь содержит то, чего оно не применило: ручные и
-    подтверждённые человеком привязки любой уверенности, автопривязки ниже порога
-    и автопривязки, которым правило уступает ожидание человека. Предложение
-    семьи, которая контексту не годится (не `active` или другая единица), не
-    показывается: подтвердить его нельзя."""
+    """Опубликованные предложения другой семьи контексту С семьёй, по которым ещё
+    нет решения (`decision IS NULL`), с разбором `disposition = objection` (спека
+    пересмотра семей §4.2, §4.3): уверенное возражение закреплённому назначению
+    или назначению, на семью ответа которого стоит запрет. Ответ ниже порога
+    (`doubt`), уступивший ожиданию человека (`yielded`), неприменимая семья
+    (`unfit`) и ещё не применённый правилом (`auto`) сюда не идут. Показываются
+    ответы в состояниях `current`, `family_list`, `config` (§3)."""
     current = aliased(WorkFamily)
     family = aliased(WorkFamily)
     family_unit = aliased(UnitOfMeasure)
@@ -541,6 +639,9 @@ def _change_queue(
             FamilySuggestion.confidence,
             FamilySuggestion.reason,
             FamilySuggestion.request_hash,
+            FamilySuggestion.candidates_hash,
+            SemanticJob.input_hash.label("job_input_hash"),
+            SemanticJob.prompt_version.label("job_prompt_version"),
             CatalogContext.work_family_id,
             CatalogContext.family_source,
             CatalogContext.work_variant_id,
@@ -552,6 +653,7 @@ def _change_queue(
             family_unit.code.label("family_unit_code"),
             (owners >= 2).label("multi_owner"),
         )
+        .join(SemanticJob, SemanticJob.id == FamilySuggestion.job_id)
         .join(CatalogContext, CatalogContext.id == FamilySuggestion.context_id)
         .join(ContextBucket, ContextBucket.id == CatalogContext.bucket_id)
         .join(CatalogPosition, CatalogPosition.id == ContextBucket.catalog_position_id)
@@ -580,21 +682,13 @@ def _change_queue(
     if not found:
         return []
 
-    # Предложение на прежний отпечаток решить нельзя (см. `_list_queue`).
+    # Ответ, который решить нельзя, не показывается (см. `_list_queue`); в очередь идёт только
+    # `objection`: закреплённое назначение или запрет, которым ответ возражает. Негодная семья
+    # (`unfit`) в очередь не идёт.
     materials = load_request_material(db, {row.context_id for row in found})
-    fingerprints = _UnitFingerprints()
-    found = [
-        row for row in found
-        if fingerprints.is_current(materials[row.context_id], row.request_hash)
-    ]
-    if not found:
-        return []
-
-    fitting = _fitting_families(db, {(row.family_id, row.context_unit_id) for row in found})
-    found = [
-        row for row in found
-        if (row.family_id, row.context_unit_id) in fitting
-    ]
+    found, verdicts = _shown(
+        db, found, materials, UnitHashes(db, settings=settings), disposition_is="objection"
+    )
     if not found:
         return []
     rejected = _rejected_marks(db, {(row.context_id, row.family_id) for row in found})
@@ -621,6 +715,7 @@ def _change_queue(
                         r, materials[r.context_id], family_id=family_id,
                         family_title=r.family_title,
                         decided_at=rejected.get((r.context_id, family_id)),
+                        verdict=verdicts[r.id],
                     )
                     for r in rows
                 ],
@@ -651,8 +746,13 @@ def _new_queue(db: Session, *, unit_id: UnitFilter, multi_owner_only: bool) -> l
             FamilySuggestion.confidence,
             FamilySuggestion.reason,
             FamilySuggestion.request_hash,
+            FamilySuggestion.candidates_hash,
+            FamilySuggestion.family_id,
+            SemanticJob.input_hash.label("job_input_hash"),
+            SemanticJob.prompt_version.label("job_prompt_version"),
             (owners_of_suggestion >= 2).label("multi_owner"),
         )
+        .join(SemanticJob, SemanticJob.id == FamilySuggestion.job_id)
         .where(
             FamilySuggestion.is_published.is_(True),
             FamilySuggestion.decision.is_(None),
@@ -714,12 +814,12 @@ def _new_queue(db: Session, *, unit_id: UnitFilter, multi_owner_only: bool) -> l
     materials = load_request_material(
         db, {r.context_id for r in suggestion_rows} | {r.id for r in bare_rows}
     )
-    # Предложение на прежний отпечаток в очереди не показывается (см. `_list_queue`).
-    fingerprints = _UnitFingerprints()
-    suggestion_rows = [
-        r for r in suggestion_rows
-        if fingerprints.is_current(materials[r.context_id], r.request_hash)
-    ]
+    # Ответ, который решить нельзя, не показывается (см. `_list_queue`). «Нужна новая» у
+    # контекста без семьи — всегда `no_family`.
+    suggestion_rows, verdicts = _shown(
+        db, suggestion_rows, materials, UnitHashes(db, settings=settings),
+        disposition_is="no_family",
+    )
     items: list[NewRow] = []
     for r in suggestion_rows:
         material = materials[r.context_id]
@@ -736,6 +836,9 @@ def _new_queue(db: Session, *, unit_id: UnitFilter, multi_owner_only: bool) -> l
                 confidence=str(r.confidence),
                 reason=r.reason,
                 multi_owner=bool(r.multi_owner),
+                answer_state=verdicts[r.id].state,
+                pinned_at=None,
+                banned_at=None,
             )
         )
     for r in bare_rows:
@@ -757,6 +860,9 @@ def _new_queue(db: Session, *, unit_id: UnitFilter, multi_owner_only: bool) -> l
                 confidence=None,
                 reason=None,
                 multi_owner=bool(r.multi_owner),
+                answer_state="current",
+                pinned_at=None,
+                banned_at=None,
             )
         )
     return items
@@ -765,8 +871,8 @@ def _new_queue(db: Session, *, unit_id: UnitFilter, multi_owner_only: bool) -> l
 def open_suggestion_queues(db: Session, context_ids: Collection[int]) -> dict[int, Literal["list", "new"]]:
     """Контекст → очередь «Предложения», где администратор видит его открытое
     предложение: `list` (предложена существующая семья) или `new` (новая семья).
-    Только контексты без семьи; предложение опубликовано, не решено и на текущий
-    отпечаток запроса — те же условия, что у `_list_queue` и `_new_queue`.
+    Только контексты без семьи; предложение опубликовано, не решено, в состоянии, где решает
+    человек, и `disposition = no_family` — те же условия, что у `_list_queue` и `_new_queue`.
     Контекстов, чьё предложение очередь скрывает, в ответе нет.
 
     Запросов фиксированное число, сколько бы контекстов ни спросили: выборка
@@ -776,7 +882,17 @@ def open_suggestion_queues(db: Session, context_ids: Collection[int]) -> dict[in
     if not ids:
         return {}
     found = db.execute(
-        sa.select(FamilySuggestion.context_id, FamilySuggestion.family_id, FamilySuggestion.request_hash)
+        sa.select(
+            FamilySuggestion.id,
+            FamilySuggestion.context_id,
+            FamilySuggestion.family_id,
+            FamilySuggestion.confidence,
+            FamilySuggestion.request_hash,
+            FamilySuggestion.candidates_hash,
+            SemanticJob.input_hash.label("job_input_hash"),
+            SemanticJob.prompt_version.label("job_prompt_version"),
+        )
+        .join(SemanticJob, SemanticJob.id == FamilySuggestion.job_id)
         .join(CatalogContext, CatalogContext.id == FamilySuggestion.context_id)
         .where(
             FamilySuggestion.context_id.in_(ids),
@@ -788,11 +904,11 @@ def open_suggestion_queues(db: Session, context_ids: Collection[int]) -> dict[in
     if not found:
         return {}
     materials = load_request_material(db, {row.context_id for row in found})
-    fingerprints = _UnitFingerprints()
+    shown, _verdicts_of = _shown(
+        db, found, materials, UnitHashes(db, settings=settings), disposition_is="no_family"
+    )
     return {
-        row.context_id: "list" if row.family_id is not None else "new"
-        for row in found
-        if fingerprints.is_current(materials[row.context_id], row.request_hash)
+        row.context_id: "list" if row.family_id is not None else "new" for row in shown
     }
 
 
@@ -1135,7 +1251,7 @@ def _stale_scan(db: Session) -> tuple[list[StaleUnitInfo], ConfigStaleInfo | Non
     исполняемого ответа нет.
 
     Список семей рендерится один раз на единицу, а не на каждый контекст
-    (`_UnitFingerprints`): число запросов к базе от числа контекстов не зависит,
+    (`UnitHashes`): число запросов к базе от числа контекстов не зависит,
     а работа на контекст — разбор его материала и один SHA-256."""
     context_ids = list(
         db.execute(
@@ -1157,7 +1273,7 @@ def _stale_scan(db: Session) -> tuple[list[StaleUnitInfo], ConfigStaleInfo | Non
         request_hashes.setdefault(context_id, set()).add(request_hash)
         candidates_hashes.setdefault(context_id, set()).add(candidates_hash)
 
-    fingerprints = _UnitFingerprints()
+    fingerprints = UnitHashes(db, settings=settings)
     stale_by_unit: dict[int | None, list] = {}
     config_stale = 0
     for context_id, material in applicable.items():

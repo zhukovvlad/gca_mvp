@@ -324,8 +324,14 @@ class TestList:
         active = _list(db_session, state="active")
 
         assert everything["total"] == 1
-        assert everything["counts"] == {"split": 0, "value_added": 2, "composite": 1, "equated": 1}
-        assert active["counts"] == {"split": 0, "value_added": 2, "composite": 0, "equated": 1}
+        assert everything["counts"] == {
+            "split": 0, "value_added": 2, "composite": 1, "equated": 1,
+            "family_assigned": 0, "family_changed": 0,
+        }
+        assert active["counts"] == {
+            "split": 0, "value_added": 2, "composite": 0, "equated": 1,
+            "family_assigned": 0, "family_changed": 0,
+        }
 
 
 class TestItem:
@@ -1003,7 +1009,10 @@ class TestRoutes:
         body = response.json()
         assert [item["id"] for item in body["items"]] == [entry.id]
         assert body["total"] == 1
-        assert body["counts"] == {"split": 0, "value_added": 0, "composite": 1, "equated": 0}
+        assert body["counts"] == {
+            "split": 0, "value_added": 0, "composite": 1, "equated": 0,
+            "family_assigned": 0, "family_changed": 0,
+        }
 
     @pytest.mark.parametrize(
         "params",

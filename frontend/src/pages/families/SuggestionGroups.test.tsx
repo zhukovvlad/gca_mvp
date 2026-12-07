@@ -40,6 +40,9 @@ function bigGroup(rowCount: number): SuggestionGroup {
     multi_owner: false,
     previously_rejected: null,
     semantic_kind: "WORK",
+    answer_state: "current",
+    pinned_at: null,
+    banned_at: null,
   }));
   return { family_id: 900, family_title: "Большая семья", unit_code: "M2", band: "high", rows, total: rowCount };
 }
@@ -502,5 +505,69 @@ describe("SuggestionGroups — «Другая семья…»", () => {
 
     expect(await screen.findByText("Других активных семей м² нет.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Назначить" })).not.toBeInTheDocument();
+  });
+});
+
+describe("SuggestionGroups — пересмотр семей: пометки строк", () => {
+  it("answer_state family_list: пометка о прежнем списке семей с единицей, принять можно сейчас", () => {
+    const groups = fixtureGroups();
+    groups[0].rows[1].answer_state = "family_list";
+    renderGroups(groups);
+
+    const rows = within(firstGroup()).getAllByTestId("suggestion-row");
+    const note = within(rows[1]).getByTestId("row-stale-note");
+    expect(note).toHaveTextContent("Ответ дан на прежний список семей м²");
+    expect(note).toHaveTextContent("Принять можно и сейчас — назначение не закрепится.");
+    expect(within(rows[0]).queryByTestId("row-stale-note")).not.toBeInTheDocument();
+  });
+
+  it("answer_state config: пометка о прежней конфигурации; current, input и not_applicable — без пометки", () => {
+    const groups = fixtureGroups();
+    groups[0].rows[0].answer_state = "config";
+    groups[0].rows[1].answer_state = "input";
+    groups[0].rows[2].answer_state = "not_applicable";
+    renderGroups(groups);
+
+    const rows = within(firstGroup()).getAllByTestId("suggestion-row");
+    expect(within(rows[0]).getByTestId("row-stale-note")).toHaveTextContent("Ответ дан на прежней конфигурации");
+    expect(within(rows[1]).queryByTestId("row-stale-note")).not.toBeInTheDocument();
+    expect(within(rows[2]).queryByTestId("row-stale-note")).not.toBeInTheDocument();
+  });
+
+  it("«Семья из списка»: banned_at — «вы отменили ДД.ММ»; без banned_at пометки нет", () => {
+    const groups = fixtureGroups();
+    groups[0].rows[0].banned_at = "2026-12-05T10:00:00+00:00";
+    renderGroups(groups);
+
+    const rows = within(firstGroup()).getAllByTestId("suggestion-row");
+    expect(within(rows[0]).getByTestId("row-banned-mark")).toHaveTextContent("вы отменили 05.12");
+    expect(within(rows[1]).queryByTestId("row-banned-mark")).not.toBeInTheDocument();
+  });
+
+  it("«Смена семьи»: pinned_at — «закреплено вами ДД.ММ»; кнопка отказа — «Оставить как есть», пометка «система» цела", () => {
+    const groups = fixtureGroups();
+    groups[0].rows[0].pinned_at = "2026-11-21T10:05:00+00:00";
+    groups[0].from_family_id = 600;
+    groups[0].from_family_title = "Прежняя семья";
+    renderWithProviders(<SuggestionGroups groups={groups} unitLabel={unitLabel} mode="change" />);
+
+    const rows = within(firstGroup()).getAllByTestId("suggestion-row");
+    expect(within(rows[0]).getByTestId("row-pinned-mark")).toHaveTextContent("закреплено вами 21.11");
+    expect(within(rows[1]).queryByTestId("row-pinned-mark")).not.toBeInTheDocument();
+    expect(within(rows[0]).getByRole("button", { name: "Оставить как есть" })).toBeInTheDocument();
+    expect(within(rows[0]).queryByRole("button", { name: "Отклонить" })).not.toBeInTheDocument();
+  });
+
+  it("«Оставить как есть» шлёт отклонение именно этой строки", async () => {
+    const user = userEvent.setup();
+    const groups = fixtureGroups();
+    groups[0].from_family_id = 600;
+    groups[0].from_family_title = "Прежняя семья";
+    renderWithProviders(<SuggestionGroups groups={groups} unitLabel={unitLabel} mode="change" />);
+    const rows = within(firstGroup()).getAllByTestId("suggestion-row");
+
+    await user.click(within(rows[1]).getByRole("button", { name: "Оставить как есть" }));
+
+    await waitFor(() => expect(handlerState.rejectSuggestionRequests).toEqual([groups[0].rows[1].suggestion_id]));
   });
 });

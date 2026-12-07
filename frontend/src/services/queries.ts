@@ -80,6 +80,7 @@ import type {
   CreateFamilyFromSuggestionInput,
   JobsStatus,
   JournalItem,
+  JournalDoubtsParams,
   JournalParams,
   MergeValuesInput,
   PositionMarkKind,
@@ -2010,6 +2011,45 @@ function contextCardIsBusy(card: ContextCardData | undefined): boolean {
   );
 }
 
+/**
+ * Закрепление, снятие закрепления и запрета: ответ — карточка контекста, она кладётся в кэш;
+ * после действия перечитываются карточка, очереди предложений и журнал (отбор «ИИ сомневается»),
+ * потому что открепление может сразу сменить семью по правилу публикации.
+ */
+function useFamilyPinAction<TVariables extends { contextId: number }>(
+  run: (variables: TVariables) => Promise<ContextCardData>
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: run,
+    onSuccess: (card, { contextId }) => {
+      qc.setQueryData(qk.semanticContexts.card(contextId), card);
+      invalidateContext(qc, contextId);
+      invalidateAfterContextChange(qc);
+      qc.invalidateQueries({ queryKey: qk.journal.all });
+    },
+    onError: (error, { contextId }) => {
+      qc.invalidateQueries({ queryKey: qk.semanticContexts.card(contextId) });
+      invalidateQueue(qc);
+      toastApiError(error);
+    },
+  });
+}
+
+export function usePinContext() {
+  return useFamilyPinAction(({ contextId }: { contextId: number }) => semanticApi.pinContext(contextId));
+}
+
+export function useUnpinContext() {
+  return useFamilyPinAction(({ contextId }: { contextId: number }) => semanticApi.unpinContext(contextId));
+}
+
+export function useRemoveBan() {
+  return useFamilyPinAction(({ contextId, familyId }: { contextId: number; familyId: number }) =>
+    semanticApi.removeFamilyBan(contextId, familyId)
+  );
+}
+
 export function useContextCard(contextId: number | null) {
   const qc = useQueryClient();
   const query = useQuery({
@@ -2886,6 +2926,14 @@ export function useJournal(params: JournalParams) {
   });
 }
 
+/** Отбор «ИИ сомневается» (спека пересмотра семей §7.3): страница и общее число для счётчика кнопки. */
+export function useJournalDoubts(params: JournalDoubtsParams) {
+  return useQuery({
+    queryKey: qk.journal.doubts(params),
+    queryFn: () => semanticApi.journalDoubts(params),
+  });
+}
+
 /** Запись с подробностями; грузится по id, а не из страницы ленты: записи из адреса может не быть на странице. */
 export function useJournalItem(id: number | null) {
   return useQuery({
@@ -2908,6 +2956,12 @@ function useJournalAction<TVariables>(
     mutationFn: run,
     onSuccess: (item) => {
       invalidateSchema(qc, item.family.id);
+      // Отмена и «вернуть автоматику» семейной записи меняют семью, закрепление и запреты
+      // контекста: перечитываются его карточка и очереди предложений, «Смена семьи» в том числе.
+      if (item.change !== undefined) {
+        if (item.context !== null) invalidateContext(qc, item.context.id);
+        invalidateAfterContextChange(qc);
+      }
       if (successMessage) toast.success(successMessage);
     },
     onError: () => {

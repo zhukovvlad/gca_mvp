@@ -38,6 +38,7 @@ from services.family_change import FamilyLockMismatch
 from services.work_variants import rebuild_schema, values_key_of
 from tests.integration.test_semantic_queue_decisions import (
     _active_family,
+    _make_input_changed,
     _make_job,
     _make_stale,
     _scene,
@@ -46,6 +47,7 @@ from tests.integration.test_semantic_queue_decisions import (
 from tests.integration.test_work_variants_auto_accept import (
     THRESHOLD,
     _deploy_scene,
+    _pin_columns,
     _state,
 )
 from tests.integration.test_work_variants_core import _attach_variant, _set_pending, _world
@@ -1769,7 +1771,14 @@ def _decide_like_the_rule(db, scene, *context_ids):
 
 
 class TestChangeQueue:
-    def test_manual_binding_gets_any_confidence_and_auto_binding_below_the_threshold_only(
+    """Очередь «Смена семьи» — только `objection` (спека пересмотра семей §4.3): закреплённое
+    назначение (или запрет), которому возражает уверенный ответ другой семьи. Раньше очередь
+    брала всё, что правило не применило: привязки человека любой уверенности, автопривязки
+    ниже порога, предложения, не принятые правилом. Теперь незакреплённое назначение при
+    уверенном ответе — `auto` (ждёт правила), при неуверенном — `doubt` (журнал ИИ), в очередь
+    они не идут. В сцене развёртывания закреплён только `c_none`."""
+
+    def test_only_the_pinned_binding_is_in_the_queue_at_or_above_the_threshold(
         self, admin_client, db_session, factories, monkeypatch
     ):
         monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", THRESHOLD)
@@ -1777,39 +1786,41 @@ class TestChangeQueue:
         _decide_like_the_rule(db_session, scene, scene.c_pending, scene.c_auto)
 
         # Автопривязки (с вариантом и без) с уверенностью 0.9 при пороге 0.80
-        # правило применило (решение проставлено), а человека — нет: в очереди
-        # только ручная привязка.
+        # правило применило (решение проставлено), а закреплённую — нет.
         assert _change_context_ids(admin_client) == {scene.c_none}
 
-    def test_binding_confirmed_by_a_person_gets_any_confidence(
+    def test_a_suggestion_source_binding_is_in_the_queue_only_when_pinned(
         self, admin_client, db_session, factories, monkeypatch
     ):
-        """Привязка из подтверждённого человеком предложения (`suggestion`) —
-        привязка человека (строка 7 таблицы §2.5): правило её не трогает и выше
-        порога, предложение другой семьи — в очереди."""
+        """Раньше привязка из подтверждённого человеком предложения (`suggestion`) попадала в
+        очередь по самому источнику; теперь — только закреплённая."""
         monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", THRESHOLD)
         scene = _deploy_scene(db_session, factories)
         _decide_like_the_rule(db_session, scene, scene.c_pending)
         _bind_source(db_session, scene, scene.c_auto, scene.family, "suggestion")
 
+        assert _change_context_ids(admin_client) == {scene.c_none}
+
+        _pin_columns(db_session, scene, scene.c_auto)
+
         assert _change_context_ids(admin_client) == {scene.c_none, scene.c_auto}
 
-    def test_a_suggestion_the_rule_did_not_decide_stays_with_the_human(
+    def test_a_suggestion_the_rule_did_not_decide_waits_for_the_rule_not_for_the_human(
         self, admin_client, db_session, factories, monkeypatch
     ):
-        """Правило применило бы предложения `c_pending` и `c_auto` (уверенность
-        0.9 при пороге 0.80), но его транзакция не состоялась (`decision IS
-        NULL`): человек видит их в очереди (спека §2.5)."""
+        """Правило применило бы предложения `c_pending` и `c_auto` (уверенность 0.9 при пороге
+        0.80), но его транзакция не состоялась (`decision IS NULL`). Раньше человек видел их в
+        очереди; теперь это `auto`: очереди они не нужны, их повторно применит проход очереди."""
         monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", THRESHOLD)
         scene = _deploy_scene(db_session, factories)
 
-        assert _change_context_ids(admin_client) == {scene.c_pending, scene.c_none, scene.c_auto}
+        assert _change_context_ids(admin_client) == {scene.c_none}
 
-    def test_the_queue_follows_the_recorded_decision_not_the_threshold(
+    def test_the_queue_follows_the_confidence_against_the_threshold_for_a_pinned_binding(
         self, admin_client, db_session, factories, monkeypatch
     ):
-        """Решённое правилом предложение остаётся решённым при любом пороге
-        (порог читает правило, а не очередь)."""
+        """Закреплённому возражает ответ не ниже порога (`objection`); ниже порога это
+        `doubt` — в очередь не идёт, его показывает журнал ИИ."""
         scene = _deploy_scene(db_session, factories)
         _decide_like_the_rule(db_session, scene, scene.c_pending, scene.c_auto)
 
@@ -1819,17 +1830,17 @@ class TestChangeQueue:
         above_confidence = _change_context_ids(admin_client)
 
         assert at_threshold == {scene.c_none}
-        assert above_confidence == {scene.c_none}
+        assert above_confidence == set()
 
-    def test_without_a_threshold_every_bound_context_with_another_family_is_in_the_queue(
+    def test_without_a_threshold_no_bound_context_is_in_the_queue(
         self, admin_client, db_session, factories, monkeypatch
     ):
-        """Порог снят после того, как правило успело завести автопривязки: новые
-        предложения к ним видны человеку (применить их массово нельзя)."""
+        """Порога нет — «ниже порога» для любого ответа: возражать закреплённому нечем, это
+        `doubt` (раньше очередь показывала все привязки с предложением другой семьи)."""
         monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", None)
-        scene = _deploy_scene(db_session, factories)
+        _deploy_scene(db_session, factories)
 
-        assert _change_context_ids(admin_client) == {scene.c_pending, scene.c_none, scene.c_auto}
+        assert _change_context_ids(admin_client) == set()
 
     def test_unpublished_and_decided_suggestions_are_not_in_the_queue(
         self, admin_client, db_session, factories, monkeypatch
@@ -1869,9 +1880,11 @@ class TestChangeQueue:
     def test_groups_are_family_to_family_and_band(
         self, admin_client, db_session, factories, monkeypatch
     ):
-        monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", Decimal("0.95"))
+        monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", Decimal("0.70"))
         scene = _deploy_scene(db_session, factories)
         scene.suggestions[scene.c_none].confidence = Decimal("0.75")
+        for context_id in (scene.c_pending, scene.c_auto):
+            _pin_columns(db_session, scene, context_id)
         db_session.flush()
 
         body = _change_queue(admin_client)
@@ -1894,9 +1907,11 @@ class TestChangeQueue:
         assert {"suggestion_id", "context_id", "title", "confidence", "reason"} <= set(row)
 
     def test_band_and_unit_filters_apply(self, admin_client, db_session, factories, monkeypatch):
-        monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", Decimal("0.95"))
+        monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", Decimal("0.70"))
         scene = _deploy_scene(db_session, factories)
         scene.suggestions[scene.c_none].confidence = Decimal("0.75")
+        for context_id in (scene.c_pending, scene.c_auto):
+            _pin_columns(db_session, scene, context_id)
         db_session.flush()
 
         assert _change_context_ids(admin_client, band="high") == {scene.c_pending, scene.c_auto}
@@ -1921,6 +1936,7 @@ class TestChangeQueue:
             db_session, factories, estimates, unit_id=scene.unit_id, title="Разделяемая"
         )
         _bind_source(db_session, scene, shared, scene.family, "manual")
+        _pin_columns(db_session, scene, shared)
         _publish(db_session, shared, family_id=scene.family_b.id)
 
         everything = _change_queue(admin_client)
@@ -1954,9 +1970,12 @@ class TestChangeQueue:
         assert (mark["family_id"], mark["family_title"]) == (scene.family_b.id, scene.family_b.title)
         assert dt.datetime.fromisoformat(mark["decided_at"]) == decided_at
 
-    def test_suggestion_on_an_outdated_fingerprint_is_not_shown(
+    def test_suggestion_on_an_outdated_family_list_is_shown_with_the_state(
         self, admin_client, db_session, factories, monkeypatch
     ):
+        """Раньше ответ на прежний список семей скрывался до нового ответа; теперь его решает
+        человек, строка несёт `answer_state` (спека пересмотра семей §3). Скрывается только
+        ответ на другой вход контекста."""
         monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", THRESHOLD)
         scene = _deploy_scene(db_session, factories)
         _decide_like_the_rule(db_session, scene, scene.c_pending, scene.c_auto)
@@ -1964,18 +1983,28 @@ class TestChangeQueue:
 
         _make_stale(db_session, scene)
 
+        [group] = _change_queue(admin_client)["groups"]
+        assert [(r["context_id"], r["answer_state"], r["pinned_at"] is not None)
+                for r in group["rows"]] == [(scene.c_none, "family_list", True)]
+
+        _make_input_changed(db_session, scene.c_none)
+
         assert _change_context_ids(admin_client) == set()
 
     def test_bound_context_is_in_change_only_and_unbound_in_list_and_new(
         self, admin_client, db_session, factories, monkeypatch
     ):
-        monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", None)
+        monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", THRESHOLD)
         scene = _two_families(db_session, factories, titles=("Пол 1", "Пол 2", "Пол 3", "Пол 4"))
         bound_family, unbound_family, bound_new, unbound_new = scene.context_ids
         for context_id in (bound_family, bound_new):
             _bind_source(db_session, scene, context_id, scene.family, "manual")
+        _pin_columns(db_session, scene, bound_family)
         _publish(db_session, bound_family, family_id=scene.family_b.id)
-        _publish(db_session, unbound_family, family_id=scene.family_b.id)
+        # Контекст без семьи с уверенным ответом ждал бы правила (`auto`): в «Семью из списка»
+        # он идёт при уверенности ниже порога.
+        _publish(db_session, unbound_family, family_id=scene.family_b.id).confidence = Decimal("0.5")
+        db_session.flush()
         _publish(db_session, bound_new, family_id=None)
         _publish(db_session, unbound_new, family_id=None)
 
@@ -2014,11 +2043,11 @@ class TestChangeQueue:
 
         assert {r["context_id"] for g in body["groups"] for r in g["rows"]} == {unbound}
 
-    def test_auto_binding_with_a_human_pending_stays_in_the_queue_above_the_threshold(
+    def test_auto_binding_with_a_human_pending_yields_and_is_not_in_the_queue(
         self, admin_client, db_session, factories, monkeypatch
     ):
-        """Правило не вытесняет ожидание человека и предложение не применяет;
-        оно идёт человеку, хотя уверенность не ниже порога."""
+        """Правило не вытесняет ожидание человека и предложение не применяет. Раньше оно шло
+        человеку в очередь; теперь это `yielded` — видно только в сводке волны."""
         monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", THRESHOLD)
         scene = _two_families(db_session, factories, titles=("Пол 1",))
         context_id = scene.context_ids[0]
@@ -2027,7 +2056,7 @@ class TestChangeQueue:
         suggestion = _publish(db_session, context_id, family_id=scene.family_b.id)
         assert suggestion.confidence >= THRESHOLD
 
-        assert _change_context_ids(admin_client) == {context_id}
+        assert _change_context_ids(admin_client) == set()
 
     def test_auto_binding_without_a_pending_is_left_to_the_rule_once_it_decided(
         self, admin_client, db_session, factories, monkeypatch
@@ -2042,11 +2071,12 @@ class TestChangeQueue:
 
         assert _change_context_ids(admin_client) == set()
 
-    def test_auto_binding_whose_auto_accept_did_not_happen_is_in_the_queue(
+    def test_auto_binding_whose_auto_accept_did_not_happen_is_not_in_the_queue(
         self, admin_client, db_session, factories, monkeypatch
     ):
-        """Тот же вход без решения (транзакция правила не состоялась): высокая
-        уверенность другой семьи не прячет предложение от человека."""
+        """Тот же вход без решения (транзакция правила не состоялась): `auto` — применимо, но
+        ещё не применилось. Раньше такое предложение шло человеку; теперь его повторно
+        применяет проход очереди."""
         monkeypatch.setattr(app_settings, "SEMANTIC_AUTO_ACCEPT_THRESHOLD", THRESHOLD)
         scene = _two_families(db_session, factories, titles=("Пол 1",))
         context_id = scene.context_ids[0]
@@ -2054,7 +2084,7 @@ class TestChangeQueue:
         suggestion = _publish(db_session, context_id, family_id=scene.family_b.id)
         assert (suggestion.confidence >= THRESHOLD, suggestion.decision) == (True, None)
 
-        assert _change_context_ids(admin_client) == {context_id}
+        assert _change_context_ids(admin_client) == set()
 
     @pytest.mark.parametrize("break_family", ["archived", "other_unit"])
     def test_suggested_family_that_does_not_fit_is_not_shown(
@@ -2064,6 +2094,7 @@ class TestChangeQueue:
         scene = _two_families(db_session, factories, titles=("Пол 1",))
         context_id = scene.context_ids[0]
         _bind_source(db_session, scene, context_id, scene.family, "manual")
+        _pin_columns(db_session, scene, context_id)
 
         if break_family == "archived":
             db_session.execute(

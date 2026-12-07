@@ -10,15 +10,21 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { formatConfidence } from "@/lib/format";
 import { parseId } from "@/lib/urlParams";
 import { cn } from "@/lib/utils";
 import { useDebounce } from "@/lib/useDebounce";
-import { useJournal, useWorkFamilies } from "@/services/queries";
+import { useJournal, useJournalDoubts, useWorkFamilies } from "@/services/queries";
 import type { JournalItem, JournalKind, JournalState } from "@/types/domain";
 
+import { DoubtCard } from "./DoubtCard";
 import { JournalCard } from "./JournalCard";
 import {
+  JOURNAL_ALL_KINDS,
+  doubtLineLabel,
+  JOURNAL_FAMILY_KINDS,
   JOURNAL_KIND_FILTER_LABEL,
   JOURNAL_KIND_LABEL,
   JOURNAL_KIND_ORDER,
@@ -30,6 +36,8 @@ import { usePersistedPageSize } from "./usePersistedPageSize";
 
 const ALL = "all";
 const ANY = "any";
+/** Кнопка «Семья» объединяет оба семейных вида (спека пересмотра семей §8): запрос уходит с двумя `kind`. */
+const FAMILY = "family";
 const DEFAULT_PAGE_SIZE = 20;
 const STATE_OPTIONS: JournalState[] = ["active", "undone", "locked"];
 
@@ -58,6 +66,11 @@ function lineOf(item: JournalItem): string {
   if (item.kind === "split") {
     return `Контекст ${item.context ? `${quoted(item.context.title)} ` : ""}разделён на ${item.summary_values.length}: ${item.summary_values.join(", ")}`;
   }
+  if (item.kind === "family_assigned" || item.kind === "family_changed") {
+    const to = item.change?.to_family.title ?? item.family.title;
+    const from = item.change?.from_family?.title;
+    return `${quoted(item.context?.title ?? "")} — ${from ? `${quoted(from)} → ` : ""}${quoted(to)}`;
+  }
   if (item.kind === "composite") {
     return `${quoted(item.text ?? "")} → ${item.summary_values.map(quoted).join(", ")}`;
   }
@@ -68,6 +81,10 @@ function lineOf(item: JournalItem): string {
 }
 
 function stateChip(item: JournalItem): string | null {
+  if (item.state === "undone" && item.restored_at === null && item.change?.undo_decision != null) {
+    if (item.change.undo_decision.pinned_family_id !== undefined) return "отменено, закреплено";
+    if (item.change.undo_decision.ban_family_id !== undefined) return "отменено, запрет";
+  }
   if (item.state === "undone") return item.restored_at !== null ? "автоматика возвращена" : "отменено";
   if (item.state === "locked") return "правили вручную";
   return null;
@@ -87,6 +104,8 @@ interface JournalTabProps {
 export function JournalTab({ onViewed }: JournalTabProps = {}) {
   const [kind, setKind] = useState<string>(ALL);
   const [state, setState] = useState<string>(ANY);
+  const [doubtMode, setDoubtMode] = useState(false);
+  const [selectedDoubtId, setSelectedDoubtId] = useState<number | null>(null);
   const [familyId, setFamilyId] = useState<number | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [page, setPage] = useState(1);
@@ -126,7 +145,7 @@ export function JournalTab({ onViewed }: JournalTabProps = {}) {
   const search = useDebounce(searchInput, 300);
   const familiesQ = useWorkFamilies();
   const journalQ = useJournal({
-    kind: kind === ALL ? undefined : (kind as JournalKind),
+    kind: kind === ALL ? undefined : kind === FAMILY ? JOURNAL_FAMILY_KINDS : (kind as JournalKind),
     family_id: familyId ?? undefined,
     state: state === ANY ? undefined : (state as JournalState),
     q: search.trim() || undefined,
@@ -134,14 +153,26 @@ export function JournalTab({ onViewed }: JournalTabProps = {}) {
     offset: (page - 1) * pageSize,
   });
   const data = journalQ.data;
+  // Число на кнопке «ИИ сомневается» — `total` отбора при тех же семье и поиске; страницей отбор
+  // читается, только пока он включён, иначе достаточно одной записи ради числа.
+  const doubtsQ = useJournalDoubts({
+    family_id: familyId ?? undefined,
+    q: search.trim() || undefined,
+    limit: doubtMode ? pageSize : 1,
+    offset: doubtMode ? (page - 1) * pageSize : 0,
+  });
+  const doubts = doubtsQ.data;
 
   // Зажим страницы: выдача сузилась (отмена, отбор), и текущая страница ушла за её конец.
-  if (data) {
-    const lastValidPage = Math.max(1, Math.ceil(data.total / pageSize));
+  const shown = doubtMode ? doubts : data;
+  if (shown) {
+    const lastValidPage = Math.max(1, Math.ceil(shown.total / pageSize));
     if (page > lastValidPage) setPage(lastValidPage);
   }
 
-  const total = data ? JOURNAL_KIND_ORDER.reduce((sum, name) => sum + data.counts[name], 0) : null;
+  const total = data ? JOURNAL_ALL_KINDS.reduce((sum, name) => sum + data.counts[name], 0) : null;
+  const familyTotal = data ? JOURNAL_FAMILY_KINDS.reduce((sum, name) => sum + data.counts[name], 0) : null;
+  const selectedDoubt = doubts?.items.find((item) => item.suggestion_id === selectedDoubtId) ?? doubts?.items[0] ?? null;
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,560px)] lg:items-start">
@@ -152,11 +183,12 @@ export function JournalTab({ onViewed }: JournalTabProps = {}) {
             size="sm"
             spacing={0}
             aria-label="Вид записи"
-            value={[kind]}
+            value={doubtMode ? [] : [kind]}
             onValueChange={(value) => {
-              // Нажатая кнопка не снимается: отбор по виду всегда назван.
+              // Нажатая кнопка не снимается: отбор по виду всегда назван. Выбор вида выключает «ИИ сомневается».
               if (value.length > 0) {
                 setKind(value[0]);
+                setDoubtMode(false);
                 setPage(1);
               }
             }}
@@ -164,12 +196,28 @@ export function JournalTab({ onViewed }: JournalTabProps = {}) {
             <ToggleGroupItem value={ALL} className="aria-pressed:bg-primary aria-pressed:text-primary-foreground">
               {`Все${total === null ? "" : ` ${total}`}`}
             </ToggleGroupItem>
+            <ToggleGroupItem value={FAMILY} className="aria-pressed:bg-primary aria-pressed:text-primary-foreground">
+              {`${JOURNAL_KIND_FILTER_LABEL.family_assigned}${familyTotal === null ? "" : ` ${familyTotal}`}`}
+            </ToggleGroupItem>
             {JOURNAL_KIND_ORDER.map((name) => (
               <ToggleGroupItem key={name} value={name} className="aria-pressed:bg-primary aria-pressed:text-primary-foreground">
                 {`${JOURNAL_KIND_FILTER_LABEL[name]}${data ? ` ${data.counts[name]}` : ""}`}
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
+
+          <Toggle
+            variant="outline"
+            size="sm"
+            pressed={doubtMode}
+            onPressedChange={(pressed) => {
+              setDoubtMode(pressed);
+              setPage(1);
+            }}
+            className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+          >
+            {`ИИ сомневается${doubts ? ` ${doubts.total}` : ""}`}
+          </Toggle>
 
           <div className="grid min-w-56 gap-1">
             <Label htmlFor="journal-family" className="text-xs text-fg-tertiary">Семья</Label>
@@ -189,6 +237,7 @@ export function JournalTab({ onViewed }: JournalTabProps = {}) {
             />
           </div>
 
+          {!doubtMode && (
           <div className="grid gap-1">
             <Label htmlFor="journal-state" className="text-xs text-fg-tertiary">Состояние</Label>
             <Select
@@ -213,6 +262,7 @@ export function JournalTab({ onViewed }: JournalTabProps = {}) {
               </SelectContent>
             </Select>
           </div>
+          )}
 
           <InputGroup className="w-60 flex-none">
             <InputGroupInput
@@ -230,17 +280,102 @@ export function JournalTab({ onViewed }: JournalTabProps = {}) {
           </InputGroup>
         </div>
 
-        <FetchingBar active={journalQ.isFetching && !journalQ.isPending} />
+        <FetchingBar
+          active={doubtMode ? doubtsQ.isFetching && !doubtsQ.isPending : journalQ.isFetching && !journalQ.isPending}
+        />
 
-        {journalQ.isPending && <ListSkeleton />}
+        {doubtMode && doubtsQ.isPending && <ListSkeleton />}
 
-        {journalQ.isError && <EmptyState title="Ошибка загрузки" description="Не удалось получить журнал." />}
+        {doubtMode && doubtsQ.isError && (
+          <EmptyState title="Ошибка загрузки" description="Не удалось получить отбор «ИИ сомневается»." />
+        )}
 
-        {data && data.items.length === 0 && (
+        {doubtMode && doubts && doubts.items.length === 0 && (
+          <EmptyState
+            title="Сомнений нет"
+            description="ИИ сейчас не сомневается ни в одной семье при текущих отборах."
+          />
+        )}
+
+        {doubtMode && doubts && doubts.items.length > 0 && (
+          <>
+            <Surface padding="none" className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-32 text-xs font-normal text-fg-tertiary">Что</TableHead>
+                    <TableHead className="text-xs font-normal text-fg-tertiary">Запись</TableHead>
+                    <TableHead className="w-24 text-xs font-normal text-fg-tertiary">Уверенность</TableHead>
+                    <TableHead className="w-20 text-xs font-normal text-fg-tertiary">Когда</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {doubts.items.map((item) => (
+                    <TableRow
+                      key={item.suggestion_id}
+                      data-doubt-id={item.suggestion_id}
+                      role="row"
+                      tabIndex={0}
+                      aria-selected={item.suggestion_id === selectedDoubt?.suggestion_id}
+                      onClick={() => setSelectedDoubtId(item.suggestion_id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelectedDoubtId(item.suggestion_id);
+                        }
+                      }}
+                      className={cn(
+                        "cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                        item.suggestion_id === selectedDoubt?.suggestion_id && "bg-accent-soft hover:bg-accent-soft"
+                      )}
+                    >
+                      <TableCell className="align-top">
+                        <span className="inline-flex rounded-full bg-warning-soft px-2.5 py-0.5 text-[11.5px] font-semibold whitespace-nowrap text-warning-text">
+                          Сомнение
+                        </span>
+                      </TableCell>
+                      <TableCell className="max-w-md min-w-0 align-top whitespace-normal">
+                        <span className="break-words">{doubtLineLabel(item)}</span>
+                      </TableCell>
+                      <TableCell className="align-top text-xs text-fg-secondary tabular-nums">
+                        {formatConfidence(item.confidence)}
+                      </TableCell>
+                      <TableCell className="align-top text-xs text-fg-tertiary tabular-nums">
+                        {`${dayLabel(item.created_at)}, ${timeLabel(item.created_at)}`}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Surface>
+
+            <p className="text-sm text-fg-tertiary tabular-nums">
+              {(page - 1) * pageSize + 1}–{(page - 1) * pageSize + doubts.items.length} из {doubts.total}
+            </p>
+
+            <Pager
+              page={page}
+              total={doubts.total}
+              pageSize={pageSize}
+              onPageChange={setPage}
+              onPageSizeChange={(n) => {
+                setPageSize(n);
+                setPage(1);
+              }}
+              showPageNumbers
+            />
+          </>
+        )}
+
+        {!doubtMode && journalQ.isPending && <ListSkeleton />}
+
+        {!doubtMode && journalQ.isError && <EmptyState title="Ошибка загрузки" description="Не удалось получить журнал." />}
+
+        {!doubtMode && data && data.items.length === 0 && (
           <EmptyState title="Записей с такими отборами нет" description="Ни одна запись не подходит под текущие отборы." />
         )}
 
-        {data && data.items.length > 0 && (
+        {!doubtMode && data && data.items.length > 0 && (
           <>
             <Surface padding="none" className="overflow-x-auto">
               <Table>
@@ -330,7 +465,11 @@ export function JournalTab({ onViewed }: JournalTabProps = {}) {
 
       {/* Карточка держится в зоне видимости при прокрутке ленты. */}
       <div className="min-w-0 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100vh-5.5rem)] lg:overflow-y-auto">
-        <JournalCard key={selectedId} id={selectedId} />
+        {doubtMode ? (
+          selectedDoubt !== null && <DoubtCard key={selectedDoubt.suggestion_id} item={selectedDoubt} />
+        ) : (
+          <JournalCard key={selectedId} id={selectedId} />
+        )}
       </div>
     </div>
   );

@@ -94,6 +94,16 @@ def _schemaless_family(db, factories):
     return family
 
 
+def _pin_columns(db, scene, context_id):
+    """Закрепление назначения прямой записью столбцов (`pin_for` — в следующей задаче плана):
+    автоматика закреплённое назначение не меняет, каким бы ни был источник семьи."""
+    context = db.get(CatalogContext, context_id)
+    context.family_pinned_at = dt.datetime.now(dt.UTC)
+    context.family_pin_reason = "manual"
+    context.family_pinned_by = scene.user.id
+    db.flush()
+
+
 TITLES = ("Пол 1", "Пол 2", "Пол 3", "Пол 4", "Пол 5")
 
 
@@ -122,6 +132,8 @@ def _deploy_scene(db, factories):
     scene.variant = _with_variant(db, scene, scene.c_pending, scene.family, "auto_suggestion")
     _bind_source(db, scene, scene.c_confirm, scene.family_b, "manual")
     _bind_source(db, scene, scene.c_none, scene.family, "manual")
+    # Раньше «семья человека» защищала от правила сама; теперь защищает закрепление.
+    _pin_columns(db, scene, scene.c_none)
     _bind_source(db, scene, scene.c_auto, scene.family, "auto_suggestion")
     return scene
 
@@ -172,11 +184,14 @@ def _two_family_context(db, scene):
 
 def _row(**kw):
     base = dict(
-        work_family_id=None, family_source=None, work_variant_id=None,
+        work_family_id=None, family_source=None, family_pinned_at=None, work_variant_id=None,
         pending_family_id=None, pending_family_source=None,
     )
     base.update(kw)
     return SimpleNamespace(**base)
+
+
+_PINNED_AT = dt.datetime(2026, 12, 6, tzinfo=dt.UTC)
 
 
 class TestRuleOutcome:
@@ -192,8 +207,25 @@ class TestRuleOutcome:
                 "0.80", "pending",
             ),
             (_row(work_family_id=3, family_source="auto_suggestion"), "0.79", "none"),
-            (_row(work_family_id=3, family_source="manual"), "0.99", "none"),
-            (_row(work_family_id=3, family_source="suggestion"), "0.99", "none"),
+            # Раньше источник «человек» (`manual`, `suggestion`) сам закрывал путь правилу;
+            # теперь путь закрывает закрепление, а незакреплённое назначение правило меняет.
+            (_row(work_family_id=3, family_source="manual"), "0.99", "assign"),
+            (_row(work_family_id=3, family_source="suggestion"), "0.99", "assign"),
+            (
+                _row(work_family_id=3, family_source="manual", family_pinned_at=_PINNED_AT),
+                "0.99", "none",
+            ),
+            (
+                _row(work_family_id=3, family_source="suggestion", family_pinned_at=_PINNED_AT),
+                "0.99", "none",
+            ),
+            (
+                _row(
+                    work_family_id=3, family_source="auto_suggestion",
+                    family_pinned_at=_PINNED_AT,
+                ),
+                "0.99", "none",
+            ),
             (
                 _row(
                     work_family_id=3, family_source="auto_suggestion", work_variant_id=1,
@@ -213,15 +245,29 @@ class TestRuleOutcome:
     def test_each_row_of_the_publication_table(self, context, confidence, expected):
         assert rule_outcome(
             family_id=7, confidence=Decimal(confidence), context=context,
-            threshold=Decimal("0.80"), family_fits=True,
+            threshold=Decimal("0.80"), family_fits=True, banned=False,
         ) == expected
+
+    def test_a_banned_family_is_not_applied_but_the_same_family_still_confirms(self):
+        kwargs = dict(
+            confidence=Decimal("0.99"), threshold=Decimal("0.80"), family_fits=True, banned=True,
+        )
+
+        assert rule_outcome(family_id=7, context=_row(), **kwargs) == "none"
+        assert rule_outcome(family_id=7, context=_row(work_family_id=7), **kwargs) == "confirm"
+
+    def test_a_missing_threshold_reads_as_below_the_threshold(self):
+        assert rule_outcome(
+            family_id=7, confidence=Decimal("0.99"), context=_row(), threshold=None,
+            family_fits=True, banned=False,
+        ) == "none"
 
     def test_a_family_that_does_not_fit_the_context_is_not_applied(self):
         kwargs = dict(
             family_id=7, confidence=Decimal("0.99"), threshold=Decimal("0.80"),
         )
-        assert rule_outcome(context=_row(), family_fits=False, **kwargs) == "none"
-        assert rule_outcome(context=_row(), family_fits=True, **kwargs) == "assign"
+        assert rule_outcome(context=_row(), family_fits=False, banned=False, **kwargs) == "none"
+        assert rule_outcome(context=_row(), family_fits=True, banned=False, **kwargs) == "assign"
 
 
 # ---------------------------------------------------------------------------
@@ -419,12 +465,14 @@ class TestCandidates:
 #  Показ и правило публикации считают один исход
 # ---------------------------------------------------------------------------
 
-def _bound(source, *, variant=False, pending=False):
+def _bound(source, *, variant=False, pending=False, pinned=False):
     def _do(db, scene):
         if variant:
             _with_variant(db, scene, scene.context_id, scene.family, source)
         else:
             _bind_source(db, scene, scene.context_id, scene.family, source)
+        if pinned:
+            _pin_columns(db, scene, scene.context_id)
         if pending:
             context = db.get(CatalogContext, scene.context_id)
             context.pending_family_id = scene.family_c.id
@@ -443,8 +491,11 @@ _PARITY = [
     ("row4_auto_plain", "0.9", _bound("auto_suggestion"), "assign", "assigned"),
     ("row5_auto_variant", "0.9", _bound("auto_suggestion", variant=True), "pending", "pending"),
     ("row6_auto_below", "0.5", _bound("auto_suggestion"), "none", None),
-    ("row7_manual", "0.99", _bound("manual"), "none", None),
-    ("row7_suggestion", "0.99", _bound("suggestion"), "none", None),
+    # Незакреплённое назначение человека правило меняет (раньше оно было «не трогается»).
+    ("row7_manual_unpinned", "0.99", _bound("manual"), "assign", "assigned"),
+    ("row7_suggestion_unpinned", "0.99", _bound("suggestion"), "assign", "assigned"),
+    ("row7_manual_pinned", "0.99", _bound("manual", pinned=True), "none", None),
+    ("row7_suggestion_pinned", "0.99", _bound("suggestion", pinned=True), "none", None),
     (
         "human_pending",
         "0.99",
@@ -1248,11 +1299,12 @@ class TestAutoAcceptCommand:
     def test_only_untouched_candidates_report_nothing_to_apply_and_ask_nothing(
         self, cli_db, committing_db, committing_factories
     ):
-        """Кандидаты есть, но правило ни одного не трогает (привязка человека):
-        «применять нечего», без вопроса и без применения."""
+        """Кандидаты есть, но правило ни одного не трогает (закреплённое назначение; раньше
+        этого хватало источника `manual`): «применять нечего», без вопроса и без применения."""
         scene = _two_families(committing_db, committing_factories)
         context_id = scene.context_ids[0]
         _bind_source(committing_db, scene, context_id, scene.family, "manual")
+        _pin_columns(committing_db, scene, context_id)
         suggestion = _publish(committing_db, context_id, family_id=scene.family_b.id)
         suggestion_id = suggestion.id
         committing_db.commit()

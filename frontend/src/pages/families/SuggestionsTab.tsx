@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Info } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { Pager } from "@/components/domain/Pager";
@@ -53,6 +54,34 @@ export interface SuggestionTarget {
   queue: "list" | "new";
   contextId: number;
   unit: SuggestionUnitFilter | undefined;
+}
+
+/**
+ * Пояснение над очередью (спека пересмотра семей §4.3, §8; тексты — макет): что сюда попадает и куда
+ * идёт остальное. У остальных очередей пояснения нет.
+ */
+function QueueNote({ queue }: { queue: "list" | "change" }) {
+  return (
+    <div
+      data-testid="queue-note"
+      className="flex items-start gap-2.5 rounded-[10px] bg-surface-sunken px-3.5 py-2.5 text-[13px] text-fg-secondary"
+    >
+      <Info className="mt-0.5 size-4 flex-none text-fg-tertiary" aria-hidden="true" />
+      {queue === "list" ? (
+        <span>
+          Здесь только контексты <b>без семьи</b>, которым ИИ не смог уверенно подобрать семью. Контексты с
+          семьёй сюда больше не попадают: если ИИ в них сомневается, семья остаётся, а сомнение видно в
+          Журнале ИИ, отбор «ИИ сомневается».
+        </span>
+      ) : (
+        <span>
+          Здесь только случаи, где ИИ <b>уверенно</b> возражает вашему решению: семью вы закрепили или
+          отменили ИИ, а он с уверенностью не ниже порога предлагает другую. Незакреплённые контексты ИИ
+          меняет сам и пишет об этом в журнал.
+        </span>
+      )}
+    </div>
+  );
 }
 
 /** Значение выбора единицы для фильтра из адреса. */
@@ -322,6 +351,8 @@ export function SuggestionsTab({ onOpenFamily, target = null, chainId = null, in
           )}
         </div>
       </div>
+
+      {(queue === "list" || queue === "change") && <QueueNote queue={queue} />}
 
       <FetchingBar active={refetching} />
 

@@ -58,6 +58,9 @@ function manyGroups(n: number): SuggestionGroup[] {
         multi_owner: false,
         previously_rejected: null,
         semantic_kind: "WORK" as const,
+        answer_state: "current" as const,
+        pinned_at: null,
+        banned_at: null,
       },
     ],
   }));

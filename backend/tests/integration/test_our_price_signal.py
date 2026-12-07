@@ -27,6 +27,7 @@ from models import (
 from services.context_routing import route_position
 from services.work_families import assign_family
 from tests.integration.test_semantic_queue_api import _active_family, _published, _unit_id
+from tests.integration.test_semantic_queue_decisions import _make_input_changed
 
 pytestmark = pytest.mark.integration
 
@@ -539,9 +540,12 @@ class TestUnresolvedSuggestion:
         assert signals[scene.free] == NONE
 
     def test_published_suggestion_of_a_stale_fingerprint_does_not_wait(self, scene):
-        """Очередь «Предложения» такое предложение скрывает (контекст изменился с тех
-        пор), решать администратору нечего: строка не ждёт."""
+        """Очередь «Предложения» такое предложение скрывает (вход контекста изменился с тех
+        пор, `answer_state = input`), решать администратору нечего: строка не ждёт. Ответ на
+        прежнюю настройку или прежний список семей очередь показывает (спека пересмотра семей
+        §3) — он ждёт, как текущий."""
         _published(scene.db, scene.free_ctx, family_id=scene.family.id, superseded=True)
+        _make_input_changed(scene.db, scene.free_ctx)
 
         assert _signal(scene)[scene.free] == NONE
 
@@ -596,10 +600,12 @@ class TestAgreementWithTheSuggestionsQueue:
         _published(db, rows["hidden_by_newer"][1], family_id=scene.family.id, is_published=False, superseded=True)
         _published(db, rows["with_family"][1], family_id=scene.family.id)
         _published(db, rows["stale"][1], family_id=scene.family.id, superseded=True)
+        _make_input_changed(db, rows["stale"][1])
         _published(db, rows["new_decided"][1], family_id=None, decision="rejected", decided_by=admin.id)
         _published(db, rows["new_unpublished"][1], family_id=None, is_published=False)
         _published(db, rows["new_with_family"][1], family_id=None)
         _published(db, rows["new_stale"][1], family_id=None, superseded=True)
+        _make_input_changed(db, rows["new_stale"][1])
 
         signals = _signal(scene)
         marked = {ctx for item, ctx in rows.values() if signals[item].suggestion_queue is not None}

@@ -425,6 +425,14 @@ def _user_text(material: ContextRequestMaterial) -> str:
     )
 
 
+def input_hash_of(material: ContextRequestMaterial) -> str:
+    """Отпечаток входа контекста — тот же, что `render_context_request(...).input_hash`, но без
+    рендера списка семей: зависит только от пользовательского сообщения."""
+    return _sha256_hex(
+        {"serialization_version": SERIALIZATION_VERSION, "user": _user_text(material)}
+    )
+
+
 def _build_body(
     ordered_candidates: Sequence[CandidateFamily],
     user_text: str,
@@ -479,7 +487,7 @@ def render_context_request(material: ContextRequestMaterial, *, settings: Settin
         for c in ordered_candidates
     ]
     candidates_hash = _sha256_hex(candidates_snapshot)
-    input_hash = _sha256_hex({"serialization_version": SERIALIZATION_VERSION, "user": user_text})
+    input_hash = input_hash_of(material)
 
     prefix_bytes = sum(len(block["text"].encode("utf-8")) for block in system_blocks)
     user_bytes = len(user_text.encode("utf-8"))

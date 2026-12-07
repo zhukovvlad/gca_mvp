@@ -693,6 +693,11 @@ def _inherit_family(db: Session, source_id: int, target_id: int) -> None:
     target.family_source = source.family_source
     target.family_by = source.family_by
     target.family_at = source.family_at
+    # Закрепление копируется вместе с семьёй (спека пересмотра семей §5.1).
+    target.family_pinned_at = source.family_pinned_at
+    target.family_pinned_by = source.family_pinned_by
+    target.family_pin_reason = source.family_pin_reason
+    target.family_pin_action_id = source.family_pin_action_id
     target.semantic_state = source.semantic_state
     db.flush()
 

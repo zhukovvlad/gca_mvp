@@ -27,6 +27,8 @@ import type {
   JournalItem,
   JournalItemDetail,
   JournalPage,
+  JournalDoubtsPage,
+  JournalDoubtsParams,
   JournalParams,
   ConfirmSuggestionsResult,
   ActivateDiscoveryInput,
@@ -1197,7 +1199,26 @@ export const semanticApi = {
 
   /** «Журнал ИИ» (спека упрощения каталога §2.7): лента, запись с подробностями и три действия. */
   listJournal: (params?: JournalParams): Promise<JournalPage> =>
-    api.get<JournalPage>("/v1/semantic/journal", { params }).then((r) => r.data),
+    api
+      // `kind` повторяется (`kind=a&kind=b`), как принимает сервер; без `indexes: null` ушло бы `kind[]=`.
+      .get<JournalPage>("/v1/semantic/journal", { params, paramsSerializer: { indexes: null } })
+      .then((r) => r.data),
+
+  /** Отбор «ИИ сомневается» (спека пересмотра семей §7.3). */
+  journalDoubts: (params?: JournalDoubtsParams): Promise<JournalDoubtsPage> =>
+    api.get<JournalDoubtsPage>("/v1/semantic/journal/doubts", { params }).then((r) => r.data),
+
+  /** «Закрепить» / «Открепить» назначение и «Снять запрет»: ответ — карточка контекста (спека §5.2, §5.4). */
+  pinContext: (contextId: number): Promise<ContextCardData> =>
+    api.post<ContextCardData>(`/v1/semantic/contexts/${contextId}/pin`).then((r) => r.data),
+
+  unpinContext: (contextId: number): Promise<ContextCardData> =>
+    api.delete<ContextCardData>(`/v1/semantic/contexts/${contextId}/pin`).then((r) => r.data),
+
+  removeFamilyBan: (contextId: number, familyId: number): Promise<ContextCardData> =>
+    api
+      .delete<ContextCardData>(`/v1/semantic/contexts/${contextId}/family-bans/${familyId}`)
+      .then((r) => r.data),
 
   journalItem: (id: number): Promise<JournalItemDetail> =>
     api.get<JournalItemDetail>(`/v1/semantic/journal/${id}`).then((r) => r.data),

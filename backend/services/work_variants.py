@@ -48,6 +48,7 @@ from models import (
     FamilyParameter,
     FamilyParameterSchema,
     FamilyParameterValue,
+    FamilySource,
     FamilyStatus,
     FamilySuggestion,
     FamilyValuePart,
@@ -75,6 +76,13 @@ from services.family_change import (
     acquire_family_locks,
     clear_pending,
     record_pending_outcome,
+    suggestion_answer_state,
+)
+from services.family_pins import (
+    banned_families,
+    clear_pin,
+    pin_on_become_current,
+    suggestion_decision,
 )
 from services.parameter_ranges import RangeValue, parse_single_number, range_for_number
 from services.releasable import refresh_inputs
@@ -1294,6 +1302,24 @@ def _pending_target_valid(db: Session, locked: _Locked) -> bool:
     )
 
 
+def _pending_auto_still_allowed(db: Session, locked: _Locked) -> bool:
+    """Автоматическое ожидание смены семьи ещё разрешено (спека пересмотра семей §5.3): текущее
+    назначение не закреплено, на ожидаемую семью нет запрета, ответ, по которому поставлено
+    ожидание, всё ещё `current`. Ожидание человека не проверяется (всегда `True`). Вызывается
+    под блокировками семей и контекста, до первой доменной записи."""
+    context = locked.context
+    if context.pending_family_source != FamilySource.auto_suggestion.value:
+        return True
+    if context.work_family_id is not None and context.family_pinned_at is not None:
+        return False
+    if context.pending_family_id in banned_families(db, [context.id]).get(context.id, {}):
+        return False
+    if context.pending_suggestion_id is None:
+        return True
+    suggestion = db.get(FamilySuggestion, context.pending_suggestion_id)
+    return suggestion is not None and suggestion_answer_state(db, suggestion) == "current"
+
+
 def _values_verdict(
     db: Session, locked: _Locked, *, context_id: int, schema_id: int, guard: JobGuard | None,
     settings: Settings,
@@ -1431,6 +1457,10 @@ def _switch_pending_family(db: Session, context: CatalogContext) -> int | None:
         payload["threshold"] = str(context.pending_threshold)
         payload["confidence"] = str(suggestion.confidence)
     actor_id = context.pending_by
+    # Закрепление ставится по способу назначения (спека пересмотра семей §5.1): решение
+    # предложения и отмена-источник читаются до очистки ожидания.
+    pin_decision = suggestion_decision(db, context.pending_suggestion_id)
+    pin_action_id = context.pending_pin_action_id
     context.work_family_id = context.pending_family_id
     context.family_source = source
     context.family_by = context.pending_by
@@ -1441,7 +1471,12 @@ def _switch_pending_family(db: Session, context: CatalogContext) -> int | None:
     context.pending_by = None
     context.pending_threshold = None
     context.pending_at = None
+    context.pending_pin_action_id = None
     db.flush()
+    pin_on_become_current(
+        db, context, source=source, decision=pin_decision, pending_pin_action_id=pin_action_id,
+        actor_id=actor_id,
+    )
     record_event(
         db, event_type="context_family_assigned", context_id=context.id, actor_id=actor_id,
         payload=payload,
@@ -1536,6 +1571,16 @@ def apply_values(
         # Ожидаемая семья архивирована в обход запретов либо сменила единицу:
         # результат не применяется, ожидание снято, контекст живёт прежним
         # решением; задание закрыто отменой.
+        clear_pending(db, context, outcome="cancelled", actor_id=None)
+        if locked.job is not None:
+            _close_job_unapplied(locked.job, "not_applicable")
+        db.flush()
+        _reconcile_after_values(db, context_id, guard=guard, settings=settings)
+        return _unapplied_values("not_applicable")
+    if context.pending_family_id is not None and not _pending_auto_still_allowed(db, locked):
+        # Автоматическое ожидание больше не разрешено: назначение закреплено иным путём, на
+        # ожидаемую семью поставлен запрет либо ответ перестал быть текущим (спека пересмотра
+        # семей §5.3). Путь тот же, что у неживой ожидаемой семьи.
         clear_pending(db, context, outcome="cancelled", actor_id=None)
         if locked.job is not None:
             _close_job_unapplied(locked.job, "not_applicable")
@@ -1856,6 +1901,7 @@ def take_context_off_work(
     context.family_source = None
     context.family_by = None
     context.family_at = None
+    clear_pin(db, context)  # закрепление относится к назначению, а семьи больше нет
     context.semantic_state = SemanticState.NOT_APPLICABLE.value
     db.flush()
     if was_clean:

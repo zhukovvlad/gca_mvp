@@ -176,7 +176,7 @@ describe("SuggestionsTab — перечитывание после действ�
   const noBar = () =>
     waitFor(() => expect(screen.queryByRole("progressbar", { name: "Обновление данных" })).not.toBeInTheDocument());
 
-  it("очередь «Смена семьи»: после «Отклонить» группы на месте, полоса видна, затем пропадает", async () => {
+  it("очередь «Смена семьи»: после «Оставить как есть» группы на месте, полоса видна, затем пропадает", async () => {
     const user = userEvent.setup();
     renderWithProviders(<SuggestionsTab />);
     await screen.findAllByTestId("suggestion-group");
@@ -184,7 +184,7 @@ describe("SuggestionsTab — перечитывание после действ�
     await waitFor(() => expect(screen.getAllByTestId("suggestion-group")).toHaveLength(2));
     const hold = holdRequests("get", "/api/v1/semantic/suggestions");
 
-    await user.click(within(group(0)).getAllByRole("button", { name: "Отклонить" })[0]);
+    await user.click(within(group(0)).getAllByRole("button", { name: "Оставить как есть" })[0]);
 
     expect(await screen.findByRole("progressbar", { name: "Обновление данных" })).toBeInTheDocument();
     expect(screen.getAllByTestId("suggestion-group")).toHaveLength(2);

@@ -275,6 +275,13 @@ export function formatDate(iso: string | null | undefined): string {
 }
 
 /** Дата и время: `ДД.ММ.ГГГГ ЧЧ:ММ` в часовом поясе браузера; нет значения или не дата — `—`. */
+/** «ДД.ММ» по местному времени, без года: пометки закрепления и запретов называют день, как в макете. */
+export function formatDayMonth(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
+}
+
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);

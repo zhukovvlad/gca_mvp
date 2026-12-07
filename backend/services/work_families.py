@@ -58,6 +58,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -812,6 +813,7 @@ def assign_family(
     suggestion_id: int | None = None,
     threshold: Decimal | None = None,
     confidence: Decimal | None = None,
+    event_extra: Mapping[str, object] | None = None,
 ) -> CatalogContext:
     """Назначает семью контексту либо снимает её (`family_id=None`) — спека
     §2.7 «Назначение семьи контексту».
@@ -919,6 +921,7 @@ def assign_family(
 
     if family_id is None:
         from services.family_change import clear_pending
+        from services.family_pins import clear_pin
         from services.work_variants import clear_variant
 
         # Ожидание, значения, подсказка о расхождении путей и вариант уходят
@@ -930,6 +933,7 @@ def assign_family(
         context.family_source = None
         context.family_by = None
         context.family_at = None
+        clear_pin(db, context)  # закрепление относится к назначению, а семьи больше нет
     else:
         check_family_assignable(db, context, family_id)  # ПЕРЕЧИТАННОЕ после лока
         context.work_family_id = family_id
@@ -939,6 +943,13 @@ def assign_family(
         # (`CK_CONTEXT_FAMILY_PROVENANCE`).
         context.family_by = actor_id if source == FamilySource.manual else None
         context.family_at = now
+        from services.family_pins import pin_on_become_current, suggestion_decision
+
+        # Закрепление по способу назначения (спека пересмотра семей §5.1): прежнее снято.
+        pin_on_become_current(
+            db, context, source=source, actor_id=actor_id,
+            decision=suggestion_decision(db, suggestion_id), pending_pin_action_id=None,
+        )
 
     db.flush()
     payload: dict[str, object] = {
@@ -951,6 +962,8 @@ def assign_family(
     if source == FamilySource.auto_suggestion:
         payload["threshold"] = str(threshold)
         payload["confidence"] = str(confidence)
+    if event_extra:
+        payload.update(event_extra)  # например, `answer_state` решения по устаревшему ответу
     record_event(
         db,
         event_type="context_family_assigned",
@@ -1406,6 +1419,10 @@ def merge_families(
     for ctx, _state in redirected:
         ctx.pending_family_id = target_family_id
     db.flush()
+    # Закрепление остаётся при контексте, запреты переходят на цель (спека пересмотра §2.2).
+    from services.family_pins import move_bans
+
+    move_bans(db, source_family_id, target_family_id)
     moved_count = len(moved)
 
     suggestion_ids = [

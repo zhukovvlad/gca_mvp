@@ -58,9 +58,11 @@ from models import (
 )
 from services.family_categories import require_category
 from services.family_change import (
+    HUMAN_DECISION_STATES,
+    AnswerState,
     acquire_family_locks,
     family_change_route,
-    lock_and_recheck_suggestion,
+    lock_and_recheck_suggestion_state,
     request_family_change,
 )
 from services.semantic_cost import RESERVE_FORMULA_VERSION, event_cap_from, tariffs_from
@@ -164,10 +166,27 @@ def _read_suggestion(db: Session, suggestion_id: int) -> FamilySuggestion:
     return suggestion
 
 
-def _lock_and_recheck_suggestion(db: Session, suggestion_id: int) -> FamilySuggestion | None:
+#: «Другая семья…» по подсказке — ручное назначение: проходит при любом состоянии ответа, кроме
+#: `not_applicable` (спека пересмотра семей §3).
+_OTHER_FAMILY_STATES: frozenset[AnswerState] = HUMAN_DECISION_STATES | {"input"}
+
+#: При решении по ответу, устаревшему по списку семей или конфигурации, событие решения несёт
+#: `payload.answer_state`.
+_STALE_BUT_DECIDABLE: frozenset[AnswerState] = frozenset({"family_list", "config"})
+
+
+def _lock_and_recheck_suggestion(
+    db: Session, suggestion_id: int, *, allow: frozenset[AnswerState] = HUMAN_DECISION_STATES
+) -> tuple[FamilySuggestion, AnswerState] | None:
     """`FOR UPDATE` на предложение и перепроверка; `None` — не прошло. Контекст
-    к этому моменту уже заблокирован вызывающим."""
-    return lock_and_recheck_suggestion(db, suggestion_id)
+    к этому моменту уже заблокирован вызывающим. Возвращает предложение и состояние ответа."""
+    return lock_and_recheck_suggestion_state(db, suggestion_id, allow=allow)
+
+
+def _answer_state_extra(state: AnswerState) -> dict[str, object] | None:
+    """Ключи события решения: `answer_state` — только у ответа, устаревшего по списку семей или
+    конфигурации."""
+    return {"answer_state": state} if state in _STALE_BUT_DECIDABLE else None
 
 
 def _record_decision(
@@ -179,15 +198,20 @@ def _record_decision(
 
 
 def _lock_for_decision(
-    db: Session, *, context_id: int, family_id: int | None, suggestion_id: int
-) -> FamilySuggestion | None:
+    db: Session,
+    *,
+    context_id: int,
+    family_id: int | None,
+    suggestion_id: int,
+    allow: frozenset[AnswerState] = HUMAN_DECISION_STATES,
+) -> tuple[FamilySuggestion, AnswerState] | None:
     """Семьи решения (`FOR SHARE`) -> контекст (`FOR UPDATE`) -> предложение с
     перепроверкой. Семья контекста сменилась между чтением и блокировкой и
     после повтора — `DecisionConflict` (`409`), блокировки попытки сняты."""
     unstable = acquire_family_locks(db, [(context_id, family_id)], release_on_failure=True)
     if unstable:
         raise DecisionConflict(CODE_SUGGESTION_CHANGED)
-    return _lock_and_recheck_suggestion(db, suggestion_id)
+    return _lock_and_recheck_suggestion(db, suggestion_id, allow=allow)
 
 
 def _assign_decided(
@@ -198,6 +222,7 @@ def _assign_decided(
     source: FamilySource,
     decision: SuggestionDecision,
     actor_id: int,
+    state: AnswerState = "current",
 ) -> None:
     """Решение записывается ДО смены семьи; смена идёт через
     `request_family_change`. Привязанный контекст применим (спека §2.5), поэтому
@@ -228,6 +253,7 @@ def _assign_decided(
             actor_id=actor_id,
             source=source.value,  # type: ignore[arg-type]
             suggestion_id=suggestion_id if source == FamilySource.suggestion else None,
+            event_extra=_answer_state_extra(state),
         )
 
 
@@ -268,10 +294,11 @@ def confirm_suggestions(
         if context_id in unstable:
             skipped.append(suggestion_id)
             continue
-        suggestion = _lock_and_recheck_suggestion(db, suggestion_id)
-        if suggestion is None or suggestion.family_id != family_id:
+        locked = _lock_and_recheck_suggestion(db, suggestion_id)
+        if locked is None or locked[0].family_id != family_id:
             skipped.append(suggestion_id)
             continue
+        suggestion, state = locked
         try:
             _assign_decided(
                 db,
@@ -280,6 +307,7 @@ def confirm_suggestions(
                 source=FamilySource.suggestion,
                 decision=SuggestionDecision.accepted,
                 actor_id=actor_id,
+                state=state,
             )
         except WorkFamilyError:
             skipped.append(suggestion_id)
@@ -292,11 +320,12 @@ def reject_suggestion(db: Session, *, suggestion_id: int, actor_id: int) -> None
     """«Отклонить»: назначения нет; `is_published = false`, причина `rejected`.
     Повторная сверка воскресить его не может: решение записано."""
     suggestion = _read_suggestion(db, suggestion_id)
-    suggestion = _lock_for_decision(
+    locked = _lock_for_decision(
         db, context_id=suggestion.context_id, family_id=None, suggestion_id=suggestion_id
     )
-    if suggestion is None:
+    if locked is None:
         raise DecisionConflict(CODE_SUGGESTION_CHANGED)
+    suggestion = locked[0]
     _record_decision(suggestion, SuggestionDecision.rejected, actor_id)
     suggestion.is_published = False
     suggestion.unpublished_reason = SuggestionUnpublishedReason.rejected.value
@@ -309,11 +338,13 @@ def assign_other_family(
     """«Другая семья…»: выбранная семья, `source = manual` — семью выбрал
     человек, `decision = other_family`."""
     suggestion = _read_suggestion(db, suggestion_id)
-    suggestion = _lock_for_decision(
-        db, context_id=suggestion.context_id, family_id=family_id, suggestion_id=suggestion_id
+    locked = _lock_for_decision(
+        db, context_id=suggestion.context_id, family_id=family_id, suggestion_id=suggestion_id,
+        allow=_OTHER_FAMILY_STATES,
     )
-    if suggestion is None:
+    if locked is None:
         raise DecisionConflict(CODE_SUGGESTION_CHANGED)
+    suggestion, state = locked
     _assign_decided(
         db,
         suggestion,
@@ -321,6 +352,7 @@ def assign_other_family(
         source=FamilySource.manual,
         decision=SuggestionDecision.other_family,
         actor_id=actor_id,
+        state=state,
     )
 
 
@@ -355,11 +387,12 @@ def create_family_from_suggestion(
     require_category(db, family_category_id, exclusive=False)
 
     suggestion = _read_suggestion(db, suggestion_id)
-    suggestion = _lock_for_decision(
+    locked = _lock_for_decision(
         db, context_id=suggestion.context_id, family_id=None, suggestion_id=suggestion_id
     )
-    if suggestion is None:
+    if locked is None:
         raise DecisionConflict(CODE_SUGGESTION_CHANGED)
+    suggestion, state = locked
 
     unit_name = load_request_material(db, [suggestion.context_id])[suggestion.context_id].unit_code
 
@@ -390,6 +423,7 @@ def create_family_from_suggestion(
             source=FamilySource.suggestion,
             decision=SuggestionDecision.family_created,
             actor_id=actor_id,
+            state=state,
         )
     return family_id
 

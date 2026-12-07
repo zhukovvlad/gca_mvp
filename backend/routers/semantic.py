@@ -90,6 +90,7 @@ from services import (
     family_change,
     family_discovery,
     family_links,
+    family_pins,
     schema_edit,
     semantic_decisions,
     work_families,
@@ -125,6 +126,7 @@ _STATUS_NOT_FOUND = frozenset(
     {
         work_families.REFUSE_FAMILY_NOT_FOUND,
         work_families.REFUSE_CONTEXT_NOT_FOUND,
+        family_pins.REFUSE_BAN_NOT_FOUND,
         context_operations.REFUSE_CONTEXT_NOT_FOUND,
         work_variants.REFUSE_PARAMETER_NOT_FOUND,
         work_variants.REFUSE_VALUE_NOT_FOUND,
@@ -135,6 +137,7 @@ _STATUS_NOT_FOUND = frozenset(
 
 _STATUS_CONFLICT = frozenset(
     {
+        family_pins.REFUSE_PIN_NO_FAMILY,
         # Текст занят другим значением параметра: состояние, а не ввод (как journal_undo_conflict).
         schema_edit.REFUSE_VALUE_TEXT_TAKEN,
         work_families.REFUSE_UPDATE_ARCHIVED,
@@ -1029,6 +1032,53 @@ def assign_family_route(
         "family_id": outcome.family_id,
         "superseded_suggestion_id": outcome.superseded_suggestion_id,
     }
+
+
+@router.post("/contexts/{context_id}/pin")
+def pin_context_route(
+    context_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """«Закрепить» назначение семьи (спека пересмотра семей §5.2)."""
+    with _mutating(db):
+        family_pins.pin_context(db, context_id=context_id, actor_id=admin.id)
+    return _read_domain_errors(crud_semantic.context_card, db, context_id=context_id)
+
+
+@router.delete("/contexts/{context_id}/pin")
+def unpin_context_route(
+    context_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """«Открепить»: правило публикации применяется к текущему точному ответу сразу."""
+    with _mutating(db):
+        family_pins.unpin_context(
+            db, context_id=context_id, actor_id=admin.id, settings=app_settings
+        )
+    return _read_domain_errors(crud_semantic.context_card, db, context_id=context_id)
+
+
+@router.delete("/contexts/{context_id}/family-bans/{family_id}")
+def remove_family_ban_route(
+    context_id: int,
+    family_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """«Снять запрет» ИИ назначать семью контексту (спека §5.4)."""
+    with _mutating(db):
+        removed = family_pins.remove_ban(
+            db, context_id=context_id, family_id=family_id, actor_id=admin.id
+        )
+        if not removed:
+            raise WorkFamilyError(
+                family_pins.REFUSE_BAN_NOT_FOUND,
+                f"запрета семьи {family_id} у контекста {context_id} нет",
+                context_id=context_id, family_id=family_id,
+            )
+    return _read_domain_errors(crud_semantic.context_card, db, context_id=context_id)
 
 
 @router.delete("/contexts/{context_id}/pending-family")
@@ -2198,7 +2248,9 @@ def auto_accept_route(
 
 @router.get("/journal")
 def list_journal_route(
-    kind: Literal["split", "value_added", "composite", "equated"] | None = Query(default=None),
+    kind: list[
+        Literal["split", "value_added", "composite", "equated", "family_assigned", "family_changed"]
+    ] | None = Query(default=None),
     family_id: int | None = Query(default=None),
     state: Literal["active", "undone", "locked"] | None = Query(default=None),
     q: str | None = Query(default=None),
@@ -2208,9 +2260,25 @@ def list_journal_route(
     db: Session = Depends(get_db),
 ):
     """Страница журнала: `{items, total, counts}`; `counts` — по видам при всех отборах,
-    кроме вида."""
+    кроме вида. `kind` можно повторять: `kind=family_assigned&kind=family_changed`."""
     return crud_ai_journal.list_journal(
-        db, kind=kind, family_id=family_id, state=state, q=q or None, limit=limit, offset=offset
+        db, kind=kind or None, family_id=family_id, state=state, q=q or None, limit=limit, offset=offset
+    )
+
+
+@router.get("/journal/doubts")
+def journal_doubts_route(
+    unit_id: int | None = Query(default=None),
+    family_id: int | None = Query(default=None),
+    q: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(default=0, ge=0),
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Отбор «ИИ сомневается»: `{items, total}` (спека пересмотра семей §7.3)."""
+    return crud_ai_journal.list_doubts(
+        db, unit_id=unit_id, family_id=family_id, q=q or None, limit=limit, offset=offset
     )
 
 

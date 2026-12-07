@@ -26,15 +26,17 @@
 """
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any, Literal, TypedDict
 
 import sqlalchemy as sa
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from config import settings as app_settings
 from crud.common import DomainError, iso
+from crud.semantic_queue import _path_list, _verdicts
 from models import (
     AUTO_ACTION_KINDS,
     CatalogAutoAction,
@@ -45,13 +47,28 @@ from models import (
     ContextParameterValue,
     FamilyParameter,
     FamilyParameterValue,
+    FamilySource,
+    FamilySuggestion,
+    SemanticEvent,
+    SemanticJob,
     User,
     ValueNotDuplicate,
     WorkFamily,
 )
 from services import auto_split, schema_edit
 from services.context_operations import ContextOperationError
+from services.family_change import (
+    UnitHashes,
+    clear_pending,
+    request_family_change,
+    threshold_for,
+    thresholds_from,
+)
+from services.family_pins import _delete_ban, lock_context, set_ban, set_pin
 from services.human_decisions import add_not_duplicate, add_veto
+from services.semantic_events import record_event
+from services.semantic_reconcile import reconcile_or_defer
+from services.semantic_request import load_request_material
 from services.work_families import WorkFamilyError
 from services.work_variants import REFUSE_PARAMETER_NOT_FOUND, REFUSE_VALUE_NOT_FOUND, normalize_value
 
@@ -67,8 +84,15 @@ REFUSE_JOURNAL_RESPLIT_UNAVAILABLE = "journal_resplit_unavailable"
 
 JournalState = Literal["active", "undone", "locked"]
 
+#: Кто запер отмену записи семейного вида (спека пересмотра семей §7.2): человек после записи,
+#: более поздний ответ ИИ, либо состояние контекста уже не то, что оставила запись.
+FamilyLockReason = Literal["human", "later_ai", "state_changed"]
+
+#: Семейные виды: отмена и «вернуть автоматику» идут через назначение семьи контексту.
+FAMILY_KINDS = ("family_assigned", "family_changed")
+
 #: Виды, чью отмену умеет этот модуль.
-_UNDOABLE = ("composite", "equated", "split")
+_UNDOABLE = ("composite", "equated", "split", *FAMILY_KINDS)
 
 
 class JournalItem(TypedDict, total=False):
@@ -86,6 +110,7 @@ class JournalItem(TypedDict, total=False):
     undone: dict | None
     restored_at: str | None
     details: dict
+    change: dict
 
 
 def _refuse(status_code: int, code: str, detail: str) -> DomainError:
@@ -136,15 +161,148 @@ def _escape_ilike(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _locked_ids(db: Session) -> dict[int, dict]:
-    """Замки отмены всех неотменённых записей `split`: `{id записи: locked_by}`."""
+def _locked_ids(db: Session) -> dict[int, Any]:
+    """Замки отмены всех неотменённых записей: `{id записи: замок}`. У `split` замок — словарь
+    события, у семейных видов — `FamilyLockReason`."""
     rows = db.execute(
         sa.select(CatalogAutoAction.id, CatalogAutoAction.created_at, CatalogAutoAction.payload)
         .where(CatalogAutoAction.kind == "split", CatalogAutoAction.undone_at.is_(None))
     ).all()
-    return auto_split.split_locks(
-        db, [(row.id, row.created_at, auto_split._part_ids(row.payload)) for row in rows]
+    locks: dict[int, Any] = dict(
+        auto_split.split_locks(
+            db, [(row.id, row.created_at, auto_split._part_ids(row.payload)) for row in rows]
+        )
     )
+    family_rows = db.execute(
+        sa.select(
+            CatalogAutoAction.id, CatalogAutoAction.kind, CatalogAutoAction.context_id,
+            CatalogAutoAction.created_at, CatalogAutoAction.payload,
+        ).where(CatalogAutoAction.kind.in_(FAMILY_KINDS), CatalogAutoAction.undone_at.is_(None))
+    ).all()
+    locks.update(family_action_locks(db, family_rows))
+    return locks
+
+
+#: События контекста, после которых отмена семейной записи заперта (спека §7.2).
+_FAMILY_LOCK_EVENTS = (
+    "context_family_assigned", "context_family_pending", "context_family_pinned",
+)
+
+
+def _event_lock(event: Any, suggestion_id: int) -> FamilyLockReason | None:
+    """Что значит событие после записи по происхождению (`payload.source`), а не по автору."""
+    payload = event.payload
+    if event.event_type == "context_family_pinned":
+        return "human"
+    if event.event_type == "context_family_pending" and payload.get("outcome") != "set":
+        return None
+    source = payload.get("source")
+    if source in (FamilySource.manual.value, FamilySource.suggestion.value):
+        return "human"
+    if source == FamilySource.auto_suggestion.value and payload.get("suggestion_id") != suggestion_id:
+        return "later_ai"
+    return None
+
+
+def _after(event: Any, row: Any) -> bool:
+    """Событие позже записи: по `id` относительно события-якоря записи (порядок фиксации), у
+    записи без якоря - по времени."""
+    anchor = row.payload.get("event_id")
+    if anchor is not None:
+        return event.id > anchor
+    return event.created_at > row.created_at
+
+
+def family_action_locks(db: Session, rows: Sequence[Any]) -> dict[int, FamilyLockReason]:
+    """Замки отмены записей семейных видов одним набором запросов (спека §7.2): `rows` несут
+    `id`, `kind`, `context_id`, `created_at`, `payload`. В ответе только запертые записи.
+
+    Заперта: после `created_at` у контекста есть событие человека (`manual` / `suggestion`,
+    закрепление) - `human`; событие автоматики другого ответа - `later_ai`; собственное ожидание
+    записи (тот же `suggestion_id`) её не запирает. Событий нет, но состояние контекста не то, что
+    оставила запись (семью поглотило слияние), - `state_changed`. «После записи» - события с `id`
+    больше `payload.event_id` (событие, записанное правилом вместе с записью): `created_at` -
+    начало транзакции, а не порядок фиксации."""
+    entries = [r for r in rows if r.kind in FAMILY_KINDS and r.context_id is not None]
+    if not entries:
+        return {}
+    context_ids = sorted({r.context_id for r in entries})
+    anchors = [r.payload.get("event_id") for r in entries]
+    unanchored = [r.created_at for r, anchor in zip(entries, anchors, strict=False) if anchor is None]
+    bound = []
+    if all(anchor is not None for anchor in anchors):
+        bound.append(SemanticEvent.id > min(anchors))
+    else:
+        bound.append(SemanticEvent.id > min((a for a in anchors if a is not None), default=0))
+        bound.append(SemanticEvent.created_at > min(unanchored))
+    events = db.execute(
+        sa.select(
+            SemanticEvent.id, SemanticEvent.context_id, SemanticEvent.event_type,
+            SemanticEvent.created_at, SemanticEvent.payload,
+        )
+        .where(
+            SemanticEvent.context_id.in_(context_ids),
+            SemanticEvent.event_type.in_(_FAMILY_LOCK_EVENTS),
+            sa.or_(*bound),
+        )
+        .order_by(SemanticEvent.id)
+    ).all()
+    by_context: dict[int, list] = {}
+    for event in events:
+        by_context.setdefault(event.context_id, []).append(event)
+    contexts = {
+        c.id: c
+        for c in db.execute(
+            sa.select(
+                CatalogContext.id, CatalogContext.work_family_id, CatalogContext.family_source,
+                CatalogContext.pending_family_id, CatalogContext.pending_family_source,
+                CatalogContext.pending_suggestion_id,
+            ).where(CatalogContext.id.in_(context_ids))
+        )
+    }
+    locks: dict[int, FamilyLockReason] = {}
+    auto = FamilySource.auto_suggestion.value
+    for row in entries:
+        payload = row.payload
+        reasons = {
+            reason
+            for event in by_context.get(row.context_id, ())
+            if _after(event, row)
+            for reason in [_event_lock(event, payload.get("suggestion_id"))]
+            if reason is not None
+        }
+        if "human" in reasons:
+            locks[row.id] = "human"
+        elif reasons:
+            locks[row.id] = "later_ai"
+        else:
+            context = contexts.get(row.context_id)
+            to_id = payload.get("to_family_id")
+            waiting = (
+                row.kind == "family_changed"
+                and payload.get("via_pending")
+                and context is not None
+                and context.pending_family_id == to_id
+                and context.pending_family_source == auto
+                and context.pending_suggestion_id == payload.get("suggestion_id")
+                and context.work_family_id == payload.get("from_family_id")
+            )
+            current = (
+                context is not None
+                and context.work_family_id == to_id
+                and context.family_source == auto
+            )
+            if not (waiting or current):
+                locks[row.id] = "state_changed"
+    return locks
+
+
+def family_action_lock(db: Session, row: CatalogAutoAction) -> FamilyLockReason | None:
+    """Замок отмены одной записи семейного вида (см. `family_action_locks`); `None` - не заперта
+    (в том числе запись не семейного вида или уже отменённая)."""
+    if row.undone_at is not None:
+        return None
+    return family_action_locks(db, [row]).get(row.id)
 
 
 def _conditions(
@@ -188,12 +346,15 @@ def _summary_values(row: Any, part_texts: dict[int, str]) -> list[str]:
 
 
 def _item(
-    row: Any, part_texts: dict[int, str], locks: dict[int, dict] | None = None
+    row: Any, part_texts: dict[int, str], locks: dict[int, Any] | None = None,
+    titles: dict[int, str] | None = None,
 ) -> JournalItem:
     undone = row.undone_at is not None
     locked_by = None if undone else (locks or {}).get(row.id)
     if row.kind == "split":
         undoable = not undone and locked_by is None
+    elif row.kind in FAMILY_KINDS:
+        undoable = not undone and locked_by is None and row.context_id is not None
     else:
         undoable = (
             row.kind in _UNDOABLE
@@ -201,7 +362,7 @@ def _item(
             and row.parameter_id is not None
             and row.value_id is not None
         )
-    return {
+    item: JournalItem = {
         "id": row.id,
         "kind": row.kind,
         "created_at": iso(row.created_at),
@@ -227,6 +388,39 @@ def _item(
         ),
         "restored_at": iso(row.restored_at),
     }
+    if row.kind in FAMILY_KINDS:
+        item["change"] = _change(row.payload, titles or {})
+    return item
+
+
+def _change(payload: dict, titles: dict[int, str]) -> dict:
+    """«Было -> стало» записи семейного вида: семьи с названиями и основание правила."""
+    from_id, to_id = payload.get("from_family_id"), payload.get("to_family_id")
+    return {
+        "from_family": None if from_id is None else {"id": from_id, "title": titles.get(from_id)},
+        "to_family": {"id": to_id, "title": titles.get(to_id)},
+        "suggestion_id": payload.get("suggestion_id"),
+        "confidence": payload.get("confidence"),
+        "threshold": payload.get("threshold"),
+        "wave_id": payload.get("wave_id"),
+        "via_pending": payload.get("via_pending", False),
+        "undo_decision": payload.get("undo_decision"),
+    }
+
+
+def _family_titles(db: Session, rows: Sequence[Any]) -> dict[int, str]:
+    ids = {
+        family_id
+        for row in rows
+        if row.kind in FAMILY_KINDS
+        for family_id in (row.payload.get("from_family_id"), row.payload.get("to_family_id"))
+        if family_id is not None
+    }
+    if not ids:
+        return {}
+    return dict(
+        db.execute(sa.select(WorkFamily.id, WorkFamily.title).where(WorkFamily.id.in_(ids))).all()
+    )
 
 
 def _part_texts(db: Session, rows: list[Any]) -> dict[int, str]:
@@ -248,16 +442,17 @@ def _part_texts(db: Session, rows: list[Any]) -> dict[int, str]:
 
 
 def list_journal(
-    db: Session, *, kind: str | None, family_id: int | None, state: str | None,
+    db: Session, *, kind: str | Sequence[str] | None, family_id: int | None, state: str | None,
     q: str | None, limit: int, offset: int,
 ) -> dict:
     """Страница журнала: `{items, total, counts}`. Порядок — `created_at DESC, id DESC`;
-    `counts` — по четырём видам при всех отборах, кроме вида."""
+    `counts` — по всем видам при всех отборах, кроме вида. `kind` — вид или список видов."""
     locked = _locked_ids(db) if state in ("active", "locked") else {}
     conditions = _conditions(family_id=family_id, state=state, q=q, locked=locked)
     selected = list(conditions)
     if kind is not None:
-        selected.append(CatalogAutoAction.kind == kind)
+        kinds = [kind] if isinstance(kind, str) else list(kind)
+        selected.append(CatalogAutoAction.kind.in_(kinds))
     rows = db.execute(
         _rows_statement()
         .where(*selected)
@@ -291,8 +486,13 @@ def list_journal(
             if row.kind == "split" and row.undone_at is None
         ],
     )
+    locks = {
+        **locks,
+        **family_action_locks(db, [row for row in rows if row.undone_at is None]),
+    }
+    titles = _family_titles(db, rows)
     return {
-        "items": [_item(row, texts, locks) for row in rows],
+        "items": [_item(row, texts, locks, titles) for row in rows],
         "total": total,
         "counts": {name: counted.get(name, 0) for name in AUTO_ACTION_KINDS},
     }
@@ -347,13 +547,15 @@ def get_journal_item(db: Session, item_id: int) -> JournalItem:
         if row.kind == "split" and row.undone_at is None
         else [],
     )
-    item = _item(row, _part_texts(db, rows), locks)
+    if row.undone_at is None:
+        locks = {**locks, **family_action_locks(db, [row])}
+    item = _item(row, _part_texts(db, rows), locks, _family_titles(db, rows))
     if row.kind == "split":
         item["details"] = {
             "level": row.payload.get("level"),
             "parts": auto_split.split_parts(db, row.payload),
         }
-    elif row.kind in _UNDOABLE:
+    elif row.kind in _UNDOABLE and row.kind not in FAMILY_KINDS:
         item["details"] = _details(db, row)
     return item
 
@@ -437,6 +639,88 @@ def _undo_split(
     return {"blocked": block}
 
 
+def _pinned_event(db: Session, context: CatalogContext, *, pinned: bool, user_id: int, action_id: int) -> None:
+    record_event(
+        db, event_type="context_family_pinned", context_id=context.id, actor_id=user_id,
+        payload={
+            "pinned": pinned, "reason": "undo", "family_id": context.work_family_id,
+            "action_id": action_id,
+        },
+    )
+
+
+def _undo_family(db: Session, row: CatalogAutoAction, user_id: int) -> dict:
+    """Отмена записи `family_assigned` / `family_changed` (спека §7.2) под блокировками
+    контекста: сверка замка по состоянию, затем снятие семьи с запретом либо возврат семьи A с
+    закреплением `undo`, ссылающимся на запись."""
+    if row.context_id is None:
+        raise _refuse(
+            409, REFUSE_JOURNAL_UNDO_NOT_APPLICABLE, f"у записи {row.id} нет контекста"
+        )
+    payload = row.payload
+    to_id, from_id = payload["to_family_id"], payload["from_family_id"]
+    context = lock_context(
+        db, row.context_id, [family for family in (to_id, from_id) if family is not None]
+    )
+    locked_by = family_action_lock(db, row)
+    if locked_by is not None:
+        raise DomainError(
+            409, "после записи контекст изменили: отмена недоступна",
+            code=REFUSE_JOURNAL_UNDO_LOCKED, context={"locked_by": locked_by},
+        )
+    if row.kind == "family_assigned":
+        request_family_change(
+            db, context_id=context.id, family_id=None, actor_id=user_id, source="manual"
+        )
+        set_ban(db, context.id, to_id, actor_id=user_id, action_id=row.id)
+        return {"ban_family_id": to_id}
+
+    decision = {"pinned_family_id": from_id}
+    own_pending = (
+        context.work_family_id == from_id
+        and context.pending_family_id == to_id
+        and context.pending_family_source == FamilySource.auto_suggestion.value
+        and context.pending_suggestion_id == payload.get("suggestion_id")
+    )
+    if own_pending:
+        clear_pending(db, context, outcome="cancelled", actor_id=user_id)
+        reconcile_or_defer(db, [context.id])
+    else:
+        result = request_family_change(
+            db, context_id=context.id, family_id=from_id, actor_id=user_id, source="manual"
+        )
+        if result.kind == "pending":
+            # Ожидание человека: закрепление `undo` поставит переключение по значениям.
+            context.pending_pin_action_id = row.id
+            db.flush()
+            return {**decision, "via_pending": True}
+    set_pin(db, context, reason="undo", actor_id=user_id, action_id=row.id)
+    _pinned_event(db, context, pinned=True, user_id=user_id, action_id=row.id)
+    return decision
+
+
+def _restore_family(db: Session, row: CatalogAutoAction, user_id: int, decision: dict) -> None:
+    """«Вернуть автоматику» у семейной записи: снимает ровно то, что поставила эта отмена, и
+    узнаёт своё по ссылке на запись (закрепление, ожидание, запрет), а не по семье."""
+    if row.context_id is None or not ({"pinned_family_id", "ban_family_id"} & decision.keys()):
+        return
+    context = lock_context(db, row.context_id)
+    if "pinned_family_id" in decision:
+        if context.family_pin_action_id == row.id and context.family_pinned_at is not None:
+            from services.family_pins import clear_pin
+
+            clear_pin(db, context)
+            db.flush()
+            _pinned_event(db, context, pinned=False, user_id=user_id, action_id=row.id)
+        if context.pending_pin_action_id == row.id and context.pending_family_id is not None:
+            clear_pending(db, context, outcome="cancelled", actor_id=user_id)
+            reconcile_or_defer(db, [context.id])
+    if "ban_family_id" in decision:
+        _delete_ban(
+            db, context.id, decision["ban_family_id"], actor_id=user_id, only_action_id=row.id
+        )
+
+
 def undo_action(db: Session, item_id: int, *, user_id: int) -> JournalItem:
     """Отменяет склейку, приравнивание или автоделение и возвращает обновлённую запись.
 
@@ -454,6 +738,10 @@ def undo_action(db: Session, item_id: int, *, user_id: int) -> JournalItem:
         raise _refuse(409, REFUSE_JOURNAL_UNDONE, f"запись {item_id} уже отменена")
     if row.kind == "split":
         decision = _undo_split(db, row, user_id, block=True)
+        return _mark_undone(db, row, user_id, decision)
+    if row.kind in FAMILY_KINDS:
+        with db.begin_nested():
+            decision = _undo_family(db, row, user_id)
         return _mark_undone(db, row, user_id, decision)
     if row.kind not in _UNDOABLE or row.parameter_id is None or row.value_id is None:
         raise _refuse(
@@ -553,6 +841,8 @@ def restore_auto(db: Session, item_id: int, *, user_id: int) -> JournalItem:
         auto_split.enqueue_auto_split(
             db, context_id=row.context_id, settings=app_settings, revive=True
         )
+    if row.kind in FAMILY_KINDS:
+        _restore_family(db, row, user_id, decision)
     if "veto_id" in decision:
         db.execute(sa.delete(CompositeVeto).where(CompositeVeto.id == decision["veto_id"]))
     if "not_duplicate_id" in decision:
@@ -564,3 +854,106 @@ def restore_auto(db: Session, item_id: int, *, user_id: int) -> JournalItem:
     row.restored_at = datetime.now(UTC)
     db.flush()
     return get_journal_item(db, item_id)
+
+
+# ---------------------------------------------------------------------------
+#  Отбор «ИИ сомневается»
+# ---------------------------------------------------------------------------
+
+#: Состояния ответа, где решает человек (спека §7.3).
+_DOUBT_STATES = ("current", "family_list", "config")
+
+
+def list_doubts(
+    db: Session, *, unit_id: int | None, family_id: int | None, q: str | None,
+    limit: int, offset: int,
+) -> dict:
+    """Отбор журнала «ИИ сомневается» (спека пересмотра семей §7.3): опубликованные ответы без
+    решения, чей разбор `doubt` в состоянии `current`, `family_list` или `config`. Порядок -
+    `created_at DESC`; `total` - число элементов без пагинации. `family_id` - семья ответа или
+    текущая семья контекста; `q` - часть наименования или названия семьи."""
+    current = aliased(WorkFamily)
+    proposed = aliased(WorkFamily)
+    stmt = (
+        sa.select(
+            FamilySuggestion.id,
+            FamilySuggestion.context_id,
+            FamilySuggestion.family_id,
+            FamilySuggestion.new_family_name,
+            FamilySuggestion.confidence,
+            FamilySuggestion.reason,
+            FamilySuggestion.request_hash,
+            FamilySuggestion.candidates_hash,
+            FamilySuggestion.created_at,
+            SemanticJob.input_hash.label("job_input_hash"),
+            SemanticJob.prompt_version.label("job_prompt_version"),
+            CatalogContext.work_family_id,
+            current.title.label("current_title"),
+            proposed.title.label("proposed_title"),
+            CatalogPosition.standard_job_title.label("context_title"),
+        )
+        .join(SemanticJob, SemanticJob.id == FamilySuggestion.job_id)
+        .join(CatalogContext, CatalogContext.id == FamilySuggestion.context_id)
+        .join(ContextBucket, ContextBucket.id == CatalogContext.bucket_id)
+        .join(CatalogPosition, CatalogPosition.id == ContextBucket.catalog_position_id)
+        .join(current, current.id == CatalogContext.work_family_id)
+        .outerjoin(proposed, proposed.id == FamilySuggestion.family_id)
+        .where(
+            FamilySuggestion.is_published.is_(True),
+            FamilySuggestion.decision.is_(None),
+            CatalogContext.archived_at.is_(None),
+        )
+        .order_by(FamilySuggestion.created_at.desc(), FamilySuggestion.id.desc())
+    )
+    if unit_id is not None:
+        stmt = stmt.where(CatalogPosition.unit_id == unit_id)
+    if family_id is not None:
+        stmt = stmt.where(
+            sa.or_(
+                FamilySuggestion.family_id == family_id,
+                CatalogContext.work_family_id == family_id,
+            )
+        )
+    if q:
+        pattern = f"%{_escape_ilike(q)}%"
+        stmt = stmt.where(
+            sa.or_(
+                CatalogPosition.standard_job_title.ilike(pattern, escape="\\"),
+                current.title.ilike(pattern, escape="\\"),
+                proposed.title.ilike(pattern, escape="\\"),
+            )
+        )
+    found = db.execute(stmt).all()
+    if not found:
+        return {"items": [], "total": 0}
+    materials = load_request_material(db, {row.context_id for row in found})
+    verdicts = _verdicts(db, found, materials, UnitHashes(db, settings=app_settings))
+    thresholds = thresholds_from(app_settings)
+    kept = [
+        row for row in found
+        if verdicts[row.id].disposition == "doubt" and verdicts[row.id].state in _DOUBT_STATES
+    ]
+    items = []
+    for row in kept[offset: offset + limit]:
+        material = materials[row.context_id]
+        threshold = threshold_for(SimpleNamespace(semantic_kind=material.semantic_kind), thresholds)
+        items.append({
+            "suggestion_id": row.id,
+            "context": {
+                "id": row.context_id, "title": material.title, "article": material.article,
+                "path": _path_list(material),
+            },
+            "current_family": {"id": row.work_family_id, "title": row.current_title},
+            "suggested_family": (
+                None if row.family_id is None
+                else {"id": row.family_id, "title": row.proposed_title}
+            ),
+            "new_family_name": row.new_family_name,
+            "confidence": str(row.confidence),
+            "threshold": None if threshold is None else format(threshold, "f"),
+            "reason": row.reason,
+            "wave_id": None,
+            "answer_state": verdicts[row.id].state,
+            "created_at": iso(row.created_at),
+        })
+    return {"items": items, "total": len(kept)}

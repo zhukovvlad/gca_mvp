@@ -939,3 +939,38 @@ objects.image_id bigint NULL → object_images ON DELETE RESTRICT      -- fk_obj
 ```
 
 Вид работ у тендера и договора необязателен на уровне схемы (`NULL` у старых записей); обязательность при создании держит API. Равенство видов у договора и его тендера составным ключом не держится — это протокол замков строк в коде (спека, раздел 3.3). Разметка в той же миграции, после засева: тендер с «генподряд» или «генеральн… подряд» в названии — «Генеральный подряд»; привязанный договор — вид своего тендера; непривязанный договор с тем же условием на название — «Генеральный подряд»; остальное остаётся `NULL`. Картинка, на которую ссылается объект, не удаляется (`RESTRICT`); файлы стирает приложение после коммита удаления записи, откат миграции файлов не трогает. Паритет моделей и миграции — `test_object_first_schema.py`.
+
+## 17. Закрепление семьи, запреты и семейные записи журнала ИИ
+
+Миграция `0036` ([спека «Пересмотр семей волной»](../superpowers/specs/2026-12-04-reask-only-touched-design.md) §2.1, §2.2, §2.4, раздел 9) — часть 1 из 2; волны (`wave`) — часть 2. Литералы CHECK продублированы в `models.py` и миграции, паритет — `test_reask_schema.py`; новая таблица — в `_DOMAIN_TABLES` тестов.
+
+```
+catalog_contexts                     -- закрепление текущей семьи (+5 колонок)
+  family_pinned_at timestamptz NULL
+  family_pinned_by integer NULL → users ON DELETE RESTRICT            -- fk_catalog_contexts_family_pinned_by
+  family_pin_reason text NULL        # manual|family_created|undo|button|migration
+  family_pin_action_id bigint NULL → catalog_auto_actions ON DELETE RESTRICT   -- fk_catalog_contexts_family_pin_action
+  pending_pin_action_id bigint NULL → catalog_auto_actions ON DELETE RESTRICT  -- fk_catalog_contexts_pending_pin_action
+  # CHECK ck_catalog_contexts_family_pin: все четыре NULL, либо закрепление задано при work_family_id NOT NULL;
+  #   автор пуст ровно у migration, ссылка на запись задана ровно у undo
+  # CHECK ck_catalog_contexts_pending_pin: pending_pin_action_id только при pending_family_source = 'manual'
+
+context_family_bans                  -- запрет семьи: «ИИ не назначит эту семью этому контексту»
+  context_id → catalog_contexts ON DELETE CASCADE, family_id → work_families ON DELETE RESTRICT
+  created_at timestamptz NOT NULL default now(), created_by NOT NULL → users ON DELETE RESTRICT
+  action_id NULL → catalog_auto_actions ON DELETE SET NULL           # запись журнала, отмена которой поставила запрет
+  # PK pk_context_family_bans (context_id, family_id)
+
+family_suggestions                   -- неизменяемые семьи ответа (+2 колонки)
+  answered_family_id bigint NULL → work_families ON DELETE RESTRICT  # семья, которую назвал ИИ; у старых := family_id
+  context_family_id bigint NULL → work_families ON DELETE RESTRICT   # семья контекста в момент ответа; у старых NULL
+
+catalog_auto_actions.kind            -- + family_assigned, family_changed (ck_catalog_auto_actions_kind пересоздан)
+semantic_events.event_type           -- + context_family_pinned, context_family_ban_set, context_family_ban_removed
+```
+
+**Что значит закрепление.** Закрепление ставится там, где семья становится текущей (`assign_family`, `_switch_pending_family`), по правилу `pin_for(source, decision)`: ручное назначение — `manual`, отмена записи журнала — `undo`, «Создать семью» из подсказки — `family_created`, кнопка «Закрепить» — `button`; принятая подсказка и `auto_suggestion` не закрепляют. Любая смена текущей семьи снимает прежнее закрепление и ставит новое по тому же правилу; снятие семьи снимает закрепление. Пока ожидание человека не переключено, закрепление остаётся на прежней семье (спека §5.1).
+
+**Запись журнала.** `family_assigned` (∅ → A) и `family_changed` (A → B, сразу или через ожидание); payload — спека, п. 7.1, в том числе `event_id` — id события `context_family_assigned`/`context_family_pending`, по которому журнал судит, заперта ли запись (`human`, `later_ai`, `state_changed`, п. 7.2). `payload.wave_id` в части 1 всегда `null`. Отмена `family_changed` возвращает прежнюю семью и закрепляет её (`undo`); отмена `family_assigned` снимает семью и ставит запрет.
+
+**Миграция.** Контексты с семьёй закреплены причиной `migration`: `manual` — кроме назначений скриптами из `alembic/data/0036_script_assignments.csv` (совпадение по четырём полям), `suggestion` — кроме решений `accepted`/`accepted_pending`; `auto_suggestion` не закрепляется. Ожидания и источник назначения не трогаются, запреты не создаются. `downgrade` отказывает, ничего не тронув, если в журнале ИИ есть записи новых видов или в журнале семей — события закрепления и запретов; иначе удаляет таблицу и столбцы.

@@ -14,7 +14,7 @@ import {
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { formatDateTime, pluralRu } from "@/lib/format";
+import { formatConfidence, formatDateTime, pluralRu } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   apiErrorCode,
@@ -27,6 +27,7 @@ import {
 } from "@/services/queries";
 import type {
   JournalContextDetail,
+  JournalFamilyLock,
   JournalItemDetail,
   JournalLockedBy,
   JournalSplitPart,
@@ -68,6 +69,185 @@ function partsSeparator(kind: "all" | "any" | null | undefined): string {
   return "+";
 }
 
+/** Подпись правой колонки отменённой записи: что отмена сделала, а не что сейчас у контекста. */
+function undoOutcomeLabel(pinned: boolean, viaPending: boolean): string {
+  if (!pinned) return "после отмены";
+  return viaPending ? "отмена вернёт после выбора варианта" : "отмена вернула и закрепила";
+}
+
+/**
+ * Карточка записи вида «Семья назначена» / «Семья сменена» (спека пересмотра семей §7, §8; макет,
+ * «Журнал ИИ»): «было → стало», уверенность при пороге, отмена с последствием. У отменённой записи
+ * правая колонка — исход отмены как исторический факт, а не текущее состояние; «Открепить» живёт
+ * только в карточке контекста, «Вернуть автоматику» снимает ровно то, что поставила эта отмена.
+ */
+function FamilyCardBody({ item }: { item: JournalItemDetail }) {
+  const change = item.change as NonNullable<JournalItemDetail["change"]>;
+  const undo = useJournalUndo();
+  const restore = useJournalRestore();
+  const [refusal, setRefusal] = useState<string | null>(null);
+
+  const assigned = item.kind === "family_assigned";
+  const undone = item.state === "undone";
+  const locked = item.state === "locked";
+  const to = change.to_family.title ?? item.family.title;
+  const from = change.from_family?.title ?? null;
+  const pinnedAfterUndo = undone && change.undo_decision?.pinned_family_id !== undefined;
+  const bannedAfterUndo = undone && change.undo_decision?.ban_family_id !== undefined;
+  const viaPending = change.undo_decision?.via_pending === true;
+
+  function showRefusal(error: unknown) {
+    const code = apiErrorCode(error);
+    if (code === "journal_undo_locked") {
+      const lockedBy = apiErrorContext<{ locked_by: JournalFamilyLock | null }>(error)?.locked_by ?? null;
+      setRefusal(journalLockedLabel(lockedBy, null));
+      return;
+    }
+    setRefusal(journalRefusalLabel(code));
+  }
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-fg-tertiary">
+        <span className={cn("rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold", JOURNAL_KIND_TINT[item.kind])}>
+          {JOURNAL_KIND_LABEL[item.kind]}
+        </span>
+        {undone && (
+          <span className="rounded-full border border-accent-border bg-accent-soft px-2.5 py-0.5 text-[11.5px] font-semibold text-accent-text">
+            {pinnedAfterUndo ? "отменено, закреплено" : "отменено"}
+          </span>
+        )}
+        <span className="tabular-nums">{formatDateTime(item.created_at)}</span>
+      </div>
+
+      <h3 className="text-[15px] leading-snug font-semibold text-fg">{item.context?.title ?? "Контекст"}</h3>
+
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 rounded-[10px] bg-surface-sunken p-3 text-[13px]">
+        {undone ? (
+          <>
+            <div>
+              <div className="text-[11.5px] text-fg-tertiary">{assigned ? "ИИ назначил" : "ИИ предлагал"}</div>
+              <div className="text-fg-secondary line-through">{to}</div>
+            </div>
+            <span className="text-fg-tertiary">→</span>
+            <div>
+              <div className="text-[11.5px] text-fg-tertiary">{undoOutcomeLabel(pinnedAfterUndo, viaPending)}</div>
+              {from === null ? <div className="text-fg-tertiary">без семьи</div> : <div>{from}</div>}
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <div className="text-[11.5px] text-fg-tertiary">было</div>
+              {from === null ? (
+                <div className="text-fg-tertiary">без семьи</div>
+              ) : (
+                <div className="text-fg-secondary line-through">{from}</div>
+              )}
+            </div>
+            <span className="text-fg-tertiary">→</span>
+            <div>
+              <div className="text-[11.5px] text-fg-tertiary">стало</div>
+              <div>{to}</div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {undone && (
+        <p className="text-[12.5px] text-fg-tertiary">
+          Текущую семью и закрепление смотрите в карточке контекста
+        </p>
+      )}
+
+      {change.confidence !== null && (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3.5 gap-y-1 text-[13px]">
+          <dt className="text-fg-tertiary">Уверенность</dt>
+          <dd className="tabular-nums">
+            {change.threshold !== null
+              ? `${formatConfidence(change.confidence)} при пороге ${formatConfidence(change.threshold)}`
+              : formatConfidence(change.confidence)}
+          </dd>
+        </dl>
+      )}
+
+      {locked && (
+        <p className="rounded-lg border-l-[3px] border-danger bg-surface-sunken px-3 py-2.5 text-[12.5px] text-fg-secondary">
+          {journalLockedLabel(item.undo.locked_by, null)}
+        </p>
+      )}
+
+      {undone && (
+        <p className="rounded-lg border-l-[3px] border-danger bg-surface-sunken px-3 py-2.5 text-[12.5px] text-fg-secondary">
+          {pinnedAfterUndo
+            ? `Вы отменили смену ${formatDateTime(item.undone?.at)}. Семья закреплена: волны её не меняют.`
+            : bannedAfterUndo
+              ? `Вы отменили назначение ${formatDateTime(item.undone?.at)}. ИИ больше не назначит «${to}» этому контексту.`
+              : `Отменено · ${item.undone?.by_email ?? "администратор"} · ${formatDateTime(item.undone?.at)}.`}
+        </p>
+      )}
+
+      {item.restored_at !== null && (
+        <p className="rounded-lg border-l-[3px] border-accent-border bg-surface-sunken px-3 py-2.5 text-[12.5px] text-fg-secondary">
+          {`Автоматика возвращена · ${formatDateTime(item.restored_at)}.`}
+        </p>
+      )}
+
+      {refusal !== null && (
+        <p role="alert" className="text-sm text-danger-text">
+          {refusal}
+        </p>
+      )}
+
+      <div className="grid gap-2 border-t border-border-subtle pt-3">
+        {!undone && (
+          <>
+            <Button
+              variant="outline"
+              className="w-fit justify-self-start"
+              disabled={!item.undo.available}
+              loading={undo.isPending}
+              onClick={() => {
+                setRefusal(null);
+                undo.mutate(item.id, { onError: showRefusal });
+              }}
+            >
+              {assigned ? "Отменить — оставить без семьи" : `Отменить — вернуть «${from ?? ""}» и закрепить`}
+            </Button>
+            <p className="text-[12.5px] text-fg-secondary">
+              {assigned
+                ? `Контекст вернётся без семьи, и ИИ больше не назначит ему «${to}». Другую семью он назначить сможет.`
+                : "Следующие волны не будут менять семью этого контекста, пока вы его не открепите. Если ИИ снова будет уверен в другой семье, вы увидите это в очереди «Смена семьи»."}
+            </p>
+          </>
+        )}
+        {undone && item.restored_at === null && (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              loading={restore.isPending}
+              onClick={() => {
+                setRefusal(null);
+                restore.mutate(item.id, { onError: showRefusal });
+              }}
+            >
+              Вернуть автоматику
+            </Button>
+          </div>
+        )}
+        {item.context && (
+          <Link
+            to={`/families?context=${item.context.id}`}
+            className={cn(buttonVariants({ variant: "link" }), "w-fit justify-self-start px-0")}
+          >
+            Открыть контекст →
+          </Link>
+        )}
+      </div>
+    </>
+  );
+}
+
 function levelLabel(level: number, current: number | null): string {
   return `${level + 1}-й уровень от корня${level === current ? " (сейчас)" : ""}`;
 }
@@ -91,7 +271,12 @@ export function JournalCard({ id }: { id: number | null }) {
             : "Не удалось получить запись."}
         </p>
       )}
-      {itemQ.data && <CardBody key={itemQ.data.id} item={itemQ.data} />}
+      {itemQ.data &&
+        (itemQ.data.change !== undefined ? (
+          <FamilyCardBody key={itemQ.data.id} item={itemQ.data} />
+        ) : (
+          <CardBody key={itemQ.data.id} item={itemQ.data} />
+        ))}
     </section>
   );
 }
@@ -190,7 +375,9 @@ function CardBody({ item }: { item: JournalItemDetail }) {
         <p className="rounded-lg border-l-[3px] border-danger bg-surface-sunken px-3 py-2.5 text-[12.5px] text-fg-secondary">
           {journalLockedLabel(
             item.undo.locked_by,
-            item.undo.locked_by?.at ? formatDateTime(item.undo.locked_by.at) : null
+            typeof item.undo.locked_by === "object" && item.undo.locked_by?.at
+              ? formatDateTime(item.undo.locked_by.at)
+              : null
           )}
         </p>
       )}
