@@ -423,8 +423,10 @@ class TestTickReapply:
         assert _family_of(committing_db, scene.context_ids[0]) is None
         assert _family_of(committing_db, scene.context_ids[1]) == scene.family_b.id
         assert _wave_row(committing_db, scene.wave.id).status == "running"
-        assert any(str(first.id) in record.getMessage() for record in caplog.records)
-        assert not any(str(second.id) in record.getMessage() for record in caplog.records)
+        # По аргументам записи, а не подстрокой текста: id 2 — подстрока «12».
+        logged_ids = {arg for record in caplog.records for arg in (record.args or ())}
+        assert first.id in logged_ids
+        assert second.id not in logged_ids
 
     @pytest.mark.parametrize(
         ("module", "part", "logged"),
