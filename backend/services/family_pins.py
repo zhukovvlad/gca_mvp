@@ -141,21 +141,23 @@ def _delete_ban(
     only_action_id: int | None = None,
 ) -> bool:
     """Удаляет запрет и пишет событие; блокировок не берёт. `only_action_id` - снять, только если
-    запрет поставила эта запись журнала."""
-    stmt = sa.select(ContextFamilyBan).where(
-        ContextFamilyBan.context_id == context_id, ContextFamilyBan.family_id == family_id
-    )
-    if only_action_id is not None:
+    запрет поставила эта запись журнала: тогда запрет ищется по (контекст, запись) без условия на
+    семью, потому что слияние семей переносит строку запрета на другую семью, сохраняя запись."""
+    stmt = sa.select(ContextFamilyBan).where(ContextFamilyBan.context_id == context_id)
+    if only_action_id is None:
+        stmt = stmt.where(ContextFamilyBan.family_id == family_id)
+    else:
         stmt = stmt.where(ContextFamilyBan.action_id == only_action_id)
     ban = db.execute(stmt.with_for_update()).scalar_one_or_none()
     if ban is None:
         return False
     action_id = ban.action_id
+    removed_family_id = ban.family_id
     db.delete(ban)
     db.flush()
     record_event(
         db, event_type="context_family_ban_removed", context_id=context_id, actor_id=actor_id,
-        payload={"family_id": family_id, "action_id": action_id},
+        payload={"family_id": removed_family_id, "action_id": action_id},
     )
     return True
 

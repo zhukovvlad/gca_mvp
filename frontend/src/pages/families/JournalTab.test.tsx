@@ -579,7 +579,7 @@ describe("JournalTab — семейные записи и отбор «Семь�
     ).toBeInTheDocument();
   });
 
-  it("«Отменить» смены без диалога шлёт undo; карточка становится «отменено, закреплено» с «Открепить»", async () => {
+  it("«Отменить» смены без диалога шлёт undo; карточка становится «отменено, закреплено», без «Открепить»", async () => {
     const user = userEvent.setup();
     withFamilyEntries();
     renderTab();
@@ -594,11 +594,37 @@ describe("JournalTab — семейные записи и отбор «Семь�
     expect(await within(card).findByText("отменено, закреплено", {}, LATER)).toBeInTheDocument();
     expect(within(card).getByText(/Вы отменили смену/)).toBeInTheDocument();
     expect(within(card).getByText(/Семья закреплена: волны её не меняют\./)).toBeInTheDocument();
-    await user.click(within(card).getByRole("button", { name: "Открепить" }));
-    await waitFor(
-      () => expect(handlerState.pinRequests).toEqual([{ method: "DELETE", contextId: 9000 + JOURNAL_FAMILY_CHANGED_ID, familyId: null }]),
-      LATER
-    );
+    expect(within(card).getByText("отмена вернула и закрепила")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Открепить" })).not.toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Вернуть автоматику" })).toBeInTheDocument();
+    expect(handlerState.pinRequests).toEqual([]);
+  });
+
+  it("отменённая смена с закреплением: подпись исхода, ссылка на контекст, нет «Открепить», есть «Вернуть автоматику»", async () => {
+    const user = userEvent.setup();
+    withFamilyEntries();
+    renderTab();
+    const card = await open(user, JOURNAL_FAMILY_UNDONE_ID);
+
+    expect(await within(card).findByText("отмена вернула и закрепила", {}, LATER)).toBeInTheDocument();
+    expect(within(card).queryByText(/^сейчас/)).not.toBeInTheDocument();
+    expect(within(card).getByText(/Текущую семью и закрепление смотрите в карточке контекста/)).toBeInTheDocument();
+    expect(within(card).getAllByRole("link", { name: /Открыть контекст/ })).toHaveLength(1);
+    expect(within(card).queryByRole("button", { name: "Открепить" })).not.toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Вернуть автоматику" })).toBeInTheDocument();
+  });
+
+  it("отмена через ожидание (via_pending): подпись «отмена вернёт после выбора варианта»", async () => {
+    const user = userEvent.setup();
+    withFamilyEntries();
+    const undone = handlerState.journal.find((entry) => entry.id === JOURNAL_FAMILY_UNDONE_ID);
+    if (undone?.change?.undo_decision == null) throw new Error("в фикстуре нет решения отмены");
+    undone.change.undo_decision = { ...undone.change.undo_decision, via_pending: true };
+    renderTab();
+    const card = await open(user, JOURNAL_FAMILY_UNDONE_ID);
+
+    expect(await within(card).findByText("отмена вернёт после выбора варианта", {}, LATER)).toBeInTheDocument();
+    expect(within(card).queryByText("отмена вернула и закрепила")).not.toBeInTheDocument();
   });
 
   it.each([

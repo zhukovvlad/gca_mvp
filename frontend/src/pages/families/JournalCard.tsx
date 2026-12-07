@@ -24,7 +24,6 @@ import {
   useJournalRestore,
   useJournalResplit,
   useJournalUndo,
-  useUnpinContext,
 } from "@/services/queries";
 import type {
   JournalContextDetail,
@@ -70,16 +69,22 @@ function partsSeparator(kind: "all" | "any" | null | undefined): string {
   return "+";
 }
 
+/** Подпись правой колонки отменённой записи: что отмена сделала, а не что сейчас у контекста. */
+function undoOutcomeLabel(pinned: boolean, viaPending: boolean): string {
+  if (!pinned) return "после отмены";
+  return viaPending ? "отмена вернёт после выбора варианта" : "отмена вернула и закрепила";
+}
+
 /**
  * Карточка записи вида «Семья назначена» / «Семья сменена» (спека пересмотра семей §7, §8; макет,
- * «Журнал ИИ»): «было → стало», уверенность при пороге, отмена с последствием. После отмены смены
- * прежняя семья закреплена — рядом «Открепить»; «Вернуть автоматику» снимает то, что поставила отмена.
+ * «Журнал ИИ»): «было → стало», уверенность при пороге, отмена с последствием. У отменённой записи
+ * правая колонка — исход отмены как исторический факт, а не текущее состояние; «Открепить» живёт
+ * только в карточке контекста, «Вернуть автоматику» снимает ровно то, что поставила эта отмена.
  */
 function FamilyCardBody({ item }: { item: JournalItemDetail }) {
   const change = item.change as NonNullable<JournalItemDetail["change"]>;
   const undo = useJournalUndo();
   const restore = useJournalRestore();
-  const unpin = useUnpinContext();
   const [refusal, setRefusal] = useState<string | null>(null);
 
   const assigned = item.kind === "family_assigned";
@@ -89,7 +94,7 @@ function FamilyCardBody({ item }: { item: JournalItemDetail }) {
   const from = change.from_family?.title ?? null;
   const pinnedAfterUndo = undone && change.undo_decision?.pinned_family_id !== undefined;
   const bannedAfterUndo = undone && change.undo_decision?.ban_family_id !== undefined;
-  const contextId = item.context?.id ?? null;
+  const viaPending = change.undo_decision?.via_pending === true;
 
   function showRefusal(error: unknown) {
     const code = apiErrorCode(error);
@@ -126,7 +131,7 @@ function FamilyCardBody({ item }: { item: JournalItemDetail }) {
             </div>
             <span className="text-fg-tertiary">→</span>
             <div>
-              <div className="text-[11.5px] text-fg-tertiary">{pinnedAfterUndo ? "сейчас, закреплено" : "сейчас"}</div>
+              <div className="text-[11.5px] text-fg-tertiary">{undoOutcomeLabel(pinnedAfterUndo, viaPending)}</div>
               {from === null ? <div className="text-fg-tertiary">без семьи</div> : <div>{from}</div>}
             </div>
           </>
@@ -148,6 +153,12 @@ function FamilyCardBody({ item }: { item: JournalItemDetail }) {
           </>
         )}
       </div>
+
+      {undone && (
+        <p className="text-[12.5px] text-fg-tertiary">
+          Текущую семью и закрепление смотрите в карточке контекста
+        </p>
+      )}
 
       {change.confidence !== null && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-3.5 gap-y-1 text-[13px]">
@@ -212,15 +223,6 @@ function FamilyCardBody({ item }: { item: JournalItemDetail }) {
         )}
         {undone && item.restored_at === null && (
           <div className="flex flex-wrap gap-2">
-            {pinnedAfterUndo && contextId !== null && (
-              <Button
-                variant="outline"
-                loading={unpin.isPending}
-                onClick={() => unpin.mutate({ contextId })}
-              >
-                Открепить
-              </Button>
-            )}
             <Button
               variant="outline"
               loading={restore.isPending}

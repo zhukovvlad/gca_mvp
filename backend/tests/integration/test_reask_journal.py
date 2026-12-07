@@ -388,6 +388,9 @@ class TestUndo:
         assert waiting.pending_family_id == scene.family.id
         assert waiting.pending_family_source == "manual"
         assert waiting.pending_pin_action_id == record.id
+        assert _actions(db_session)[0].payload["undo_decision"] == {
+            "pinned_family_id": scene.family.id, "via_pending": True
+        }
 
         apply_values(
             db_session, context_id=scene.context_id,
@@ -546,6 +549,58 @@ class TestRestoreAuto:
         _restore(db_session, scene, second.id)
         assert db_session.execute(sa.select(ContextFamilyBan)).scalars().all() == []
         assert len(_events(db_session, "context_family_ban_removed")) == 2
+
+    def test_restoring_finds_its_ban_after_a_merge_moved_it_to_another_family(
+        self, db_session, factories
+    ):
+        scene = _scene(db_session, factories, bound=False)
+        _rule(db_session, scene, scene.family_b)
+        [record] = _actions(db_session)
+        _rewind(db_session)
+        _undo(db_session, scene, record.id)
+        merge_families(
+            db_session, source_family_id=scene.family_b.id, target_family_id=scene.family_c.id,
+            actor_id=scene.user.id,
+        )
+        [moved] = db_session.execute(sa.select(ContextFamilyBan)).scalars().all()
+        assert (moved.family_id, moved.action_id) == (scene.family_c.id, record.id)
+
+        item = _restore(db_session, scene, record.id)
+
+        assert db_session.execute(sa.select(ContextFamilyBan)).scalars().all() == []
+        assert item["restored_at"] is not None
+        [event] = _events(db_session, "context_family_ban_removed")
+        assert event.payload == {"family_id": scene.family_c.id, "action_id": record.id}
+
+    def test_restoring_leaves_a_foreign_ban_on_the_family_the_merge_dropped_into(
+        self, db_session, factories
+    ):
+        scene = _scene(db_session, factories, bound=False)
+        _rule(db_session, scene, scene.family_b)
+        [first] = _actions(db_session)
+        _rewind(db_session)
+        _undo(db_session, scene, first.id)
+        _rewind(db_session)
+        _rule(db_session, scene, scene.family_c)
+        second = _actions(db_session, "family_assigned")[-1]
+        assert second.id != first.id
+        _rewind(db_session)
+        _undo(db_session, scene, second.id)
+        # Запрет B (запись `first`) и чужой запрет C (запись `second`); слияние B -> C роняет
+        # строку источника, строка C остаётся за своим владельцем.
+        merge_families(
+            db_session, source_family_id=scene.family_b.id, target_family_id=scene.family_c.id,
+            actor_id=scene.user.id,
+        )
+        [kept] = db_session.execute(sa.select(ContextFamilyBan)).scalars().all()
+        assert (kept.family_id, kept.action_id) == (scene.family_c.id, second.id)
+
+        item = _restore(db_session, scene, first.id)
+
+        [still] = db_session.execute(sa.select(ContextFamilyBan)).scalars().all()
+        assert (still.family_id, still.action_id) == (scene.family_c.id, second.id)
+        assert item["restored_at"] is not None
+        assert _events(db_session, "context_family_ban_removed") == []
 
     def test_restoring_an_undo_through_a_pending_cancels_the_pending_and_keeps_b(
         self, db_session, factories

@@ -4511,7 +4511,7 @@ export interface JournalChange {
   threshold: string | null;
   wave_id: number | null;
   via_pending: boolean;
-  undo_decision: { pinned_family_id?: number; ban_family_id?: number } | null;
+  undo_decision: { pinned_family_id?: number; ban_family_id?: number; via_pending?: boolean } | null;
 }
 
 export interface JournalItem {

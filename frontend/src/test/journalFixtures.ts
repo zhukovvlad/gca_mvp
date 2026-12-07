@@ -226,7 +226,7 @@ function familyEntry(
     confidence = "0.97",
     undoDecision = null,
     ...extra
-  }: Partial<JournalItemDetail> & { confidence?: string; undoDecision?: { pinned_family_id: number } | null } = {}
+  }: Partial<JournalItemDetail> & { confidence?: string; undoDecision?: { pinned_family_id: number; via_pending?: boolean } | null } = {}
 ): JournalItemDetail {
   return {
     id,

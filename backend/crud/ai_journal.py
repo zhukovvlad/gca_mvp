@@ -693,7 +693,7 @@ def _undo_family(db: Session, row: CatalogAutoAction, user_id: int) -> dict:
             # Ожидание человека: закрепление `undo` поставит переключение по значениям.
             context.pending_pin_action_id = row.id
             db.flush()
-            return decision
+            return {**decision, "via_pending": True}
     set_pin(db, context, reason="undo", actor_id=user_id, action_id=row.id)
     _pinned_event(db, context, pinned=True, user_id=user_id, action_id=row.id)
     return decision
