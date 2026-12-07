@@ -555,6 +555,11 @@ def claim_next(
             job_id=job.id,
             claim_token=token,
             retry_generation=job.retry_generation,
+            # Волна владеет поколением задания (спека §2.4): после «Повторить» и
+            # оживления сверкой `wave_id` задания не сброшен, а попытка идёт без волны.
+            wave_id=(
+                job.wave_id if job.retry_generation == job.wave_generation else None
+            ),
             started_at=now,
             reserve_usd=reserve,
             prefix_hash=rendered.prefix_hash,
