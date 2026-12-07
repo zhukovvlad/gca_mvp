@@ -66,7 +66,8 @@ shadcn/ui, MSW, Vitest.
    относятся ровно к одной волне, исход плана с этим согласован — задача 2 (тест гонки в обе
    стороны, проверка снятием замка).
 2. Правка семьи в момент, когда тик переводит ждущую волну единицы в `running`: отметка не теряется
-   и заводит новую ждущую волну, ошибки уникальности нет — задача 1.
+   и заводит новую ждущую волну, ошибки уникальности нет; старшая транзакция, отметившая позже, не
+   сдвигает `due_at` назад — задача 1.
 3. Недоприменённый ответ (публикация прошла, применение нет) не теряется при отсечках повтора:
    предфильтр SQL не отбрасывает ни одного ответа, которому правило дало бы `assign` / `pending` —
    задача 3 (перебор по сетке входов части 1).
@@ -74,8 +75,11 @@ shadcn/ui, MSW, Vitest.
    поколения не попадает в волну и не перезаписывает закрепления и запреты отката — задача 4
    (транзакции чередуются, снимается правило поколения).
 5. После выкатки у пяти единиц (`M`, `M2`, `M3`, `PCS`, `SET` — 8 397 контекстов на `gca_dev`) нет
-   точного ответа, а баннер, который их показывал, уходит: состояние не должно стать невидимым и не
-   должно само запустить платную волну — задача 5 (решение плана «Переход»).
+   точного ответа, а баннер, который их показывал, уходит: состояние остаётся видно списком единиц в
+   окне «Ревизия единицы…» и само не запускает платную волну — задачи 5 и 6 (решение плана
+   «Переход»).
+6. Контекст плана, который в момент запуска держит другая транзакция (вставку задания пропустил
+   `_free_parents`), а держатель откатился без сверки: волна его не теряет — задачи 2 и 3.
 
 ## Замеры для плана
 
@@ -113,7 +117,8 @@ shadcn/ui, MSW, Vitest.
 - Задача 5 (ревизия, уход прежнего перезапроса, автоделение): `backend/services/semantic_decisions.py`,
   `backend/services/semantic_reconcile.py` (`estimate_enqueue`), `backend/crud/semantic_queue.py`,
   `backend/services/discovery_drafts.py`, `backend/routers/semantic.py`,
-  `backend/services/auto_split.py`; тест `backend/tests/integration/test_waves_revision.py`.
+  `backend/services/auto_split.py`, `backend/services/family_pins.py`, `backend/crud/ai_journal.py`;
+  тест `backend/tests/integration/test_waves_revision.py`.
 - Задача 6 (фронт): `frontend/src/types/domain.ts`, `frontend/src/services/api/domain.ts`,
   `frontend/src/services/queries.ts`, `frontend/src/test/fixtures.ts`, `frontend/src/test/handlers.ts`,
   `frontend/src/pages/families/{SuggestionsHeader,SuggestionsTab,JournalTab,JournalCard,entryParams}.tsx|ts`,
@@ -128,8 +133,8 @@ shadcn/ui, MSW, Vitest.
 | Что | Судьба | Задача |
 |---|---|---|
 | Баннер «<единица>: список семей изменён…» (`testId="banner-stale-unit"`) и кнопка «Перезапросить <единица>…» в `SuggestionsHeader.tsx` | удаляется | 6 |
-| `QueueStatus.stale_units`, `HeavyStatusParts.stale_units`, `StaleUnitInfo` (бэкенд и `types/domain.ts`) | удаляются; вместо них `waves: list[WaveInfo]` | 4 (появление `waves`), 5 (удаление), 6 |
-| `_stale_scan` (`crud/semantic_queue.py:1236`) | удаляется; на его месте `_config_stale_scan` — только `config_stale` по состоянию `config` | 5 |
+| `QueueStatus.stale_units`, `HeavyStatusParts.stale_units`, `StaleUnitInfo` (бэкенд и `types/domain.ts`) | удаляются; вместо них `waves: list[WaveInfo]` (шапка) и `revision_units: list[RevisionUnitInfo]` (только окно «Ревизия единицы…», баннера нет) | 4 (`waves`), 5 (замена), 6 |
+| `_stale_scan` (`crud/semantic_queue.py:1236`) | заменяется `_coverage_scan`: по единицам — число применимых контекстов без покрывающего задания с текущим `request_hash` (что спросит ревизия), и `config_stale` только по состоянию `config`. Деления «устарел список семей» больше нет | 5 |
 | `config_stale`, баннер «Конфигурация изменена…», `preview_config_reask` / `confirm_config_reask`, маршруты `/reask-all*` | остаются (§1); меняется только счёт `config_stale` | 5 |
 | `preview_unit_reask` / `confirm_unit_reask`, маршруты `POST /unit-reask/preview`, `POST /unit-reask` | остаются под теми же именами и путями, но становятся «Ревизией единицы»: только подсказки, подтверждение заводит волну `kind=revision` | 5 |
 | Источник `unit_reask` удержанных пачек | остаётся (ревизия идёт без потолка, пачек не создаёт, но значение — в CHECK и истории) | — |
@@ -151,25 +156,39 @@ shadcn/ui, MSW, Vitest.
   `family_activated`, `family_updated`, `family_archived`, `family_merged`, `family_updated`
   (смена единицы). `set_unit` пишет один `event_id` в волны обеих единиц.
 - **Отметка — одним `INSERT … ON CONFLICT (COALESCE(unit_id, -1)) WHERE status = 'waiting' DO UPDATE`**
-  (арбитр — `literal_column("-1")` и `index_where`). Время — `now()` транзакции. Если тик держит
-  ждущую волну и переводит её в `running`, отметка ждёт его коммита и, не найдя конфликта, заводит
-  новую ждущую волну (Review Focus 2).
+  (арбитр — `literal_column("-1")` и `index_where`). Время — `now()` транзакции; `last_edit_at` и
+  `due_at` обновляются через `GREATEST(старое, новое)`: старшая транзакция, отметившая позже, их назад
+  не сдвигает (Codex). Если тик держит ждущую волну и переводит её в `running`, отметка ждёт его
+  коммита и, не найдя конфликта, заводит новую ждущую волну (Review Focus 2).
+- **Волна не удаляется, пока на неё ссылаются** (Codex, P2). `semantic_jobs.wave_id` и
+  `semantic_job_attempts.wave_id` — `ON DELETE RESTRICT`, а не `SET NULL` спеки: иначе удаление
+  обнуляло бы `wave_id` при живом `wave_generation` вопреки CHECK пары, а история расхода волны
+  терялась бы. Приложение волн не удаляет. → спека §2.4.
 - **`pinned_count`** — восьмой исход плана в `family_waves`: сколько закреплённых задетых контекстов
   вошло в план (макет сводки: «плюс 4 закреплённых, которых касалась правка»). Входит в
   `CK_FAMILY_WAVE_PLAN` вместе с остальными. → спека §2.3, §6.5.
-- **Исходы плана считаются по заданию, взятому под замок.** До сверки запуск берёт `FOR UPDATE` все
-  живые (`pending`, `running`, `privacy_hold`) задания подсказок контекстов плана одним запросом по
-  возрастанию `id`; классификация после сверки читает задания текущего отпечатка с
-  `populate_existing`. Запись ответа (`record_result`) и захват берут ту же строку задания, поэтому
-  ответ, записанный до замка, даёт пропуск `answered`, а после — присоединение с переносом открытой
-  попытки (Review Focus 1).
+- **Исходы плана считаются по заданию, взятому под замок, — в общем порядке сверки** (Codex, P1).
+  Отдельного предварительного замка нет: два набора, каждый отсортированный, дают цикл (старое
+  отменённое A с меньшим `id` оживляет обычная сверка, новое B `pending` держит запуск). Вместо этого
+  сверка получает `lock_current_suggestions=True`: живые (`pending`, `running`, `privacy_hold`) задания
+  подсказок текущего отпечатка входят в тот же единственный `_lock_jobs` `_execute_plan`, что отмены и
+  оживления. Классификация после сверки читает задания текущего отпечатка с `populate_existing`.
+  Запись ответа (`record_result`) и захват берут ту же строку задания, поэтому ответ, записанный до
+  замка, даёт пропуск `answered`, а после — присоединение с переносом открытой попытки (Review
+  Focus 1). Перенос — `UPDATE semantic_job_attempts SET wave_id = :wave WHERE job_id = :job AND
+  claim_token = :token AND retry_generation = :generation AND finished_at IS NULL` по значениям
+  задания под замком: «попытка текущего захвата».
 - **Сверка сообщает, что поставила.** `ReconcileReport` получает `suggestion_enqueued_ids`
   (созданные и оживлённые задания подсказок этого вызова) и `suggestion_request_hashes`
   (`context_id → request_hash` применимых контекстов). Так исход `asked` отличается от `attached` без
   второго рендера.
-- **Контекст плана без задания текущего отпечатка после сверки** (вставку пропустил `_free_parents`:
-  контекст держит другая операция, которая сверяет его сама) исхода не получает и в счётчики не
-  входит. → спека §6.2, шаг 3, примечание.
+- **Отложенные контексты** (Codex, P1). Контекст плана, у которого после сверки нет задания текущего
+  отпечатка (вставку пропустил `_free_parents`: контекст держит другая транзакция, и она не обязана его
+  сверить), записывается в `family_waves.deferred_context_ids bigint[] NOT NULL DEFAULT '{}'`. Волна
+  с непустым списком не завершается; шаг завершения тика сначала доисполняет список под замком волны
+  тем же `launch_wave` по этим контекстам: найденное задание — `attached`, созданное — `asked`,
+  неприменимый или архивный контекст из списка уходит без исхода, снова занятый — остаётся. Исходы
+  прибавляются к сохранённым. → спека §2.3, §6.2 шаги 3 и 5.
 - **Тик — `tick_waves(session_factory, *, settings, now)`**, а не `tick_waves(db)`: шаг 0 по плану 1
   ведёт каждый кандидат в своей сессии, запуск и завершение — каждую волну в своей транзакции. → спека
   §6.2.
@@ -199,15 +218,32 @@ shadcn/ui, MSW, Vitest.
   `due_at = started_at = now()`; источник сверки — прежний `unit_reask`; план — все применимые
   контексты единицы без охвата. Предпросмотр и подтверждение считают только подсказки
   (`kinds={family_suggestion}` в `estimate_enqueue` и `_preview_and_pairs`).
+- **Подтверждение ревизии сверяет исполненное с подтверждённым** (Codex, P1). Между проверкой
+  `preview_hash` и сверкой запуска может закоммититься правка справочника. После `launch_wave`
+  отпечатки поставленных заданий (`suggestion_enqueued_ids` → `(context_id, request_hash)`) обязаны
+  входить в набор отпечатков предпросмотра; иначе `DecisionConflict(preview_changed)` до коммита —
+  `_deciding` откатывает волну и задания. Подмножество допускается: задание, которое тем временем
+  поставила другая операция, ревизия присоединяет, и платить пользователь будет не больше
+  подтверждённого. Резерв отдельно не сверяется: тело и тарифы задаёт тот же отпечаток.
+- **Список единиц для ревизии** (Codex, P2, Review Focus 5). Статус в дорогих частях отдаёт
+  `revision_units: [{unit_id, unit_code, unanswered}]` — единицы, где у применимых контекстов нет
+  покрывающего задания с текущим `request_hash` (ровно то, что спросит ревизия). Баннера нет: список
+  показывает окно «Ревизия единицы…», кнопка несёт число таких единиц. Предпросмотр по выбранной
+  единице денег не тратит. → спека §3, §6.6, §8.
 - **Переход.** Миграция и выкатка волн не заводят для уже устаревших единиц ни одной волны: волну
   создаёт только правка справочника. Пять единиц без точного ответа (замер выше) переспрашиваются
-  «Ревизией единицы…» по решению человека, как и было решено для `M2`. До первой правки или ревизии
-  такие ответы видны в очередях с пометкой «прежний список семей» (часть 1). → спека §12, риск.
+  «Ревизией единицы…» по решению человека, как и было решено для `M2`. Видно их списком
+  `revision_units` в окне ревизии (решение «Список единиц для ревизии»); ответы этих контекстов —
+  в очередях с пометкой «прежний список семей» (часть 1). → спека §12, риск.
 - **Запреты при автоделении (долг №81).** `_inherit_family` копирует части не только закрепление,
   но и запреты исходного контекста — тем же `action_id`, `created_by` и `created_at`, с событием
-  `context_family_ban_set` у части. Часть — подмножество содержимого исходного контекста, и возражение
-  человека против семьи к ней относится; «Вернуть автоматику» той записи снимает запрет и у частей
-  (поиск по `action_id`). → спека §5.1 и §5.4.
+  `context_family_ban_set` у части; вложенное деление копирует так же, владелец прежний. Часть —
+  подмножество содержимого исходного контекста, и возражение человека против семьи к ней относится.
+  «Вернуть автоматику» той записи снимает все запреты с её `action_id`: `_restore_family` вместо
+  `_delete_ban` по контексту записи зовёт новый `remove_bans_of_action(db, action_id, *, actor_id)`
+  (`services/family_pins.py`), который берёт контексты этих запретов одним `acquire_family_locks` по
+  возрастанию `id` и удаляет каждый с событием. Запрет той же семьи, которым после `set_ban` владеет
+  другая запись, не трогается (Codex, P2). → спека §5.1 и §5.4.
 - **Откат** берёт контексты всех своих записей одним `acquire_family_locks` по возрастанию `id`,
   затем задания волны `FOR UPDATE` по возрастанию `id`, затем пересчитывает набор и хэш; отмены — в
   порядке убывания `id` записи. Кэш статуса сбрасывается.
@@ -247,7 +283,7 @@ class FamilyWave(Base):  # __tablename__ = "family_waves"
     edit_event_ids: list[int]; policy_version: int
     planned_count: int | None; asked_count: int | None; attached_count: int | None
     pinned_count: int | None; skipped_answered: int | None; skipped_error: int | None
-    skipped_declined: int | None
+    skipped_declined: int | None; deferred_context_ids: list[int]
 
 class SemanticJob:         # новые: wave_id: int | None; wave_generation: int | None
 class SemanticJobAttempt:  # новый: wave_id: int | None
@@ -263,9 +299,10 @@ def mark_unit_edited(db: Session, unit_id: int | None, event_id: int, *, setting
   `CK_FAMILY_WAVE_TIMES`, `CK_FAMILY_WAVE_PLAN` (семь исходов заданы ⇔ `started_at` задан, и
   `planned_count = asked_count + attached_count`), частичный уникальный
   `uq_family_waves_unit_waiting` на `COALESCE(unit_id, -1) WHERE status = 'waiting'` (сырой SQL,
-  `RAW_SQL_INDEXES`); `semantic_jobs.wave_id` и `semantic_job_attempts.wave_id` — FK `ON DELETE SET
-  NULL` с индексами; CHECK `ck_semantic_jobs_wave_generation`: `wave_generation` задан ⇔ `wave_id`
-  задан; CHECK источника пачек пересоздаётся с `wave`.
+  `RAW_SQL_INDEXES`); `semantic_jobs.wave_id` и `semantic_job_attempts.wave_id` — FK `ON DELETE
+  RESTRICT` с индексами; CHECK `ck_semantic_jobs_wave_generation`: `wave_generation` задан ⇔ `wave_id`
+  задан; CHECK источника пачек пересоздаётся с `wave`; `deferred_context_ids bigint[] NOT NULL
+  DEFAULT '{}'` (заполняет задача 2).
 - Настройки: `SEMANTIC_WAVE_QUIET_S: int = Field(300, ge=0)`, `SEMANTIC_WAVE_TICK_S: int =
   Field(30, ge=0)`.
 
@@ -287,8 +324,9 @@ Review Focus 2.
   множества; `started_at` при `waiting`; без `started_at` при `running`; `finished_at` при `running`;
   исходы при `waiting`; шесть из семи исходов; `planned ≠ asked + attached`). Вторая ждущая волна
   единицы — нарушение уникальности, в том числе у `unit_id IS NULL`; ждущая рядом с `running` той же
-  единицы — проходит. `wave_generation` без `wave_id` — отказ. Удаление волны обнуляет `wave_id`
-  задания и попытки. Пачка с источником `wave` принимается.
+  единицы — проходит. `wave_generation` без `wave_id` — отказ. Удаление волны, на которую ссылается
+  задание или оплаченная попытка, — отказ внешнего ключа, ссылки на месте; волна без ссылок
+  удаляется. Пачка с источником `wave` принимается.
 - Миграция: `upgrade` на пустой базе, `downgrade` → `upgrade` чистые; после `downgrade` таблицы и
   столбцов нет, CHECK источника — прежний.
 - Отметка по таблице спеки §6.1 и решению плана: `activate_family` — всегда; `update_family` активной
@@ -299,6 +337,8 @@ Review Focus 2.
   `edit_event_ids` — события активации по порядку.
 - Повторная отметка той же единицы: волна та же, `last_edit_at` и `due_at` сдвинуты на
   `now() + SEMANTIC_WAVE_QUIET_S` (настройка задана в тесте не нулём), событие дописано в конец.
+- Старшая транзакция (начата раньше, `now()` меньше) отмечает единицу после коммита более свежей
+  отметки: `last_edit_at` и `due_at` не уменьшились, событие дописано.
 - Десять отметок подряд в одной сессии для `unit_id = None` и для единицы `X` (подготовленный план
   psycopg после пятого вызова) — по одной ждущей волне на каждую, десять событий.
 - Две параллельные транзакции отмечают одну единицу (потоки, второй ждёт на замке —
@@ -322,8 +362,9 @@ Review Focus 2.
 **Files**
 - Create: `backend/tests/integration/test_waves_launch.py`, `backend/tests/integration/test_waves_race.py`
 - Edit: `backend/services/family_waves.py`, `backend/services/semantic_reconcile.py`
-  (`ReconcileReport` `:183`, `_plan_all` `:1415`, `_execute_plan` `:1913`, `_insert_job_rows` `:1728`,
-  `_create_jobs` `:1826`, `reconcile_semantic_jobs` `:2014`), `backend/services/semantic_worker.py`
+  (`ReconcileReport` `:183`, `_Plan` `:358`, `_plan_suggestions` `:510`, `_plan_all` `:1415`,
+  `_execute_plan` `:1913` с `_lock_jobs` `:1925`, `_insert_job_rows` `:1728`, `_create_jobs` `:1826`,
+  `reconcile_semantic_jobs` `:2014`), `backend/services/semantic_worker.py`
   (`claim_next` `:458`, создание попытки `:555`–`:565`)
 
 **Interfaces**
@@ -335,7 +376,10 @@ Review Focus 2.
 ALL_RECONCILE_KINDS: frozenset[SemanticJobKind]  # family_suggestion, context_values, family_schema
 def reconcile_semantic_jobs(db, context_ids, *, cap, source, import_job_id=None,
                             values_barrier=False,
-                            kinds: frozenset[SemanticJobKind] = ALL_RECONCILE_KINDS) -> ReconcileReport
+                            kinds: frozenset[SemanticJobKind] = ALL_RECONCILE_KINDS,
+                            lock_current_suggestions: bool = False) -> ReconcileReport
+    # lock_current_suggestions: живые задания подсказок текущего отпечатка входят
+    # в тот же единственный _lock_jobs, что отмены и оживления
 @dataclass(frozen=True)
 class ReconcileReport:  # + два поля с умолчаниями в конце
     suggestion_enqueued_ids: frozenset[int] = frozenset()
@@ -363,13 +407,15 @@ def start_due_waves(session_factory: Callable[[], Session], *, settings: Setting
 
 - `claim_next`: попытка получает `wave_id = job.wave_id`, если `job.retry_generation ==
   job.wave_generation`, иначе `NULL` (§2.4).
-- `launch_wave` по шагам: (1) `FOR UPDATE` живых заданий подсказок контекстов плана по возрастанию
-  `id` (защита от гонки); (2) `reconcile_semantic_jobs(plan.context_ids, cap=NO_CAP, source=source,
-  kinds=frozenset({family_suggestion}))`; (3) задания текущего отпечатка (`suggestion_request_hashes`)
-  с `populate_existing`, исход по таблице §6.2 шаг 3; `asked` / `attached` получают `wave_id` и
-  `wave_generation = retry_generation`; у `attached` в `running` — `UPDATE semantic_job_attempts SET
-  wave_id = :wave WHERE job_id = :job AND finished_at IS NULL`; (4) исходы, `started_at = now()`,
-  `policy_version`, статус `running`, при `planned = 0` — сразу `done` с `finished_at`.
+- `launch_wave` по шагам: (1) `reconcile_semantic_jobs(plan.context_ids, cap=NO_CAP, source=source,
+  kinds=frozenset({family_suggestion}), lock_current_suggestions=True)` — замки на все задания,
+  которые запуск или сверка тронут, берутся одним запросом по возрастанию `id`; (2) задания текущего
+  отпечатка (`suggestion_request_hashes`) с `populate_existing`, исход по таблице §6.2 шаг 3; `asked`
+  / `attached` получают `wave_id` и `wave_generation = retry_generation`; у `attached` в `running` —
+  перенос попытки текущего захвата (решение плана, по `claim_token` и `retry_generation`); контекст
+  без задания текущего отпечатка — в `deferred_context_ids`; (3) исходы прибавляются к сохранённым,
+  при первом запуске — `started_at = now()`, `policy_version`, статус `running`; при `planned = 0` и
+  пустом `deferred_context_ids` — сразу `done` с `finished_at`.
 - «Последний ответ» контекста для `pinned_touched` — предложение с наибольшим `id`, чьё задание не
   `cancelled`. Текущий список — `material.candidates`; сравнение записей — по `id`, `title`,
   `unit_code`, `definition` со снимком `candidates_snapshot`.
@@ -426,8 +472,20 @@ def start_due_waves(session_factory: Callable[[], Session], *, settings: Setting
   - **волна первой:** запуск взял замки заданий и остановлен; `record_result` ждёт; запуск коммитится
     → `attached = 1`, открытая попытка получила `wave_id` волны; после записи и применения запись
     журнала — в задаче 3, здесь — `wave_id` закрытой попытки равен волне.
-  - Снятия (обязательны, результат — в отчёте задачи): без `FOR UPDATE` шага 1 падает «запись
-    первой»; без переноса открытой попытки падает «волна первой».
+  - Снятия (обязательны, результат — в отчёте задачи): без живых заданий текущего отпечатка в наборе
+    замков (`lock_current_suggestions` игнорируется) падает «запись первой»; без переноса открытой
+    попытки падает «волна первой».
+- Порядок замков (Codex, P1): у контекста старое задание A `cancelled/input_changed` (меньший `id`,
+  отпечаток снова текущий — возврат A→B→A) и новое B `pending`; запуск волны и обычная сверка того же
+  контекста в двух потоках, каждый остановлен после чтения плана (барьер на `after_cursor_execute`),
+  затем отпущены вместе → оба завершаются без `DeadlockDetected` за таймаут, A оживлено ровно один раз,
+  B отменено `input_changed`. Снятие: предварительный `FOR UPDATE` живых заданий отдельным запросом
+  до сверки — тест ловит взаимоблокировку.
+- Отложенный контекст (Codex, P1, Review Focus 6): транзакция держит контекст плана (`acquire_family_locks`),
+  запуск проходит — `_free_parents` пропускает вставку, контекст в `deferred_context_ids`, исхода нет,
+  волна `running`; держатель откатывается без сверки; доисполнение (`launch_wave` по списку) создаёт
+  ровно одно задание, исход `asked`, список пуст. Вариант: держатель сам сверил контекст — доисполнение
+  находит его задание, исход `attached`, второго задания нет.
 
 **Проверка**
 - `cd backend && uv run pytest -n 0 tests/integration/test_waves_launch.py tests/integration/test_waves_race.py tests/integration/test_semantic_queue_worker.py tests/integration/test_semantic_queue_decisions.py tests/integration/test_semantic_queue_runner.py`.
@@ -479,9 +537,11 @@ class SemanticRunner:
 
 - `sweep_semantic_queue` снова из двух частей (схемы, значения); `reapply_unapplied` больше не зовёт.
 - `_record_family_action`: `payload.wave_id` = `wave_id` попытки ответа (`suggestion.attempt_id`).
-- Завершение: волна `running` под `FOR UPDATE SKIP LOCKED` получает `done` и `finished_at`, если у
-  неё нет заданий (`wave_id = волна` и `retry_generation = wave_generation`) в `pending` / `running` и
-  нет `unapplied_suggestion_ids(..., wave_id=волна)`. `privacy_hold` и `error` не держат.
+- Завершение: волна `running` под `FOR UPDATE SKIP LOCKED` сначала доисполняет непустой
+  `deferred_context_ids` (`launch_wave` по списку, задача 2), затем получает `done` и `finished_at`,
+  если список пуст, у неё нет заданий (`wave_id = волна` и `retry_generation = wave_generation`) в
+  `pending` / `running` и нет `unapplied_suggestion_ids(..., wave_id=волна)`. `privacy_hold` и
+  `error` не держат.
 
 **Имена**
 - Заводит: `TickReport`, `finish_waves`, `tick_waves`, `_waves_if_due`, параметры `published_before`,
@@ -520,7 +580,9 @@ class SemanticRunner:
 - Журнал (§7.1): ответ поколения волны — `payload.wave_id` волны; ответ после `retry_job` и после
   `revive_answered_suggestion_job` — `null`.
 - Завершение: `privacy_hold` и `error` волну не держат; `pending` и `running` её поколения держат;
-  задание, ушедшее в новое поколение, — не держит.
+  задание, ушедшее в новое поколение, — не держит; непустой `deferred_context_ids` держит, пока
+  контекст занят, и отпускает после доисполнения (Review Focus 6, сквозь `tick_waves`: новых правок
+  нет, очередной тик создаёт ровно одно задание).
 - `SemanticRunner` (подменные часы, как в `test_semantic_queue_sweep.py`): первый вызов
   `_waves_if_due` только назначает срок; по сроку тик вызывается одним потоком; `TICK_S = 0` — тика
   нет; исключение тика поток не убивает. `sweep_semantic_queue` при недоприменённом ответе его не
@@ -675,7 +737,9 @@ Review Focus 4.
   `HeavyStatusParts` `:231`, `_stale_scan` `:1236`, `heavy_status_parts` `:1305`),
   `backend/services/discovery_drafts.py` (`ActivationOutcome` `:323`, `:591`),
   `backend/routers/semantic.py` (`/unit-reask*` `:1711`–`:1735`, `/discovery/{job_id}/activate`
-  `:1864`–`:1890`), `backend/services/auto_split.py` (`_inherit_family` `:688`); тесты, ссылающиеся
+  `:1864`–`:1890`), `backend/services/auto_split.py` (`_inherit_family` `:688`),
+  `backend/services/family_pins.py` (`set_ban` `:191`, `_delete_ban` `:139`, новый
+  `remove_bans_of_action`), `backend/crud/ai_journal.py` (`_restore_family` `:702`); тесты, ссылающиеся
   на удаляемое: `test_semantic_queue_api.py`, `test_semantic_queue_decisions.py`,
   `test_catalog_discovery_activate.py`, `test_catalog_discovery_api.py`,
   `test_catalog_discovery_schema_timing.py`, `test_catalog_discovery_systems.py`,
@@ -692,22 +756,29 @@ def _preview_and_pairs(db, context_ids, *, family_ids=(),
                        kinds: frozenset[SemanticJobKind] = ALL_RECONCILE_KINDS) -> tuple[Preview, list[Fingerprint]]
 def confirm_unit_reask(db, *, unit_id: int | None, preview_hash: str, actor_id: int) -> ReconcileReport
     # хэш сверяется по kinds={family_suggestion}; заводит FamilyWave(kind="revision", status="running")
-    # и зовёт launch_wave(plan_wave(...), source="unit_reask"); ответ — прежняя форма + wave_id
-def _config_stale_scan(db: Session) -> ConfigStaleInfo | None
+    # и зовёт launch_wave(plan_wave(...), source="unit_reask"); поставленные отпечатки ⊆ отпечатков
+    # предпросмотра, иначе DecisionConflict(preview_changed) до коммита; ответ — прежняя форма + wave_id
+
+class RevisionUnitInfo(TypedDict):
+    unit_id: int | None; unit_code: str | None; unanswered: int
+
+def _coverage_scan(db: Session) -> tuple[list[RevisionUnitInfo], ConfigStaleInfo | None]
+def remove_bans_of_action(db: Session, action_id: int, *, actor_id: int) -> int   # family_pins.py
 ```
 
 - `config_stale` (§3): контекст считается, если у него нет покрывающего задания с текущим
   `request_hash`, но есть покрывающее с текущими `input_hash` и `candidates_hash` (и тем же видом
   запроса — метка `system:` в `prompt_version`). Покрытие — прежний `_covers_context`.
-- `QueueStatus` и `HeavyStatusParts` теряют `stale_units`; `StaleUnitInfo` удаляется. Ответ
-  активации теряет `reask_unit_id`.
+- `QueueStatus` и `HeavyStatusParts`: `stale_units` → `revision_units`; `StaleUnitInfo` удаляется.
+  Ответ активации теряет `reask_unit_id`.
 
 **Имена**
-- Заводит: `_config_stale_scan`, параметр `kinds` у оценки и предпросмотра, поле `wave_id` ответа
-  ревизии.
+- Заводит: `_coverage_scan`, `RevisionUnitInfo`, `revision_units`, `remove_bans_of_action`, параметр
+  `kinds` у оценки и предпросмотра, поле `wave_id` ответа ревизии.
 - Существуют (проверено `grep` 07.12.2026): `_covers_context` — `crud/semantic_queue.py:1209`;
   `ConfigStaleInfo` — `:209`; `_unit_context_ids` — `services/semantic_decisions.py` (рядом с
-  `_preview_of`); `_confirm` — там же; `PROMPT_VERSION` — `services/semantic_request.py`;
+  `_preview_of`); `_confirm` — там же (сверяет хэш, `:784`); `_deciding` (откат при `DecisionConflict`) —
+  `routers/semantic.py:348`; вход автоделения (требует семью) — `services/auto_split.py:431`; `PROMPT_VERSION` — `services/semantic_request.py`;
   `_inherit_family` (копирует закрепление `:697`–`:700`) — `services/auto_split.py:688`;
   `ContextFamilyBan` — `models.py:3939`; `remove_ban` (`only_action_id`) — `services/family_pins.py`.
 
@@ -728,14 +799,26 @@ def _config_stale_scan(db: Session) -> ConfigStaleInfo | None
 - `config_stale`: смена модели при том же списке и входе — контекст считается; смена списка семей —
   не считается (её берёт волна); смена входа без нового задания — не считается; прочее — как
   прежде (`prompt_version_current`).
-- `status` не содержит `stale_units`; маршрут активации не отдаёт `reask_unit_id`.
+- Подтверждение ревизии (Codex, P1): правка справочника коммитится после проверки `preview_hash` и до
+  сверки запуска (подмена `launch_wave`: перед сверкой — коммит активации семьи в другой сессии) →
+  409 `preview_changed`, в базе нет новой волны и новых заданий подсказок. Без вмешательства —
+  подтверждение проходит; задание, поставленное между предпросмотром и подтверждением другой
+  операцией, — `attached`, не отказ.
+- `revision_units`: единица с контекстами без задания текущего отпечатка — в списке с их числом;
+  после ревизии этой единицы (задания `pending`) — нет в списке; `config_stale` контексты со сменой
+  списка семей не считает. `status` не содержит `stale_units`; маршрут активации не отдаёт
+  `reask_unit_id`.
 - Review Focus 5 (решение «Переход»): на базе с устаревшей единицей без правок справочника тик волн
-  не заводит волну и не создаёт заданий; ревизия этой единицы спрашивает ровно контексты без
+  не заводит волну и не создаёт заданий; `status.revision_units` показывает единицу с числом;
+  предпросмотр ревизии по ней заданий не создаёт; подтверждение спрашивает ровно контексты без
   текущего ответа.
-- Автоделение: часть контекста с запретом A получает запрет A с тем же `action_id` и событие
-  `context_family_ban_set`; уверенный ответ A у части — не назначение; «Вернуть автоматику» записи,
-  поставившей запрет, снимает его и у исходного контекста, и у части; контекст без семьи с запретом —
-  запрет у части тоже есть.
+- Автоделение (Codex, P2): контекст с семьёй B и запретом A (запись X) делится — часть получает
+  запрет A с `action_id = X` и событие `context_family_ban_set`; вложенное деление части — тоже, с
+  `X`; уверенный ответ A у части — `objection`, B на месте. У одной части позже ставится запрет той же
+  семьи другой записью Y (`set_ban` передаёт владение Y). «Вернуть автоматику» X снимает запрет у
+  исходного контекста и у всех частей с `X`, запрет части с владельцем Y остаётся. Копирование у
+  контекста без семьи — проверкой `_inherit_family` напрямую: штатный вход автоделения без семьи не
+  запускается.
 
 **Проверка**
 - `cd backend && uv run pytest -n 0 tests/integration/test_waves_revision.py tests/integration/test_semantic_queue_api.py tests/integration/test_semantic_queue_decisions.py tests/integration/test_catalog_discovery_activate.py tests/integration/test_catalog_discovery_api.py tests/integration/test_catalog_discovery_schema_timing.py tests/integration/test_catalog_discovery_systems.py tests/integration/test_work_variants_family_change.py tests/integration/test_semantic_queue_hooks_auto_split.py`.
@@ -744,8 +827,9 @@ def _config_stale_scan(db: Session) -> ConfigStaleInfo | None
   `reask_unit_id`, полный охват `unit_reask`), — их список и замена в отчёте задачи; все зелёные.
 - `uv run ruff check .`
 
-- [ ] Тесты (красные) → ревизия волной, `kinds` предпросмотра, `_config_stale_scan`, удаление
-  `stale_units` и `reask_unit_id`, запреты при автоделении → зелёные → коммит.
+- [ ] Тесты (красные) → ревизия волной со сверкой исполненного, `kinds` предпросмотра,
+  `_coverage_scan` и `revision_units`, удаление `stale_units` и `reask_unit_id`, запреты при
+  автоделении и их снятие → зелёные → коммит.
 
 ### Task 6: экраны — блок «Пересмотр семей», сводка волны, ревизия, журнал по волне
 
@@ -765,7 +849,8 @@ def _config_stale_scan(db: Session) -> ConfigStaleInfo | None
 
 **Interfaces**
 - Потребляет: ответы задач 4–5.
-- Производит: типы `WaveInfo`, `WaveCounts`, `WaveSummary`, `WaveRollbackPreview`; хуки
+- Производит: типы `WaveInfo`, `WaveCounts`, `WaveSummary`, `WaveRollbackPreview`, `RevisionUnitInfo`
+  (вместо `StaleUnitInfo`); хуки
   `useWaveSummary(waveId)`, `useStartWaveNow()`, `useWaveRollbackPreview()`, `useWaveRollback()`;
   `JournalParams.wave_id`; вход по адресу `tab=journal&wave=<id>`, `tab=journal&doubts=1[&unit=]`,
   `tab=suggestions&queue=change` (последнее закрывает пункт №81).
@@ -793,8 +878,12 @@ def _config_stale_scan(db: Session) -> ConfigStaleInfo | None
   волну…» — диалог с числами предпросмотра и подтверждение с `preview_hash`; при `rollback.allowed =
   false` кнопка неактивна, рядом «Волна ещё работает» / «N запросов ждут решения по приватности»;
   409 `preview_changed` — сообщение и новый предпросмотр.
-- «Ревизия единицы…» справа от отборов `SuggestionsTab` открывает `PreviewDialog` с `kind: "unit"`
-  выбранной единицы; при «все единицы» кнопка неактивна с подсказкой выбрать единицу.
+- «Ревизия единицы…» справа от отборов `SuggestionsTab`; при непустом `status.revision_units` на
+  кнопке — число единиц. Кнопка открывает окно со списком `revision_units` («<ед.> — N контекстов
+  без ответа на текущий список семей»), выбор единицы открывает `PreviewDialog` с `kind: "unit"`; при
+  выбранной в отборе единице окно сразу открывает её предпросмотр. Путь «открыл экран → увидел `M2` в
+  списке → открыл предпросмотр» не шлёт ни одного запроса подтверждения (проверка MSW: обработчик
+  `POST /unit-reask` не вызван до кнопки подтверждения).
 - Журнал: элемент с `wave` показывает «· волна <ед.>»; при отборе по волне запрос уходит с
   `wave_id` (проверка MSW `searchParams.get("wave_id")`), над лентой — «волна <ед.>, ЧЧ:ММ–ЧЧ:ММ».
 - Активация черновиков: окно перезапроса не открывается, тост «Единица пересмотрится сама после
@@ -836,7 +925,8 @@ def _config_stale_scan(db: Session) -> ConfigStaleInfo | None
   уникальный), `semantic_jobs.wave_id` / `wave_generation`, `semantic_job_attempts.wave_id`,
   источник пачек `wave`, правило поколения.
 - **`docs/reference/screens.md`** — шапка «Предложений»: блок «Пересмотр семей» вместо плашек
-  «список семей изменён», сводка волны и откат, «Ревизия единицы…» у отборов, тост после активации,
+  «список семей изменён», сводка волны и откат, «Ревизия единицы…» у отборов со списком единиц без
+  точного ответа, тост после активации,
   подпись «волна» в журнале и отбор по волне, новые входы по адресу.
 - **`docs/TECH_DEBT.md`** — №78 закрыть ссылкой на devlog части 2; №81 сократить: вычеркнуть отсечку
   и перенос повтора, запреты при автоделении, вход `queue=change`; оставить `list_doubts` в Python,
@@ -849,4 +939,19 @@ def _config_stale_scan(db: Session) -> ConfigStaleInfo | None
 
 ## Ревью Codex
 
-_Пусто — заполняется по комментариям в PR._
+**План 2 (ce7aefd), 07.12.** Принято всё:
+
+1. [P1] Контекст, вставку которому пропустил `_free_parents`, не теряется: `deferred_context_ids`,
+   доисполнение в тике, волна не завершается, пока список не пуст (задачи 1–3, Review Focus 6).
+2. [P1] Замки запуска — в едином порядке сверки (`lock_current_suggestions`), без отдельного
+   предварительного замка; тест A→B→A параллельно обычной сверке (задача 2).
+3. [P1] Подтверждение ревизии сверяет поставленные отпечатки с подтверждёнными; расхождение — 409 и
+   откат (задача 5).
+4. [P2] `wave_id` задания и попытки — `ON DELETE RESTRICT` (задача 1, спека §2.4).
+5. [P2] Видимость перехода: `revision_units` вместо `stale_units`, список в окне «Ревизия единицы…»
+   с числом на кнопке, путь до предпросмотра без платных заданий (задачи 5–6).
+6. [P2] Снятие унаследованных запретов — `remove_bans_of_action` из `_restore_family`, вложенное
+   деление, чужой владелец после `set_ban`; сцена без семьи — проверкой помощника (задача 5).
+
+Детали: отметка не сдвигает `due_at` назад (`GREATEST`, задача 1); перенос попытки — по
+`claim_token` и поколению задания под замком (задача 2).
