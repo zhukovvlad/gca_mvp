@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import INTERVAL
@@ -243,7 +243,7 @@ def _attach_jobs(db: Session, wave: FamilyWave, jobs: list[SemanticJob]) -> None
 
 
 def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> LaunchOutcome:
-    """Доисполняет `deferred_context_ids` волны (волна `running` под `FOR UPDATE` у вызывающего):
+    """Доисполняет `deferred_context_ids` волны (волна `running` под `FOR NO KEY UPDATE` у вызывающего):
     сверка только подсказок с замком живых заданий текущего отпечатка, исход по заданию,
     взятому под замок (§6.2, шаг 3). Найденное задание — `attached`, созданное или оживлённое —
     `asked`, `done`/`error`/`declined` — пропуски; неприменимый или архивный контекст уходит из
@@ -328,7 +328,7 @@ def _classify(db: Session, wave: FamilyWave, context_ids: list[int], report):
 
 
 def launch_wave(db: Session, wave: FamilyWave, plan: WavePlan, *, source: str) -> LaunchOutcome:
-    """Запуск волны одной транзакцией (ревизия, §6.6): волна под `FOR UPDATE` у вызывающего.
+    """Запуск волны одной транзакцией (ревизия, §6.6): волна под `FOR NO KEY UPDATE` у вызывающего.
     Если она ещё не запущена — переводится в `running` по плану, затем доисполняются контексты.
     У уже запущенной волны `plan` не используется: доисполняется её `deferred_context_ids`."""
     if wave.started_at is None:
@@ -406,3 +406,119 @@ def start_due_waves(
         except Exception:
             logger.exception("доисполнение волны %s не удалось, список доисполнит тик", wave_id)
     return started
+
+
+# ---------------------------------------------------------------------------
+#  Завершение и тик (спека §6.2 шаги 0 и 5)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class TickReport:
+    """Что сделал один тик: применено недоприменённых ответов, запущено волн, завершено волн."""
+
+    reapplied: int
+    started: int
+    finished: int
+
+
+def _running_wave_ids(session_factory: Callable[[], Session]) -> list[int]:
+    with session_factory() as db:
+        ids = list(
+            db.execute(
+                sa.select(FamilyWave.id)
+                .where(FamilyWave.status == "running")
+                .order_by(FamilyWave.id)
+            ).scalars()
+        )
+        db.rollback()
+        return ids
+
+
+def _finish_one(session_factory: Callable[[], Session], wave_id: int, thresholds) -> bool:
+    """Одна волна `running` в своей транзакции: доисполняет непустой `deferred_context_ids`
+    (`launch_deferred`), затем `done`, если список пуст, у волны нет заданий её поколения в
+    `pending` / `running` и нет её недоприменённых ответов. `privacy_hold` и `error` не держат.
+    Замок строки - `FOR NO KEY UPDATE SKIP LOCKED`: вставка попытки волны берёт `KEY SHARE`, и с
+    `FOR UPDATE` захват задания и завершение ждали бы друг друга."""
+    from services.family_change import unapplied_suggestion_ids  # цикл импорта через work_families
+
+    with session_factory() as db:
+        wave = db.execute(
+            sa.select(FamilyWave)
+            .where(FamilyWave.id == wave_id, FamilyWave.status == "running")
+            .with_for_update(key_share=True, skip_locked=True)
+        ).scalar_one_or_none()
+        if wave is None:
+            db.rollback()
+            return False
+        if wave.deferred_context_ids:
+            launch_deferred(db, wave, source="wave")
+        if wave.status != "done":
+            held = (
+                wave.deferred_context_ids
+                or db.execute(
+                    sa.select(SemanticJob.id)
+                    .where(
+                        SemanticJob.wave_id == wave.id,
+                        SemanticJob.retry_generation == SemanticJob.wave_generation,
+                        SemanticJob.status.in_(
+                            (SemanticJobStatus.pending.value, SemanticJobStatus.running.value)
+                        ),
+                    )
+                    .limit(1)
+                ).first()
+                is not None
+                or unapplied_suggestion_ids(db, thresholds, wave_id=wave.id)
+            )
+            if held:
+                db.commit()
+                return False
+            wave.status = "done"
+            wave.finished_at = sa.func.now()
+        db.commit()
+        return True
+
+
+def finish_waves(session_factory: Callable[[], Session], *, settings: Settings) -> int:
+    """Завершает волны `running` по §6.2 шагу 5; сбой одной логируется и не мешает следующим.
+    Возвращает число волн, получивших `done`."""
+    from services.family_change import thresholds_from  # цикл импорта через work_families
+
+    thresholds = thresholds_from(settings)
+    finished = 0
+    for wave_id in _running_wave_ids(session_factory):
+        try:
+            if _finish_one(session_factory, wave_id, thresholds):
+                finished += 1
+        except Exception:
+            logger.exception("завершение волны %s не удалось", wave_id)
+    return finished
+
+
+def tick_waves(
+    session_factory: Callable[[], Session], *, settings: Settings, now: datetime
+) -> TickReport:
+    """Один тик волн (§6.2): шаг 0 - повтор недоприменённых ответов, опубликованных раньше
+    `now - SEMANTIC_WAVE_TICK_S` (отсечка: применение недавнего ответа ещё может идти); запуск
+    ждущих волн; завершение идущих. Каждая часть в своём `try`: сбой части логируется и не мешает
+    следующей."""
+    from services.semantic_worker import reapply_unapplied  # цикл импорта через work_families
+
+    reapplied = started = finished = 0
+    try:
+        reapplied = reapply_unapplied(
+            session_factory,
+            settings=settings,
+            published_before=now - timedelta(seconds=settings.SEMANTIC_WAVE_TICK_S),
+        )
+    except Exception:
+        logger.exception("тик волн: повтор недоприменённых ответов не удался")
+    try:
+        started = start_due_waves(session_factory, settings=settings, now=now)
+    except Exception:
+        logger.exception("тик волн: запуск волн не удался")
+    try:
+        finished = finish_waves(session_factory, settings=settings)
+    except Exception:
+        logger.exception("тик волн: завершение волн не удалось")
+    return TickReport(reapplied=reapplied, started=started, finished=finished)

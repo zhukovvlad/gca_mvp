@@ -50,6 +50,7 @@ from models import (
     FamilySuggestion,
     SemanticEvent,
     SemanticJob,
+    SemanticJobAttempt,
     SemanticKind,
     SuggestionDecision,
     WorkFamily,
@@ -953,7 +954,11 @@ def _record_family_action(
 ) -> None:
     """Запись «Журнала ИИ» о назначении или смене семьи правилом (спека пересмотра семей §7.1):
     ∅ -> A - `family_assigned`, A -> B (сразу или ожиданием) - `family_changed`. Пишется в той же
-    транзакции, что и применение. Волны - часть 2: `wave_id` пока всегда `null`."""
+    транзакции, что и применение. `wave_id` - волна попытки ответа (`attempt_id`): её несёт только
+    попытка поколения волны, после «Повторить» и оживления она `null`."""
+    wave_id = db.execute(
+        sa.select(SemanticJobAttempt.wave_id).where(SemanticJobAttempt.id == suggestion.attempt_id)
+    ).scalar_one_or_none()
     kind = "family_assigned" if from_family_id is None else "family_changed"
     # Якорь запертости (спека §7.2): последнее событие, записанное правилом под замком контекста.
     # Порядок `id` событий контекста совпадает с порядком фиксации, а `created_at` - время начала
@@ -973,7 +978,7 @@ def _record_family_action(
             "suggestion_id": suggestion.id,
             "confidence": str(suggestion.confidence),
             "threshold": str(threshold),
-            "wave_id": None,
+            "wave_id": wave_id,
             "via_pending": via_pending,
             "event_id": event_id,
         },
@@ -1133,15 +1138,53 @@ def _require_thresholds() -> Thresholds:
     return thresholds
 
 
-def _load_candidates(db: Session, thresholds: Thresholds) -> list[_Candidate]:
+def _necessary_for_rule(thresholds: Thresholds) -> list:
+    """Необходимые условия исхода `assign` / `pending` в SQL (`rule_outcome`, спека пересмотра
+    семей §6.2 шаг 0; долг №81): семья ответа не текущая, уверенность не ниже порога своего вида
+    (порога нет - ответ не берётся), назначение не закреплено при семье, нет ожидания человека.
+    Запрет и пригодность семьи остаются в Python: условия лишь отсекают то, чему правило заведомо
+    не даст `assign` / `pending`, а исход считает `rule_outcome`."""
+
+    def reaches(threshold: Decimal | None):
+        return sa.false() if threshold is None else FamilySuggestion.confidence >= threshold
+
+    is_system = CatalogContext.semantic_kind == SemanticKind.SYSTEM.value
+    return [
+        FamilySuggestion.family_id.is_distinct_from(CatalogContext.work_family_id),
+        sa.or_(
+            sa.and_(is_system, reaches(thresholds.system)),
+            sa.and_(~is_system, reaches(thresholds.work)),
+        ),
+        sa.or_(CatalogContext.work_family_id.is_(None), CatalogContext.family_pinned_at.is_(None)),
+        sa.or_(
+            CatalogContext.pending_family_id.is_(None),
+            CatalogContext.pending_family_source.is_(None),
+            CatalogContext.pending_family_source == FamilySource.auto_suggestion.value,
+        ),
+    ]
+
+
+def _load_candidates(
+    db: Session,
+    thresholds: Thresholds,
+    *,
+    narrow: bool = False,
+    published_before: datetime | None = None,
+    wave_id: int | None = None,
+) -> list[_Candidate]:
     """Опубликованные предложения «своей» семьи без решения с текущим
     отпечатком - те же условия, что у перепроверки правила публикации
     (`lock_and_recheck_suggestion`): контекст не архивирован и применим, строка
     каталога - работа. Сюда попадают и предложения, не принятые из-за сбоя между
     записью ответа и транзакцией правил. Контекст вида с незаданным порогом
     кандидатом не считается: правило к нему не применяется. Чтение без
-    блокировок, строки по `suggestion_id`."""
-    rows = db.execute(
+    блокировок, строки по `suggestion_id`.
+
+    `narrow` добавляет в SQL необходимые условия `assign` / `pending` (`_necessary_for_rule`);
+    `published_before` берёт ответы, записанные не позже этого момента (`created_at`: ответ
+    публикуется в той же транзакции, что и записывается); `wave_id` - только ответы, чья попытка
+    несёт эту волну."""
+    query = (
         sa.select(
             FamilySuggestion.id,
             FamilySuggestion.request_hash,
@@ -1167,7 +1210,18 @@ def _load_candidates(db: Session, thresholds: Thresholds) -> list[_Candidate]:
             CatalogPosition.kind.in_(_APPLICABLE_CATALOG_KINDS),
         )
         .order_by(FamilySuggestion.id)
-    ).all()
+    )
+    if narrow:
+        query = query.where(*_necessary_for_rule(thresholds))
+    if published_before is not None:
+        query = query.where(FamilySuggestion.created_at <= published_before)
+    if wave_id is not None:
+        query = query.where(
+            FamilySuggestion.attempt_id.in_(
+                sa.select(SemanticJobAttempt.id).where(SemanticJobAttempt.wave_id == wave_id)
+            )
+        )
+    rows = db.execute(query).all()
     if not rows:
         return []
     material = load_request_material(db, sorted({row.context_id for row in rows}))
@@ -1205,16 +1259,27 @@ def _load_candidates(db: Session, thresholds: Thresholds) -> list[_Candidate]:
     ]
 
 
-def unapplied_suggestion_ids(db: Session, thresholds: Thresholds) -> list[int]:
+def unapplied_suggestion_ids(
+    db: Session,
+    thresholds: Thresholds,
+    *,
+    published_before: datetime | None = None,
+    wave_id: int | None = None,
+) -> list[int]:
     """Опубликованные ответы без решения, которым правило применимо, но ещё не применилось:
     `answer_state = current` и `disposition = auto` (спека пересмотра семей §6.2, шаг 0).
-    Публикация и применение — разные транзакции, и между ними ответ может остаться
+    Публикация и применение - разные транзакции, и между ними ответ может остаться
     неприменённым (остановка сервера, откат). `auto` ⇔ исход правила `assign` или `pending`
     (одна функция исхода у обоих), поэтому берутся кандидаты автопринятия с такими исходами.
-    Чтение без блокировок, по возрастанию `id`."""
+    До рендера кандидаты отсекаются в SQL необходимыми условиями этих исходов
+    (`_necessary_for_rule`, долг №81): результат от этого не меняется. `published_before` -
+    отсечка повтора (ответы, записанные не позже); `wave_id` - только ответы волны. Чтение без
+    блокировок, по возрастанию `id`."""
     return [
         c.suggestion_id
-        for c in _load_candidates(db, thresholds)
+        for c in _load_candidates(
+            db, thresholds, narrow=True, published_before=published_before, wave_id=wave_id
+        )
         if c.outcome in (RULE_ASSIGN, RULE_PENDING)
     ]
 

@@ -42,7 +42,7 @@ shadcn/ui, MSW, Vitest.
   кроме открытой попытки присоединённого `running` (§2.4).
 - `SEMANTIC_WAVE_QUIET_S = 300`, `SEMANTIC_WAVE_TICK_S = 30`, обе `>= 0`; `0` у тика — волны сами не
   запускаются, отметки копятся. В тестах обе `0` (§6.2).
-- Замки: волна — `FOR UPDATE SKIP LOCKED`; задания — по возрастанию `id`; контексты — через
+- Замки: волна — `FOR NO KEY UPDATE SKIP LOCKED` (реализация: `KEY SHARE` вставки попытки, спека §6.2); задания — по возрастанию `id`; контексты — через
   `acquire_family_locks`. Арбитр `ON CONFLICT` по выражению с `COALESCE` — `literal_column`, не
   параметр (`docs/insights/batch-larger-than-five.md`).
 - Миграция не импортирует код приложения; старые миграции не правятся; `0037` обратима.
