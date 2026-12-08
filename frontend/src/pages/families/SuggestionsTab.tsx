@@ -234,6 +234,15 @@ export function SuggestionsTab({
   }
 
   const revisionUnits = statusQ.data?.revision_units ?? [];
+  // Цвет кнопки «Ревизия единицы…»: есть единицы без ответа — оранжевый, нет — зелёный.
+  // Пока сводка не пришла — нейтральная, чтобы не показать «всё чисто» раньше времени.
+  const revisionTone: "pending" | "warning" | "ok" =
+    statusQ.data === undefined ? "pending" : revisionUnits.length > 0 ? "warning" : "ok";
+  const REVISION_TONE_CLASS = {
+    pending: "",
+    warning: "border-warning-border bg-warning-soft text-warning-text hover:bg-warning-soft/80 hover:text-warning-text",
+    ok: "border-accent-border bg-accent-soft text-accent-text hover:bg-accent-soft/80 hover:text-accent-text",
+  } as const;
 
   // Опрашивается только открытая очередь; скрытая могла устареть, пока на неё не
   // смотрели, поэтому переключение перечитывает её сразу.
@@ -384,10 +393,16 @@ export function SuggestionsTab({
           )}
         </div>
 
-        <Button variant="ghost" size="sm" className="ml-auto" onClick={openRevision}>
+        <Button
+          variant={revisionTone === "pending" ? "ghost" : "outline"}
+          size="sm"
+          className={`ml-auto ${REVISION_TONE_CLASS[revisionTone]}`}
+          data-tone={revisionTone}
+          onClick={openRevision}
+        >
           Ревизия единицы…
           {revisionUnits.length > 0 && (
-            <span className="ml-1 tabular-nums opacity-60">{revisionUnits.length}</span>
+            <span className="ml-1 font-semibold tabular-nums">{revisionUnits.length}</span>
           )}
         </Button>
       </div>

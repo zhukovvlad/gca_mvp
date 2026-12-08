@@ -507,6 +507,7 @@ describe("SuggestionsTab — «Ревизия единицы…»", () => {
 
     const button = await screen.findByRole("button", { name: /Ревизия единицы…/ });
     expect(button).toHaveTextContent("3");
+    await waitFor(() => expect(button).toHaveAttribute("data-tone", "warning"));
     expect(
       screen.getByLabelText("Единица").compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
@@ -517,6 +518,7 @@ describe("SuggestionsTab — «Ревизия единицы…»", () => {
 
     const button = await screen.findByRole("button", { name: /Ревизия единицы…/ });
     expect(button.textContent).toBe("Ревизия единицы…");
+    await waitFor(() => expect(button).toHaveAttribute("data-tone", "ok"));
   });
 
   it("окно со списком единиц: «<ед.> — N контекстов без ответа на текущий список семей», склонение по числу", async () => {
