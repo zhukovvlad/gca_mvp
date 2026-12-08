@@ -6,6 +6,7 @@ import { EntityCombobox } from "@/components/domain/EntityCombobox";
 import { Pager } from "@/components/domain/Pager";
 import { EmptyState } from "@/components/ui-domain/EmptyState";
 import { Surface } from "@/components/ui-domain/Surface";
+import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -16,9 +17,10 @@ import { formatConfidence } from "@/lib/format";
 import { parseId } from "@/lib/urlParams";
 import { cn } from "@/lib/utils";
 import { useDebounce } from "@/lib/useDebounce";
-import { useJournal, useJournalDoubts, useWorkFamilies } from "@/services/queries";
+import { useJournal, useJournalDoubts, useUnits, useWaveSummary, useWorkFamilies } from "@/services/queries";
 import type { JournalItem, JournalKind, JournalState } from "@/types/domain";
 
+import { clockOf } from "./clock";
 import { DoubtCard } from "./DoubtCard";
 import { JournalCard } from "./JournalCard";
 import {
@@ -30,6 +32,7 @@ import {
   JOURNAL_KIND_ORDER,
   JOURNAL_KIND_TINT,
   JOURNAL_STATE_FILTER_LABEL,
+  waveTag,
 } from "./labels";
 import { FetchingBar, ListSkeleton } from "./pending";
 import { usePersistedPageSize } from "./usePersistedPageSize";
@@ -93,6 +96,12 @@ function stateChip(item: JournalItem): string | null {
 interface JournalTabProps {
   /** Вкладка открыта: журнал считается просмотренным (счётчик новых на вкладке сбрасывается). */
   onViewed?: () => void;
+  /** Вход `&wave=<id>`: лента отобрана по волне пересмотра семей; `null` — без отбора. */
+  waveId?: number | null;
+  /** Вход `&doubts=1`: отбор «ИИ сомневается» включён при открытии. */
+  doubts?: boolean;
+  /** Вход `&doubts=1&unit=<id>`: отбор «ИИ сомневается» ограничен единицей. */
+  unitId?: number | null;
 }
 
 /**
@@ -101,10 +110,13 @@ interface JournalTabProps {
  * {@link ContextsTab}). Выбор записи отражается в адресе (`?tab=journal&entry=<id>`), и запись
  * открывается ссылкой: карточка грузится по id, а не из страницы ленты.
  */
-export function JournalTab({ onViewed }: JournalTabProps = {}) {
+export function JournalTab({ onViewed, waveId = null, doubts: doubtsEntry = false, unitId = null }: JournalTabProps = {}) {
   const [kind, setKind] = useState<string>(ALL);
   const [state, setState] = useState<string>(ANY);
-  const [doubtMode, setDoubtMode] = useState(false);
+  const [doubtMode, setDoubtMode] = useState(doubtsEntry);
+  // Отбор по волне и по единице сомнений приходит из адреса и снимается кнопкой над лентой.
+  const [waveFilter, setWaveFilter] = useState<number | null>(waveId);
+  const [doubtUnitId, setDoubtUnitId] = useState<number | null>(unitId);
   const [selectedDoubtId, setSelectedDoubtId] = useState<number | null>(null);
   const [familyId, setFamilyId] = useState<number | null>(null);
   const [searchInput, setSearchInput] = useState("");
@@ -144,11 +156,15 @@ export function JournalTab({ onViewed }: JournalTabProps = {}) {
 
   const search = useDebounce(searchInput, 300);
   const familiesQ = useWorkFamilies();
+  const unitsQ = useUnits();
+  const symbolOf = (code: string) => unitsQ.data?.find((u) => u.code === code)?.symbol ?? code;
+  const waveQ = useWaveSummary(waveFilter, { poll: false });
   const journalQ = useJournal({
     kind: kind === ALL ? undefined : kind === FAMILY ? JOURNAL_FAMILY_KINDS : (kind as JournalKind),
     family_id: familyId ?? undefined,
     state: state === ANY ? undefined : (state as JournalState),
     q: search.trim() || undefined,
+    wave_id: waveFilter ?? undefined,
     limit: pageSize,
     offset: (page - 1) * pageSize,
   });
@@ -156,6 +172,7 @@ export function JournalTab({ onViewed }: JournalTabProps = {}) {
   // Число на кнопке «ИИ сомневается» — `total` отбора при тех же семье и поиске; страницей отбор
   // читается, только пока он включён, иначе достаточно одной записи ради числа.
   const doubtsQ = useJournalDoubts({
+    unit_id: doubtUnitId ?? undefined,
     family_id: familyId ?? undefined,
     q: search.trim() || undefined,
     limit: doubtMode ? pageSize : 1,
@@ -279,6 +296,40 @@ export function JournalTab({ onViewed }: JournalTabProps = {}) {
             </InputGroupAddon>
           </InputGroup>
         </div>
+
+        {!doubtMode && waveFilter !== null && (
+          <div
+            data-testid="journal-wave-note"
+            className="flex flex-wrap items-center gap-2.5 rounded-[10px] bg-surface-sunken px-3.5 py-2 text-[13px] text-fg-secondary"
+          >
+            <span>
+              {waveQ.data === undefined
+                ? "волна"
+                : `волна ${waveQ.data.unit_code === null ? "без единицы" : symbolOf(waveQ.data.unit_code)}${
+                    waveQ.data.started_at === null
+                      ? ""
+                      : waveQ.data.finished_at === null
+                        ? `, с ${clockOf(waveQ.data.started_at)}`
+                        : `, ${clockOf(waveQ.data.started_at)}–${clockOf(waveQ.data.finished_at)}`
+                  }`}
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => { setWaveFilter(null); setPage(1); }}>
+              Показать всю ленту
+            </Button>
+          </div>
+        )}
+
+        {doubtMode && doubtUnitId !== null && (
+          <div
+            data-testid="journal-doubt-unit-note"
+            className="flex flex-wrap items-center gap-2.5 rounded-[10px] bg-surface-sunken px-3.5 py-2 text-[13px] text-fg-secondary"
+          >
+            <span>{`единица ${unitsQ.data?.find((u) => u.id === doubtUnitId)?.symbol ?? doubtUnitId}`}</span>
+            <Button variant="ghost" size="sm" onClick={() => { setDoubtUnitId(null); setPage(1); }}>
+              Все единицы
+            </Button>
+          </div>
+        )}
 
         <FetchingBar
           active={doubtMode ? doubtsQ.isFetching && !doubtsQ.isPending : journalQ.isFetching && !journalQ.isPending}
@@ -428,6 +479,9 @@ export function JournalTab({ onViewed }: JournalTabProps = {}) {
                           </TableCell>
                           <TableCell className="max-w-md min-w-0 align-top whitespace-normal">
                             <span className={cn("break-words", struck && "text-fg-tertiary line-through")}>{lineOf(item)}</span>
+                            {item.wave != null && (
+                              <span className="ml-1.5 text-xs whitespace-nowrap text-fg-tertiary">{waveTag(item.wave, symbolOf)}</span>
+                            )}
                             {chip && (
                               <span className="ml-2 inline-flex rounded-full border border-dashed border-border px-2 py-0.5 text-[11px] whitespace-nowrap text-fg-secondary">
                                 {chip}

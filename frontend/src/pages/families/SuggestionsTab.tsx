@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 
 import { Pager } from "@/components/domain/Pager";
 import { EmptyState } from "@/components/ui-domain/EmptyState";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import {
@@ -30,6 +31,7 @@ import { BAND_LABEL } from "./labels";
 import { NewQueue } from "./NewQueue";
 import { FetchingBar, ListSkeleton } from "./pending";
 import { PreviewDialog } from "./PreviewDialog";
+import { RevisionUnitsDialog } from "./RevisionUnitsDialog";
 import { SuggestionGroups } from "./SuggestionGroups";
 import { SuggestionsHeader } from "./SuggestionsHeader";
 import { ZoneEntryCard } from "./ZoneEntryCard";
@@ -99,6 +101,8 @@ interface SuggestionsTabProps {
   chainId?: number | null;
   /** Вход без цели и цепочки (`?tab=suggestions&queue=`): очередь, с которой открывается вкладка. */
   initialQueue?: QueueTab;
+  /** Отбор единицы при входе без цели (`&queue=…&unit=` — ссылки сводки волны). */
+  initialUnit?: SuggestionUnitFilter;
 }
 
 /**
@@ -109,11 +113,17 @@ interface SuggestionsTabProps {
  * и «Ошибки». Фильтры и подтверждения выполняет сервер; страницы — по группам.
  * Единица фильтрует «Семью из списка», «Смену семьи» и «Новую»; у «Ошибок» её нет.
  */
-export function SuggestionsTab({ onOpenFamily, target = null, chainId = null, initialQueue }: SuggestionsTabProps = {}) {
+export function SuggestionsTab({
+  onOpenFamily,
+  target = null,
+  chainId = null,
+  initialQueue,
+  initialUnit,
+}: SuggestionsTabProps = {}) {
   const [queue, setQueue] = useState<QueueTab>(
     chainId !== null ? "zones" : (target?.queue ?? initialQueue ?? "list")
   );
-  const [unitFilter, setUnitFilter] = useState<string>(() => unitSelectValue(target?.unit));
+  const [unitFilter, setUnitFilter] = useState<string>(() => unitSelectValue(target?.unit ?? initialUnit));
   const [bandFilter, setBandFilter] = useState<string>(ANY);
   const [multiOwner, setMultiOwner] = useState(false);
   const [page, setPage] = useState(1);
@@ -122,6 +132,7 @@ export function SuggestionsTab({ onOpenFamily, target = null, chainId = null, in
     DEFAULT_PAGE_SIZE
   );
   const [preview, setPreview] = useState<{ target: PreviewTarget; unitLabel: string } | null>(null);
+  const [revisionListOpen, setRevisionListOpen] = useState(false);
 
   const unitsQ = useUnits();
   const statusQ = useQueueStatus();
@@ -201,6 +212,28 @@ export function SuggestionsTab({ onOpenFamily, target = null, chainId = null, in
     if (code === null) return "без единицы";
     return unitsQ.data?.find((u) => u.code === code)?.symbol ?? code;
   }
+
+  // «Ревизия единицы…»: единица выбрана в отборе — сразу её предпросмотр, иначе список единиц без
+  // точного ответа. Открытие предпросмотра денег не тратит: платит только кнопка подтверждения.
+  function openRevisionPreview(unitId: number | null, unitCode: string | null) {
+    setRevisionListOpen(false);
+    setPreview({ target: { kind: "unit", unitId, unitCode }, unitLabel: unitLabel(unitCode) });
+  }
+
+  function openRevision() {
+    if (unitFilter === ANY) {
+      setRevisionListOpen(true);
+      return;
+    }
+    if (unitFilter === NO_UNIT) {
+      openRevisionPreview(null, null);
+      return;
+    }
+    const unit = unitsQ.data?.find((u) => String(u.id) === unitFilter);
+    openRevisionPreview(Number(unitFilter), unit?.code ?? null);
+  }
+
+  const revisionUnits = statusQ.data?.revision_units ?? [];
 
   // Опрашивается только открытая очередь; скрытая могла устареть, пока на неё не
   // смотрели, поэтому переключение перечитывает её сразу.
@@ -350,6 +383,13 @@ export function SuggestionsTab({ onOpenFamily, target = null, chainId = null, in
             </>
           )}
         </div>
+
+        <Button variant="ghost" size="sm" className="ml-auto" onClick={openRevision}>
+          Ревизия единицы…
+          {revisionUnits.length > 0 && (
+            <span className="ml-1 tabular-nums opacity-60">{revisionUnits.length}</span>
+          )}
+        </Button>
       </div>
 
       {(queue === "list" || queue === "change") && <QueueNote queue={queue} />}
@@ -442,6 +482,14 @@ export function SuggestionsTab({ onOpenFamily, target = null, chainId = null, in
           onOpenFamily={onOpenFamily}
         />
       )}
+
+      <RevisionUnitsDialog
+        open={revisionListOpen}
+        units={revisionUnits}
+        unitLabel={unitLabel}
+        onSelect={(unit) => openRevisionPreview(unit.unit_id, unit.unit_code)}
+        onClose={() => setRevisionListOpen(false)}
+      />
 
       <PreviewDialog
         target={preview?.target ?? null}

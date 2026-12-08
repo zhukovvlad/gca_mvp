@@ -70,6 +70,7 @@ from services.family_change import (
 )
 from services.family_discovery import discovery_scope, render_discovery_request
 from services.family_pins import banned_families
+from services.family_waves import WaveInfo, wave_infos
 from services.releasable import current_proposals
 from services.semantic_answer import is_system_name
 from services.semantic_cost import spent_last_24h
@@ -200,10 +201,13 @@ class HeldBatchInfo(TypedDict):
     created_at: str
 
 
-class StaleUnitInfo(TypedDict):
+class RevisionUnitInfo(TypedDict):
+    """Единица, у которой у применимых контекстов нет ответа текущего отпечатка: окно «Ревизия
+    единицы…» показывает её с числом контекстов, которые ревизия спросит."""
+
     unit_id: int | None
     unit_code: str | None
-    stale_count: int
+    unanswered: int
 
 
 class ConfigStaleInfo(TypedDict):
@@ -217,7 +221,8 @@ class QueueStatus(TypedDict):
     claim_paused: PausedInfo | None
     budget_pause: BudgetPauseInfo | None
     held_batches: list[HeldBatchInfo]
-    stale_units: list[StaleUnitInfo]
+    revision_units: list[RevisionUnitInfo]
+    waves: list[WaveInfo]
     config_stale: ConfigStaleInfo | None
     catalog_to_review: int
     catalog_position: int
@@ -232,7 +237,8 @@ class HeavyStatusParts(TypedDict):
     """Дорогие поля сводки: растут с каталогом, поэтому маршрут держит их в кэше
     (`services/status_cache.py`); типы — как у одноимённых полей `QueueStatus`."""
 
-    stale_units: list[StaleUnitInfo]
+    revision_units: list[RevisionUnitInfo]
+    waves: list[WaveInfo]
     config_stale: ConfigStaleInfo | None
     releasable_open: int
 
@@ -1209,7 +1215,7 @@ def list_jobs(db: Session, *, status: Literal["error", "privacy_hold"]) -> JobsR
 def _covers_context():
     """Условие над `SemanticJob` с внешним соединением `FamilySuggestion` по
     `result_suggestion_id`: задание покрывает контекст своего отпечатка (см.
-    `_stale_scan`). Зеркало того, что сверка оживляет или переопубликовывает."""
+    `_coverage_scan`). Зеркало того, что сверка оживляет или переопубликовывает."""
     working = SemanticJob.status.in_(
         [
             SemanticJobStatus.pending.value,
@@ -1233,26 +1239,22 @@ def _covers_context():
     return sa.or_(working, answered, declined)
 
 
-def _stale_scan(db: Session) -> tuple[list[StaleUnitInfo], ConfigStaleInfo | None]:
-    """Устаревшие единицы и конфигурация по применимым контекстам (спека §2.10).
+def _coverage_scan(db: Session) -> tuple[list[RevisionUnitInfo], ConfigStaleInfo | None]:
+    """Единицы для ревизии и устаревшая конфигурация по применимым контекстам (спека §3, §6.6).
 
-    Единица устарела: у применимого контекста нет ПОКРЫВАЮЩЕГО задания ни с
-    текущим `candidates_hash`, ни с текущим `request_hash` (список семей
-    изменился по смыслу, а не только пробелами). Конфигурация изменена: такое
-    задание есть, а с текущим `request_hash` — нет (промпт, модель или параметры
-    поменяли тело запроса при том же списке семей).
+    Контекст «без ответа текущего отпечатка»: у него нет ПОКРЫВАЮЩЕГО задания с текущим
+    `request_hash` (пробельная правка списка семей тело запроса не меняет, поэтому сравнивается
+    именно `request_hash`). Число таких контекстов по единице — ровно то, что спросит ревизия
+    единицы (`unanswered`); единица без них в список не входит.
 
-    Покрывает задание, которое ещё работает или чей ответ жив: `pending`,
-    `running`, `privacy_hold`, `error`, `done` без предложения, с опубликованным
-    или с решённым предложением, `cancelled` по `privacy_declined`. Не покрывают
-    те, что сверка при перезапросе оживит или переопубликует: `cancelled` по
-    остальным причинам и `done` с предложением, снятым без решения. Иначе возврат
-    к прежнему отпечатку (A -> B -> A) молчал бы при том, что видимого и
-    исполняемого ответа нет.
+    Конфигурация изменена у контекста без ответа текущего отпечатка, если покрывающее задание
+    есть с текущими `input_hash` и `candidates_hash` и тем же видом запроса (метка `system:` в
+    `prompt_version`): модель, параметры или текст промпта поменяли тело при том же списке и
+    входе. Смена списка семей (её берёт волна) и смена входа без нового задания сюда не попадают.
 
-    Список семей рендерится один раз на единицу, а не на каждый контекст
-    (`UnitHashes`): число запросов к базе от числа контекстов не зависит,
-    а работа на контекст — разбор его материала и один SHA-256."""
+    Покрывает задание, которое ещё работает или чей ответ жив (`_covers_context`). Список семей
+    рендерится один раз на единицу (`UnitHashes`): число запросов к базе от числа контекстов не
+    зависит."""
     context_ids = list(
         db.execute(
             sa.select(CatalogContext.id).where(CatalogContext.archived_at.is_(None))
@@ -1263,39 +1265,49 @@ def _stale_scan(db: Session) -> tuple[list[StaleUnitInfo], ConfigStaleInfo | Non
     if not applicable:
         return [], None
 
-    request_hashes: dict[int, set[str]] = {}
-    candidates_hashes: dict[int, set[str]] = {}
-    for context_id, request_hash, candidates_hash in db.execute(
-        sa.select(SemanticJob.context_id, SemanticJob.request_hash, SemanticJob.candidates_hash)
+    covering: dict[int, list[tuple[str, str, str, str]]] = {}
+    for context_id, request_hash, candidates_hash, input_hash, prompt_version in db.execute(
+        sa.select(
+            SemanticJob.context_id,
+            SemanticJob.request_hash,
+            SemanticJob.candidates_hash,
+            SemanticJob.input_hash,
+            SemanticJob.prompt_version,
+        )
         .outerjoin(FamilySuggestion, FamilySuggestion.id == SemanticJob.result_suggestion_id)
         .where(SemanticJob.context_id.in_(list(applicable)), _covers_context())
     ):
-        request_hashes.setdefault(context_id, set()).add(request_hash)
-        candidates_hashes.setdefault(context_id, set()).add(candidates_hash)
+        covering.setdefault(context_id, []).append(
+            (request_hash, candidates_hash, input_hash, prompt_version or "")
+        )
 
     fingerprints = UnitHashes(db, settings=settings)
-    stale_by_unit: dict[int | None, list] = {}
+    unanswered_by_unit: dict[int | None, list] = {}
     config_stale = 0
     for context_id, material in applicable.items():
+        jobs = covering.get(context_id, [])
         current_request_hash = fingerprints.request_hash(material)
-        if (
-            fingerprints.candidates_hash(material) not in candidates_hashes.get(context_id, ())
-            # Снимок семей хранит сырой текст, а в запросе пробелы схлопнуты:
-            # правка одними пробелами меняет снимок, но не тело запроса — такое
-            # задание по-прежнему покрывает контекст.
-            and current_request_hash not in request_hashes.get(context_id, ())
+        if any(job[0] == current_request_hash for job in jobs):
+            continue
+        entry = unanswered_by_unit.setdefault(material.unit_id, [material.unit_code, 0])
+        entry[1] += 1
+        current_candidates = fingerprints.candidates_hash(material)
+        current_input = fingerprints.input_hash(material)
+        is_system = material.semantic_kind == SemanticKind.SYSTEM.value
+        if any(
+            job[1] == current_candidates
+            and job[2] == current_input
+            and job[3].startswith("system:") == is_system
+            for job in jobs
         ):
-            entry = stale_by_unit.setdefault(material.unit_id, [material.unit_code, 0])
-            entry[1] += 1
-        elif current_request_hash not in request_hashes.get(context_id, ()):
             config_stale += 1
 
-    stale_units = [
-        StaleUnitInfo(unit_id=unit_id, unit_code=code, stale_count=count)
-        for unit_id, (code, count) in stale_by_unit.items()
+    revision_units = [
+        RevisionUnitInfo(unit_id=unit_id, unit_code=code, unanswered=count)
+        for unit_id, (code, count) in unanswered_by_unit.items()
     ]
-    stale_units.sort(key=lambda u: (u["unit_code"] is None, u["unit_code"] or "", u["unit_id"] or 0))
-    return stale_units, (
+    revision_units.sort(key=lambda u: (u["unit_code"] is None, u["unit_code"] or "", u["unit_id"] or 0))
+    return revision_units, (
         ConfigStaleInfo(stale_count=config_stale, prompt_version_current=PROMPT_VERSION)
         if config_stale
         else None
@@ -1303,11 +1315,12 @@ def _stale_scan(db: Session) -> tuple[list[StaleUnitInfo], ConfigStaleInfo | Non
 
 
 def heavy_status_parts(db: Session) -> HeavyStatusParts:
-    """Дорогие части сводки: устаревшие единицы, изменённая конфигурация и число
+    """Дорогие части сводки: единицы для ревизии, волны, изменённая конфигурация и число
     действующих предложений «Можно отпустить». Ничего не помнит."""
-    stale_units, config_stale = _stale_scan(db)
+    revision_units, config_stale = _coverage_scan(db)
     return HeavyStatusParts(
-        stale_units=stale_units,
+        revision_units=revision_units,
+        waves=wave_infos(db, now=dt.datetime.now(dt.UTC)),
         config_stale=config_stale,
         releasable_open=len(current_proposals(db, family_ids=None, page=None)),
     )
@@ -1315,7 +1328,7 @@ def heavy_status_parts(db: Session) -> HeavyStatusParts:
 
 def queue_status(db: Session, *, heavy: HeavyStatusParts | None = None) -> QueueStatus:
     """Шапка экрана: расход за 24 часа против бюджета, остановка захвата,
-    удержанные пачки, устаревшие единицы и конфигурация. Деньги — строками.
+    удержанные пачки, волны, единицы для ревизии и конфигурация. Деньги — строками.
 
     Дорогие части (`heavy`) маршрут подставляет из кэша; без них считаются здесь,
     так что прямой вызов отвечает свежо. Дешёвые поля — всегда заново."""
@@ -1368,7 +1381,8 @@ def queue_status(db: Session, *, heavy: HeavyStatusParts | None = None) -> Queue
         claim_paused=paused,
         budget_pause=budget_pause,
         held_batches=held,
-        stale_units=heavy["stale_units"],
+        revision_units=heavy["revision_units"],
+        waves=heavy["waves"],
         config_stale=heavy["config_stale"],
         zones_disputed=db.execute(
             sa.select(sa.func.count(SectionChain.id)).where(

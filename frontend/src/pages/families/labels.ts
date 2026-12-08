@@ -878,3 +878,11 @@ export function mergeZoneRequiredWarning(source: WorkFamily, target: WorkFamily)
   }
   return `У семьи «${target.title}» зона обязательна — строки «${source.title}» после слияния тоже будут подбираться только в своей зоне.`;
 }
+
+/** «· волна м²»: подпись записи журнала, сделанной волной пересмотра семей (макет, «Журнал ИИ»). */
+export function waveTag(
+  wave: { wave_id: number; unit_code: string | null },
+  symbolOf: (code: string) => string
+): string {
+  return wave.unit_code === null ? "· волна" : `· волна ${symbolOf(wave.unit_code)}`;
+}

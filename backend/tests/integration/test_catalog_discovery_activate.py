@@ -165,7 +165,7 @@ class TestNewFamilies:
         for family in families:
             assert (family.unit_id, family.family_category_id) == (act.unit, act.work)
             assert family.definition == "Определение" and family.status == "active"
-        assert outcome.reask_unit_id == act.unit
+        assert not hasattr(outcome, "reask_unit_id")  # единица пересмотрится волной сама
 
     def test_families_are_created_in_the_order_of_the_draft_numbers(self, act):
         # Номер черновика и порядок `id` расходятся: девятый заведён раньше восьмого.
@@ -227,10 +227,10 @@ class TestNewFamilies:
 
         outcome = _call(act)
 
-        assert outcome == ActivationOutcome((), (), (), (), (), act.unit)
+        assert outcome == ActivationOutcome((), (), (), (), ())
         assert _all_families(act.db) == before
 
-    def test_unit_without_a_unit_gives_a_family_without_a_unit_and_null_reask(self, world):
+    def test_unit_without_a_unit_gives_a_family_without_a_unit(self, world):
         job = _job(world.db, None)
         context_id, _ = _make(world.db, world.factories, world.proposal, None, "Без единицы")
         draft = _draft(
@@ -244,7 +244,7 @@ class TestNewFamilies:
         )
 
         (family,) = _active(world.db, "Семья без единицы")
-        assert family.unit_id is None and outcome.reask_unit_id is None
+        assert family.unit_id is None and not hasattr(outcome, "reask_unit_id")
 
 
 class TestNewFamilyRefusals:
@@ -614,7 +614,7 @@ class TestWholeActivation:
         assert len(outcome.created_family_ids) == 1
         assert outcome.categories_applied == (act.fa.id,)
         assert outcome.not_work_applied == (act.n1,)
-        assert outcome.reask_unit_id == act.unit
+        assert not hasattr(outcome, "reask_unit_id")  # единица пересмотрится волной сама
 
     def test_failure_at_the_last_step_leaves_the_database_as_before_the_call(
         self, act, monkeypatch

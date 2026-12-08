@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { PageHeader } from "@/components/ui-domain/PageHeader";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { SuggestionUnitFilter } from "@/types/domain";
 
 import { ContextsTab } from "./ContextsTab";
 import { ENTRY_PARAMS, parseEntry, type Entry } from "./entryParams";
@@ -25,8 +26,26 @@ function chainTargetOf(entry: Entry | null): number | null {
 }
 
 /** Очередь входа без цели и цепочки (`?tab=suggestions[&queue=]`); у остальных входов — `null`. */
-function entryQueueOf(entry: Entry | null): "list" | "new" | "zones" | null {
+function entryQueueOf(entry: Entry | null): "list" | "new" | "change" | "zones" | null {
   return entry?.tab === "suggestions" && "target" in entry ? entry.queue : null;
+}
+
+/** Отбор единицы входа в очередь (`&unit=` у ссылок сводки волны); у остальных входов — `undefined`. */
+function entryUnitOf(entry: Entry | null): SuggestionUnitFilter | undefined {
+  return entry?.tab === "suggestions" && "target" in entry ? entry.unit : undefined;
+}
+
+/** Отбор журнала из адреса: волна пересмотра семей или «ИИ сомневается» по единице. */
+interface JournalEntryFilter {
+  waveId: number | null;
+  doubts: boolean;
+  unitId: number | null;
+}
+
+function journalFilterOf(entry: Entry | null): JournalEntryFilter {
+  return entry?.tab === "journal"
+    ? { waveId: entry.waveId ?? null, doubts: entry.doubts === true, unitId: entry.unitId ?? null }
+    : { waveId: null, doubts: false, unitId: null };
 }
 
 /**
@@ -52,6 +71,8 @@ export default function FamiliesPage() {
   const [suggestionTarget, setSuggestionTarget] = useState(() => suggestionTargetOf(parseEntry(searchParams)));
   const [chainTarget, setChainTarget] = useState(() => chainTargetOf(parseEntry(searchParams)));
   const [entryQueue, setEntryQueue] = useState(() => entryQueueOf(parseEntry(searchParams)));
+  const [entryUnit, setEntryUnit] = useState(() => entryUnitOf(parseEntry(searchParams)));
+  const [journalFilter, setJournalFilter] = useState(() => journalFilterOf(parseEntry(searchParams)));
   // Новые записи журнала с последнего просмотра: число на вкладке, пока она не открыта.
   const { count: journalNew, markSeen: markJournalSeen } = useJournalSeen();
 
@@ -68,6 +89,11 @@ export default function FamiliesPage() {
       setSuggestionTarget(suggestionTargetOf(entry));
       setChainTarget(chainTargetOf(entry));
       setEntryQueue(entryQueueOf(entry));
+      setEntryUnit(entryUnitOf(entry));
+      setJournalFilter((prev) => {
+        const next = journalFilterOf(entry);
+        return prev.waveId === next.waveId && prev.doubts === next.doubts && prev.unitId === next.unitId ? prev : next;
+      });
     }
   }
 
@@ -79,6 +105,8 @@ export default function FamiliesPage() {
     setSuggestionTarget(null);
     setChainTarget(null);
     setEntryQueue(null);
+    setEntryUnit(undefined);
+    setJournalFilter(journalFilterOf(null));
     if (ENTRY_PARAMS.some((name) => searchParams.has(name))) {
       setSearchParams(
         (prev) => {
@@ -180,16 +208,23 @@ export default function FamiliesPage() {
 
         <TabsContent value="suggestions" className="mt-6">
           <SuggestionsTab
-            key={`${chainTarget ?? "none"}:${entryQueue ?? "none"}`}
+            key={`${chainTarget ?? "none"}:${entryQueue ?? "none"}:${entryUnit ?? "none"}`}
             onOpenFamily={openFamily}
             target={suggestionTarget}
             chainId={chainTarget}
             initialQueue={entryQueue ?? undefined}
+            initialUnit={entryUnit}
           />
         </TabsContent>
 
         <TabsContent value="journal" className="mt-6">
-          <JournalTab onViewed={markJournalSeen} />
+          <JournalTab
+            key={`${journalFilter.waveId ?? "none"}:${journalFilter.doubts ? "doubts" : "all"}:${journalFilter.unitId ?? "none"}`}
+            onViewed={markJournalSeen}
+            waveId={journalFilter.waveId}
+            doubts={journalFilter.doubts}
+            unitId={journalFilter.unitId}
+          />
         </TabsContent>
       </Tabs>
     </div>

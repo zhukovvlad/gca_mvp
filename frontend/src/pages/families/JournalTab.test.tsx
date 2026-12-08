@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+import { waveSummaryFixture } from "@/test/fixtures";
 import { SCHEMA_FAMILY_ID, handlerState, schemaParameter, schemaValue } from "@/test/handlers";
 import {
   DOUBT_NEW_FAMILY_SUGGESTION_ID,
@@ -781,5 +782,89 @@ describe("JournalTab — отбор «ИИ сомневается» и DoubtCard
     await waitFor(() => expect(rowIds()).toHaveLength(2), LATER);
     expect(screen.queryByTestId("doubt-card")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "ИИ сомневается 2" })).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("JournalTab — волна в журнале", () => {
+  const WAVE_ID = 12;
+
+  function hhmm(iso: string): string {
+    const d = new Date(iso);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+
+  /** Две записи волны 12 (единица м²) среди прочих; сводка волны — для подписи над лентой. */
+  function withWave() {
+    const items = familyJournalItems();
+    items[0].wave = { wave_id: WAVE_ID, unit_code: "M2" };
+    items[1].wave = { wave_id: WAVE_ID, unit_code: "M2" };
+    handlerState.journal.push(...items);
+    handlerState.waveSummaries[WAVE_ID] = waveSummaryFixture();
+  }
+
+  it("запись волны в ленте и в карточке подписана «· волна м²»; запись без волны — без подписи", async () => {
+    const user = userEvent.setup();
+    withWave();
+    renderTab();
+    await listed();
+
+    expect(within(rowOf(JOURNAL_FAMILY_CHANGED_ID)).getByText("· волна м²")).toBeInTheDocument();
+    expect(within(rowOf(JOURNAL_FAMILY_UNDONE_ID)).queryByText(/волна/)).not.toBeInTheDocument();
+
+    const card = await open(user, JOURNAL_FAMILY_CHANGED_ID);
+    expect(card).toHaveTextContent("· волна м²");
+  });
+
+  it("отбор по волне: запрос уходит с wave_id, в ленте только записи волны, над лентой — «волна м², ЧЧ:ММ–ЧЧ:ММ»", async () => {
+    withWave();
+    renderWithProviders(<JournalTab waveId={WAVE_ID} />, { initialRoute: "/families?tab=journal&wave=12" });
+    await listed();
+
+    expect(lastRequest().get("wave_id")).toBe(String(WAVE_ID));
+    await waitFor(() => expect(rowIds()).toEqual([JOURNAL_FAMILY_CHANGED_ID, JOURNAL_FAMILY_ASSIGNED_ID]), LATER);
+    const summary = waveSummaryFixture();
+    expect(await screen.findByTestId("journal-wave-note", {}, LATER)).toHaveTextContent(
+      `волна м², ${hhmm(summary.started_at as string)}–${hhmm(summary.finished_at as string)}`
+    );
+  });
+
+  it("«Показать всю ленту» снимает отбор по волне: следующий запрос — без wave_id", async () => {
+    const user = userEvent.setup();
+    withWave();
+    renderWithProviders(<JournalTab waveId={WAVE_ID} />, { initialRoute: "/families?tab=journal&wave=12" });
+    await listed();
+
+    await user.click(await screen.findByRole("button", { name: "Показать всю ленту" }, LATER));
+
+    await waitFor(() => expect(lastRequest().has("wave_id")).toBe(false), LATER);
+    expect(screen.queryByTestId("journal-wave-note")).not.toBeInTheDocument();
+  });
+
+  it("без отбора по волне wave_id в запрос не попадает", async () => {
+    withWave();
+    renderTab();
+    await listed();
+
+    expect(lastRequest().has("wave_id")).toBe(false);
+    expect(screen.queryByTestId("journal-wave-note")).not.toBeInTheDocument();
+  });
+
+  it("вход doubts=1&unit=5: отбор «ИИ сомневается» включён, запрос отбора — с unit_id", async () => {
+    renderWithProviders(<JournalTab doubts unitId={5} />, { initialRoute: "/families?tab=journal&doubts=1&unit=5" });
+
+    expect(await screen.findByRole("button", { name: /^ИИ сомневается/ }, LATER)).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(document.querySelectorAll("[data-doubt-id]").length).toBeGreaterThan(0), LATER);
+    expect(
+      handlerState.journalDoubtRequests.some((query) => new URLSearchParams(query).get("unit_id") === "5")
+    ).toBe(true);
+  });
+
+  it("вход doubts=1 без единицы: запрос отбора без unit_id", async () => {
+    renderWithProviders(<JournalTab doubts />, { initialRoute: "/families?tab=journal&doubts=1" });
+
+    await waitFor(() => expect(document.querySelectorAll("[data-doubt-id]").length).toBeGreaterThan(0), LATER);
+    expect(
+      handlerState.journalDoubtRequests.every((query) => !new URLSearchParams(query).has("unit_id"))
+    ).toBe(true);
   });
 });

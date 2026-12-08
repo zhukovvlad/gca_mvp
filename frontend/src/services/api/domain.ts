@@ -70,6 +70,9 @@ import type {
   SectionZone,
   ReaskPreview,
   ReconcileResult,
+  WaveRollbackPreview,
+  WaveRollbackResult,
+  WaveSummary,
   SuggestionQueue,
   SuggestionsParams,
   InflationSeries,
@@ -1061,6 +1064,24 @@ export const semanticApi = {
         unit_id: unitId,
         preview_hash: previewHash,
       })
+      .then((r) => r.data),
+
+  /** Сводка волны пересмотра семей (без кэша, спека §6.5). */
+  waveSummary: (waveId: number): Promise<WaveSummary> =>
+    api.get<WaveSummary>(`/v1/semantic/waves/${waveId}`).then((r) => r.data),
+
+  /** «Начать сейчас»: ждущая волна получает `due_at = now()`; ответ — её сводка. */
+  startWaveNow: (waveId: number): Promise<WaveSummary> =>
+    api.post<WaveSummary>(`/v1/semantic/waves/${waveId}/start-now`).then((r) => r.data),
+
+  waveRollbackPreview: (waveId: number): Promise<WaveRollbackPreview> =>
+    api
+      .post<WaveRollbackPreview>(`/v1/semantic/waves/${waveId}/rollback/preview`)
+      .then((r) => r.data),
+
+  waveRollback: (waveId: number, previewHash: string): Promise<WaveRollbackResult> =>
+    api
+      .post<WaveRollbackResult>(`/v1/semantic/waves/${waveId}/rollback`, { preview_hash: previewHash })
       .then((r) => r.data),
 
   /** Блок «Открыть семьи»: строка на единицу с охватом или семьями без категории (спека 3б §2.12). */

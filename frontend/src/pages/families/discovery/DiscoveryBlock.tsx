@@ -1,13 +1,13 @@
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { formatUsd } from "@/lib/format";
 import { useDiscoveryUnits } from "@/services/queries";
-import type { ActivationOutcome, DiscoveryUnitRow, PreviewTarget } from "@/types/domain";
+import type { DiscoveryUnitRow } from "@/types/domain";
 
 import { pluralRu } from "../labels";
 import { FetchingBar, ListSkeleton } from "../pending";
-import { PreviewDialog } from "../PreviewDialog";
 import { DiscoveryDrafts } from "./DiscoveryDrafts";
 import { DiscoveryLaunchDialog, type DiscoveryTarget } from "./DiscoveryLaunchDialog";
 
@@ -157,12 +157,11 @@ function UnitRow({ row, label, onOpen }: UnitRowProps) {
  * Блок «Открыть семьи» над таблицей очереди «Новая» (экраны 1 и 3 макета): строка на единицу —
  * числа и оценка из `/discovery/units`, кнопка «Открыть семьи…». Пока задание живо — строка
  * «открывается…» и перечитывание; у единицы с открытыми черновиками строку заменяет экран
- * черновиков. По ответу активации открывается обычное окно перезапроса единицы.
+ * черновиков. После активации окна перезапроса нет: единицу пересмотрит волна, об этом — тост.
  */
 export function DiscoveryBlock({ unitLabel, unitFilter }: DiscoveryBlockProps) {
   const unitsQ = useDiscoveryUnits();
   const [launch, setLaunch] = useState<DiscoveryTarget | null>(null);
-  const [reask, setReask] = useState<{ target: PreviewTarget; unitLabel: string } | null>(null);
 
   const rows = useMemo(
     () =>
@@ -176,24 +175,14 @@ export function DiscoveryBlock({ unitLabel, unitFilter }: DiscoveryBlockProps) {
     [unitsQ.data, unitFilter]
   );
 
-  function handleActivated(row: DiscoveryUnitRow, outcome: ActivationOutcome) {
-    // Единица перезапроса — та, что вернул сервер (`reask_unit_id`), а не та, что показана.
-    setReask({
-      target: { kind: "unit", unitId: outcome.reask_unit_id, unitCode: row.unit_code },
-      unitLabel: unitLabel(row.unit_code),
-    });
+  // Окно перезапроса после активации не открывается (спека пересмотра семей §8): правка справочника
+  // сама ставит волну, платить и подтверждать нечего — человеку достаточно знать, что она будет.
+  function handleActivated() {
+    toast.success("Единица пересмотрится сама после паузы");
   }
 
-  const reaskDialog = (
-    <PreviewDialog
-      target={reask?.target ?? null}
-      unitLabel={reask?.unitLabel}
-      onClose={() => setReask(null)}
-    />
-  );
-
   if (unitsQ.isPending) return <ListSkeleton rows={2} />;
-  if (rows.length === 0) return reaskDialog;
+  if (rows.length === 0) return null;
 
   return (
     <>
@@ -221,7 +210,7 @@ export function DiscoveryBlock({ unitLabel, unitFilter }: DiscoveryBlockProps) {
                 unitId={row.unit_id}
                 draftsJobId={row.last_discovery?.drafts_job_id ?? null}
                 unitLabel={label}
-                onActivated={(outcome) => handleActivated(row, outcome)}
+                onActivated={handleActivated}
                 onRelaunch={() => setLaunch({ unitId: row.unit_id, unitLabel: label })}
               />
             </div>
@@ -236,7 +225,6 @@ export function DiscoveryBlock({ unitLabel, unitFilter }: DiscoveryBlockProps) {
         })}
       </div>
       <DiscoveryLaunchDialog target={launch} onClose={() => setLaunch(null)} />
-      {reaskDialog}
     </>
   );
 }

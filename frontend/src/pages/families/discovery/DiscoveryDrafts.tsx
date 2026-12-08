@@ -128,7 +128,7 @@ interface DiscoveryDraftsProps {
   draftsJobId: number | null;
   /** Подпись единицы (`компл`) для заголовка, кнопки и подписей отказов. */
   unitLabel: string;
-  /** Активация прошла: блок открывает окно перезапроса единицы `reask_unit_id`. */
+  /** Активация прошла: блок сообщает, что единицу пересмотрит волна. */
   onActivated: (outcome: ActivationOutcome) => void;
   /** «Открыть семьи заново…»: то же окно запуска, что у строки единицы (экран не должен лишать единицу кнопки). */
   onRelaunch: () => void;
@@ -388,7 +388,7 @@ function DraftsScreen({
           {" · неотмеченные остаются черновиками"}
         </span>
         <Button className="ml-auto" disabled={nothingChecked} loading={activate.isPending} onClick={submit}>
-          Активировать отмеченные и перезапросить «{unitLabel}»…
+          Активировать отмеченные
         </Button>
       </div>
     </div>

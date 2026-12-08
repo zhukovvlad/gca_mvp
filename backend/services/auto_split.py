@@ -46,6 +46,7 @@ from models import (
     CatalogContext,
     CatalogPosition,
     ContextBucket,
+    ContextFamilyBan,
     ContextMember,
     ContextParameterValue,
     ContextRoutingRule,
@@ -77,6 +78,7 @@ from services.context_routing import (
     lock_buckets,
 )
 from services.semantic_answer import AnswerSchemaError
+from services.semantic_events import record_event
 from services.semantic_reconcile import (
     Fingerprint,
     _job_conflict_arbiter,
@@ -686,7 +688,10 @@ def _active_ordinals(db: Session, schema_id: int) -> set[int]:
 
 
 def _inherit_family(db: Session, source_id: int, target_id: int) -> None:
-    """Часть наследует решение исходного контекста: семью с происхождением и состояние."""
+    """Часть наследует решение исходного контекста: семью с происхождением и состояние, закрепление
+    и запреты семей. Вызывается под замком исходного контекста (`_acquire_domain_locks`) и читает
+    его запреты здесь же: деление, ждавшее замка у «Вернуть автоматику», видит запрет уже снятым
+    и ничего не копирует (спека пересмотра §5.1, план 2)."""
     source = db.get(CatalogContext, source_id)
     target = db.get(CatalogContext, target_id)
     target.work_family_id = source.work_family_id
@@ -700,6 +705,26 @@ def _inherit_family(db: Session, source_id: int, target_id: int) -> None:
     target.family_pin_action_id = source.family_pin_action_id
     target.semantic_state = source.semantic_state
     db.flush()
+    # Часть - подмножество содержимого исходного контекста, и возражение человека против семьи
+    # к ней относится: запрет копируется с той же записью-владельцем, автором и временем.
+    bans = db.execute(
+        sa.select(ContextFamilyBan)
+        .where(ContextFamilyBan.context_id == source_id)
+        .order_by(ContextFamilyBan.family_id)
+    ).scalars().all()
+    for ban in bans:
+        db.add(
+            ContextFamilyBan(
+                context_id=target_id, family_id=ban.family_id, created_by=ban.created_by,
+                created_at=ban.created_at, action_id=ban.action_id,
+            )
+        )
+        db.flush()
+        record_event(
+            db, event_type="context_family_ban_set", context_id=target_id,
+            actor_id=ban.created_by,
+            payload={"family_id": ban.family_id, "action_id": ban.action_id},
+        )
 
 
 def _add_rule(

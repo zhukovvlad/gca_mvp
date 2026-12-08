@@ -39,6 +39,7 @@ from services.family_change import (
     rule_outcome,
 )
 from services.family_pins import banned_families
+from services.family_waves import tick_waves
 from services.semantic_decisions import (
     DecisionConflict,
     assign_other_family,
@@ -786,7 +787,7 @@ class TestSuggestionColumns:
 
 
 # ---------------------------------------------------------------------------
-#  Повторное применение недоприменённых ответов проходом очереди
+#  Повторное применение недоприменённых ответов тиком волн (проход очереди его не делает)
 # ---------------------------------------------------------------------------
 
 _SWEEP_THRESHOLD = Decimal("0.85")
@@ -797,6 +798,13 @@ _SWEEP_SETTINGS = app_settings.model_copy(
         "SEMANTIC_AUTO_ACCEPT_THRESHOLD": _SWEEP_THRESHOLD,
     }
 )
+_TICK_SETTINGS = _SWEEP_SETTINGS.model_copy(
+    update={"SEMANTIC_WAVE_QUIET_S": 0, "SEMANTIC_WAVE_TICK_S": 0}
+)
+
+
+def _tick(factory, settings=_TICK_SETTINGS):
+    return tick_waves(factory, settings=settings, now=dt.datetime.now(dt.UTC))
 
 
 def _unapplied_scene(committing_db, committing_factories):
@@ -814,8 +822,8 @@ def _unapplied_scene(committing_db, committing_factories):
     return scene
 
 
-class TestSweepReappliesUnapplied:
-    def test_a_failing_first_answer_does_not_stop_the_second_and_the_cursor_is_the_values_one(
+class TestTickReappliesUnapplied:
+    def test_a_failing_first_answer_does_not_stop_the_second_in_the_tick(
         self, committing_session_factory, committing_db, committing_factories, monkeypatch
     ):
         scene = _unapplied_scene(committing_db, committing_factories)
@@ -828,29 +836,11 @@ class TestSweepReappliesUnapplied:
                 raise RuntimeError("применение упало")
             return real(db, suggestion_id=suggestion_id, thresholds=thresholds)
 
-        values_cursors: list[int] = []
-        real_values = worker_module._sweep_context_values
-
-        def spy_values(*args, **kwargs):
-            values_cursors.append(real_values(*args, **kwargs))
-            return values_cursors[-1]
-
-        schema_calls: list[int] = []
-        real_schemas = worker_module._sweep_family_schemas
-
-        def spy_schemas(*args, **kwargs):
-            schema_calls.append(1)
-            return real_schemas(*args, **kwargs)
-
         monkeypatch.setattr(worker_module, "apply_publication_rules", failing_for_first)
-        monkeypatch.setattr(worker_module, "_sweep_context_values", spy_values)
-        monkeypatch.setattr(worker_module, "_sweep_family_schemas", spy_schemas)
-        monkeypatch.setattr(worker_module, "SWEEP_CONTEXT_LIMIT", 1)
 
-        cursor = sweep_semantic_queue(committing_session_factory, settings=_SWEEP_SETTINGS)
+        report = _tick(committing_session_factory)
 
-        assert schema_calls == [1]
-        assert cursor == values_cursors[0] == scene.bound_cid, "возвращён курсор значений"
+        assert report.reapplied == 1
         assert attempts == [scene.first.id, scene.second.id]
         committing_db.expire_all()
         assert _sug(committing_db, scene.first.id).decision is None
@@ -858,10 +848,27 @@ class TestSweepReappliesUnapplied:
         assert _ctx(committing_db, scene.second_cid).work_family_id == scene.family_b.id
         (event,) = _assigned_events(committing_db, scene.second_cid)
         assert event.payload["threshold"] == str(_SWEEP_THRESHOLD), (
-            "порог — из настроек прохода, не из глобальных"
+            "порог — из настроек тика, не из глобальных"
         )
 
-    def test_a_repeated_sweep_does_not_touch_the_applied_answer_again(
+    def test_the_sweep_returns_the_values_cursor_and_does_not_reapply(
+        self, committing_session_factory, committing_db, committing_factories, monkeypatch
+    ):
+        """Настоящие функции, без подмены исключением: проход ловит `Exception` каждой части, и
+        подменённый `reapply_unapplied`, возвращённый в проход в прежнем `try`, тест бы не уронил
+        (ревью задачи 3 плана 2). Порог настроек достижим: повтор применил бы оба ответа."""
+        scene = _unapplied_scene(committing_db, committing_factories)
+        monkeypatch.setattr(worker_module, "SWEEP_CONTEXT_LIMIT", 1)
+
+        cursor = sweep_semantic_queue(committing_session_factory, settings=_SWEEP_SETTINGS)
+
+        assert cursor == scene.bound_cid
+        committing_db.expire_all()
+        assert _sug(committing_db, scene.first.id).decision is None
+        assert _sug(committing_db, scene.second.id).decision is None
+        assert _ctx(committing_db, scene.first_cid).work_family_id is None
+
+    def test_a_repeated_tick_does_not_touch_the_applied_answer_again(
         self, committing_session_factory, committing_db, committing_factories, monkeypatch
     ):
         scene = _unapplied_scene(committing_db, committing_factories)
@@ -874,8 +881,8 @@ class TestSweepReappliesUnapplied:
             ),
         )
 
-        sweep_semantic_queue(committing_session_factory, settings=_SWEEP_SETTINGS)
-        sweep_semantic_queue(committing_session_factory, settings=_SWEEP_SETTINGS)
+        _tick(committing_session_factory)
+        _tick(committing_session_factory)
 
         assert len(_assigned_events(committing_db, scene.second_cid)) == 1
 
@@ -909,21 +916,6 @@ class TestSweepReappliesUnapplied:
         assert applied == 0
         assert _sug(committing_db, scene.first.id).decision is None
         assert _ctx(committing_db, scene.first_cid).work_family_id is None
-
-    def test_a_failure_of_the_whole_third_part_keeps_the_returned_cursor(
-        self, committing_session_factory, committing_db, committing_factories, monkeypatch
-    ):
-        scene = _unapplied_scene(committing_db, committing_factories)
-        monkeypatch.setattr(worker_module, "SWEEP_CONTEXT_LIMIT", 1)
-
-        def boom(*args, **kwargs):
-            raise RuntimeError("третья часть упала")
-
-        monkeypatch.setattr(worker_module, "reapply_unapplied", boom)
-
-        cursor = sweep_semantic_queue(committing_session_factory, settings=_SWEEP_SETTINGS)
-
-        assert cursor == scene.bound_cid
 
     def test_no_thresholds_means_nothing_is_reapplied(
         self, committing_session_factory, committing_db, committing_factories

@@ -971,6 +971,44 @@ semantic_events.event_type           -- + context_family_pinned, context_family_
 
 **Что значит закрепление.** Закрепление ставится там, где семья становится текущей (`assign_family`, `_switch_pending_family`), по правилу `pin_for(source, decision)`: ручное назначение — `manual`, отмена записи журнала — `undo`, «Создать семью» из подсказки — `family_created`, кнопка «Закрепить» — `button`; принятая подсказка и `auto_suggestion` не закрепляют. Любая смена текущей семьи снимает прежнее закрепление и ставит новое по тому же правилу; снятие семьи снимает закрепление. Пока ожидание человека не переключено, закрепление остаётся на прежней семье (спека §5.1).
 
-**Запись журнала.** `family_assigned` (∅ → A) и `family_changed` (A → B, сразу или через ожидание); payload — спека, п. 7.1, в том числе `event_id` — id события `context_family_assigned`/`context_family_pending`, по которому журнал судит, заперта ли запись (`human`, `later_ai`, `state_changed`, п. 7.2). `payload.wave_id` в части 1 всегда `null`. Отмена `family_changed` возвращает прежнюю семью и закрепляет её (`undo`); отмена `family_assigned` снимает семью и ставит запрет.
+**Запись журнала.** `family_assigned` (∅ → A) и `family_changed` (A → B, сразу или через ожидание); payload — спека, п. 7.1, в том числе `event_id` — id события `context_family_assigned`/`context_family_pending`, по которому журнал судит, заперта ли запись (`human`, `later_ai`, `state_changed`, п. 7.2). `payload.wave_id` — волна попытки ответа (раздел 18 ниже); `null`, если ответ дан вне поколения волны. Отмена `family_changed` возвращает прежнюю семью и закрепляет её (`undo`); отмена `family_assigned` снимает семью и ставит запрет.
 
 **Миграция.** Контексты с семьёй закреплены причиной `migration`: `manual` — кроме назначений скриптами из `alembic/data/0036_script_assignments.csv` (совпадение по четырём полям), `suggestion` — кроме решений `accepted`/`accepted_pending`; `auto_suggestion` не закрепляется. Ожидания и источник назначения не трогаются, запреты не создаются. `downgrade` отказывает, ничего не тронув, если в журнале ИИ есть записи новых видов или в журнале семей — события закрепления и запретов; иначе удаляет таблицу и столбцы.
+
+## 18. Волны пересмотра семей
+
+Миграция `0037` ([спека «Пересмотр семей волной»](../superpowers/specs/2026-12-04-reask-only-touched-design.md) §2.3, §2.4, разд. 6) — часть 2 из 2. Литералы CHECK продублированы в `models.py` и миграции, паритет — `test_waves_schema.py`; таблица — в `_DOMAIN_TABLES` тестов.
+
+```
+family_waves                         -- волна подсказок по единице после правок справочника
+  id bigint PK (pk_family_waves)
+  unit_id bigint NULL → units_of_measure ON DELETE RESTRICT          -- fk_family_waves_unit; NULL — контексты без единицы
+  status text NOT NULL               # waiting|running|done|cancelled   -- ck_family_waves_status
+  kind text NOT NULL                 # auto (правка справочника) | revision (ревизия по кнопке) -- ck_family_waves_kind
+  created_at, last_edit_at timestamptz NOT NULL default now()
+  due_at timestamptz NOT NULL        # last_edit_at + SEMANTIC_WAVE_QUIET_S; «Начать сейчас» — now()
+  started_at, finished_at timestamptz NULL                            -- ck_family_waves_times
+  edit_event_ids bigint[] NOT NULL default '{}'                       # события правок, по порядку
+  policy_version smallint NOT NULL   # WAVE_POLICY_VERSION
+  planned_count, asked_count, attached_count, pinned_count,
+  skipped_answered, skipped_error, skipped_declined integer NULL
+  # CHECK ck_family_waves_plan: семь исходов заданы ⇔ started_at задан; planned = asked + attached
+  deferred_context_ids bigint[] NOT NULL default '{}'                 # контексты, отложенные запуском
+  # UNIQUE uq_family_waves_unit_waiting ON (COALESCE(unit_id, -1)) WHERE status = 'waiting'  (сырой SQL, RAW_SQL_INDEXES)
+
+semantic_jobs                        -- + волна, которой принадлежит задание
+  wave_id bigint NULL → family_waves ON DELETE RESTRICT               -- fk_semantic_jobs_wave, idx_semantic_jobs_wave
+  wave_generation integer NULL       # retry_generation, в котором задание взяла волна
+  # CHECK ck_semantic_jobs_wave_generation: wave_generation задан ⇔ wave_id задан
+
+semantic_job_attempts                -- + волна попытки (расход и ответы волны считаются по попыткам)
+  wave_id bigint NULL → family_waves ON DELETE RESTRICT               -- fk_semantic_job_attempts_wave, idx_semantic_job_attempts_wave
+
+semantic_reconcile_batches.source    -- + wave (ck_semantic_reconcile_batches_source пересоздан)
+```
+
+**Правило поколения.** Задание принадлежит волне, пока `retry_generation = wave_generation`. Захват пишет попытке `wave_id` задания только в этом поколении; «Повторить», «Вернуть в разбор» и оживление сверкой ведут задание в новое поколение, и его ответы волне уже не принадлежат, хотя `wave_id` задания не сбрасывается. Следующая волна, присоединившая задание, переписывает `wave_id` и `wave_generation`; законченные попытки остаются у прежней волны, открытая попытка присоединённого `running` переходит к новой.
+
+**Жизнь волны.** Отметка (`mark_unit_edited`) — одним `INSERT … ON CONFLICT` по частичному уникальному индексу ждущей волны, `last_edit_at`/`due_at` через `GREATEST`. Тик переводит ждущую волну в `running` короткой транзакцией (план — в `deferred_context_ids`) и доисполняет список; волна `done`, когда список пуст, нет её заданий в `pending`/`running` и нет недоприменённых ответов. Строку волны все пути берут `FOR NO KEY UPDATE` (вставка попытки проверяет внешний ключ замком `KEY SHARE`). Ревизия создаётся сразу `running`; пустая ревизия строку не сохраняет. Волны не удаляются — `RESTRICT` бережёт историю расхода.
+
+**Миграция.** Волн не создаёт (устаревшие единицы переспрашивает ревизия). `downgrade` отказывает, если есть пачки сверки с источником `wave`; иначе снимает столбцы, индексы и таблицу и возвращает прежний CHECK источника.

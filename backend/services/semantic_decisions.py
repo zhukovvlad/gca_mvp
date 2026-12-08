@@ -43,6 +43,7 @@ from models import (
     FamilyParameterSchema,
     FamilySource,
     FamilySuggestion,
+    FamilyWave,
     ReconcileBatchSource,
     ReconcileBatchStatus,
     SchemaStatus,
@@ -65,9 +66,11 @@ from services.family_change import (
     lock_and_recheck_suggestion_state,
     request_family_change,
 )
+from services.family_waves import WAVE_POLICY_VERSION, launch_wave, plan_wave
 from services.semantic_cost import RESERVE_FORMULA_VERSION, event_cap_from, tariffs_from
 from services.semantic_privacy import PrivacyDictionary, build_privacy_dictionary, find_privacy_matches
 from services.semantic_reconcile import (
+    ALL_RECONCILE_KINDS,
     NO_CAP,
     Fingerprint,
     ReconcileReport,
@@ -728,9 +731,13 @@ def _tariffs_of_kinds(kinds: Sequence[SemanticJobKind | str]) -> dict[str, dict[
 
 
 def _preview_and_pairs(
-    db: Session, context_ids: Sequence[int], *, family_ids: Sequence[int] = ()
+    db: Session,
+    context_ids: Sequence[int],
+    *,
+    family_ids: Sequence[int] = (),
+    kinds: frozenset[SemanticJobKind] = ALL_RECONCILE_KINDS,
 ) -> tuple[Preview, list[Fingerprint]]:
-    pairs, reserve, cached = estimate_enqueue(db, context_ids, family_ids)
+    pairs, reserve, cached = estimate_enqueue(db, context_ids, family_ids, kinds=kinds)
     canonical = json.dumps(
         {
             "fingerprints": [fingerprint.as_dict() for fingerprint in pairs],
@@ -792,14 +799,64 @@ def _confirm(
     return reconcile_semantic_jobs(db, context_ids, cap=NO_CAP, source=source)
 
 
+#: Ревизия единицы считает и ставит только подсказки семьи: значения и схемы сверяют операции.
+_SUGGESTIONS_ONLY = frozenset({SemanticJobKind.family_suggestion})
+
+
 def preview_unit_reask(db: Session, *, unit_id: int | None) -> Preview:
-    return _preview_of(db, _unit_context_ids(db, unit_id))
+    """Предпросмотр ревизии единицы: только подсказки; контексты с текущим ответом и живым
+    заданием отпечатка в нём не участвуют (денег не стоят)."""
+    return _preview_and_pairs(db, _unit_context_ids(db, unit_id), kinds=_SUGGESTIONS_ONLY)[0]
 
 
 def confirm_unit_reask(
     db: Session, *, unit_id: int | None, preview_hash: str, actor_id: int
 ) -> ReconcileReport:
-    return _confirm(db, _unit_context_ids(db, unit_id), preview_hash, source="unit_reask")
+    """«Ревизия единицы» (спека пересмотра §6.6): после проверки хэша предпросмотра заводит
+    волну `kind = revision` сразу `running` и запускает её `launch_wave` (источник `unit_reask`).
+    Исполненное сверяется с подтверждённым до коммита: поставленные отпечатки обязаны входить в
+    отпечатки предпросмотра (правка справочника между проверкой хэша и сверкой), а список
+    отложенных контекстов — быть пуст (контекст держит другая транзакция; тик доспросил бы его
+    по уже изменившемуся отпечатку). Иначе `preview_changed`, и `_deciding` откатывает всё.
+    Задание, появившееся после проверки хэша, ревизия присоединяет (`attached`), это не отказ."""
+    context_ids = _unit_context_ids(db, unit_id)
+    preview, pairs = _preview_and_pairs(db, context_ids, kinds=_SUGGESTIONS_ONLY)
+    if preview.preview_hash != preview_hash:
+        raise DecisionConflict(CODE_PREVIEW_CHANGED)
+    approved = {
+        (fingerprint.context_id, fingerprint.request_hash)
+        for fingerprint in pairs
+        if SemanticJobKind(fingerprint.kind) == SemanticJobKind.family_suggestion
+    }
+    wave = FamilyWave(
+        unit_id=unit_id,
+        status="running",
+        kind="revision",
+        due_at=sa.func.now(),
+        policy_version=WAVE_POLICY_VERSION,
+    )
+    # Волна ещё не в сессии: план читает базу, и автосброс не должен записать её раньше,
+    # чем `launch_wave` проставит `started_at` и исходы (`CK_FAMILY_WAVE_*`).
+    plan = plan_wave(db, wave)
+    db.add(wave)
+    outcome = launch_wave(db, wave, plan, source="unit_reask")
+    if wave.deferred_context_ids or not outcome.asked_pairs <= approved:
+        raise DecisionConflict(CODE_PREVIEW_CHANGED)
+    wave_id: int | None = wave.id
+    if wave.planned_count == 0 and not wave.deferred_context_ids:
+        # Спрашивать нечего: пустую волну не храним (ссылок на неё нет - заданий и попыток ноль).
+        db.delete(wave)
+        db.flush()
+        wave_id = None
+    return ReconcileReport(
+        created=outcome.asked,
+        revived=0,
+        cancelled=0,
+        republished=0,
+        unpublished=0,
+        held_batch_id=None,
+        wave_id=wave_id,
+    )
 
 
 def preview_config_reask(db: Session) -> Preview:

@@ -91,6 +91,7 @@ from services import (
     family_discovery,
     family_links,
     family_pins,
+    family_waves,
     schema_edit,
     semantic_decisions,
     work_families,
@@ -1384,7 +1385,12 @@ def _serialize_preview(preview: semantic_decisions.Preview) -> dict:
 
 
 def _serialize_reconcile(report) -> dict:
-    return dataclasses.asdict(report)
+    """Прежняя форма отчёта сверки: служебные поля волн (`suggestion_enqueued_ids`,
+    `suggestion_request_hashes`, `wave_id`) наружу не идут; `wave_id` добавляет «Ревизия единицы»."""
+    result = dataclasses.asdict(report)
+    for name in ("suggestion_enqueued_ids", "suggestion_request_hashes", "wave_id"):
+        result.pop(name, None)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1437,6 +1443,74 @@ def queue_status_route(
     # вызова, чтобы тест мог подменить её счётчиком.
     heavy = status_cache.get(lambda: crud_semantic_queue.heavy_status_parts(db))
     return crud_semantic_queue.queue_status(db, heavy=heavy)
+
+
+# ---------------------------------------------------------------------------
+#  Волны пересмотра семей (спека пересмотра семей §6.4, §6.5, §6.7)
+# ---------------------------------------------------------------------------
+
+class WaveRollbackRequest(BaseModel):
+    """Подтверждение отката: хэш набора из предпросмотра."""
+    model_config = ConfigDict(extra="forbid")
+
+    preview_hash: str
+
+
+@router.get("/waves/{wave_id}")
+def wave_summary_route(
+    wave_id: int,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Сводка волны без кэша (`WaveSummary`); нет волны — `404 wave_not_found`."""
+    try:
+        return family_waves.wave_summary(db, wave_id)
+    except DomainError as exc:
+        raise_domain_error(exc)
+
+
+@router.post("/waves/{wave_id}/start-now")
+def wave_start_now_route(
+    wave_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """«Начать сейчас»: ждущая волна получает `due_at = now()`; не ждущая — `409
+    wave_not_waiting`. Ответ — сводка волны."""
+    with _mutating(db):
+        family_waves.start_wave_now(db, wave_id, actor_id=admin.id)
+        summary = family_waves.wave_summary(db, wave_id)
+    return summary
+
+
+@router.post("/waves/{wave_id}/rollback/preview")
+def wave_rollback_preview_route(
+    wave_id: int,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Предпросмотр отката: `{undone, locked_human, locked_later_ai, locked_state_changed,
+    preview_hash}`; волна занята — `409 wave_rollback_busy` с `reason` и `count`."""
+    try:
+        return family_waves.rollback_preview(db, wave_id)
+    except DomainError as exc:
+        raise_domain_error(exc)
+
+
+@router.post("/waves/{wave_id}/rollback")
+def wave_rollback_route(
+    wave_id: int,
+    body: WaveRollbackRequest,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Откат волны по хэшу предпросмотра: `{undone, locked_human, locked_later_ai,
+    locked_state_changed}`; набор изменился — `409 preview_changed`."""
+    with _mutating(db):
+        result = family_waves.rollback_wave(
+            db, wave_id, preview_hash=body.preview_hash, actor_id=admin.id
+        )
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1727,7 +1801,8 @@ def unit_reask_route(
         report = semantic_decisions.confirm_unit_reask(
             db, unit_id=body.unit_id, preview_hash=body.preview_hash, actor_id=admin.id
         )
-    return _serialize_reconcile(report)
+    # Прежняя форма ответа плюс `wave_id` (`null`, если спрашивать было нечего).
+    return {**_serialize_reconcile(report), "wave_id": report.wave_id}
 
 
 # ---------------------------------------------------------------------------
@@ -1885,7 +1960,6 @@ def discovery_activate_route(
             "categories_skipped": list(outcome.categories_skipped),
             "not_work_applied": list(outcome.not_work_applied),
             "not_work_skipped": list(outcome.not_work_skipped),
-            "reask_unit_id": outcome.reask_unit_id,
         }
     return result
 
@@ -2254,15 +2328,18 @@ def list_journal_route(
     family_id: int | None = Query(default=None),
     state: Literal["active", "undone", "locked"] | None = Query(default=None),
     q: str | None = Query(default=None),
+    wave_id: int | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(default=0, ge=0),
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     """Страница журнала: `{items, total, counts}`; `counts` — по видам при всех отборах,
-    кроме вида. `kind` можно повторять: `kind=family_assigned&kind=family_changed`."""
+    кроме вида. `kind` можно повторять: `kind=family_assigned&kind=family_changed`; `wave_id` —
+    записи одной волны (спека пересмотра семей §7.2)."""
     return crud_ai_journal.list_journal(
-        db, kind=kind or None, family_id=family_id, state=state, q=q or None, limit=limit, offset=offset
+        db, kind=kind or None, family_id=family_id, state=state, q=q or None, limit=limit,
+        offset=offset, wave_id=wave_id,
     )
 
 

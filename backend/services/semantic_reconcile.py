@@ -105,6 +105,15 @@ from services.variant_request import (
     render_values_request,
 )
 
+#: Виды заданий, которые сверка планирует по умолчанию.
+ALL_RECONCILE_KINDS: frozenset[SemanticJobKind] = frozenset(
+    {
+        SemanticJobKind.family_suggestion,
+        SemanticJobKind.context_values,
+        SemanticJobKind.family_schema,
+    }
+)
+
 #: Маркер «без потолка» для подтверждённого `admin` (спека §2.11): отличим от
 #: `None`, чтобы вызывающий не мог случайно передать отсутствие аргумента —
 #: `cap` обязателен и именован.
@@ -189,6 +198,13 @@ class ReconcileReport:
     republished: int
     unpublished: int
     held_batch_id: int | None
+    # Что поставил именно этот вызов (волны, спека пересмотра семей §6.2 шаг 3): задания
+    # подсказок, созданные или оживлённые им, и отпечатки применимых контекстов набора. В
+    # сравнении отчётов не участвуют: прежние наборы сверяют отчёты целиком.
+    suggestion_enqueued_ids: frozenset[int] = field(default=frozenset(), compare=False)
+    suggestion_request_hashes: Mapping[int, str] = field(default_factory=dict, compare=False)
+    # Волна ревизии единицы, заведённая подтверждением (`confirm_unit_reask`); прочие вызовы — None.
+    wave_id: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -390,6 +406,10 @@ class _FullPlan:
     inapplicable_suggestion_contexts: list[int] = field(default_factory=list)
     done_suggestion_ids: list[int] = field(default_factory=list)
     prepared: PreparedContexts | None = None
+    # Живые (`pending`, `running`, `privacy_hold`) задания подсказок текущего отпечатка: волна
+    # берёт их замок тем же `_lock_jobs`, что отмены и оживления.
+    live_current_suggestion_ids: list[int] = field(default_factory=list)
+    suggestion_request_hashes: dict[int, str] = field(default_factory=dict)
 
     def plans(self) -> list[_Plan]:
         return [self.suggestions, self.values, self.schemas]
@@ -507,6 +527,13 @@ def _group_by(jobs: Collection[SemanticJob], key) -> dict:
     return grouped
 
 
+_LIVE_SUGGESTION_STATUSES = (
+    SemanticJobStatus.pending.value,
+    SemanticJobStatus.running.value,
+    SemanticJobStatus.privacy_hold.value,
+)
+
+
 def _plan_suggestions(
     prepared: PreparedContexts, jobs: Collection[SemanticJob], full: _FullPlan
 ) -> None:
@@ -529,6 +556,9 @@ def _plan_suggestions(
             SemanticJobKind.family_suggestion, context_id, None, None, rendered.request_hash
         )
         _plan_postanovka(plan, current, _NewJob(fingerprint, rendered, {}))
+        full.suggestion_request_hashes[context_id] = rendered.request_hash
+        if current is not None and current.status in _LIVE_SUGGESTION_STATUSES:
+            full.live_current_suggestion_ids.append(current.id)
         if (
             current is not None
             and current.status == SemanticJobStatus.done.value
@@ -1418,8 +1448,9 @@ def _plan_all(
     family_ids: Collection[int] = (),
     *,
     values_barrier: bool = False,
+    kinds: frozenset[SemanticJobKind] = ALL_RECONCILE_KINDS,
 ) -> _FullPlan:
-    """План сверки всех трёх видов по набору контекстов — без записей.
+    """План сверки видов `kinds` (по умолчанию всех трёх) по набору контекстов — без записей.
     `family_ids` — семьи, чьи схемы сверяются сверх семей единиц контекстов
     (отпечатки схем удержанной пачки)."""
     prepared = prepare_contexts(db, context_ids)
@@ -1427,20 +1458,23 @@ def _plan_all(
     all_jobs = _load_jobs_for_contexts(db, list(material_by_context))
     suggestion_jobs, values_jobs = _split_jobs(all_jobs)
     full = _FullPlan(prepared=prepared)
-    _plan_suggestions(prepared, suggestion_jobs, full)
-    _plan_context_values(
-        db, material_by_context, values_jobs, full.values, values_barrier=values_barrier
-    )
-    planned_units = {
-        material_by_context[fingerprint.context_id].unit_id
-        for fingerprint, _rendered in full.suggestions.entries()
-    }
-    _plan_family_schemas(
-        db,
-        _schema_scope(db, material_by_context) | set(family_ids),
-        full.schemas,
-        planned_units=planned_units,
-    )
+    if SemanticJobKind.family_suggestion in kinds:
+        _plan_suggestions(prepared, suggestion_jobs, full)
+    if SemanticJobKind.context_values in kinds:
+        _plan_context_values(
+            db, material_by_context, values_jobs, full.values, values_barrier=values_barrier
+        )
+    if SemanticJobKind.family_schema in kinds:
+        planned_units = {
+            material_by_context[fingerprint.context_id].unit_id
+            for fingerprint, _rendered in full.suggestions.entries()
+        }
+        _plan_family_schemas(
+            db,
+            _schema_scope(db, material_by_context) | set(family_ids),
+            full.schemas,
+            planned_units=planned_units,
+        )
     return full
 
 
@@ -1564,14 +1598,18 @@ def _estimate_entries(
 
 
 def estimate_enqueue(
-    db: Session, context_ids: Collection[int], family_ids: Collection[int] = ()
+    db: Session,
+    context_ids: Collection[int],
+    family_ids: Collection[int] = (),
+    *,
+    kinds: frozenset[SemanticJobKind] = ALL_RECONCILE_KINDS,
 ) -> tuple[list[Fingerprint], Decimal, Decimal]:
     """Набор постановки `E` контекстов (те же отпечатки, что у
     `held_fingerprints`) и его оценка `(отпечатки, резерв, ожидаемая цена при
     попадании в кэш)` — те же суммы, что сверка кладёт в удержанную пачку.
     `family_ids` добавляют схемы семей (подтверждение пачки с отпечатками
-    схем). Ничего не пишет."""
-    full = _plan_all(db, context_ids, family_ids)
+    схем). `kinds` сужает виды (ревизия единицы считает только подсказки). Ничего не пишет."""
+    full = _plan_all(db, context_ids, family_ids, kinds=kinds)
     entries = sorted(full.entries(), key=lambda entry: _fingerprint_sort_key(entry[0]))
     reserve_total, cached_total = _estimate_entries(db, entries, full.free_fingerprints())
     return [fingerprint for fingerprint, _rendered in entries], reserve_total, cached_total
@@ -1614,15 +1652,20 @@ def _cancel_where_status(
 
 
 def _revive_jobs(db: Session, job_ids: list[int]) -> int:
+    return len(_revive_jobs_returning(db, job_ids))
+
+
+def _revive_jobs_returning(db: Session, job_ids: list[int]) -> list[int]:
     """Возврат в `pending` — ТО ЖЕ задание (спека §2.7): `cancel_reason` снят, `retry_generation` инкрементирован,
     попытки текущего поколения и отсрочка обнулены, разрешение приватности
     и класс последней ошибки сброшены. Условно по `status = 'cancelled'` —
     та же гонка с захватом, что у `_cancel_where_status`; `done` возвращается
     у заданий значений, нужных по отпечатку, который уже выполнялся, и у
     задания предложения при «Вернуть в разбор»
-    (`revive_answered_suggestion_job`, спека 3б §2.8)."""
+    (`revive_answered_suggestion_job`, спека 3б §2.8). Возвращает `id` действительно
+    возвращённых заданий: проигравшая гонку строка (статус уже другой) в них не входит."""
     if not job_ids:
-        return 0
+        return []
     result = db.execute(
         sa.update(SemanticJob)
         .where(
@@ -1640,8 +1683,9 @@ def _revive_jobs(db: Session, job_ids: list[int]) -> int:
             privacy_released_matches=None,
             last_error_class=None,
         )
+        .returning(SemanticJob.id)
     )
-    return result.rowcount
+    return [row.id for row in result.fetchall()]
 
 
 def _stamp_values_prompt(db: Session, job_ids: list[int]) -> None:
@@ -1726,17 +1770,21 @@ def _job_conflict_arbiter() -> list:
 
 
 def _insert_job_rows(db: Session, rows: list[dict]) -> int:
+    return len(_insert_job_rows_returning(db, rows))
+
+
+def _insert_job_rows_returning(db: Session, rows: list[dict]) -> list[int]:
     """Один `INSERT ... ON CONFLICT (kind, COALESCE(context_id, -1), ...) DO
-    NOTHING` на все строки одного вида (спека §2.7)."""
+    NOTHING` на все строки одного вида (спека §2.7); возвращает `id` вставленных."""
     if not rows:
-        return 0
+        return []
     stmt = (
         pg_insert(SemanticJob)
         .on_conflict_do_nothing(index_elements=_job_conflict_arbiter())
         .returning(SemanticJob.id)
     )
     result = db.execute(stmt, rows)
-    return len(result.fetchall())
+    return [row.id for row in result.fetchall()]
 
 
 def _insert_new_jobs(
@@ -1744,7 +1792,7 @@ def _insert_new_jobs(
     create_context_ids: list[int],
     applicable_render: dict[int, RenderedRequest],
     material_by_context: dict[int, ContextRequestMaterial],
-) -> int:
+) -> list[int]:
     """Задания `family_suggestion` по контекстам одним `INSERT`; строки идут по
     возрастанию `context_id` при любом порядке входа: две сверки общих
     контекстов ждут друг друга на уникальном индексе в одном и том же порядке."""
@@ -1760,7 +1808,7 @@ def _insert_new_jobs(
                 prompt_version=prompt_for(material_by_context[context_id].semantic_kind)[1],
             )
         )
-    return _insert_job_rows(db, rows)
+    return _insert_job_rows_returning(db, rows)
 
 
 def _free_parents(db: Session, model, ids) -> set[int]:
@@ -1823,7 +1871,11 @@ def _ensure_building_version(db: Session, family_id: int) -> int | None:
     ).scalar_one_or_none()
 
 
-def _create_jobs(db: Session, full: _FullPlan) -> int:
+def _create_jobs(
+    db: Session, full: _FullPlan, created_suggestion_ids: list[int] | None = None
+) -> int:
+    """Вставки сверки; `id` созданных заданий подсказок дописываются в
+    `created_suggestion_ids`, если он передан."""
     # Родители внешних ключей берутся в порядке домена «семья -> версия схемы ->
     # контекст» и без ожидания: занятого другой операцией родителя пропускаем.
     schema_creates = sorted(
@@ -1846,12 +1898,15 @@ def _create_jobs(db: Session, full: _FullPlan) -> int:
         if new.fingerprint.context_id in free_contexts
     ]
     if suggestion_contexts:
-        created += _insert_new_jobs(
+        inserted = _insert_new_jobs(
             db,
             suggestion_contexts,
             full.prepared.applicable_render,
             full.prepared.material_by_context,
         )
+        created += len(inserted)
+        if created_suggestion_ids is not None:
+            created_suggestion_ids.extend(inserted)
     created += _insert_job_rows(
         db,
         [
@@ -1917,6 +1972,7 @@ def _execute_plan(
     cap: EventCap | object,
     source: str,
     import_job_id: int | None,
+    lock_current_suggestions: bool = False,
 ) -> ReconcileReport:
     """Записи сверки: отмены, снятие и повтор публикации выполняются ПРИ ЛЮБОМ
     потолке — денег не стоят; множество постановки `E` всех видов вместе
@@ -1924,7 +1980,13 @@ def _execute_plan(
     выполняется вовсе и заменяется ОДНОЙ удержанной пачкой с его отпечатками."""
     # Что будет менять сверка, известно из плана целиком — до первой записи.
     # Замки на эти задания берутся разом и в порядке `id`.
-    _lock_jobs(db, [job_id for plan in full.plans() for job_id in plan.locked_job_ids()])
+    locked = [job_id for plan in full.plans() for job_id in plan.locked_job_ids()]
+    if lock_current_suggestions:
+        # Волна читает исход по заданию текущего отпечатка, поэтому живые задания
+        # подсказок входят в тот же единственный набор замков, а не в отдельный
+        # предварительный: два набора, каждый отсортированный, дали бы цикл с обычной сверкой.
+        locked += full.live_current_suggestion_ids
+    _lock_jobs(db, locked)
 
     cancelled_count = 0
     for plan in full.plans():
@@ -1966,6 +2028,7 @@ def _execute_plan(
     held_batch_id: int | None = None
     created_count = 0
     revived_count = 0
+    enqueued_suggestions: set[int] = set()
     entries = full.entries()
     reserve_total = cached_total = Decimal("0")
     if cap is NO_CAP:
@@ -1975,9 +2038,18 @@ def _execute_plan(
         proceed = not exceeds_cap(len(entries), reserve_total, cap)
 
     if proceed:
-        created_count = _create_jobs(db, full)
+        created_suggestions: list[int] = []
+        created_count = _create_jobs(db, full, created_suggestions)
+        enqueued_suggestions.update(created_suggestions)
         revivals = [revival for plan in full.plans() for revival in plan.revivals]
-        revived_count = _revive_jobs(db, [revival.job_id for revival in revivals])
+        revived_ids = _revive_jobs_returning(db, [revival.job_id for revival in revivals])
+        revived_count = len(revived_ids)
+        suggestion_revival_ids = {
+            revival.job_id
+            for revival in revivals
+            if revival.fingerprint.kind == SemanticJobKind.family_suggestion
+        }
+        enqueued_suggestions.update(suggestion_revival_ids.intersection(revived_ids))
         _stamp_values_prompt(
             db,
             [
@@ -2004,6 +2076,8 @@ def _execute_plan(
         republished=republished_count,
         unpublished=unpublished_count,
         held_batch_id=held_batch_id,
+        suggestion_enqueued_ids=frozenset(enqueued_suggestions),
+        suggestion_request_hashes=dict(full.suggestion_request_hashes),
     )
 
 
@@ -2019,9 +2093,11 @@ def reconcile_semantic_jobs(
     source: str,
     import_job_id: int | None = None,
     values_barrier: bool = False,
+    kinds: frozenset[SemanticJobKind] = ALL_RECONCILE_KINDS,
+    lock_current_suggestions: bool = False,
 ) -> ReconcileReport:
-    """Сверка очереди с текущим состоянием набора контекстов для трёх видов
-    заданий (спека §2.7, инвариант). Одна транзакция ВЫЗЫВАЮЩЕГО — `commit` эта
+    """Сверка очереди с текущим состоянием набора контекстов для видов `kinds` (по
+    умолчанию трёх) (спека §2.7, инвариант). Одна транзакция ВЫЗЫВАЮЩЕГО — `commit` эта
     функция не делает. `values_barrier=True` — задания значений контексту, у
     семьи которого пачка в работе, не создаются и не оживляются (обработчик
     ответа модели не ставит повтор посреди пачки, спека §2.4а).
@@ -2032,10 +2108,17 @@ def reconcile_semantic_jobs(
     значения — по контексту и версии схемы с проверкой нужности, схемы — по
     семье и версии `building`); (4) отмены, снятие и повтор публикации
     выполняются при любом потолке; (5) `E` всех видов вместе — либо целиком,
-    либо одной удержанной пачкой (потолок события, §2.11)."""
+    либо одной удержанной пачкой (потолок события, §2.11).
+
+    `kinds` — волна пересмотра семей планирует только подсказки. `lock_current_suggestions` —
+    живые задания подсказок текущего отпечатка входят в тот же `_lock_jobs`, что отмены и
+    оживления: по ним волна затем читает исход."""
     _check_arguments(cap, source)
-    full = _plan_all(db, context_ids, values_barrier=values_barrier)
-    return _execute_plan(db, full, cap=cap, source=source, import_job_id=import_job_id)
+    full = _plan_all(db, context_ids, values_barrier=values_barrier, kinds=kinds)
+    return _execute_plan(
+        db, full, cap=cap, source=source, import_job_id=import_job_id,
+        lock_current_suggestions=lock_current_suggestions,
+    )
 
 
 def reconcile_context_values(

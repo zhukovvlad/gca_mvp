@@ -57,7 +57,8 @@ target_metadata = Base.metadata
 # tests/integration/test_semantic_schema.py, 0018 —
 # tests/integration/test_semantic_queue_schema.py, 0019 —
 # tests/integration/test_work_variants_schema.py, 0021 —
-# tests/integration/test_catalog_discovery_schema.py.
+# tests/integration/test_catalog_discovery_schema.py, 0037 —
+# tests/integration/test_waves_schema.py.
 RAW_SQL_INDEXES = {
     # UNIQUE (sha256(replace(normalized_job_title,'\','\\')::bytea), COALESCE(unit_id,-1)),
     # миграция 0003: btree не индексирует названия длиннее 2704 байт.
@@ -96,6 +97,8 @@ RAW_SQL_INDEXES = {
     "uq_family_parameter_values_composite_key",
     # UNIQUE (lower(btrim(title))) — 0032, справочник видов работ.
     "uq_work_types_title_ci",
+    # UNIQUE (COALESCE(unit_id,-1)) WHERE status = 'waiting' — 0037, одна ждущая волна единицы.
+    "uq_family_waves_unit_waiting",
 }
 
 

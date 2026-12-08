@@ -2501,6 +2501,7 @@ class ReconcileBatchSource(str, enum.Enum):
     mass = "mass"
     unit_reask = "unit_reask"
     config_reask = "config_reask"
+    wave = "wave"
 
 
 class ReconcileBatchStatus(str, enum.Enum):
@@ -2523,6 +2524,7 @@ RECONCILE_BATCH_STATUSES = _sql_str_list(ReconcileBatchStatus)
 
 #: Равносильности CHECK — продублированы в миграции 0018; parity —
 #: test_semantic_queue_schema.py::TestParityWithMigration.
+CK_SEMANTIC_JOBS_WAVE_GENERATION = "(wave_generation IS NULL) = (wave_id IS NULL)"
 CK_SEMANTIC_JOBS_STATUS_CANCEL_REASON_PAIR = (
     "(status = 'cancelled') = (cancel_reason IS NOT NULL)"
 )
@@ -2725,6 +2727,14 @@ class SemanticJob(Base):
     )
     # Уровень деления задания `auto_split` (миграция 0025); у прочих видов NULL.
     split_level = Column(Integer, nullable=True)
+    # Волна пересмотра семей, которой принадлежит поколение задания (миграция 0037, спека
+    # пересмотра §2.4): `wave_generation` равен `retry_generation` в момент взятия волной;
+    # задан тогда и только тогда, когда задан `wave_id`.
+    wave_id = Column(
+        BigInteger, ForeignKey("family_waves.id", ondelete="RESTRICT", name="fk_semantic_jobs_wave"),
+        nullable=True,
+    )
+    wave_generation = Column(Integer, nullable=True)
     # Оси запроса для журнала, вне ключа — NOT NULL (решение оркестратора
     # задачи 1: задание всегда создаётся из отрендеренного запроса).
     prompt_version = Column(Text, nullable=False)
@@ -2761,6 +2771,10 @@ class SemanticJob(Base):
             CK_SEMANTIC_JOBS_SECTION_CHAIN_SUBJECT, name="ck_semantic_jobs_section_chain_subject"
         ),
         CheckConstraint(CK_SEMANTIC_JOBS_SPLIT_LEVEL, name="ck_semantic_jobs_split_level"),
+        CheckConstraint(
+            CK_SEMANTIC_JOBS_WAVE_GENERATION, name="ck_semantic_jobs_wave_generation"
+        ),
+        Index("idx_semantic_jobs_wave", "wave_id"),
         # UNIQUE (COALESCE(unit_id,-1)) WHERE kind = 'family_discovery' AND status IN
         # ('pending','running','privacy_hold') — raw SQL в миграции 0021
         # (RAW_SQL_INDEXES: uq_semantic_jobs_discovery_live): одно живое открытие на единицу.
@@ -2818,12 +2832,20 @@ class SemanticJobAttempt(Base):
     reserve_exceeded = Column(Boolean, nullable=False, server_default=sa_text("false"))
     prefix_hash = Column(Text, nullable=False)
     privacy_dictionary_hash = Column(Text, nullable=False)
+    # Волна, которой принадлежит попытка (миграция 0037, спека пересмотра §2.4): история расхода
+    # отдельно от текущей связи задания.
+    wave_id = Column(
+        BigInteger,
+        ForeignKey("family_waves.id", ondelete="RESTRICT", name="fk_semantic_job_attempts_wave"),
+        nullable=True,
+    )
 
     __table_args__ = (
         CheckConstraint(
             f"outcome IS NULL OR outcome IN ({SEMANTIC_ATTEMPT_OUTCOMES})",
             name="ck_semantic_job_attempts_outcome",
         ),
+        Index("idx_semantic_job_attempts_wave", "wave_id"),
         Index("idx_semantic_job_attempts_prefix_hash", "prefix_hash"),
         Index("idx_semantic_job_attempts_started_at", "started_at"),
     )
@@ -3966,6 +3988,75 @@ class ContextFamilyBan(Base):
             ["action_id"], ["catalog_auto_actions.id"], ondelete="SET NULL",
             name="fk_context_family_bans_action",
         ),
+    )
+
+
+FAMILY_WAVE_STATUSES = ("waiting", "running", "done", "cancelled")
+FAMILY_WAVE_KINDS = ("auto", "revision")
+
+#: Равносильности `family_waves` — продублированы в миграции 0037; паритет —
+#: `test_waves_schema.py`. Семь исходов плана заданы тогда и только тогда, когда волна
+#: запущена (`started_at`); `planned_count` — сумма созданных и присоединённых заданий.
+CK_FAMILY_WAVE_STATUS = "status IN ('waiting', 'running', 'done', 'cancelled')"
+CK_FAMILY_WAVE_KIND = "kind IN ('auto', 'revision')"
+CK_FAMILY_WAVE_TIMES = (
+    "((started_at IS NOT NULL) = (status IN ('running', 'done'))) "
+    "AND ((finished_at IS NOT NULL) = (status IN ('done', 'cancelled')))"
+)
+CK_FAMILY_WAVE_PLAN = (
+    "(planned_count IS NULL AND asked_count IS NULL AND attached_count IS NULL "
+    "AND pinned_count IS NULL AND skipped_answered IS NULL AND skipped_error IS NULL "
+    "AND skipped_declined IS NULL AND started_at IS NULL) "
+    "OR (planned_count IS NOT NULL AND asked_count IS NOT NULL AND attached_count IS NOT NULL "
+    "AND pinned_count IS NOT NULL AND skipped_answered IS NOT NULL AND skipped_error IS NOT NULL "
+    "AND skipped_declined IS NOT NULL AND started_at IS NOT NULL "
+    "AND planned_count = asked_count + attached_count)"
+)
+
+
+class FamilyWave(Base):
+    """Волна пересмотра семей единицы (миграция 0037, спека пересмотра §2.3): правка справочника
+    отмечает единицу, после паузы волна спрашивает задетые контексты. Не больше одной ждущей волны
+    на единицу — частичный уникальный индекс `uq_family_waves_unit_waiting` по
+    `COALESCE(unit_id, -1)` (сырой SQL, `RAW_SQL_INDEXES`). Приложение волны не удаляет: на неё
+    ссылаются задания и попытки (`ON DELETE RESTRICT`)."""
+    __tablename__ = "family_waves"
+
+    id = Column(BigInteger, primary_key=True)
+    # NULL — контексты без единицы.
+    unit_id = Column(BigInteger, nullable=True)
+    status = Column(Text, nullable=False)
+    kind = Column(Text, nullable=False)
+    created_at = _created_at()
+    last_edit_at = Column(DateTime(timezone=True), nullable=False, server_default=sa_text("now()"))
+    due_at = Column(DateTime(timezone=True), nullable=False)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    edit_event_ids = Column(
+        ARRAY(BigInteger), nullable=False, server_default=sa_text("'{}'::bigint[]")
+    )
+    policy_version = Column(SmallInteger, nullable=False)
+    planned_count = Column(Integer, nullable=True)
+    asked_count = Column(Integer, nullable=True)
+    attached_count = Column(Integer, nullable=True)
+    pinned_count = Column(Integer, nullable=True)
+    skipped_answered = Column(Integer, nullable=True)
+    skipped_error = Column(Integer, nullable=True)
+    skipped_declined = Column(Integer, nullable=True)
+    deferred_context_ids = Column(
+        ARRAY(BigInteger), nullable=False, server_default=sa_text("'{}'::bigint[]")
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["unit_id"], ["units_of_measure.id"], ondelete="RESTRICT", name="fk_family_waves_unit"
+        ),
+        CheckConstraint(CK_FAMILY_WAVE_STATUS, name="ck_family_waves_status"),
+        CheckConstraint(CK_FAMILY_WAVE_KIND, name="ck_family_waves_kind"),
+        CheckConstraint(CK_FAMILY_WAVE_TIMES, name="ck_family_waves_times"),
+        CheckConstraint(CK_FAMILY_WAVE_PLAN, name="ck_family_waves_plan"),
+        # UNIQUE (COALESCE(unit_id, -1)) WHERE status = 'waiting' — raw SQL в миграции 0037
+        # (RAW_SQL_INDEXES: uq_family_waves_unit_waiting).
     )
 
 

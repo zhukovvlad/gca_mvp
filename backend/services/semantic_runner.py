@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from config import Settings
 from models import SemanticJob, SemanticJobAttempt
+from services.family_waves import tick_waves
 from services.semantic_client import ModelClient
 from services.semantic_worker import process_one, sweep_semantic_queue
 from utils import utcnow_aware
@@ -80,6 +81,8 @@ class SemanticRunner:
         self._sweep_lock = threading.Lock()
         self._next_sweep_at: datetime | None = None
         self._sweep_cursor = 0
+        self._waves_lock = threading.Lock()
+        self._next_waves_at: datetime | None = None
 
     def start(self) -> None:
         if self._started:
@@ -125,9 +128,30 @@ class SemanticRunner:
         except Exception:  # noqa: BLE001 — упавший проход не должен убить поток
             logger.exception("Опросчик семантической очереди: проход очереди не удался")
 
+    def _waves_if_due(self) -> None:
+        """Тик волн пересмотра семей раз в `SEMANTIC_WAVE_TICK_S` (0 - выключен; спека §6.2):
+        своя блокировка и свой срок, как у прохода. Первый вызов только назначает срок; тик
+        делает ровно один поток. Исключение тика из цикла не выходит."""
+        interval = self._settings.SEMANTIC_WAVE_TICK_S
+        if interval <= 0:
+            return
+        now = self._clock()
+        with self._waves_lock:
+            due = self._next_waves_at
+            if due is None or now < due:
+                if due is None:
+                    self._next_waves_at = now + timedelta(seconds=interval)
+                return
+            self._next_waves_at = now + timedelta(seconds=interval)
+        try:
+            tick_waves(self._session_factory, settings=self._settings, now=now)
+        except Exception:  # noqa: BLE001 — упавший тик не должен убить поток
+            logger.exception("Опросчик семантической очереди: тик волн не удался")
+
     def _loop(self) -> None:
         while not self._stop_event.is_set():
             self._sweep_if_due()
+            self._waves_if_due()
             try:
                 worked = process_one(
                     self._session_factory,

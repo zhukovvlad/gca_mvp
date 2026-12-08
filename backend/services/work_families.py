@@ -87,6 +87,7 @@ from models import (
     WorkFamily,
     WorkVariant,
 )
+from services.family_waves import mark_unit_edited
 from services.releasable import refresh_family, refresh_inputs
 from services.semantic_cost import event_cap_from
 from services.semantic_events import record_event
@@ -494,7 +495,7 @@ def update_family(
             family_id=family_id,
         ) from exc
 
-    record_event(
+    event = record_event(
         db,
         event_type="family_updated",
         family_id=family.id,
@@ -505,6 +506,9 @@ def update_family(
         # Имя и определение входят в запрос «можно отпустить» (спека лестницы
         # аналогов §2.7): уборка предложений и задания действующей версии.
         refresh_family(db, family_id, settings=app_settings)
+        if family.status == FamilyStatus.active.value:
+            # Правка активной семьи меняет список для единицы (спека пересмотра §6.1).
+            mark_unit_edited(db, family.unit_id, event.id, settings=app_settings)
     return family
 
 
@@ -610,13 +614,14 @@ def activate_family(
         ) from exc
 
     unit_norm = family.unit.code if family.unit_id is not None else NO_UNIT_NORM
-    record_event(
+    event = record_event(
         db,
         event_type="family_activated",
         family_id=family.id,
         actor_id=actor_id,
         payload={"title": family.title, "unit": unit_norm},
     )
+    mark_unit_edited(db, family.unit_id, event.id, settings=app_settings)
     return family
 
 
@@ -1073,7 +1078,7 @@ def set_unit(db: Session, *, family_id: int, unit_name: str | None, actor_id: in
     if old_unit_id != resolved.unit_id:
         # Пустой аудит запрещён спекой §2.14 — событие пишется, только если
         # значение реально изменилось (тот же приём, что `update_family`).
-        record_event(
+        event = record_event(
             db,
             event_type="family_updated",
             family_id=family_id,
@@ -1082,6 +1087,15 @@ def set_unit(db: Session, *, family_id: int, unit_name: str | None, actor_id: in
         )
         # Единица входит в запрос «можно отпустить» (спека лестницы аналогов §2.7).
         refresh_family(db, family_id, settings=app_settings)
+        if family.status == FamilyStatus.active.value:
+            # Активная семья ушла из списка одной единицы в список другой: отмечаются обе, одним
+            # событием (спека пересмотра §6.1). Порядок — по возрастанию `COALESCE(unit_id, -1)`:
+            # два встречных переноса (X -> Y и Y -> X) иначе берут строки ждущих волн в разном
+            # порядке и взаимно блокируются.
+            for unit_id in sorted(
+                {old_unit_id, resolved.unit_id}, key=lambda u: -1 if u is None else u
+            ):
+                mark_unit_edited(db, unit_id, event.id, settings=app_settings)
     return family
 
 
@@ -1134,16 +1148,19 @@ def archive_family(db: Session, *, family_id: int, actor_id: int) -> WorkFamily:
             count=link_count,
         )
 
+    was_active = family.status == FamilyStatus.active.value
     family.status = FamilyStatus.archived.value
     family.archived_at = _now()
     db.flush()
-    record_event(
+    event = record_event(
         db,
         event_type="family_archived",
         family_id=family_id,
         actor_id=actor_id,
         payload={"reason": "operator"},
     )
+    if was_active:
+        mark_unit_edited(db, family.unit_id, event.id, settings=app_settings)
     return family
 
 
@@ -1453,7 +1470,7 @@ def merge_families(
     source.archived_at = _now()
     db.flush()
 
-    record_event(
+    merged_event = record_event(
         db,
         event_type="family_merged",
         family_id=source_family_id,
@@ -1471,6 +1488,7 @@ def merge_families(
         actor_id=actor_id,
         payload={"reason": "merged"},
     )
+    mark_unit_edited(db, target_unit_id, merged_event.id, settings=app_settings)
     for ctx, state in redirected:
         record_pending_outcome(db, ctx.id, state, "redirected", actor_id=actor_id)
     # Ожидание, которое слияние сделало равным текущей семье (контекст цели,

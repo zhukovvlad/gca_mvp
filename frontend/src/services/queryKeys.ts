@@ -360,6 +360,8 @@ export const qk = {
     jobsAll: ["semantic-queue", "jobs"] as const,
     suggestions: (params: SuggestionsParams) => ["semantic-queue", "suggestions", params] as const,
     status: ["semantic-queue", "status"] as const,
+    /** Сводка волны пересмотра семей (без кэша на сервере). */
+    wave: (waveId: number) => ["semantic-queue", "wave", waveId] as const,
     jobs: (status: JobsStatus) => ["semantic-queue", "jobs", status] as const,
     /** Очередь «Зоны» (лестница аналогов §2.17): префикс и ключ с фильтром, поиском и страницей. */
     zonesAll: ["semantic-queue", "zones"] as const,

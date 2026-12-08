@@ -49,8 +49,10 @@ from models import (
     FamilyParameterValue,
     FamilySource,
     FamilySuggestion,
+    FamilyWave,
     SemanticEvent,
     SemanticJob,
+    UnitOfMeasure,
     User,
     ValueNotDuplicate,
     WorkFamily,
@@ -64,7 +66,7 @@ from services.family_change import (
     threshold_for,
     thresholds_from,
 )
-from services.family_pins import _delete_ban, lock_context, set_ban, set_pin
+from services.family_pins import lock_context, remove_bans_of_action, set_ban, set_pin
 from services.human_decisions import add_not_duplicate, add_veto
 from services.semantic_events import record_event
 from services.semantic_reconcile import reconcile_or_defer
@@ -111,6 +113,7 @@ class JournalItem(TypedDict, total=False):
     restored_at: str | None
     details: dict
     change: dict
+    wave: dict | None
 
 
 def _refuse(status_code: int, code: str, detail: str) -> DomainError:
@@ -305,15 +308,23 @@ def family_action_lock(db: Session, row: CatalogAutoAction) -> FamilyLockReason 
     return family_action_locks(db, [row]).get(row.id)
 
 
+def wave_id_of(column=CatalogAutoAction.payload):
+    """Волна записи семейного вида (`payload.wave_id`, спека пересмотра семей §7.1) как число;
+    JSON `null` и отсутствие ключа дают SQL `NULL`."""
+    return column["wave_id"].astext.cast(sa.BigInteger)
+
+
 def _conditions(
     *, family_id: int | None, state: str | None, q: str | None,
-    locked: Collection[int] = (),
+    locked: Collection[int] = (), wave_id: int | None = None,
 ) -> list:
     """Отборы, общие для страницы и счётчиков (все, кроме вида). `locked` — записи с замком
-    отмены (нужны только отборам `active` и `locked`)."""
+    отмены (нужны только отборам `active` и `locked`); `wave_id` — записи одной волны."""
     conditions: list = []
     if family_id is not None:
         conditions.append(CatalogAutoAction.family_id == family_id)
+    if wave_id is not None:
+        conditions.append(wave_id_of() == wave_id)
     if state == "active":
         conditions.append(CatalogAutoAction.undone_at.is_(None))
         conditions.append(CatalogAutoAction.id.not_in(list(locked)))
@@ -347,7 +358,7 @@ def _summary_values(row: Any, part_texts: dict[int, str]) -> list[str]:
 
 def _item(
     row: Any, part_texts: dict[int, str], locks: dict[int, Any] | None = None,
-    titles: dict[int, str] | None = None,
+    titles: dict[int, str] | None = None, wave_units: dict[int, str | None] | None = None,
 ) -> JournalItem:
     undone = row.undone_at is not None
     locked_by = None if undone else (locks or {}).get(row.id)
@@ -390,6 +401,11 @@ def _item(
     }
     if row.kind in FAMILY_KINDS:
         item["change"] = _change(row.payload, titles or {})
+        wave_id = row.payload.get("wave_id")
+        item["wave"] = (
+            None if wave_id is None
+            else {"wave_id": wave_id, "unit_code": (wave_units or {}).get(wave_id)}
+        )
     return item
 
 
@@ -423,6 +439,24 @@ def _family_titles(db: Session, rows: Sequence[Any]) -> dict[int, str]:
     )
 
 
+def _wave_units(db: Session, rows: Sequence[Any]) -> dict[int, str | None]:
+    """Код единицы волны каждой записи семейного вида: подпись «· волна м» (спека §7.2)."""
+    ids = {
+        row.payload["wave_id"]
+        for row in rows
+        if row.kind in FAMILY_KINDS and row.payload.get("wave_id") is not None
+    }
+    if not ids:
+        return {}
+    return dict(
+        db.execute(
+            sa.select(FamilyWave.id, UnitOfMeasure.code)
+            .outerjoin(UnitOfMeasure, UnitOfMeasure.id == FamilyWave.unit_id)
+            .where(FamilyWave.id.in_(ids))
+        ).all()
+    )
+
+
 def _part_texts(db: Session, rows: list[Any]) -> dict[int, str]:
     ids = {
         part_id
@@ -443,12 +477,13 @@ def _part_texts(db: Session, rows: list[Any]) -> dict[int, str]:
 
 def list_journal(
     db: Session, *, kind: str | Sequence[str] | None, family_id: int | None, state: str | None,
-    q: str | None, limit: int, offset: int,
+    q: str | None, limit: int, offset: int, wave_id: int | None = None,
 ) -> dict:
     """Страница журнала: `{items, total, counts}`. Порядок — `created_at DESC, id DESC`;
-    `counts` — по всем видам при всех отборах, кроме вида. `kind` — вид или список видов."""
+    `counts` — по всем видам при всех отборах, кроме вида. `kind` — вид или список видов;
+    `wave_id` — записи одной волны (`payload.wave_id`)."""
     locked = _locked_ids(db) if state in ("active", "locked") else {}
-    conditions = _conditions(family_id=family_id, state=state, q=q, locked=locked)
+    conditions = _conditions(family_id=family_id, state=state, q=q, locked=locked, wave_id=wave_id)
     selected = list(conditions)
     if kind is not None:
         kinds = [kind] if isinstance(kind, str) else list(kind)
@@ -491,8 +526,9 @@ def list_journal(
         **family_action_locks(db, [row for row in rows if row.undone_at is None]),
     }
     titles = _family_titles(db, rows)
+    wave_units = _wave_units(db, rows)
     return {
-        "items": [_item(row, texts, locks, titles) for row in rows],
+        "items": [_item(row, texts, locks, titles, wave_units) for row in rows],
         "total": total,
         "counts": {name: counted.get(name, 0) for name in AUTO_ACTION_KINDS},
     }
@@ -549,7 +585,9 @@ def get_journal_item(db: Session, item_id: int) -> JournalItem:
     )
     if row.undone_at is None:
         locks = {**locks, **family_action_locks(db, [row])}
-    item = _item(row, _part_texts(db, rows), locks, _family_titles(db, rows))
+    item = _item(
+        row, _part_texts(db, rows), locks, _family_titles(db, rows), _wave_units(db, rows)
+    )
     if row.kind == "split":
         item["details"] = {
             "level": row.payload.get("level"),
@@ -565,10 +603,15 @@ def get_journal_item(db: Session, item_id: int) -> JournalItem:
 # ---------------------------------------------------------------------------
 
 def _locked_row(db: Session, item_id: int) -> CatalogAutoAction:
+    """Запись журнала под `FOR NO KEY UPDATE`: отмена, повторное деление и «Вернуть автоматику»
+    не меняют `id` записи и не удаляют её, а проверка внешнего ключа вставки (закрепление
+    части, запрет части — `action_id = X`) берёт на записи `KEY SHARE`, несовместимый с
+    `FOR UPDATE`: деление, держащее контекст, и отмена, ждущая контекст, замыкались в цикл.
+    Конкурирующие отмены и возвраты по-прежнему сериализуются."""
     row = db.execute(
         sa.select(CatalogAutoAction)
         .where(CatalogAutoAction.id == item_id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if row is None:
@@ -704,6 +747,10 @@ def _restore_family(db: Session, row: CatalogAutoAction, user_id: int, decision:
     узнаёт своё по ссылке на запись (закрепление, ожидание, запрет), а не по семье."""
     if row.context_id is None or not ({"pinned_family_id", "ban_family_id"} & decision.keys()):
         return
+    if "pinned_family_id" not in decision:
+        # Только запреты: контекст записи берётся тем же захватом, что контексты частей.
+        remove_bans_of_action(db, row.id, actor_id=user_id, extra_context_ids=[row.context_id])
+        return
     context = lock_context(db, row.context_id)
     if "pinned_family_id" in decision:
         if context.family_pin_action_id == row.id and context.family_pinned_at is not None:
@@ -716,9 +763,8 @@ def _restore_family(db: Session, row: CatalogAutoAction, user_id: int, decision:
             clear_pending(db, context, outcome="cancelled", actor_id=user_id)
             reconcile_or_defer(db, [context.id])
     if "ban_family_id" in decision:
-        _delete_ban(
-            db, context.id, decision["ban_family_id"], actor_id=user_id, only_action_id=row.id
-        )
+        # Запрет записи есть и у частей её деления: снимаются все с этим `action_id`.
+        remove_bans_of_action(db, row.id, actor_id=user_id)
 
 
 def undo_action(db: Session, item_id: int, *, user_id: int) -> JournalItem:
@@ -763,12 +809,17 @@ def undo_action(db: Session, item_id: int, *, user_id: int) -> JournalItem:
     return _mark_undone(db, row, user_id, decision)
 
 
-def _mark_undone(
-    db: Session, row: CatalogAutoAction, user_id: int, decision: dict
-) -> JournalItem:
+def stamp_undone(row: CatalogAutoAction, user_id: int, decision: dict) -> None:
+    """Отметка отмены на записи (без чтения ответа): её же ставит откат волны."""
     row.payload = {**row.payload, "undo_decision": decision}
     row.undone_at = datetime.now(UTC)
     row.undone_by = user_id
+
+
+def _mark_undone(
+    db: Session, row: CatalogAutoAction, user_id: int, decision: dict
+) -> JournalItem:
+    stamp_undone(row, user_id, decision)
     db.flush()
     return get_journal_item(db, row.id)
 

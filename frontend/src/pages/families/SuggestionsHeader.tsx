@@ -1,18 +1,17 @@
 import { AlertTriangle, PauseCircle } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { formatUsd, ratioPercent } from "@/lib/format";
-import {
-  useDiscardBatch,
-  useResumeWorker,
-  useUnits,
-} from "@/services/queries";
-import type { BudgetPause, PausedInfo, PreviewTarget, QueueStatus, StaleUnitInfo } from "@/types/domain";
+import { useDiscardBatch, useResumeWorker } from "@/services/queries";
+import type { BudgetPause, PausedInfo, PreviewTarget, QueueStatus } from "@/types/domain";
 
+import { resumeAt } from "./clock";
 import { BATCH_SOURCE_LABEL, pluralRu } from "./labels";
+import { WaveSummarySheet } from "./WaveSummarySheet";
+import { WavesBlock } from "./WavesBlock";
 
 const HOLD_TINT = "border-info-border bg-info-soft text-info-text";
 const WARN_TINT = "border-warning-border bg-warning-soft text-warning-text";
@@ -52,27 +51,6 @@ function Counter({ testId, label, value }: { testId: string; label: string; valu
 /** Источник отказа 402 «бюджет на лету»: срок короткий, потому у времени печатаются секунды. */
 const IN_FLIGHT_BUDGET_SOURCE = "openrouter_in_flight_budget";
 
-function twoDigits(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-/**
- * Срок продолжения из `until` (местное время): «03:00», не сегодня — «16.11 в 03:00»; у «бюджета на
- * лету» с секундами. Своего таймера нет: статус перечитывается тем же опросом, что и всё остальное.
- */
-function resumeAt(untilIso: string, withSeconds: boolean): string {
-  const until = new Date(untilIso);
-  const now = new Date();
-  const clock = `${twoDigits(until.getHours())}:${twoDigits(until.getMinutes())}${
-    withSeconds ? `:${twoDigits(until.getSeconds())}` : ""
-  }`;
-  const sameDay =
-    until.getFullYear() === now.getFullYear() &&
-    until.getMonth() === now.getMonth() &&
-    until.getDate() === now.getDate();
-  return sameDay ? `в ${clock}` : `${twoDigits(until.getDate())}.${twoDigits(until.getMonth() + 1)} в ${clock}`;
-}
-
 function budgetPauseText(pause: BudgetPause): string {
   if (pause.source === IN_FLIGHT_BUDGET_SOURCE) {
     return `OpenRouter просит подождать. Продолжим ${resumeAt(pause.until, true)}.`;
@@ -107,7 +85,7 @@ function stopText(paused: PausedInfo): ReactNode {
 
 interface SuggestionsHeaderProps {
   status: QueueStatus;
-  /** Открыть диалог preview для перезапроса или удержанной пачки. */
+  /** Открыть диалог preview для перезапроса по конфигурации или удержанной пачки. */
   onPreview: (target: PreviewTarget, unitLabel?: string) => void;
 }
 
@@ -116,17 +94,13 @@ interface SuggestionsHeaderProps {
  * 24 часа против суточного бюджета и плашки. Каждая плашка появляется при
  * своём условии и только при нём: остановка захвата — при `claim_paused`,
  * «Удержано» — на каждую удержанную пачку, «Конфигурация изменена» — при
- * `config_stale`, «Список семей единицы изменён» — на каждую устаревшую единицу.
+ * `config_stale`. Вместо прежних плашек «список семей изменён» — блок «Пересмотр семей» (волны
+ * по единицам, спека пересмотра семей §8) и сводка волны панелью справа.
  */
 export function SuggestionsHeader({ status, onPreview }: SuggestionsHeaderProps) {
-  const unitsQ = useUnits();
   const resume = useResumeWorker();
   const discard = useDiscardBatch();
-
-  function unitLabel(unit: StaleUnitInfo): string {
-    if (unit.unit_code === null) return "без единицы";
-    return unitsQ.data?.find((u) => u.code === unit.unit_code)?.symbol ?? unit.unit_code;
-  }
+  const [summaryWaveId, setSummaryWaveId] = useState<number | null>(null);
 
   const budget = formatUsd(status.daily_budget_usd).replace(/,00$/, "");
   const percent = ratioPercent(status.spent_24h_usd, status.daily_budget_usd);
@@ -238,31 +212,8 @@ export function SuggestionsHeader({ status, onPreview }: SuggestionsHeaderProps)
         </Banner>
       )}
 
-      {status.stale_units.map((unit) => {
-        const label = unitLabel(unit);
-        return (
-          <Banner
-            key={unit.unit_id ?? "none"}
-            testId="banner-stale-unit"
-            tint={WARN_TINT}
-            icon={<AlertTriangle className="size-[18px]" aria-hidden />}
-            actions={
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  onPreview({ kind: "unit", unitId: unit.unit_id, unitCode: unit.unit_code }, label)
-                }
-              >
-                Перезапросить {label}…
-              </Button>
-            }
-          >
-            <b>{label}:</b> список семей изменён, к перезапросу {unit.stale_count.toLocaleString("ru-RU")}{" "}
-            {pluralRu(unit.stale_count, "контекст", "контекста", "контекстов")}
-          </Banner>
-        );
-      })}
+      <WavesBlock waves={status.waves} budgetPause={status.budget_pause} onOpenSummary={setSummaryWaveId} />
+      <WaveSummarySheet waveId={summaryWaveId} onClose={() => setSummaryWaveId(null)} />
     </div>
   );
 }

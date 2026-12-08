@@ -459,7 +459,8 @@ class TestRoundTrip:
     @pytest.mark.parametrize("kind", ["family_assigned", "family_changed"])
     def test_downgrade_is_refused_by_a_new_journal_kind(self, kind):
         with _scratch_alembic("pins downgrade refusal") as (command, cfg, scratch_url):
-            command.upgrade(cfg, "head")
+            # Ровно 0036: отказ её отката проверяется на её голове, не на позднейших.
+            command.upgrade(cfg, "0036")
             engine = sa.create_engine(scratch_url)
             try:
                 with engine.begin() as conn:

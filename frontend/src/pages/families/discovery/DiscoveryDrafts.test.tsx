@@ -80,7 +80,7 @@ function cardOf(title: string) {
 
 const counter = () => screen.getByTestId("discovery-counter");
 const activateButton = () =>
-  screen.getByRole("button", { name: "Активировать отмеченные и перезапросить «м³»…" });
+  screen.getByRole("button", { name: "Активировать отмеченные" });
 
 describe("DiscoveryDrafts — показ", () => {
   it("черновики в порядке сервера, шапка с числом и датой, запрос единицы 3", async () => {
@@ -215,7 +215,6 @@ describe("DiscoveryDrafts — активация", () => {
     await waitFor(() => expect(onActivated).toHaveBeenCalledTimes(1));
     expect(onActivated.mock.calls[0][0]).toMatchObject({
       created_family_ids: [1201, 1202],
-      reask_unit_id: 3,
     });
   });
 
@@ -244,7 +243,6 @@ describe("DiscoveryDrafts — активация", () => {
       categories_skipped: [43],
       not_work_applied: [901, 902, 904],
       not_work_skipped: [903],
-      reask_unit_id: 3,
     };
     await renderDrafts();
 

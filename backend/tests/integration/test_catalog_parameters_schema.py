@@ -1444,6 +1444,8 @@ class TestDowngradeOnDataWithoutCarriers:
                     ("family_parameter_values", "composite_kind"),
                     ("family_parameter_values", "composite_key"),
                     ("semantic_jobs", "split_level"),
+                    # 0037 (волны): ссылки задания на волну.
+                    ("semantic_jobs", "wave_id"), ("semantic_jobs", "wave_generation"),
                 }
                 with engine.connect() as conn:
                     kept = {

@@ -86,6 +86,11 @@ class Settings(BaseSettings):
     # Период сверки очереди «по кругу», секунды: чинит предметы, которые сверка
     # операции пропустила под замком, и записи, у которых не дошёл хук. 0 — выключено.
     SEMANTIC_SWEEP_INTERVAL_S: int = Field(300, ge=0)
+    # Пересмотр семей волной (спека пересмотра §6.2): пауза после последней правки справочника
+    # до запуска волны и период тика волн, секунды. 0 у тика — волны сами не запускаются,
+    # отметки копятся.
+    SEMANTIC_WAVE_QUIET_S: int = Field(300, ge=0)
+    SEMANTIC_WAVE_TICK_S: int = Field(30, ge=0)
     SEMANTIC_MAX_ATTEMPTS: int = Field(3, ge=1)
     SEMANTIC_PRICE_INPUT_PER_M: Decimal = Field(Decimal("2"), ge=0)
     SEMANTIC_PRICE_CACHE_WRITE_PER_M: Decimal = Field(Decimal("2.5"), ge=0)

@@ -555,6 +555,11 @@ def claim_next(
             job_id=job.id,
             claim_token=token,
             retry_generation=job.retry_generation,
+            # Волна владеет поколением задания (спека §2.4): после «Повторить» и
+            # оживления сверкой `wave_id` задания не сброшен, а попытка идёт без волны.
+            wave_id=(
+                job.wave_id if job.retry_generation == job.wave_generation else None
+            ),
             started_at=now,
             reserve_usd=reserve,
             prefix_hash=rendered.prefix_hash,
@@ -1531,19 +1536,28 @@ def _sweep_context_values(
     return context_ids[-1] if len(context_ids) >= SWEEP_CONTEXT_LIMIT else 0
 
 
-def reapply_unapplied(session_factory: Callable[[], Session], *, settings: Settings) -> int:
+def reapply_unapplied(
+    session_factory: Callable[[], Session],
+    *,
+    settings: Settings,
+    published_before: datetime | None = None,
+) -> int:
     """Повторное применение недоприменённых ответов (спека пересмотра семей §6.2, шаг 0):
     опубликован, без решения, `answer_state = current`, `disposition = auto`. Публикация и
     применение — разные транзакции; если применение не случилось, ответ остался бы скрытым
     навсегда (в очередь `auto` не идёт, нового запроса нет). Каждый кандидат — в своей сессии и
     транзакции, пороги — из настроек прохода; отказ одного логируется и не мешает следующим.
     Повтор идемпотентен: правило под блокировкой перепроверяет, что решения нет и ответ текущий.
+    `published_before` - отсечка (долг №81): ответы, записанные позже, не берутся (применение ещё
+    может идти). Зовёт его тик волн (`family_waves.tick_waves`), проход очереди - нет.
     Возвращает число применённых."""
     thresholds = thresholds_from(settings)
     if thresholds.work is None and thresholds.system is None:
         return 0
     with session_factory() as db:
-        suggestion_ids = unapplied_suggestion_ids(db, thresholds)
+        suggestion_ids = unapplied_suggestion_ids(
+            db, thresholds, published_before=published_before
+        )
     applied = 0
     for suggestion_id in suggestion_ids:
         try:
@@ -1564,14 +1578,13 @@ def sweep_semantic_queue(
 ) -> int:
     """Проход «по кругу» (спека вариантов §2.7): гарантированный повтор для
     предметов, которые сверка операции пропустила под замком (`SKIP LOCKED`) или
-    не успела вызвать после записи. Три части, каждая в своей транзакции и со
+    не успела вызвать после записи. Две части, каждая в своей транзакции и со
     своим перехватом: схемы активных семей без строящейся версии, у которых нет
     текущей или она «не построена» (спека 3б §2.16; ставятся при наличии
-    наименований); значения контекстов без задания в работе; недоприменённые ответы
-    (`reapply_unapplied`: правило публикации не сработало после записи ответа). Потолок
+    наименований); значения контекстов без задания в работе. Повтор недоприменённых ответов
+    (`reapply_unapplied`) ушёл в тик волн (спека пересмотра семей §6.2, шаг 0). Потолок
     события — из настроек (сверх него — удержанная пачка, как всегда). Возвращает курсор
-    следующего прохода по значениям; исключение наружу не уходит, падение третьей части
-    курсор не меняет."""
+    следующего прохода по значениям; исключение наружу не уходит."""
     try:
         _sweep_family_schemas(session_factory, settings=settings)
     except Exception:  # noqa: BLE001 — исключение прохода наружу не уходит
@@ -1583,10 +1596,6 @@ def sweep_semantic_queue(
         )
     except Exception:  # noqa: BLE001 — исключение прохода наружу не уходит
         logger.exception("Проход очереди: сверка значений контекстов не удалась")
-    try:
-        reapply_unapplied(session_factory, settings=settings)
-    except Exception:  # noqa: BLE001 — исключение прохода наружу не уходит
-        logger.exception("Проход очереди: повтор недоприменённых ответов не удался")
     return cursor
 
 

@@ -5,6 +5,9 @@ import { useLocation } from "react-router-dom";
 
 import FamiliesPage from "@/pages/families/FamiliesPage";
 import { parseEntry } from "@/pages/families/entryParams";
+import { waveSummaryFixture } from "@/test/fixtures";
+import { handlerState } from "@/test/handlers";
+import { familyJournalItems } from "@/test/journalFixtures";
 import { renderWithProviders } from "@/test/utils";
 
 /**
@@ -98,5 +101,28 @@ describe("FamiliesPage: вкладка «Журнал ИИ»", () => {
     renderAt("/families?tab=journal&entry=abc");
 
     expect(screen.getByRole("tab", { name: "Семьи" })).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("FamiliesPage: входы пересмотра семей в журнал", () => {
+  it("?tab=journal&wave=<id> открывает журнал, отобранный по волне, с подписью над лентой", async () => {
+    const items = familyJournalItems();
+    items[0].wave = { wave_id: 12, unit_code: "M2" };
+    handlerState.journal.push(...items);
+    handlerState.waveSummaries[12] = waveSummaryFixture();
+    renderAt("/families?tab=journal&wave=12");
+
+    expect(screen.getByRole("tab", { name: /^Журнал ИИ/ })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(document.querySelector("[data-journal-id]")).not.toBeNull(), LATER);
+    // Счётчик новых на вкладке читает ленту отдельным запросом без отбора: смотрим, что запрос с волной был.
+    expect(handlerState.journalRequests.some((q) => new URLSearchParams(q).get("wave_id") === "12")).toBe(true);
+    expect(await screen.findByTestId("journal-wave-note", {}, LATER)).toHaveTextContent("волна м²");
+  });
+
+  it("?tab=journal&doubts=1&unit=5 открывает отбор «ИИ сомневается» по единице", async () => {
+    renderAt("/families?tab=journal&doubts=1&unit=5");
+
+    await waitFor(() => expect(document.querySelector("[data-doubt-id]")).not.toBeNull(), LATER);
+    expect(handlerState.journalDoubtRequests.some((q) => new URLSearchParams(q).get("unit_id") === "5")).toBe(true);
   });
 });

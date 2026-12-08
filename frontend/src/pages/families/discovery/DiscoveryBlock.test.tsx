@@ -526,7 +526,7 @@ describe("DiscoveryBlock — черновики и перезапрос", () => 
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
-  it("активация открывает окно перезапроса единицы reask_unit_id; подтверждение шлёт её id", async () => {
+  it("активация: окно перезапроса не открывается, вместо него тост «Единица пересмотрится сама после паузы»", async () => {
     const user = userEvent.setup();
     handlerState.discovery.units = [discoveryUnitFixture({ last_discovery: RUN({ open_drafts: 1, actionable: true }) })];
     handlerState.discovery.drafts["3"] = draftsViewFixture({ drafts: [draftFixture()] });
@@ -534,46 +534,31 @@ describe("DiscoveryBlock — черновики и перезапрос", () => 
     await screen.findAllByTestId("draft-card");
 
     await user.click(
-      screen.getByRole("button", { name: "Активировать отмеченные и перезапросить «м³»…" })
+      screen.getByRole("button", { name: "Активировать отмеченные" })
     );
 
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("heading", { name: "Перезапросить м³?" })).toBeInTheDocument();
-    await within(dialog).findByText(/Ожидаемая цена при попадании в кэш/);
-    expect(handlerState.previewRequests).toEqual(["unit:3"]);
-    // Единица взята из ответа активации, а не из показанной строки.
-    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Поставить в очередь" })).toBeEnabled());
-    await user.click(within(dialog).getByRole("button", { name: "Поставить в очередь" }));
-    await waitFor(() =>
-      expect(handlerState.reaskConfirmRequests).toEqual([
-        { path: "/unit-reask", body: { unit_id: 3, preview_hash: "preview-hash-1" } },
-      ])
-    );
-    // Окно закрыто; все черновики активированы — экран вернулся к строке единицы.
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByText("Единица пересмотрится сама после паузы")).toBeInTheDocument();
+    await waitFor(() => expect(handlerState.discovery.activateRequests).toHaveLength(1));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // Ни предпросмотра, ни подтверждения перезапроса: единицу пересмотрит волна.
+    expect(handlerState.previewRequests).toEqual([]);
+    expect(handlerState.reaskConfirmRequests).toEqual([]);
     expect(await screen.findByRole("button", { name: "Открыть семьи…" })).toBeInTheDocument();
   });
 
-  it("окно перезапроса берёт единицу из ответа сервера", async () => {
+  it("активация с отказом сервера: тоста о пересмотре нет", async () => {
     const user = userEvent.setup();
     handlerState.discovery.units = [discoveryUnitFixture({ last_discovery: RUN({ open_drafts: 1, actionable: true }) })];
     handlerState.discovery.drafts["3"] = draftsViewFixture({ drafts: [draftFixture()] });
-    handlerState.discovery.activationOutcome = {
-      created_family_ids: [1201],
-      categories_applied: [],
-      categories_skipped: [],
-      not_work_applied: [],
-      not_work_skipped: [],
-      reask_unit_id: 5,
-    };
+    handlerState.discovery.refusal = { action: "activate", code: "draft_not_open", status: 409 };
     renderBlock();
     await screen.findAllByTestId("draft-card");
 
     await user.click(
-      screen.getByRole("button", { name: "Активировать отмеченные и перезапросить «м³»…" })
+      screen.getByRole("button", { name: "Активировать отмеченные" })
     );
 
-    await screen.findByRole("dialog");
-    await waitFor(() => expect(handlerState.previewRequests).toEqual(["unit:5"]));
+    await waitFor(() => expect(handlerState.discovery.activateRequests).toHaveLength(1));
+    expect(screen.queryByText("Единица пересмотрится сама после паузы")).not.toBeInTheDocument();
   });
 });

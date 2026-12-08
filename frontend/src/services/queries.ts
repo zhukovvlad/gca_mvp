@@ -2377,6 +2377,68 @@ export function useQueueStatus() {
   });
 }
 
+/**
+ * Сводка волны для панели «Пересмотр семей»: пока панель открыта, цифры перечитываются тем же
+ * опросом, что и статус (`poll: false` — подпись над лентой журнала, ей опрос не нужен).
+ * `waveId: null` — панель закрыта, запроса нет.
+ */
+export function useWaveSummary(waveId: number | null, { poll = true }: { poll?: boolean } = {}) {
+  return useQuery({
+    enabled: waveId !== null,
+    queryKey: qk.semanticQueue.wave(waveId ?? -1),
+    queryFn: () => semanticApi.waveSummary(waveId as number),
+    refetchInterval: poll ? QUEUE_STATUS_POLL_MS : false,
+    refetchIntervalInBackground: false,
+  });
+}
+
+/** «Начать сейчас»: статус перечитывается, чтобы строка волны перешла из «ждёт» в «идёт». */
+export function useStartWaveNow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (waveId: number) => semanticApi.startWaveNow(waveId),
+    onSuccess: (summary) => {
+      qc.setQueryData(qk.semanticQueue.wave(summary.wave_id), summary);
+      return qc.invalidateQueries({ queryKey: qk.semanticQueue.status });
+    },
+    onError: (error) => {
+      qc.invalidateQueries({ queryKey: qk.semanticQueue.status });
+      toastApiError(error);
+    },
+  });
+}
+
+/** Предпросмотр отката волны; отказ (волна занята) показывает окно подписью по коду. */
+export function useWaveRollbackPreview() {
+  return useMutation({
+    mutationFn: (waveId: number) => semanticApi.waveRollbackPreview(waveId),
+  });
+}
+
+/**
+ * Откат волны по `preview_hash` показанного предпросмотра. `409 preview_changed` не показывается
+ * тостом: окно сообщает «набор изменился» и запрашивает предпросмотр заново.
+ */
+export function useWaveRollback() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ waveId, previewHash }: { waveId: number; previewHash: string }) =>
+      semanticApi.waveRollback(waveId, previewHash),
+    onSuccess: (_result, { waveId }) => {
+      invalidateAfterAssignment(qc);
+      qc.invalidateQueries({ queryKey: qk.semanticQueue.status });
+      qc.invalidateQueries({ queryKey: qk.semanticQueue.wave(waveId) });
+      qc.invalidateQueries({ queryKey: qk.journal.all });
+    },
+    onError: (error, { waveId }) => {
+      if (apiErrorCode(error) === "preview_changed") return;
+      qc.invalidateQueries({ queryKey: qk.semanticQueue.status });
+      qc.invalidateQueries({ queryKey: qk.semanticQueue.wave(waveId) });
+      toastApiError(error);
+    },
+  });
+}
+
 /** Очереди предложений и списки заданий: любое решение над ними их перечитывает. */
 function invalidateQueue(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: qk.semanticQueue.suggestionsAll });

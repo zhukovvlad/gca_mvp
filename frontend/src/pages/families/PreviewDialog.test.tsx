@@ -33,7 +33,12 @@ describe("PreviewDialog — что показывает", () => {
     expect(await screen.findByText("214")).toBeInTheDocument();
     expect(screen.getByText("$1,90")).toBeInTheDocument();
     expect(screen.getByText("≈ $0,34")).toBeInTheDocument();
-    expect(screen.getByText("Перезапросить м²?")).toBeInTheDocument();
+    expect(screen.getByText("Ревизия единицы м²")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Модель заново ответит, какая семья подходит контекстам единицы м², у которых нет ответа на текущий список семей. Закреплённое вами назначение не меняется; уверенные ответы по незакреплённым ИИ применит сам."
+      )
+    ).toBeInTheDocument();
     expect(handlerState.previewRequests).toEqual(["unit:5"]);
   });
 
