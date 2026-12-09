@@ -96,12 +96,29 @@
   получают `singleRate: string | null` последним аргументом; `keepOurPricePrevious` — `volatileTail` +1
   (ряд и ставка — изменчивый хвост). Префиксы инвалидации (`…AllSeries`, `…LinesOfOffer`,
   `ourPriceAll`) не меняются и накрывают все ставки.
-- **Показанное положение** — `useShownPosition(requested: Position, isPlaceholder: boolean): Position` в
-  `ourPriceScreen.ts`: пока ответ — заглушка прошлого (`isPlaceholderData`), возвращает положение,
-  с которым были получены показанные цифры (запоминается при каждом не-заглушечном ответе); иначе —
-  `requested`. `Position = {vatMode: "own" | "single" | "net"; singleRate: string | null; seriesId:
-  number | null; adjust: boolean}`. Подписи и `pick` берут показанное положение; ставка подписи при
-  `single` — эхо ответа.
+- **Показанный кадр** (ревью Codex гейта 3, P1) — положение денежных данных выводится из **самого
+  показанного ответа**, одной операцией с ним, а не из флага заглушки. `Position = {vatMode: "own" |
+  "single" | "net"; singleRate: string | null; seriesId: number | null; adjust: boolean}` — выбранное
+  положение (контролы). Кадр — `useShownFrame<T extends PricedResponse>(current: T | undefined,
+  requested: Position, inScope: (kept: T) => boolean): {data: T; shown: ShownPrices} | undefined` в
+  `ourPriceScreen.ts`, вместо `useKeptData`: хранит последний показанный ответ (основной или
+  номинальный при отказе) и вместе с ним `plainView: "own" | "net"` — режим без единой ставки, который
+  действовал, когда ответ стал показанным. `ShownPrices = {view: "single" | "own" | "net"; rate: string |
+  null; inflation: OurPriceInflation | null; refused: boolean}` считается из ответа: `single` и `rate` —
+  эхо `single_rate` ответа; иначе `view` — запрошенный `own`/`net`, а если запрошена «Единая» и
+  показанный ответ без неё — `plainView` кадра; уровень цен — `inflation` ответа (`null` — номинал),
+  `refused` — ответ номинальный из-за отказа. Подписи цен, колонок и `pick` берут `shown`; контролы —
+  `requested`.
+- **Первое чтение по неполной ссылке** (ревью Codex, P2). Действующие значения: ставка = ключ
+  `single_rate` ?? `vat_options.preselected`, ряд = ключ `series` ?? первый активный ряд. Ставку по
+  умолчанию даёт ответ того же экрана **без** `single_rate` (тот же ключ запроса, что у `own`/`net`):
+  он запрашивается всегда первым, когда ставки в адресе нет. Денежный запрос с `single_rate` и с рядом
+  запускается, только когда нужные значения известны. До этого — скелет при первом открытии, при
+  переключении — прежний кадр под серым слоем; ответ без ставки не показывается под подписью «Единая»
+  (его `shown.view` — `plainView`). `rates == []` — «Единая» недоступна, показ — «Без НДС», запроса с
+  `single_rate` нет. Список рядов пуст — «Привести» недоступна, запрос без ряда, подпись «без
+  приведения»; список упал — так же, плюс `listFailed` у `InflationControls`; ряд из адреса при упавшем
+  списке используется как есть (имя — из ответа).
 - **Модуль адреса** — `useTenderPriceUrl()` в `ourPriceScreen.ts` вместо `useUrlSwitches`: возвращает
   `{position: Position; requestSingleRate: string | null; requestSeriesId: number | null; setVatMode,
   setSingleRate, setSeries, setAdjust; carry(next: URLSearchParams): URLSearchParams}`. `carry` копирует
@@ -174,6 +191,9 @@ def search_reference(..., single_rate: Decimal | None = None)              # cru
 - Кеш: `single_rate` не меняет ключ сцены — два запроса с разными ставками дают одну сборку сцены
   (счётчик сборок или лог `Сборка сцены`).
 - Критерий 11: `single_rate=-1` и `101` — 400 с текстом сравнения на четырёх маршрутах.
+- Поиск справочного (ревью Codex, P2): `GET …/reference-search?single_rate=20` для КП с базой 22 —
+  `price` и `nominal` строк выдачи в 20, `export_nominal` и `export_kp_unit_nominal` — в 22, верхнее
+  `single_rate == 20`.
 - Существующие наборы `test_our_price_round_api.py`, `test_our_price_offer_api.py`,
   `test_references_api.py`, `test_comparison_api.py` — зелёные без правок, кроме ключей, которые
   задача добавляет в ответ (если тест сверяет полный набор ключей — дописать новые).
@@ -190,7 +210,9 @@ def search_reference(..., single_rate: Decimal | None = None)              # cru
 **Files**
 - Edit: `backend/crud/our_price.py` (`build_round_view`, `build_offer_view`, `_round_view:692`),
   `backend/services/kp_file.py:115–131, 442–475` и место сборки `FileContext`
-  (`crud/our_price.py:2607` `build_file_inputs` — проверить), `backend/crud/contract_line.py:104–150`
+  (`crud/our_price.py:2607` `build_file_inputs` — проверить), сериализатор предпросмотра
+  `backend/crud/kp_sent_files.py:94–112` (`preview_view` перечисляет ключи шапки явно — без него поле не
+  попадёт в JSON), `backend/crud/contract_line.py:104–150`
 - Tests: дописать `test_our_price_round_api.py`, `test_our_price_offer_api.py`, `test_kp_file_export.py`,
   `test_contract_line_branch.py`
 
@@ -213,8 +235,11 @@ def search_reference(..., single_rate: Decimal | None = None)              # cru
   все базы неизвестны → `rates == []`, `preselected is None`.
 - Критерий 9а: `round.target_month` равен `inflation.target_month` ответа с рядом на том же этапе; у
   этапа без `held_on` — месяц самой поздней даты подготовки КП; без обеих — `null`, ответ без ряда 200.
-- `header.target_month` предпросмотра — месяц этапа без ряда и с рядом; XLSX выгрузки до и после правки
-  побайтно равен (существующая сверка `test_kp_file_export.py`).
+- `header.target_month` в HTTP-ответе `GET …/export-preview` — месяц этапа без ряда (номинал) и с рядом.
+- XLSX не меняется: книга, выпущенная до правки (фикстура теста на `main`-логике — содержимое листов
+  записано в тест как ожидание) и после, совпадает по значениям и формулам всех ячеек всех листов
+  (`openpyxl`), без сравнения байтов: две независимо выпущенные книги различаются метаданными. Сверка
+  «скачивание = создание» (`test_kp_file_export.py:1275–1285`) — другое свойство и остаётся как есть.
 - Критерий 10: `origin.tender.object` — объект тендера строки КП (не объект договора страницы).
 - Запросов к БД у разбора прибавляется постоянное число, не зависящее от числа участников этапа
   (`count_statements` на этапе из 2 и из 5 участников).
@@ -245,11 +270,14 @@ unavailable?: Partial<Record<ComparisonVatMode, string>>   // режим → п�
 // InflationControls
 lockedMonth?: { value: string | null; hint: string }        // поле «В ценах» disabled, title = hint
 // controlStyles.ts
-SEGMENTED_ITEM_CLASS += after:content-[attr(data-label)] after:block after:h-0 after:overflow-hidden
-                        after:invisible after:font-semibold
+SEGMENTED_ITEM_CLASS += flex-col gap-0 after:content-[attr(data-label)] after:block after:h-0
+                        after:overflow-hidden after:invisible after:font-semibold
 ```
 
-  Каждый сегмент с `SEGMENTED_ITEM_CLASS` получает `data-label={текст}`.
+  Каждый сегмент с `SEGMENTED_ITEM_CLASS` получает `data-label={текст}`. Раскладка — как в макете
+  (`flex-direction: column`, ревью Codex, P2): видимая подпись и невидимая жирная копия стоят друг под
+  другом, ширина кнопки — бо́льшая из двух, без лишнего зазора; горизонтальный `inline-flex` с `gap`
+  поставил бы копию в ряд и прибавил ширину.
 
 Основание утверждений: спека §3.2, §3.6, §3.7; критерии 10, 12 (часть).
 
@@ -264,6 +292,9 @@ SEGMENTED_ITEM_CLASS += after:content-[attr(data-label)] after:block after:h-0 a
 - Критерий 10: полоса «Вы пришли из панели строки КП» — ссылка `/objects/{id}` с названием объекта
   после «этап N».
 - Сравнение: существующие тесты `ComparePage` зелёные без правок.
+- Браузер (приёмка задачи оркестратором, своя пара серверов на копии базы): ширина группы «НДС» на
+  `/compare` и на странице строки договора одна при каждом нажатом сегменте (`boundingBox`, 1280,
+  обе темы); ширина сегмента «Своя ставка» не больше прежней жирной на 1 px и без зазора справа.
 
 **Проверка**
 - В итерациях: `cd C:\Users\zhukov_v\Projects\GCA_MVP\frontend && npx vitest run <файлы задачи>`.
@@ -276,7 +307,7 @@ SEGMENTED_ITEM_CLASS += after:content-[attr(data-label)] after:block after:h-0 a
 **Files**
 - Create: `frontend/src/pages/tenders/our-price/PriceControls.tsx`
 - Delete: `frontend/src/pages/tenders/our-price/OurPriceHeader.tsx`
-- Edit: `ourPriceScreen.ts` (`useUrlSwitches` → `useTenderPriceUrl`, `useShownPosition`, `vatCaption`),
+- Edit: `ourPriceScreen.ts` (`useUrlSwitches` → `useTenderPriceUrl`, `useKeptData` → `useShownFrame`, `vatCaption`),
   `ourPriceCopy.ts`, `OurPriceRoundPage.tsx`, `OurPriceOfferPage.tsx`, `KpFilePage.tsx`,
   `ArticlesMatrix.tsx`, `ParticipantCard.tsx`, `PerSqmStrip.tsx`, `OfferTiles`/`OfferArticlesTable`
   (передача `vat`), `frontend/src/services/queries.ts:3220–3360`, `queryKeys.ts:227–275`, api тендеров,
@@ -286,8 +317,8 @@ SEGMENTED_ITEM_CLASS += after:content-[attr(data-label)] after:block after:h-0 a
 
 **Interfaces**
 - Потребляет: задачи 1–3 (поля ответа, `unavailable`, `lockedMonth`).
-- Производит: `Position`, `useTenderPriceUrl`, `useShownPosition`, `PriceControls` (раздел «Решения
-  плана»); хуки `useOurPriceRound(tenderId, roundId, seriesId, singleRate, opts?)`, `useOurPriceOffer(…,
+- Производит: `Position`, `ShownPrices`, `useTenderPriceUrl`, `useShownFrame`, `PriceControls` (раздел
+  «Решения плана»); хуки `useOurPriceRound(tenderId, roundId, seriesId, singleRate, opts?)`, `useOurPriceOffer(…,
   seriesId, singleRate, opts?)`. `LineSheet` в этой задаче получает прежние props: `vat` из показанного
   положения (`net` → `"net"`, `own`/`single` → `"shown"`) и `seriesId`; задача 5 меняет его props.
 
@@ -302,7 +333,15 @@ SEGMENTED_ITEM_CLASS += after:content-[attr(data-label)] after:block after:h-0 a
 - Запрос несёт `single_rate` только при `single`, `inflation_series_id` — только при `adjust`.
 - Критерий 5а (экран): «Единая 20 %» → «Единая 22 %» → «Своя ставка» с задержанными MSW-ответами — до
   ответа экран под серым слоем со старыми цифрами и подписью их ставки; ответ на 20 %, пришедший после
-  22 %, не показывается (Review Focus 4).
+  22 %, не показывается (Review Focus 4). Отказ ИПЦ: «Единая 20 %» + ряд 1 → «Единая 22 %», ответ на 22 %
+  с рядом — 422 `missing_inflation_years`, номинальный ответ задержан — до его прихода видны цифры 20 % с
+  подписью 20 % и уровнем ряда 1; после — цифры 22 % с подписью «без приведения» и баннер отказа; с
+  открытой панелью — то же в панели.
+- Первое чтение (решение плана «Первое чтение по неполной ссылке»): прямая ссылка `?vat_mode=single&
+  inflation=adjust` при задержанных ответе без ставки и списке рядов — скелет, затем один запрос
+  `single_rate=<preselected>&inflation_series_id=<первый активный>`, подпись «единая N, приведены …»;
+  ни в какой момент не показаны цифры нетто под подписью «Единая» или номинал под подписью приведения;
+  `rates == []` — показ «Без НДС»; рядов нет — «Номинал», «Привести» недоступна.
 - Доступность (спека §3.2): этап с `rates == []` — «Своя ставка» и «Единая» недоступны, `vat_mode=single`
   в адресе показан «Без НДС», запроса с `single_rate` нет (Review Focus 2); разбор участника без базы —
   «Своя ставка» недоступна с подсказкой; файл — «Своя ставка» нажата, остальные недоступны, адрес не
@@ -327,7 +366,8 @@ SEGMENTED_ITEM_CLASS += after:content-[attr(data-label)] after:block after:h-0 a
 
 **Files**
 - Edit: `LineSheet.tsx`, `ExportBlock.tsx`, `OfferLinesTable.tsx:253–283`, `ReferenceTargetDialog.tsx`,
-  `TargetCards.tsx`, `ReferenceSearch` (передача ставки в `useReferenceSearch`), `ourPriceScreen.ts`
+  `TargetCards.tsx`, `ReferenceBlocks.tsx:50–56` (`ReferencePanel` — вызывающий `useReferenceSearch`),
+  `ourPriceScreen.ts`
   (`contractLineHref`), `frontend/src/services/queries.ts` (`useOurPriceLine:3321` и
   `useReferenceSearch:3592` — `singleRate` последним аргументом, ключи — по задаче 4),
   `frontend/src/pages/contracts/contractLineCopy.ts:115–135` (`panelHref`, `panelNote`),
@@ -357,8 +397,10 @@ panelHref(returnTo: ReturnTo, panel: {vat: "own" | "single" | "net" | null; rate
 - Review Focus 5: черновик набран, открыта другая строка — поле новой строки без черновика.
 - Критерий 5б: при «Единая 20 %» метка «договорились» в строке разбора — из `agreed` (20 %), блок
   выгрузки — из `export_agreed` (22 %), подпись блока — 22 %.
-- Панель и поиск справочного шлют `single_rate` при `single`; цифры и подписи панели под серым слоем —
-  по показанному положению (критерий 5а с открытой панелью).
+- Панель и поиск справочного шлют `single_rate` при `single`: тест `ReferenceBlocks` при «Единая 20 %»
+  проверяет, что MSW получил `reference-search?…single_rate=20`, а строка выдачи печатает цену из
+  `price` (20 %); цифры и подписи панели под серым слоем — по показанному кадру (критерий 5а с открытой
+  панелью).
 - Критерий 9: из панели в «Единая 20 %» и ряде 2 «Открыть в смете» — `vat_mode=single&single_rate=20`,
   `panel_vat=single&panel_rate=20&panel_series=2`; «Вернуться к панели» — `vat_mode=single&single_rate=20&
   series=2` (+ `inflation=adjust` при «Привести»); «Единая 20 % → Без НДС → Открыть в смете → Вернуться →
@@ -381,9 +423,10 @@ panelHref(returnTo: ReturnTo, panel: {vat: "own" | "single" | "net" | null; rate
   (3) `export_agreed` в `show_rate`; (4) `reference_row_view` `export_nominal` в `show_rate`;
   (5) исключение `_cell_of` убрано; (6) `shown` суммы считается из округлённого `net`;
   (7) `validate_single_rate` не вызывается в маршруте панели.
-- Задача 4: (1) `singleRate` выпал из ключа `ourPriceRound`; (2) `useShownPosition` возвращает
-  `requested` всегда; (3) `carry` не копирует `series`; (4) старое `inflation=<id>` не переписывается;
-  (5) недоступная «Единая» всё же шлёт `single_rate`.
+- Задача 4: (1) `singleRate` выпал из ключа `ourPriceRound`; (2) `useShownFrame` берёт подпись из
+  `requested`, а не из ответа; (3) `plainView` не хранится в кадре; (4) `carry` не копирует `series`;
+  (5) старое `inflation=<id>` не переписывается; (6) денежный запрос с `single_rate` запускается до
+  известной ставки; (7) недоступная «Единая» всё же шлёт `single_rate`.
 - Задача 5: (1) базис черновика берётся из текущего режима при сохранении; (2) `agreedDirty` сравнивает в
   текущем режиме; (3) `ExportBlock` читает `agreed` вместо `export_agreed`; (4) `panel_rate` только при
   `single`; (5) черновик не сбрасывается при смене строки.
