@@ -116,6 +116,7 @@ __all__ = [
     "Cell",
     "build_comparison",
     "validate_display_params",
+    "validate_single_rate",
     "rate_options",
 ]
 
@@ -2342,15 +2343,9 @@ def _rate_class_facet(columns_meta: Sequence[dict]) -> list[dict]:
     ]
 
 
-def validate_display_params(
-    vat_mode: str,
-    single_rate: Decimal | None,
-    inflation_series_id: int | None,
-    target_month: YearMonth | None,
-) -> None:
-    """Проверки входа показа НДС и приведения — ОДНА функция на сравнение и на
-    страницу строки сметы договора (`crud/contract_line.py`): тексты отказов
-    живут здесь, второй копии нет. Порядок проверок и тексты — прежние."""
+def validate_single_rate(single_rate: Decimal | None) -> None:
+    """Границы единой ставки НДС показа: 0…100 (400 с текстом сравнения). Одна функция на сравнение,
+    страницу строки договора и экраны «Против нашей цены» (спека экранов тендера §2.1)."""
     if single_rate is not None and not (0 <= single_rate <= 100):
         # Границы — те же, что схема держит на `estimates.vat_rate_target` и
         # `vat_rate_base_override` (`CHECK … >= 0 AND <= 100`, миграция 0012):
@@ -2371,6 +2366,18 @@ def validate_display_params(
             400,
             f"Ставка НДС {single_rate} вне допустимого диапазона 0…100.",
         )
+
+
+def validate_display_params(
+    vat_mode: str,
+    single_rate: Decimal | None,
+    inflation_series_id: int | None,
+    target_month: YearMonth | None,
+) -> None:
+    """Проверки входа показа НДС и приведения — ОДНА функция на сравнение и на
+    страницу строки сметы договора (`crud/contract_line.py`): тексты отказов
+    живут здесь, второй копии нет. Порядок проверок и тексты — прежние."""
+    validate_single_rate(single_rate)
     if vat_mode not in (VAT_MODE_OWN, VAT_MODE_SINGLE, VAT_MODE_NET):
         # Проверка на входе, а не внутри сборки ячейки: неизвестный режим —
         # это ошибка запроса (400), и узнать о ней надо до того, как агрегат

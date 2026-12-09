@@ -95,12 +95,14 @@ LINE_KEYS = {
     "target_kind",
     "choice",
     "agreed",
+    "export_agreed",
     "comment_kind",
     "manual_rung",
 }
 PANEL_KEYS = {
     "line", "group_lines", "contracts", "analogs", "excluded", "reference_zones", "reference_links", "parts_reference",
     "vat_dropped", "comment", "analog_columns", "zone_chain", "rule",
+    "single_rate",
 }
 TOLERANCE = D("1e-20")
 
@@ -372,6 +374,7 @@ class TestOfferHeader:
             "categories",
             "node_totals",
             "lines",
+            "vat_options",
         }
         assert body["tender"] == round_body["tender"]
         assert body["round"] == round_body["round"]

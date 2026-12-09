@@ -113,7 +113,11 @@ class NodeAmount:
 
 
 def node_totals(
-    lines: Iterable[NodeLine], *, base: Decimal | None, amounts: Iterable[NodeAmount] = ()
+    lines: Iterable[NodeLine],
+    *,
+    base: Decimal | None,
+    shown_rate: Decimal | None,
+    amounts: Iterable[NodeAmount] = (),
 ) -> dict[str, dict]:
     """Итоги узлов дерева страницы участника: `{categories: {id | None: итог}, chapters: {статья | None: {id раздела: итог}}}`;
     итог раздела — по каждой статье отдельно, только строки этой статьи в поддереве раздела.
@@ -122,8 +126,9 @@ def node_totals(
     поддерева. Итог узла — `{lines, no_price, kp_total}`: число строк, число строк в состоянии
     «без цены» и сумма КП `{net, shown}`. Сумма — по правилу сумм статей (см. модульную докстроку):
     все конечные суммы строк, отрицательные тоже, строка без цены входит со своей конечной суммой;
-    предикат цены тут не применяется. Нетто — по базе НДС КП, `shown` — в той же ставке; база
-    неизвестна — `kp_total = None`. Нулевая сумма остаётся парой нулей: «ноль» и «нет» разные
+    предикат цены тут не применяется. Нетто — по базе НДС КП (`base`), `shown` — в ставке показа
+    (`shown_rate`: без единой ставки равна базе, при ней — единая ставка); база неизвестна —
+    `kp_total = None` при любой ставке показа. Нулевая сумма остаётся парой нулей: «ноль» и «нет» разные
     вещи, в отличие от `article_net` у корня статьи. Узел, где нет ни одной конечной суммы, —
     `kp_total = None` («суммы нет»), как у корня.
 
@@ -159,7 +164,9 @@ def node_totals(
             "lines": count,
             "no_price": no_price,
             "kp_total": (
-                money_pair(gross_to_net(gross, base), base, unit=False) if base is not None and has_amount else None
+                money_pair(gross_to_net(gross, base), shown_rate, unit=False)
+                if base is not None and has_amount
+                else None
             ),
         }
         if key[0] == "categories":

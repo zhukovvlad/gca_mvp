@@ -186,6 +186,13 @@ class _Participant:
         return "ok"
 
 
+def show_rate(participant: _Participant, single_rate: Decimal | None) -> Decimal | None:
+    """Ставка показа денег ответа: единая ставка запроса, а без неё — база НДС КП участника (спека экранов
+    тендера §2.2). База КП как таковая (`participant.base`: пересчёт брутто в нетто, `vat_rate` участника,
+    проверки «база неизвестна») от единой ставки не зависит и сюда не идёт."""
+    return single_rate if single_rate is not None else participant.base
+
+
 @dataclass(frozen=True)
 class _HistorySums:
     """₽/м² договоров истории (после приведения, если оно есть): итог сметы и
@@ -572,7 +579,7 @@ def _evaluate(
 
 
 def _participant_view(
-    scene: _Scene, participant: _Participant, evaluation: OfferEvaluation | None
+    scene: _Scene, participant: _Participant, evaluation: OfferEvaluation | None, single_rate: Decimal | None = None
 ) -> tuple[dict, Decimal | None]:
     """Карточка участника и его ₽/м² (без округления); `evaluation` нужен только
     участнику с состоянием `ok`."""
@@ -595,13 +602,14 @@ def _participant_view(
         sums = scene.roots_by_estimate.get(participant.estimate_id, {})
         kp_value = per_sqm(estimate_net_total(sums), area)
         view["vat_rate"] = participant.base
-        view["per_sqm"] = money_pair(kp_value, participant.base, unit=True)
+        rate = show_rate(participant, single_rate)
+        view["per_sqm"] = money_pair(kp_value, rate, unit=True)
         if not is_price(area):
             view["per_sqm_reason"] = "no_area"
         class_pool = [v for contract_id, v in scene.history.total.items() if contract_id in scene.class_contracts]
         view["class_median_pct"] = pct_str(pct_to_median(kp_value, class_pool))
         totals = offer_totals(evaluation)
-        view["totals"] = _totals_view(totals, participant.base, estimate_net_total(sums))
+        view["totals"] = _totals_view(totals, rate, estimate_net_total(sums))
     elif participant.state == "unknown_vat_base":
         view["per_sqm_reason"] = "unknown_vat_base"
     return view, kp_value
@@ -616,12 +624,18 @@ def _cell_of(
     *,
     is_total: bool,
     fork: tuple[Decimal, Decimal] | None,
+    single_rate: Decimal | None = None,
 ) -> dict:
-    """Ячейка «статья × участник» в ставке участника; пустая, если смета не
-    посчитана (нет сметы или база НДС неизвестна)."""
+    """Ячейка «статья × участник» в ставке показа (ставка участника либо единая); пустая, если смета не
+    посчитана (нет сметы или база НДС неизвестна). У участника с неизвестной базой при единой ставке
+    вилка нашего класса всё же показана в ней (её нетто от базы КП не зависит), поля КП — `null`."""
     cell: dict = {"per_sqm": None, "whole": None, "unit_mismatch_lines": 0, "ours_class_per_sqm": None}
+    if participant.state == "unknown_vat_base" and single_rate is not None:
+        cell["ours_class_per_sqm"] = _fork_view(fork, single_rate)
+        return cell
     if participant.state != "ok":
         return cell
+    rate = show_rate(participant, single_rate)
     area = scene.head.area
     if is_total:
         value = kp_value
@@ -635,9 +649,9 @@ def _cell_of(
             and evaluation.lines[row.line.position_item_id].state is LineState.unit_mismatch
         )
     cell["unit_mismatch_lines"] = mismatch_lines
-    cell["per_sqm"] = money_pair(value, participant.base, unit=True)
-    cell["whole"] = money_pair(_whole(value, fork, area), participant.base, unit=False)
-    cell["ours_class_per_sqm"] = _fork_view(fork, participant.base)
+    cell["per_sqm"] = money_pair(value, rate, unit=True)
+    cell["whole"] = money_pair(_whole(value, fork, area), rate, unit=False)
+    cell["ours_class_per_sqm"] = _fork_view(fork, rate)
     return cell
 
 
@@ -715,8 +729,16 @@ def _history_view(scene: _Scene, rate: Decimal | None) -> dict:
     }
 
 
-def build_round_view(db: Session, tender_id: int, round_id: int, *, inflation_series_id: int | None) -> dict:
-    """Ответ экрана этапа (спека 4а §2.12).
+def _vat_options_view(single_rate: Decimal | None) -> dict:
+    """Поле `vat_options` ответов этапа и разбора: пока только ставка, по которой посчитан ответ."""
+    return {"single_rate": None if single_rate is None else str(single_rate)}
+
+
+def build_round_view(
+    db: Session, tender_id: int, round_id: int, *, inflation_series_id: int | None, single_rate: Decimal | None = None
+) -> dict:
+    """Ответ экрана этапа (спека 4а §2.12). `single_rate` — единая ставка показа (спека экранов тендера §2.2):
+    все деньги ответа, кроме ячеек участников без базы, считаются в ней; кеш сцены от неё не зависит.
 
     Raises:
         DomainError 404: тендера нет, этап не принадлежит тендеру или нет ряда.
@@ -726,13 +748,13 @@ def build_round_view(db: Session, tender_id: int, round_id: int, *, inflation_se
     scene = _scene_for(db, tender_id, round_id, None, inflation_series_id=inflation_series_id)
     head = scene.head
     participants = scene.participants
-    history_rate = history_shown_rate(p.base for p in participants)
+    history_rate = single_rate if single_rate is not None else history_shown_rate(p.base for p in participants)
 
     evaluations: dict[int, OfferEvaluation] = {p.offer_id: _evaluate(scene, p) for p in participants if p.state == "ok"}
     participant_views = []
     kp_per_sqm: dict[int, Decimal | None] = {}
     for participant in participants:
-        view, kp_value = _participant_view(scene, participant, evaluations.get(participant.offer_id))
+        view, kp_value = _participant_view(scene, participant, evaluations.get(participant.offer_id), single_rate)
         kp_per_sqm[participant.offer_id] = kp_value
         participant_views.append(view)
 
@@ -749,6 +771,7 @@ def build_round_view(db: Session, tender_id: int, round_id: int, *, inflation_se
                     root,
                     is_total=is_total,
                     fork=fork,
+                    single_rate=single_rate,
                 ),
             }
             for participant in participants
@@ -780,6 +803,7 @@ def build_round_view(db: Session, tender_id: int, round_id: int, *, inflation_se
         "participants": participant_views,
         "articles": articles,
         "total": total_row,
+        "vat_options": _vat_options_view(single_rate),
     }
     if scene.plan is not None:
         result["inflation"] = _inflation_view(scene.plan)
@@ -1384,6 +1408,7 @@ def _reference_targets(
     *,
     only: Collection[int] | None = None,
     own: tuple[int, _ReferenceBlocks] | None = None,
+    single_rate: Decimal | None = None,
 ) -> _ReferenceTargets:
     """Справочные цели сметы участника: строки договоров на сцене чтения, их форма `rows` и подсказки.
     Связи и значения параметров грузятся по одному запросу на весь ответ, а не на цель (спека §2.20):
@@ -1488,7 +1513,8 @@ def _reference_targets(
             kp_unit_id=row.unit_id,
             details=details,
             steps=steps,
-            lump=reference_lump_view(line, participant.base, scene.unit_labels),
+            lump=reference_lump_view(line, show_rate(participant, single_rate), scene.unit_labels),
+            single_rate=single_rate,
         )
         hints[pid] = _reference_hints(snapshot, row, result, line, states, values)
     return _ReferenceTargets(lines=lines, rows=rows, hints=hints, sources=sources)
@@ -1520,8 +1546,10 @@ def _decision_fields(
     result: LineResult,
     template: str | None,
     references: _ReferenceTargets | None = None,
+    single_rate: Decimal | None = None,
 ) -> dict:
-    """Поля решений строки: `agreed`, `comment_kind`, `manual_rung`, `target_kind`, `choice`
+    """Поля решений строки: `agreed` (в ставке показа), `export_agreed` (пара в ставке КП, для блока
+    выгрузки), `comment_kind`, `manual_rung`, `target_kind`, `choice`
     (спека 4б §2.11, спека лестницы аналогов §2.14, §2.17; справочная цель — спека справочных аналогов
     §2.14–§2.16). Текст комментария сюда не входит — его отдаёт только панель. `references` — справочные
     цели сметы; без них справочная цель считается недоступной."""
@@ -1530,10 +1558,16 @@ def _decision_fields(
     pid = row.line.position_item_id
 
     agreed = None
+    export_agreed = None
     record = decisions.agreements.get(pid)
     if record is not None:
         net, at, user_id, email = record
-        agreed = {**money_pair(net, participant.base, unit=True), "set_by": _author(user_id, email), "set_at": iso(at)}
+        agreed = {
+            **money_pair(net, show_rate(participant, single_rate), unit=True),
+            "set_by": _author(user_id, email),
+            "set_at": iso(at),
+        }
+        export_agreed = money_pair(net, participant.base, unit=True)
 
     comment_kind = None
     if pid in decisions.comments:
@@ -1592,6 +1626,7 @@ def _decision_fields(
         target_kind = choice.kind if choice is not None and choice.active else "lowest"
     return {
         "agreed": agreed,
+        "export_agreed": export_agreed,
         "comment_kind": comment_kind,
         "manual_rung": manual_rung,
         "target_kind": target_kind,
@@ -1606,22 +1641,32 @@ def _line_with_decisions(
     result: LineResult,
     steps: Mapping[int, tuple[ChapterStep, ...]],
     references: _ReferenceTargets | None = None,
+    single_rate: Decimal | None = None,
 ) -> dict:
     # Строке разбора нужен только вид комментария, а не его текст, поэтому
     # единицу КП не читаем: вид от неё не зависит.
     template = _template_text(scene, participant, row, result, "", references)
     return {
-        **_line_view(row, result, participant.base, scene.index, scene.families, steps, scene.unit_labels),
-        **_decision_fields(scene, participant, row, result, template, references),
+        **_line_view(
+            row, result, show_rate(participant, single_rate), scene.index, scene.families, steps, scene.unit_labels
+        ),
+        **_decision_fields(scene, participant, row, result, template, references, single_rate),
         **_other_zones_field(other_zones(_zone_groups_of(scene, participant, row, result))),
     }
 
 
 def build_offer_view(
-    db: Session, tender_id: int, round_id: int, offer_id: int, *, inflation_series_id: int | None
+    db: Session,
+    tender_id: int,
+    round_id: int,
+    offer_id: int,
+    *,
+    inflation_series_id: int | None,
+    single_rate: Decimal | None = None,
 ) -> dict:
     """Разбор участника: шапка этапа для одного участника, статьи его КП с суммами и
-    все строки КП (спека 4а §2.12, §2.14). История показана в ставке участника.
+    все строки КП (спека 4а §2.12, §2.14). История показана в ставке участника, а при `single_rate` —
+    в ней (спека экранов тендера §2.2), включая участника без базы НДС.
 
     Raises:
         DomainError 404: тендера, этапа или оффера этого этапа нет, у оффера нет
@@ -1632,17 +1677,19 @@ def build_offer_view(
         db, tender_id, round_id, offer_id, inflation_series_id=inflation_series_id
     )
     head = scene.head
-    rate = participant.base
+    rate = show_rate(participant, single_rate)
     rows = scene.kp_lines[participant.estimate_id]
-    view, kp_value = _participant_view(scene, participant, evaluation)
-    references = _reference_targets(db, scene, participant, evaluation)
+    view, kp_value = _participant_view(scene, participant, evaluation, single_rate)
+    references = _reference_targets(db, scene, participant, evaluation, single_rate=single_rate)
     steps = chapter_steps(db, {row.chapter_item_id for row in rows if row.chapter_item_id is not None})
     _, tree = category_tree(db)
     extra = load_additional_works(db, [participant.estimate_id])[participant.estimate_id]
 
     def flat_cell(root: int | None, *, is_total: bool) -> dict:
         fork = scene.total_fork if is_total else _fork(scene.history.by_root.get(root, {}), scene.class_contracts)
-        return _cell_of(scene, participant, evaluation, kp_value, root, is_total=is_total, fork=fork)
+        return _cell_of(
+            scene, participant, evaluation, kp_value, root, is_total=is_total, fork=fork, single_rate=single_rate
+        )
 
     articles = []
     for root in _ordered_roots(_article_roots(scene, [participant.estimate_id]), scene.root_meta):
@@ -1665,13 +1712,14 @@ def build_offer_view(
         "articles": articles,
         "total": {**_TOTAL_HEAD, **flat_cell(None, is_total=True)},
         "categories": _categories_view(tree, rows, extra),
-        "node_totals": _node_totals_view(tree, rows, evaluation, steps, rate, extra),
+        "node_totals": _node_totals_view(tree, rows, evaluation, steps, participant.base, rate, extra),
         "lines": [
             _line_with_decisions(
-                scene, participant, row, evaluation.lines[row.line.position_item_id], steps, references
+                scene, participant, row, evaluation.lines[row.line.position_item_id], steps, references, single_rate
             )
             for row in rows
         ],
+        "vat_options": _vat_options_view(single_rate),
     }
     if scene.plan is not None:
         result["inflation"] = _inflation_view(scene.plan)
@@ -1702,10 +1750,12 @@ def _node_totals_view(
     evaluation: OfferEvaluation,
     steps: Mapping[int, tuple[ChapterStep, ...]],
     base: Decimal | None,
+    shown_rate: Decimal | None,
     extra: Sequence[tuple[int | None, Decimal]],
 ) -> dict:
     """Итоги узлов дерева по всем строкам КП и дополнительным работам: статьи (ключ `None` —
-    «Нераспределённое», как у корневых `articles`) и разделы сметы (допработы в них не входят)."""
+    «Нераспределённое», как у корневых `articles`) и разделы сметы (допработы в них не входят). `base` — база
+    НДС КП (пересчёт брутто в нетто), `shown_rate` — ставка показа (`show_rate`)."""
     lines = [
         NodeLine(
             total=row.line.total,
@@ -1730,7 +1780,7 @@ def _node_totals_view(
         )
         for category_id, amount in extra
     ]
-    return node_totals(lines, base=base, amounts=amounts)
+    return node_totals(lines, base=base, shown_rate=shown_rate, amounts=amounts)
 
 
 def _rung_choice(level: str | None, scope: str | None, position_item_id: int, auto: LineResult) -> RungChoice | None:
@@ -1924,6 +1974,7 @@ def _analogs_view(
     tree: Mapping[int, CategoryMeta],
     steps: Mapping[int, tuple[ChapterStep, ...]],
     suspicions: Mapping[int, dict],
+    single_rate: Decimal | None = None,
 ) -> list[dict]:
     """Справка работы: все аналоги выбранной ступени (включая выбросы) в порядке спеки §2.11.
     У системы и у работы без ступени — пусто. «Где аналог» — статья раздела строки договора и
@@ -1932,7 +1983,7 @@ def _analogs_view(
     ladder = result.ladder
     if ladder is None or ladder.rung_no is None:
         return []
-    rate = participant.base
+    rate = show_rate(participant, single_rate)
     lowest = ladder.lowest.analog_id if ladder.lowest is not None else None
     freshest = ladder.freshest.analog_id if ladder.freshest is not None else None
     view = []
@@ -1992,11 +2043,12 @@ def _excluded_view(
     tree: Mapping[int, CategoryMeta],
     steps: Mapping[int, tuple[ChapterStep, ...]],
     price_errors: Mapping[int, Mark],
+    single_rate: Decimal | None = None,
 ) -> list[dict]:
     """Исключённые из аналогов строки договоров панели (спека «Не аналог» §7 п. 2): поля аналога, пара
     «ступень, область», где строка стояла бы, и отметки («ошибка в цене» первой). Цены в ставке показа
     участника, как у аналогов; порядок — порядок следа."""
-    rate = participant.base
+    rate = show_rate(participant, single_rate)
     tender_marks = scene.not_analog.get(row.line.form_key, {})
     view = []
     for cand, (zone_scope, rung_no) in trace:
@@ -2034,7 +2086,12 @@ def _excluded_view(
 
 
 def _parts_reference_view(
-    db: Session, scene: _Scene, participant: _Participant, row: KpLineRow, result: LineResult
+    db: Session,
+    scene: _Scene,
+    participant: _Participant,
+    row: KpLineRow,
+    result: LineResult,
+    single_rate: Decimal | None = None,
 ) -> list[dict]:
     """Справка «по частям» сборной строки (спека упрощения каталога §2.8): только панель. У системы
     и у работы, не дошедшей до лестницы, справки нет; на суммы и цель она не влияет."""
@@ -2048,7 +2105,7 @@ def _parts_reference_view(
         tender_contractor_id=participant.contractor_id,
         target_month=scene.target_month,
     )
-    rate = participant.base
+    rate = show_rate(participant, single_rate)
     view = []
     for group in groups:
         parts = []
@@ -2177,6 +2234,7 @@ def _reference_rows_view(
     rows: Sequence[RefRow],
     details: _Details,
     steps: Mapping[int, tuple[ChapterStep, ...]],
+    single_rate: Decimal | None = None,
 ) -> list[dict]:
     """Строки группы после свёртки (спека §2.11): `ids` — свёрнутые строки, `chapter_paths` — различающиеся
     пути их разделов; деньги — пары `{net, shown}` в ставке участника."""
@@ -2191,6 +2249,7 @@ def _reference_rows_view(
             kp_unit_id=kp_unit_id,
             details=details,
             steps=steps,
+            single_rate=single_rate,
         )
         for row, ids in fold_group_rows(rows, titles)
     ]
@@ -2208,14 +2267,20 @@ def reference_row_view(
     steps: Mapping[int, tuple[ChapterStep, ...]],
     lump: dict | None = None,
     marks: Sequence[Mark] = (),
+    single_rate: Decimal | None = None,
 ) -> dict:
     """Строка справочного блока или выдачи поиска (спека справочных аналогов §2.16): `ids` — свёрнутые
     строки, `kp_unit_net` — нетто цены строки КП за единицу для отклонения, `kp_unit_id` — единица
     строки КП: по ней решается `needs_conversion` тем же предикатом, что у сервера. `lump` — готовый
     `LumpView` строки договора (`reference_lump_view`); у строк блоков панели его нет (комплектов там нет).
     `marks` — отметки строки договора, действующие для строки КП («ошибка в цене» первой; спека «Не аналог» §7
-    п. 4); у строк блоков панели их нет — отмеченная строка кандидатом блока не бывает."""
-    rate = participant.base
+    п. 4); у строк блоков панели их нет — отмеченная строка кандидатом блока не бывает.
+
+    Деньги строки — в ставке показа (`single_rate` либо база КП); `export_nominal` и `export_kp_unit_nominal`
+    — те же номиналы в ставке КП для блока выгрузки (спека экранов тендера §2.4), без `single_rate` равны
+    `nominal` и `kp_unit_nominal`."""
+    rate = show_rate(participant, single_rate)
+    kp_rate = participant.base
     title, unit, _titles, _category, _chapter = details[row.position_item_id]
     paths: list[list[dict]] = []
     seen: set[int | None] = set()
@@ -2249,10 +2314,16 @@ def reference_row_view(
         "nominal": money_pair(row.nominal, rate, unit=True),
         "needs_conversion": not units_equal(row.unit_id, kp_unit_id),
         "conversion": _conversion_view(row),
+        "export_nominal": money_pair(row.nominal, kp_rate, unit=True),
         "kp_unit_nominal": (
             None
             if row.conversion is None
             else money_pair(price_in_kp_unit(row.nominal, row.conversion.factor), rate, unit=True)
+        ),
+        "export_kp_unit_nominal": (
+            None
+            if row.conversion is None
+            else money_pair(price_in_kp_unit(row.nominal, row.conversion.factor), kp_rate, unit=True)
         ),
         "no_conversion_reason": row.no_conversion_reason,
         "kp_unit_price": money_pair(row.kp_unit_net, rate, unit=True),
@@ -2282,6 +2353,7 @@ def _reference_zones_view(
     reference: _ReferenceBlocks,
     details: _Details,
     steps: Mapping[int, tuple[ChapterStep, ...]],
+    single_rate: Decimal | None = None,
 ) -> list[dict]:
     return [
         {
@@ -2290,7 +2362,9 @@ def _reference_zones_view(
             "released": list(group.released),
             "nearest": nearest_view(group.nearest),
             "other_class": group.other_class,
-            "rows": _reference_rows_view(scene, participant, result, kp_unit_id, group.rows, details, steps),
+            "rows": _reference_rows_view(
+                scene, participant, result, kp_unit_id, group.rows, details, steps, single_rate
+            ),
         }
         for group in reference.zones
     ]
@@ -2304,6 +2378,7 @@ def _reference_links_view(
     reference: _ReferenceBlocks,
     details: _Details,
     steps: Mapping[int, tuple[ChapterStep, ...]],
+    single_rate: Decimal | None = None,
 ) -> list[dict]:
     states = {state.link.id: state for state in reference.states}
     view = []
@@ -2317,7 +2392,9 @@ def _reference_links_view(
                 "family": {"id": group.family_id, "title": side.title, "unit": side.unit},
                 "kind": group.kind,
                 "other_class": group.other_class,
-                "rows": _reference_rows_view(scene, participant, result, kp_unit_id, group.rows, details, steps),
+                "rows": _reference_rows_view(
+                    scene, participant, result, kp_unit_id, group.rows, details, steps, single_rate
+                ),
             }
         )
     return view
@@ -2434,6 +2511,7 @@ def build_line_view(
     scope: str | None,
     inflation_series_id: int | None,
     ignore: str | None = None,
+    single_rate: Decimal | None = None,
 ) -> dict:
     """Панель строки: строка на выбранной ступени (без `level`/`scope` — авто, и она
     равна строке разбора), строки её группы системы, договоры ступени и договоры
@@ -2442,6 +2520,10 @@ def build_line_view(
     `ignore` — правило подбора пользователя (спека А12 §2): строка отвечает по нему, если оно отличается от
     правила каталога; решения строки, справочные блоки и группа в просмотре пусты, комментарий и файл
     подрядчику остаются как в обычном ответе. Ничего не пишется.
+
+    `single_rate` — единая ставка показа (спека экранов тендера §2.2): деньги панели считаются в ней, кроме
+    `file_ours`, `export_agreed` и справочных `export_*`, которые остаются в ставке КП. Ответ называет её в
+    верхнем поле `single_rate`.
 
     Raises:
         DomainError 404: тендера, этапа, оффера или строки этого КП нет (глава — не
@@ -2485,7 +2567,7 @@ def build_line_view(
     # обычный расчёт строки: от него идут цель, комментарий и файл подрядчику, которых правило не меняет
     normal = evaluation.lines[position_item_id]
     in_preview = ignored is not None
-    rate = participant.base
+    rate = show_rate(participant, single_rate)
     unit_texts = load_unit_texts(db, participant.estimate_id)
 
     group_rows: list[KpLineRow] = []
@@ -2510,9 +2592,12 @@ def build_line_view(
         evaluation,
         only={position_item_id, *(r.line.position_item_id for r in group_rows)},
         own=(position_item_id, reference),
+        single_rate=single_rate,
     )
     group_lines = [
-        _line_with_decisions(scene, participant, r, evaluation.lines[r.line.position_item_id], steps, references)
+        _line_with_decisions(
+            scene, participant, r, evaluation.lines[r.line.position_item_id], steps, references, single_rate
+        )
         for r in group_rows
     ]
 
@@ -2541,22 +2626,34 @@ def build_line_view(
     ladder = result.ladder
     shown_analogs = [] if ladder is None or ladder.rung_no is None else ladder.analogs
     suspicions = analog_suspicions(db, {a.position_item_id: a.contract_id for a in shown_analogs})
-    analogs = _analogs_view(view_scene, participant, result, analog_details, released_values, tree, steps, suspicions)
+    analogs = _analogs_view(
+        view_scene, participant, result, analog_details, released_values, tree, steps, suspicions, single_rate
+    )
     excluded = _excluded_view(
-        view_scene, participant, row, trace, analog_details, tree, steps, load_price_error_marks(db, trace_ids)
+        view_scene,
+        participant,
+        row,
+        trace,
+        analog_details,
+        tree,
+        steps,
+        load_price_error_marks(db, trace_ids),
+        single_rate,
     )
     reference_zones = _reference_zones_view(
-        scene, participant, result, row.unit_id, shown_reference, analog_details, steps
+        scene, participant, result, row.unit_id, shown_reference, analog_details, steps, single_rate
     )
     reference_links = _reference_links_view(
-        scene, participant, result, row.unit_id, shown_reference, analog_details, steps
+        scene, participant, result, row.unit_id, shown_reference, analog_details, steps, single_rate
     )
 
     template = _template_text(scene, participant, row, normal, unit_texts[position_item_id], references)
     own_comment = scene.decisions[participant.estimate_id].comments.get(position_item_id)
     line = {
         **_line_view(row, result, rate, scene.index, view_scene.families, steps, scene.unit_labels, scene.families),
-        **_decision_fields(view_scene, participant, row, result, template, None if in_preview else references),
+        **_decision_fields(
+            view_scene, participant, row, result, template, None if in_preview else references, single_rate
+        ),
         "file_ours": _file_ours(scene, participant, row, normal, unit_texts[position_item_id], references),
         "article": article_ref(tree, row.category_id),
         **_other_zones_field(other_zones(shown_reference.zones)),
@@ -2570,7 +2667,9 @@ def build_line_view(
         "analog_columns": analog_columns,
         "reference_zones": reference_zones,
         "reference_links": reference_links,
-        "parts_reference": [] if in_preview else _parts_reference_view(db, scene, participant, row, result),
+        "parts_reference": (
+            [] if in_preview else _parts_reference_view(db, scene, participant, row, result, single_rate)
+        ),
         "vat_dropped": vat_dropped,
         "zone_chain": (
             None
@@ -2583,6 +2682,7 @@ def build_line_view(
             "template_text": template,
         },
         "rule": None if info is None else _rule_view(info, ignored),
+        "single_rate": None if single_rate is None else str(single_rate),
     }
 
 
