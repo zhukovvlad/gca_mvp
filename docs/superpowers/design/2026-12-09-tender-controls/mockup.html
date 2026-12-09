@@ -416,7 +416,7 @@ const FACADE = [
 ].map(l => ({ t: l[0], v: l[1], u: l[2], q: l[3], kp: C(l[4]), f: l[5] ? [C(l[5]), C(l[6])] : null, src: l[7] }));
 
 /* ===== состояние ===== */
-const st = { sc: "round", vm: "own", rate: 22, ipc: false, ser: 0, pr: 0 };
+const st = { sc: "round", vm: "none", rate: 22, ipc: false, ser: 0, pr: 0 };
 const K = () => (st.ipc && st.ser >= 0 ? SERIES[st.ser].k : null);
 const adj = c => { const k = K(); return k ? hu(c * k[0], k[1]) : c; };
 const eff = () => (st.sc === "file" ? "own" : st.vm);
@@ -445,15 +445,15 @@ const cheapestPi = () => KNOWN.reduce((b, i) => (sumN(i) < sumN(b) ? i : b), 0);
 
 const chev = d => `<svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="${d}"/></svg>`;
 const RIGHT = "m9 18 6-6-6-6", DOWN = "m6 9 6 6 6-6";
-const crumbs = items => `<nav class="crumbs" aria-label="Хлебные крошки">${items.map((x, i) => (i ? chev(RIGHT).replace('width="16" height="16"', 'width="12" height="12"') : "") + (x.a ? `<a href="#">${esc(x.a)}</a>` : `<span>${esc(x.s)}</span>`)).join("")}</nav>`;
+const crumbs = items => `<nav class="crumbs" aria-label="Хлебные крошки">${items.map((x, i) => (i ? chev(RIGHT).replace('width="16" height="16"', 'width="12" height="12"') : "") + (x.a ? `<a href="#"${x.go ? ` data-go="${x.go}"` : ""}${x.pr !== undefined ? ` data-pr="${x.pr}"` : ""}>${esc(x.a)}</a>` : `<span>${esc(x.s)}</span>`)).join("")}</nav>`;
 
 /* ===== подпись цен (одна строка фиксированной высоты) ===== */
 function basisText() {
   const vm = eff(), ipc = K();
   let a;
-  if (st.sc === "file") a = `Цены с НДС ${rateTxt(22)} — в ставке НДС КП, как в файле`;
+  if (st.sc === "file") a = `Цены с НДС ${rateTxt(P[st.pr].rate)} — в ставке НДС КП, как в файле`;
   else if (st.sc === "round") a = vm === "own" ? "Цены с НДС по ставке каждого КП; наши договоры — без НДС" : vm === "single" ? `Цены с НДС ${rateTxt(st.rate)} — единая ставка` : "Цены без НДС";
-  else a = vm === "own" ? `Цены с НДС ${rateTxt(22)} — ставка КП` : vm === "single" ? `Цены с НДС ${rateTxt(st.rate)} — единая ставка` : "Цены без НДС";
+  else a = vm === "own" ? `Цены с НДС ${rateTxt(P[st.pr].rate)} — ставка КП` : vm === "single" ? `Цены с НДС ${rateTxt(st.rate)} — единая ставка` : "Цены без НДС";
   let b;
   if (!ipc) b = "без приведения";
   else if (st.sc === "file") b = `наши расценки приведены к ${MONTH_TXT} по ряду «${SERIES[st.ser].name}»`;
@@ -464,8 +464,9 @@ function basisText() {
 /* ===== экран 1: этап ===== */
 function colCap(p) {
   const vm = eff();
+  if (p.rate === null) return "база НДС неизвестна";
   if (vm === "none") return "без НДС";
-  return p.rate === null ? "база НДС неизвестна" : `с НДС ${rateTxt(vm === "single" ? st.rate : p.rate)}`;
+  return `с НДС ${rateTxt(vm === "single" ? st.rate : p.rate)}`;
 }
 function forkCap() {
   const vm = eff();
@@ -526,10 +527,10 @@ function roundHead() {
 function offerHead() {
   const p = P[st.pr];
   const sw = KNOWN.map(i => i === st.pr ? `<button class="btn sm cur" type="button" aria-current="true">${esc(P[i].t)}</button>` : `<a class="btn sm outline" href="#" data-go="offer" data-pr="${i}">${esc(P[i].t)}</a>`).join("");
-  return crumbs([{ a: "Тендеры" }, { a: TENDER }, { a: "этап 3: все участники" }, { s: p.t }]) +
+  return crumbs([{ a: "Тендеры" }, { a: TENDER }, { a: "этап 3: все участники", go: "round" }, { s: p.t }]) +
     `<div class="switcher"><span>Участник:</span>${sw}</div>
     <div class="ph"><div><h1>КП «${esc(p.t)}» против нашей цены</h1><p>Этап 3, 14.08.2025 · ${SUBTITLE_TAIL}</p></div>
-    <div class="acts"><a class="btn sm outline" href="#" data-go="file">Выгрузить КП с нашими расценками</a></div></div>`;
+    <div class="acts"><a class="btn sm outline" href="#" data-go="file" data-pr="${st.pr}">Выгрузить КП с нашими расценками</a></div></div>`;
 }
 function offerHtml() {
   const pi = st.pr, p = P[pi], t = TOT[pi], c = CNT[pi], m = medianPct(pi);
@@ -586,11 +587,11 @@ const qty = q => { const t = q.toString().padStart(4, "0"); const w = t.slice(0,
 
 /* ===== экран 3: файл подрядчику ===== */
 function fileHead() {
-  return crumbs([{ a: "Тендеры" }, { a: TENDER }, { a: P[0].t }, { s: "Файл подрядчику" }]) +
-    `<div class="ph"><div><h1>Файл подрядчику</h1><p>${esc(P[0].t)} · Этап 3, 14.08.2025</p></div></div>`;
+  return crumbs([{ a: "Тендеры" }, { a: TENDER }, { a: P[st.pr].t, go: "offer", pr: st.pr }, { s: "Файл подрядчику" }]) +
+    `<div class="ph"><div><h1>Файл подрядчику</h1><p>${esc(P[st.pr].t)} · Этап 3, 14.08.2025</p></div></div>`;
 }
 function fileHtml() {
-  const ipc = K(), p = P[0];
+  const ipc = K(), p = P[st.pr];
   const ours = c => (c === null ? "" : fmt(mulVat(adj(c), p.rate)));
   const line = (l, no) => {
     const kp = mulVat(l.kp, p.rate), sum = hu(kp * l.q, 1000n);
@@ -603,7 +604,7 @@ function fileHtml() {
   const body = `<tr><td class="sec" colspan="${colN}">2.1 Каркас монолитный</td></tr>${LINES.map((l, i) => line(l, `2.1.${i + 1}`)).join("")}<tr><td class="sec" colspan="${colN}">3.2 Фасады</td></tr>${FACADE.map((l, i) => line(l, `3.2.${i + 1}`)).join("")}`;
   const years = ipc ? `<div style="padding-top:8px"><div class="cap">Коэффициенты приведения по ИПЦ</div><div class="yrs"><table class="t"><tbody><tr><th>Год</th><th class="r">Коэффициент</th><th>Источник</th></tr><tr><td>2024<span class="tag">прогноз</span></td><td class="n">${(Number(ipc[0]) / Number(ipc[1])).toFixed(4).replace(".", ",")}</td><td>${esc(SERIES[st.ser].name)}</td></tr></tbody></table></div></div>` : "";
   return `<div class="row-end"><button class="btn primary lg" type="button">${chev("M12 3v12m0 0 4-4m-4 4-4-4M5 21h14").replace("<svg", '<svg style="margin-right:2px"')}Скачать xlsx</button></div>
-  <div class="card"><div class="cb wide"><div class="sheet-h"><p class="a">${TENDER} · ${OBJECT}</p><p class="b">Этап 3, 14.08.2025 · ${esc(P[0].t)}</p><p>Цены с НДС ${rateTxt(22)} — в ставке НДС КП</p><p>Расценки: наши договоры класса «Жильё — комфорт», нижняя граница</p><p>${ipc ? `Приведено к ${MONTH_TXT} по ряду «${esc(SERIES[st.ser].name)}»` : "Без приведения по ИПЦ"}</p>${years}</div></div>
+  <div class="card"><div class="cb wide"><div class="sheet-h"><p class="a">${TENDER} · ${OBJECT}</p><p class="b">Этап 3, 14.08.2025 · ${esc(p.t)}</p><p>Цены с НДС ${rateTxt(p.rate)} — в ставке НДС КП</p><p>Расценки: наши договоры класса «Жильё — комфорт», нижняя граница</p><p>${ipc ? `Приведено к ${MONTH_TXT} по ряду «${esc(SERIES[st.ser].name)}»` : "Без приведения по ИПЦ"}</p>${years}</div></div>
   <div class="cb wide" style="padding-top:0"><div class="tw"><table class="t"><thead><tr><th>№</th><th>Наименование</th><th>Ед.</th><th class="r">Объём</th><th class="r">Цена КП</th><th class="r">Сумма КП</th><th class="r ours">Наша расценка</th><th class="r ours">Отклонение, %</th><th class="ours">Источник</th>${ipc ? '<th class="r ours">Приведение</th>' : ""}<th class="ours">Комментарий</th></tr></thead><tbody>${body}</tbody></table></div></div></div>`;
 }
 
