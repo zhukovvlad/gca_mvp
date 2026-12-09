@@ -25,11 +25,11 @@ interface VatModeControlsProps {
   singleRate: string | null;
   rateOptions: Decimal[];
   /**
-   * База НДС неизвестна — доступен только режим «Своя ставка»: «Единая» и «Без НДС»
-   * стоят `disabled`, пояснение — в `title` (спека «Строка в смете договора» §3.2).
+   * Недоступные режимы: режим → подсказка в `title`. Такой сегмент стоит `disabled`.
+   * Строка договора при неизвестной базе НДС запирает «Единую» и «Без НДС» (спека
+   * «Строка в смете договора» §3.2), экраны тендера — режимы без своих данных.
    */
-  ownOnly?: boolean;
-  ownOnlyHint?: string;
+  unavailable?: Partial<Record<ComparisonVatMode, string>>;
   onVatMode: (mode: ComparisonVatMode) => void;
   onSingleRate: (rate: string) => void;
 }
@@ -44,8 +44,7 @@ export function VatModeControls({
   vatMode,
   singleRate,
   rateOptions,
-  ownOnly = false,
-  ownOnlyHint,
+  unavailable,
   onVatMode,
   onSingleRate,
 }: VatModeControlsProps) {
@@ -55,7 +54,8 @@ export function VatModeControls({
         <span className={CONTROL_LABEL_CLASS}>НДС</span>
         <div role="group" aria-label="Режим НДС" className={SEGMENTED_GROUP_CLASS}>
           {(Object.keys(VAT_MODE_LABELS) as ComparisonVatMode[]).map((mode) => {
-            const unavailable = ownOnly && mode !== "own";
+            const hint = unavailable?.[mode];
+            const locked = hint !== undefined;
             return (
               <Button
                 key={mode}
@@ -63,8 +63,9 @@ export function VatModeControls({
                 variant="ghost"
                 size="sm"
                 aria-pressed={vatMode === mode}
-                disabled={unavailable}
-                title={unavailable ? ownOnlyHint : undefined}
+                data-label={VAT_MODE_LABELS[mode]}
+                disabled={locked}
+                title={hint}
                 className={cn(
                   SEGMENTED_ITEM_CLASS,
                   vatMode === mode && SEGMENTED_ITEM_ACTIVE_CLASS

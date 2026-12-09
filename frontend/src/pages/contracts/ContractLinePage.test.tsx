@@ -438,6 +438,16 @@ describe("Строка в смете договора — полоса «отк�
     );
   });
 
+  it("после «этап N» стоит ссылка на объект тендера /objects/{id} с его названием", async () => {
+    renderLine(PANEL_LINK);
+    await ready();
+
+    const strip = screen.getByRole("region", { name: "Откуда пришли" });
+    const link = within(strip).getByRole("link", { name: "ЖК Северный" });
+    expect(link).toHaveAttribute("href", "/objects/10");
+    expect(strip.textContent!.indexOf("этап 2")).toBeLessThan(strip.textContent!.indexOf("ЖК Северный"));
+  });
+
   it("в положении панели: «Цены на странице — в том же виде, что в панели.»", async () => {
     renderLine(PANEL_LINK);
     await waitFor(() =>

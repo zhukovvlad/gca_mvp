@@ -4962,7 +4962,13 @@ export interface ContractLineOrigin {
   /** Цена за единицу в режиме НДС ответа; по инфляции не приводится. */
   price: Decimal | null;
   contractor_title: string | null;
-  tender: { id: number; tender_number: string | null; title: string };
+  /** `object` — объект тендера (ссылка в полосе «откуда пришли»). */
+  tender: {
+    id: number;
+    tender_number: string | null;
+    title: string;
+    object: { id: number; title: string };
+  };
   round: { id: number; stage_no: number };
   offer_id: number;
   /** Ставка участника (как `participant.vat_rate` экрана участника). */

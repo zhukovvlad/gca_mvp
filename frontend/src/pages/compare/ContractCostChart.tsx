@@ -646,6 +646,7 @@ export function ContractCostChart({
               variant="ghost"
               size="sm"
               aria-pressed={unit === value}
+              data-label={UNIT_LABELS[value]}
               className={cn(SEGMENTED_ITEM_CLASS, unit === value && SEGMENTED_ITEM_ACTIVE_CLASS)}
               onClick={() => setUnit(value)}
             >

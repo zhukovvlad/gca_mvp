@@ -347,6 +347,25 @@ describe("ContractCostChart — единица диаграммы", () => {
     // DoD 26). Снятие пометки обязано ронять это утверждение.
     expect(screen.getByTestId("cost-chart-deviation-1")).toHaveTextContent("к медиане ₽/м²");
   });
+
+  it("каждый сегмент переключателя единицы несёт data-label, равный тексту кнопки", () => {
+    const cell = makeBucketCell({
+      shown: "150000000.00",
+      shownPerSqm: "150000.00",
+      deviationPct: "15.00",
+    });
+    renderChart(
+      makeComparison({
+        columns: [makeColumn({ contractId: 1, signedDate: "2025-01-01" })],
+        totals: [makeTotalsCell(1, cell)],
+        totalMedian: makeMedian({ value: "130000.00", shownPerSqm: "130000.00" }),
+      })
+    );
+
+    const segments = document.querySelectorAll("[aria-pressed]");
+    expect(segments.length).toBeGreaterThanOrEqual(2);
+    for (const node of segments) expect(node.getAttribute("data-label")).toBe(node.textContent);
+  });
 });
 
 // ---------------------------------------------------------------------------

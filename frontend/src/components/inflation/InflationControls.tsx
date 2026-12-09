@@ -53,6 +53,11 @@ interface InflationControlsProps {
   onToggle: (enabled: boolean) => void;
   onChangeMonth: (month: string) => void;
   /**
+   * Месяц задан не пользователем (экран тендера: месяц этапа). Поле «В ценах»
+   * `disabled`, показывает `value` (`null` — поле пусто), `title` — `hint`.
+   */
+  lockedMonth?: { value: string | null; hint: string };
+  /**
    * Полоса уровней — ВНУТРИ группы, под тремя контролами (макет, `#levels` внутри
    * `fieldset.group`).
    *
@@ -95,6 +100,7 @@ export function InflationControls({
   onSelectSeries,
   onToggle,
   onChangeMonth,
+  lockedMonth,
   children,
 }: InflationControlsProps) {
   const NO_SERIES = "none";
@@ -115,6 +121,7 @@ export function InflationControls({
               size="sm"
               className={cn(SEGMENTED_ITEM_CLASS, !enabled && SEGMENTED_ITEM_ACTIVE_CLASS)}
               aria-pressed={!enabled}
+              data-label="Номинал"
               onClick={() => onToggle(false)}
             >
               Номинал
@@ -125,6 +132,7 @@ export function InflationControls({
               size="sm"
               className={cn(SEGMENTED_ITEM_CLASS, enabled && SEGMENTED_ITEM_ACTIVE_CLASS)}
               aria-pressed={enabled}
+              data-label="Привести"
               // Пока ряд не выбран, приводить нечем: умолчательного ряда не
               // существует, справочник создаётся пустым и рядов может быть
               // несколько (§2.12).
@@ -210,8 +218,9 @@ export function InflationControls({
             id="inflation-target-month"
             type="month"
             className="w-40 bg-surface dark:bg-surface"
-            value={targetMonth}
-            disabled={selectedSeriesId === null}
+            value={lockedMonth ? (lockedMonth.value ?? "") : targetMonth}
+            disabled={selectedSeriesId === null || lockedMonth !== undefined}
+            title={lockedMonth?.hint}
             onChange={(event) => onChangeMonth(event.target.value)}
           />
         </div>

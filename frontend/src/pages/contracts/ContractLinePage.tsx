@@ -360,6 +360,12 @@ export default function ContractLinePage() {
                   : `Тендер «${origin.tender.title}»`}
                 {`, этап ${origin.round.stage_no}`}
               </span>
+              <Link
+                to={`/objects/${origin.tender.object.id}`}
+                className="text-accent-text underline underline-offset-2 hover:text-fg"
+              >
+                {origin.tender.object.title}
+              </Link>
             </p>
           </div>
           <div className="self-start">
@@ -404,8 +410,9 @@ export default function ContractLinePage() {
             vatMode={vatMode}
             singleRate={singleRateParam ?? prices.single_rate}
             rateOptions={prices.rate_options}
-            ownOnly={prices.own_only}
-            ownOnlyHint={OWN_ONLY_HINT}
+            unavailable={
+              prices.own_only ? { single: OWN_ONLY_HINT, net: OWN_ONLY_HINT } : undefined
+            }
             onVatMode={updateVatMode}
             onSingleRate={updateSingleRate}
           />

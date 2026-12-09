@@ -4392,7 +4392,12 @@ export const sampleContractLineOrigin: NonNullable<ContractLine["origin"]> = {
   unit: "Кв. метр",
   price: "3264.11",
   contractor_title: "ООО «Альфа Строй»",
-  tender: { id: 5, tender_number: "101-ТУ", title: "Генеральный подряд" },
+  tender: {
+    id: 5,
+    tender_number: "101-ТУ",
+    title: "Генеральный подряд",
+    object: { id: 10, title: "ЖК Северный" },
+  },
   round: { id: 8, stage_no: 2 },
   offer_id: 31,
   kp_rate: "22",

@@ -120,6 +120,22 @@ describe("Сравнение договоров — переключатель �
   });
 });
 
+describe("Сравнение договоров — ширина сегментов", () => {
+  it("каждый сегмент «Показателя», «НДС» и «Режима» несёт data-label, равный тексту кнопки", async () => {
+    renderCompare();
+    await screen.findByTestId("comparison-caption");
+
+    // Чипы класса объекта — не сегменты (свой класс), поэтому берём три группы по имени.
+    for (const name of ["Показатель", "Режим НДС", "Режим приведения"]) {
+      const segments = within(screen.getByRole("group", { name })).getAllByRole("button");
+      expect(segments.length).toBeGreaterThanOrEqual(2);
+      for (const node of segments) {
+        expect(node.getAttribute("data-label")).toBe(node.textContent);
+      }
+    }
+  });
+});
+
 describe("Сравнение договоров — НДС и ставка в URL (DoD 18)", () => {
   it("режим и ставка восстанавливаются из адреса при заходе", async () => {
     renderCompare(`${SELECTION}&vat_mode=single&single_rate=22.00`);
