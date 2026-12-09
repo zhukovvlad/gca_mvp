@@ -909,8 +909,10 @@ export function zoneQueueHref(chainId: number): string {
  * Подпись цен панели строки. В ставке КП без ставки (база НДС неизвестна) поле «в ставке КП»
  * пусто, и называть такие цифры «без НДС» нельзя: подпись говорит, что базы нет.
  */
-export function priceBasisLabel(view: "net" | "shown", rate: Decimal | null): string {
+export function priceBasisLabel(view: "net" | "shown", rate: Decimal | null, single = false): string {
   if (view === "net") return VAT_NET_LABEL;
+  // «Единая»: и цифры панели, и договоры — в одной ставке, «по ставке КП» к ним не относится.
+  if (single && rate !== null) return `${vatShownLabel(rate)} — единая ставка`;
   return rate === null ? VAT_UNKNOWN_LABEL : `${vatShownLabel(rate)} (договоры — по ставке КП)`;
 }
 

@@ -13,7 +13,7 @@ import {
   usePutAgreed,
   usePutComment,
 } from "@/services/queries";
-import type { Decimal, OurPriceLine, OurPriceLineView } from "@/types/domain";
+import type { AgreedBasis, Decimal, OurPriceLine, OurPriceLineView } from "@/types/domain";
 
 import { formatMoney, formatUnitPrice, pick, priceUnitLabel, type VatView } from "./money";
 import {
@@ -45,6 +45,7 @@ export interface ExportBlockProps {
   comment: OurPriceLineView["comment"];
   /** Правка решений — только `admin`; у остальных те же значения без полей и кнопок. */
   canEdit: boolean;
+  /** `shown` — «Своя ставка» и «Единая» (блок всё равно в ставке КП), `net` — «Без НДС». */
   vatView: VatView;
   /** Ставка КП; `null` — база НДС неизвестна, ввод только нетто. */
   vatRate: Decimal | null;
@@ -76,8 +77,22 @@ function targetLabel(line: OurPriceLine): string {
  * Блок «В файл подрядчику» (спека 4б §2.14, упрощения каталога §2.11): крупно число, которое уйдёт в
  * выгрузку, и откуда оно, затем «Договорились» и комментарий для подрядчика. Сохранение — явной
  * кнопкой; отказ уровня поля стоит у поля, а не тостом. Цель выбирается карточками в разделе «Сравнение».
+ *
+ * Блок всегда в ставке КП (спека tender-controls §3.4): файл подрядчику ставки показа не знает, поэтому
+ * источники цифр — `file_ours`, `export_agreed`, `export_nominal`, `export_kp_unit_nominal`, а не поля
+ * экрана в единой ставке. Состояние (черновики) живёт под ключом строки: открыта другая строка — поле пустое.
  */
-export function ExportBlock({
+export function ExportBlock(props: ExportBlockProps) {
+  return <ExportBlockBody key={props.line.position_item_id} {...props} />;
+}
+
+/** Черновик «Договорились»: текст и база, в которой он набран (фиксируется при первом изменении поля). */
+interface AgreedDraft {
+  text: string;
+  basis: AgreedBasis;
+}
+
+function ExportBlockBody({
   tenderId,
   roundId,
   offerId,
@@ -100,19 +115,25 @@ export function ExportBlock({
   const putComment = usePutComment(tenderId, roundId, offerId);
   const deleteComment = useDeleteComment(tenderId, roundId, offerId);
 
-  const [agreedDraft, setAgreedDraft] = useState<string | null>(null);
+  const [agreedDraft, setAgreedDraft] = useState<AgreedDraft | null>(null);
   const [agreedError, setAgreedError] = useState<string | null>(null);
   const [commentDraft, setCommentDraft] = useState<string | null>(null);
   const [commentError, setCommentError] = useState<string | null>(null);
 
-  const agreedPrice = line.agreed === null ? null : pick(line.agreed, basis);
+  // Решение в ставке КП (`export_agreed`): `agreed` идёт в ставке показа и в блок не попадает.
+  const agreedPrice = line.export_agreed === null ? null : pick(line.export_agreed, basis);
   const agreedSaved = agreedPrice === null ? "" : inputText(agreedPrice);
-  const agreedText = agreedDraft ?? agreedSaved;
+  const agreedText = agreedDraft?.text ?? agreedSaved;
   const agreedValue = normalizeInput(agreedText);
   const agreedBusy = putAgreed.isPending || deleteAgreed.isPending;
+  // «Есть правка» — в базе черновика, а не текущего режима: переключение режима черновик не трогает.
+  const savedPriceInDraftBasis = agreedDraft === null ? null : pick(line.export_agreed, agreedDraft.basis);
+  const savedInDraftBasis = savedPriceInDraftBasis === null ? "" : inputText(savedPriceInDraftBasis);
   // Пустое поле у строки без решения — не правка: удалять нечего.
   const agreedDirty =
-    agreedDraft !== null && agreedDraft !== agreedSaved && !(agreedValue === "" && line.agreed === null);
+    agreedDraft !== null &&
+    agreedDraft.text !== savedInDraftBasis &&
+    !(agreedValue === "" && line.export_agreed === null);
 
   const commentSaved = comment.text ?? "";
   const commentText = commentDraft ?? commentSaved;
@@ -130,8 +151,8 @@ export function ExportBlock({
       onSuccess: () => setAgreedDraft(null),
       onError: fieldError(setAgreedError),
     };
-    if (agreedValue === "") deleteAgreed.mutate({ positionItemId }, done);
-    else putAgreed.mutate({ positionItemId, value: agreedValue, basis }, done);
+    if (agreedValue === "" || agreedDraft === null) deleteAgreed.mutate({ positionItemId }, done);
+    else putAgreed.mutate({ positionItemId, value: agreedValue, basis: agreedDraft.basis }, done);
   };
 
   const saveComment = () => {
@@ -155,12 +176,17 @@ export function ExportBlock({
     saveAgreed();
   };
 
-  const agreedCaption = agreedLabel(line.unit, shownRate !== null ? vatShownLabel(shownRate) : VAT_NET_LABEL);
+  // Подпись поля называет базу черновика, пока он есть; иначе — базу блока.
+  const captionBasis = agreedDraft?.basis ?? basis;
+  const agreedCaption = agreedLabel(
+    line.unit,
+    captionBasis === "shown" && vatRate !== null ? vatShownLabel(vatRate) : VAT_NET_LABEL
+  );
 
   // В файл идёт договорённое число, если оно есть, иначе наша расценка; источник называет, откуда оно.
   const fileNumber = agreedPrice ?? ours;
   const source =
-    line.agreed !== null
+    line.export_agreed !== null
       ? line.file_ours !== null
         ? EXPORT_SOURCE.agreedOverTarget
         : EXPORT_SOURCE.agreedManual
@@ -172,12 +198,12 @@ export function ExportBlock({
   // Справочная цель: «Источник» файла называет договор, раздел и пересчёт (спека §2.15).
   const reference = line.choice !== null && line.choice.active && line.choice.kind === "reference" ? line.choice : null;
   const refRow = reference?.reference ?? null;
-  const quoted = refRow === null ? null : pick(refRow.nominal, basis);
+  const quoted = refRow === null ? null : pick(refRow.export_nominal, basis);
   // Как в файле (`price_in_kp_unit(номинал, N)`): номинал ÷ точное N, а не цена после инфляции.
-  const convertedPrice = refRow === null ? null : pick(refRow.kp_unit_nominal, basis);
+  const convertedPrice = refRow === null ? null : pick(refRow.export_kp_unit_nominal, basis);
   const vatLabel = shownRate !== null ? vatShownLabel(shownRate) : VAT_NET_LABEL;
   const referenceSource =
-    line.agreed !== null || reference === null || refRow === null
+    line.export_agreed !== null || reference === null || refRow === null
       ? null
       : refExportSource({
           object: refRow.contract.object_title,
@@ -198,7 +224,7 @@ export function ExportBlock({
                   converted: convertedPrice === null ? null : formatUnitPrice(convertedPrice),
                 },
         });
-  const sourceNote = line.agreed !== null ? null : ours === null ? EXPORT_NOTHING_NOTE : EXPORT_OURS_NOTE;
+  const sourceNote = line.export_agreed !== null ? null : ours === null ? EXPORT_NOTHING_NOTE : EXPORT_OURS_NOTE;
 
   return (
     <div data-testid="export-block" className="space-y-4 text-sm">
@@ -235,7 +261,9 @@ export function ExportBlock({
                 placeholder={AGREED_PLACEHOLDER}
                 aria-invalid={agreedError !== null || undefined}
                 onChange={(event) => {
-                  setAgreedDraft(event.target.value);
+                  // База черновика — база блока в момент первого изменения поля; дальше она не меняется.
+                  const text = event.target.value;
+                  setAgreedDraft((draft) => ({ text, basis: draft?.basis ?? basis }));
                   setAgreedError(null);
                 }}
                 onKeyDown={onAgreedKey}

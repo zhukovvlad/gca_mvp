@@ -65,6 +65,7 @@ import {
   notLatestNote,
   panelHref,
   panelNote,
+  type PanelPosition,
   pricesCaption,
   rateText,
 } from "./contractLineCopy";
@@ -103,10 +104,7 @@ export default function ContractLinePage() {
   const seriesIdParam = searchParams.get("inflation_series_id");
   const targetMonthParam = searchParams.get("target_month");
   const kpLineParam = parseId(searchParams.get("kp_line"));
-  const panelVatRaw = searchParams.get("panel_vat");
-  const panelVat: "shown" | "net" | null =
-    panelVatRaw === "shown" || panelVatRaw === "net" ? panelVatRaw : null;
-  const panelInflation = parseId(searchParams.get("panel_inflation"));
+  const panel = readPanelPosition(searchParams);
 
   const [selectedSeriesId, setSelectedSeriesId] = useState<number | null>(parseId(seriesIdParam));
 
@@ -218,8 +216,7 @@ export default function ContractLinePage() {
         contractId={contractIdNum}
         positionItemId={positionIdNum}
         searchParams={searchParams}
-        panelVat={panelVat}
-        panelInflation={panelInflation}
+        panel={panel}
       />
     );
   }
@@ -377,8 +374,7 @@ export default function ContractLinePage() {
                   offer_id: origin.offer_id,
                   kp_line_id: origin.kp_line_id,
                 },
-                panelVat,
-                panelInflation
+                panel
               )}
               // Фон — `surface`, как `.btn` макета: у `outline` фон страницы, и на зелёной
               // полосе светлой темы кнопка терялась.
@@ -391,14 +387,15 @@ export default function ContractLinePage() {
             data-testid="line-origin-note"
             className="col-span-full min-h-[21px] truncate border-t border-accent-border pt-2.5 text-[12.5px] text-fg-secondary"
           >
-            {isSameAsPanel(line, panelVat, panelInflation)
+            {isSameAsPanel(line, panel)
               ? NOTE_SAME_AS_PANEL
               : panelNote(
-                  panelVat,
+                  panel.vat,
                   origin,
-                  panelInflation === null
+                  panel.inflation === null
                     ? null
-                    : (seriesNameOf(panelInflation) ?? `ряд № ${panelInflation}`)
+                    : (seriesNameOf(panel.inflation) ?? `ряд № ${panel.inflation}`),
+                  panel.rate
                 )}
           </p>
         </section>
@@ -444,26 +441,51 @@ export default function ContractLinePage() {
   );
 }
 
-/** Положение страницы совпадает с положением панели (спека §3.4). */
-function isSameAsPanel(
-  line: ContractLine,
-  panelVat: "shown" | "net" | null,
-  panelInflation: number | null
-): boolean {
+const PANEL_RATE_RE = /^\d+(\.\d+)?$/;
+
+/**
+ * Положение панели из `panel_*` адреса (спека tender-controls §3.5): `panel_vat` — `own` / `single` / `net`
+ * (старое `shown` — это `own`), `panel_rate` — единая ставка адреса панели, `panel_series` — выбранный ряд
+ * (у старой ссылки без него — ряд из `panel_inflation`), `panel_inflation` — ряд при «Привести».
+ */
+function readPanelPosition(searchParams: URLSearchParams): PanelPosition {
+  const vatRaw = searchParams.get("panel_vat");
+  const vat: PanelPosition["vat"] =
+    vatRaw === "shown" || vatRaw === "own" ? "own" : vatRaw === "single" || vatRaw === "net" ? vatRaw : null;
+  const rateRaw = searchParams.get("panel_rate");
+  const inflation = parseId(searchParams.get("panel_inflation"));
+  return {
+    vat,
+    rate: rateRaw !== null && PANEL_RATE_RE.test(rateRaw) ? rateRaw : null,
+    series: parseId(searchParams.get("panel_series")) ?? inflation,
+    inflation,
+  };
+}
+
+/**
+ * Положение страницы совпадает с положением панели (спека §3.4, tender-controls §3.5): `own` — страница в
+ * `single` со ставкой КП, `single` — страница в `single` с той же ставкой, иначе — «Без НДС»; ряд и месяц
+ * те же. Ставки сравниваются числом: `20` и `20.00` — одна ставка.
+ */
+function isSameAsPanel(line: ContractLine, panel: PanelPosition): boolean {
   const { origin, prices, inflation } = line;
   if (origin === null) return false;
+  const sameRate = (rate: string | null) =>
+    prices.vat_mode === "single" &&
+    rate !== null &&
+    prices.single_rate !== null &&
+    compareDecimalStrings(rate, prices.single_rate) === 0;
   const vatSame =
-    panelVat === "shown"
-      ? prices.vat_mode === "single" &&
-        origin.kp_rate !== null &&
-        prices.single_rate !== null &&
-        compareDecimalStrings(origin.kp_rate, prices.single_rate) === 0
-      : prices.vat_mode === "net";
+    panel.vat === "own"
+      ? sameRate(origin.kp_rate)
+      : panel.vat === "single"
+        ? sameRate(panel.rate)
+        : prices.vat_mode === "net";
   const inflationSame =
-    panelInflation === null
+    panel.inflation === null
       ? inflation === null
       : inflation !== null &&
-        inflation.series_id === panelInflation &&
+        inflation.series_id === panel.inflation &&
         origin.target_month === inflation.target_month;
   return vatSame && inflationSame;
 }
@@ -614,15 +636,13 @@ function LineError({
   contractId,
   positionItemId,
   searchParams,
-  panelVat,
-  panelInflation,
+  panel,
 }: {
   error: unknown;
   contractId: number;
   positionItemId: number;
   searchParams: URLSearchParams;
-  panelVat: "shown" | "net" | null;
-  panelInflation: number | null;
+  panel: PanelPosition;
 }) {
   const code = apiErrorCode(error);
   const cardLink = (
@@ -642,7 +662,7 @@ function LineError({
             <div className="flex flex-wrap justify-center gap-2">
               {returnTo && (
                 <Link
-                  to={panelHref(returnTo, panelVat, panelInflation)}
+                  to={panelHref(returnTo, panel)}
                   className={buttonVariants({ variant: "default" })}
                 >
                   {BACK_TO_PANEL}
@@ -659,8 +679,7 @@ function LineError({
   if (code === "kp_line_not_found") {
     const next = new URLSearchParams(searchParams);
     next.delete("kp_line");
-    next.delete("panel_vat");
-    next.delete("panel_inflation");
+    for (const key of ["panel_vat", "panel_rate", "panel_series", "panel_inflation"]) next.delete(key);
     const query = next.toString();
     return (
       <div className="container-page py-8">

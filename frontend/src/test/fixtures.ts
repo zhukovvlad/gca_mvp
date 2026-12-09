@@ -92,6 +92,7 @@ import type {
   WorkType,
   ZoneChainInfo,
 } from "@/types/domain";
+import type { Position } from "@/pages/tenders/our-price/ourPriceScreen";
 
 export const sampleAdminUsers: AdminUser[] = [
   { id: 1, email: "a.petrov@example.com", role: "admin", is_active: true, created_at: "2026-08-01T10:00:00Z" },
@@ -3160,6 +3161,11 @@ export function ourPriceLineFixture(overrides: Partial<OurPriceLine> = {}): OurP
     target_kind: "lowest",
     choice: null,
     agreed: null,
+    // Решение в ставке КП: без явного значения повторяет `agreed` (ставка показа равна ставке КП).
+    export_agreed:
+      overrides.agreed === undefined || overrides.agreed === null
+        ? null
+        : { net: overrides.agreed.net, shown: overrides.agreed.shown },
     comment_kind: null,
     manual_rung: null,
     file_ours: pair("1000", "1220"),
@@ -3395,7 +3401,12 @@ export function ourPriceTreeOfferFixture(): OurPriceOffer {
 
 /** Панель строки: договоры выбранной ступени (без `rung` — автоматической). */
 export function ourPriceLineViewFixture(
-  opts: { lineState?: OurPriceLineState; rung?: { level: RungLevel; scope: RungScope } | null } = {}
+  opts: {
+    lineState?: OurPriceLineState;
+    rung?: { level: RungLevel; scope: RungScope } | null;
+    /** Эхо единой ставки запроса, как пришла. */
+    singleRate?: string | null;
+  } = {}
 ): OurPriceLineView {
   const rung = opts.rung ?? null;
   return {
@@ -3434,6 +3445,7 @@ export function ourPriceLineViewFixture(
     zone_chain: null,
     comment: { kind: "template", text: KP_FILE_TEMPLATE_TEXT, template_text: KP_FILE_TEMPLATE_TEXT },
     rule: null,
+    single_rate: opts.singleRate ?? null,
   };
 }
 
@@ -3738,6 +3750,14 @@ export function agreedFixture(overrides: Partial<NonNullable<OurPriceLine["agree
   };
 }
 
+/**
+ * Положение экрана, с которым открывают панель строки (`LineSheet`): по умолчанию «Без НДС», без единой
+ * ставки и без ряда. `own` — «Своя ставка», `single` — «Единая» (ставка — `singleRate`).
+ */
+export function panelPosition(overrides: Partial<Position> = {}): Position {
+  return { vatMode: "net", singleRate: null, seriesId: null, adjust: false, ...overrides };
+}
+
 /** Предпросмотр: глава, строка со своим комментарием, строка в разборе, строка без цены. */
 export function kpFilePreviewFixture(opts: { withInflation?: boolean } = {}): KpFilePreview {
   const withInflation = opts.withInflation ?? true;
@@ -3869,6 +3889,8 @@ export function refRowFixture(overrides: Partial<RefRow> = {}): RefRow {
     needs_conversion: false,
     conversion: null,
     kp_unit_nominal: null,
+    export_nominal: overrides.nominal ?? pair("8372.92", "10215.96"),
+    export_kp_unit_nominal: overrides.kp_unit_nominal ?? null,
     no_conversion_reason: null,
     kp_unit_price: pair("8372.92", "10215.96"),
     deviation_pct: "182.4",
@@ -3979,7 +4001,7 @@ export function referenceSearchFixture(
   rows: ReferenceSearchRow[],
   overrides: Partial<ReferenceSearchResult> = {}
 ): ReferenceSearchResult {
-  return { rows, total_lines: rows.length, truncated: false, ...overrides };
+  return { rows, total_lines: rows.length, truncated: false, single_rate: null, ...overrides };
 }
 
 /** Действующая справочная цель строки: по умолчанию из поиска, без пересчёта, подсказок нет. */

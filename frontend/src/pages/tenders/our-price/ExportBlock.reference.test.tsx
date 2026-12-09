@@ -87,6 +87,27 @@ describe("блок «В файл подрядчику»: справочная ц
     expect(screen.getByTestId("export-reference-source")).toHaveTextContent("10 215,96 ₽ за м3 с НДС 22 %");
   });
 
+  it("A5.3: при единой ставке 20 % цитата и цена в единице КП — из export_* (ставка КП 22 %), а не из nominal (20 %)", () => {
+    renderBlock(
+      referenceChoiceFixture({
+        origin: "link",
+        reference: refLinkRowFixture({
+          nominal: { net: "1107.24", shown: "1328.69" },
+          export_nominal: { net: "1107.24", shown: "1350.83" },
+          kp_unit_nominal: { net: "11072.40", shown: "13286.88" },
+          export_kp_unit_nominal: { net: "11072.40", shown: "13508.33" },
+        }),
+        conversion: { method: "link", link_id: 41, factor: "0.100", factor_shown: "0,1", basis: "толщина 100 мм" },
+      }),
+      { vatView: "shown" }
+    );
+    const source = screen.getByTestId("export-reference-source");
+    expect(source).toHaveTextContent("1 350,83 ₽ за м2 с НДС 22 %");
+    expect(source).toHaveTextContent("13 508,33 ₽ за м3 с НДС 22 %");
+    expect(source).not.toHaveTextContent("1 328,69");
+    expect(source).not.toHaveTextContent("13 286,88");
+  });
+
   it("«Договорились» перекрывает цель: источника справочной цели нет", () => {
     renderBlock(referenceChoiceFixture(), { line: { agreed: agreedFixture() } });
     expect(screen.queryByTestId("export-reference-source")).not.toBeInTheDocument();

@@ -3349,7 +3349,8 @@ export function useOurPriceLine(
   rung: { level: RungLevel; scope: RungScope } | null,
   seriesId: number | null,
   singleRate: string | null,
-  ignore: number[] | null = null
+  ignore: number[] | null = null,
+  opts?: { enabled?: boolean }
 ) {
   const queryKey = qk.tenders.ourPriceLine(
     tenderId,
@@ -3368,7 +3369,7 @@ export function useOurPriceLine(
       tendersApi
         .ourPriceLine(tenderId, roundId, offerId, positionItemId as number, rung, seriesId, singleRate, ignore)
         .then((response) => fetched(response, singleRate, seriesId)),
-    enabled: positionItemId !== null,
+    enabled: positionItemId !== null && (opts?.enabled ?? true),
     retry: false,
     // Хвост ключа - ступень, область, ряд, правило и ставка: смена любого из них держит старые цифры под серым слоем.
     placeholderData: (previous, previousQuery) =>

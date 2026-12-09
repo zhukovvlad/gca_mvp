@@ -16,6 +16,7 @@ import {
   referenceSearchFixture,
   referenceSearchRowFixture,
   ourPriceLineFixture,
+  panelPosition,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
@@ -32,8 +33,7 @@ const baseProps: LineSheetProps = {
   roundId: OUR_PRICE_ROUND_ID,
   offerId: OUR_PRICE_OFFER_ID,
   positionItemId: OUR_PRICE_LINE_ID,
-  seriesId: null,
-  vat: "net",
+  position: panelPosition(),
   vatRate: null,
   onClose: () => {},
 };
@@ -88,7 +88,7 @@ describe("поиск по договорам: поле и запрос", () => {
 
   it("ряд ИПЦ экрана уходит в запрос", async () => {
     serve();
-    renderSheet(ADMIN, { seriesId: 7 });
+    renderSheet(ADMIN, { position: panelPosition({ seriesId: 7, adjust: true }) });
     await search("подготовка");
     await waitFor(() => expect(asked()).toHaveLength(1));
     expect(asked()[0].get("inflation_series_id")).toBe("7");

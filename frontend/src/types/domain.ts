@@ -4097,6 +4097,11 @@ export interface OurPriceLine {
   choice: TargetChoice | null;
   /** «Договорились» по строке (спека 4б §2.3); `null` - решения нет. */
   agreed: AgreedValue | null;
+  /**
+   * То же решение парой в ставке КП (спека tender-controls §2.4): блок выгрузки и «Договорились» берут его,
+   * а не `agreed`, который идёт в ставке показа. `null` - решения нет.
+   */
+  export_agreed: MoneyPair | null;
   /** Чей комментарий у строки: свой, шаблонный или никакого. Текст отдаёт только панель. */
   comment_kind: CommentKind | null;
   /** Ручная ступень (спека 4б §2.5); `null` - ступень автоматическая. */
@@ -4163,6 +4168,9 @@ export interface RefRow {
   conversion: RefConversion;
   /** Номинал в единице КП: номинал ÷ точное `N` (как в файле); `null` - пересчёта нет. */
   kp_unit_nominal: MoneyPair | null;
+  /** Номинал и номинал в единице КП в ставке КП: источник числа блока выгрузки (не зависят от единой ставки). */
+  export_nominal: MoneyPair;
+  export_kp_unit_nominal: MoneyPair | null;
   no_conversion_reason: string | null;
   kp_unit_price: MoneyPair | null;
   deviation_pct: Decimal | null;
@@ -4270,6 +4278,8 @@ export interface ReferenceSearchResult {
   rows: ReferenceSearchRow[];
   total_lines: number;
   truncated: boolean;
+  /** Единая ставка запроса, как пришла; `null` без параметра. */
+  single_rate: Decimal | null;
 }
 
 export type ReferenceUnits = "all" | "kp";
@@ -4397,6 +4407,8 @@ export interface OurPriceLineView {
   comment: { kind: CommentKind | null; text: string | null; template_text: string | null };
   /** `null` — переключателей нет (системная строка, комплект, строка без лестницы); спека А12 §4.1. */
   rule: LineRule | null;
+  /** Единая ставка запроса, как пришла (эхо: `"20"`); `null` без параметра. */
+  single_rate: Decimal | null;
 }
 
 // ---------------------------------------------------------------------------

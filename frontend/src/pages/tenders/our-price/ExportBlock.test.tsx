@@ -38,17 +38,17 @@ const DECISIONS = `/our-price/offers/${OUR_PRICE_OFFER_ID}/lines/${OUR_PRICE_LIN
 
 const templateComment: Comment = { kind: "template", text: KP_FILE_TEMPLATE_TEXT, template_text: KP_FILE_TEMPLATE_TEXT };
 
-function renderBlock(
-  opts: {
-    line?: Partial<OurPriceLine>;
-    comment?: Comment;
-    canEdit?: boolean;
-    vatView?: "net" | "shown";
-    vatRate?: string | null;
-  } = {}
-) {
+interface BlockOpts {
+  line?: Partial<OurPriceLine>;
+  comment?: Comment;
+  canEdit?: boolean;
+  vatView?: "net" | "shown";
+  vatRate?: string | null;
+}
+
+function blockElement(opts: BlockOpts = {}) {
   const rate = opts.vatRate === undefined ? "22.00" : opts.vatRate;
-  return renderWithProviders(
+  return (
     <ExportBlock
       tenderId={OUR_PRICE_TENDER_ID}
       roundId={OUR_PRICE_ROUND_ID}
@@ -58,9 +58,12 @@ function renderBlock(
       canEdit={opts.canEdit ?? true}
       vatView={opts.vatView ?? "net"}
       vatRate={rate}
-    />,
-    opts.canEdit === false ? { initialUser: MEMBER } : {}
+    />
   );
+}
+
+function renderBlock(opts: BlockOpts = {}) {
+  return renderWithProviders(blockElement(opts), opts.canEdit === false ? { initialUser: MEMBER } : {});
 }
 
 const decisions = () => handlerState.kpFileRequests.filter((r) => r.kind === "decision");
@@ -363,5 +366,108 @@ describe("права", () => {
     renderBlock({ canEdit: false, comment: { kind: null, text: null, template_text: null } });
     expect(screen.getByTestId("agreed-value")).toHaveTextContent(AGREED_PLACEHOLDER);
     expect(screen.getByTestId("comment-text")).toHaveTextContent(COMMENT_PLACEHOLDER);
+  });
+});
+
+describe("черновик договорной цены: база, сравнение, смена строки (A5.1-A5.3)", () => {
+  const body = () => decisions()[0].body;
+  // Сохранено 100 нетто (122 в ставке КП 22 %); показ «Единая 20 %» даёт `agreed` 120.
+  const saved100 = {
+    agreed: agreedFixture({ net: "100", shown: "120" }),
+    export_agreed: { net: "100", shown: "122" },
+  };
+
+  it("A5.1: набрано при «Единая 20 %» (база shown), «Без НДС», «Своя ставка» — PUT с basis=shown и введённым числом", async () => {
+    const view = renderBlock({ vatView: "shown" });
+    await userEvent.type(agreedField(), "122");
+    view.rerender(blockElement({ vatView: "net" }));
+    expect(agreedField()).toHaveValue("122");
+    view.rerender(blockElement({ vatView: "shown" }));
+    await userEvent.click(screen.getByTestId("agreed-save"));
+    await waitFor(() => expect(decisions()).toHaveLength(1));
+    expect(body()).toEqual({ value: "122", basis: "shown" });
+  });
+
+  it("A5.1: набрано при «Без НДС», переключено на «Единая» — PUT с basis=net", async () => {
+    const view = renderBlock({ vatView: "net" });
+    await userEvent.type(agreedField(), "100");
+    view.rerender(blockElement({ vatView: "shown" }));
+    await userEvent.click(screen.getByTestId("agreed-save"));
+    await waitFor(() => expect(decisions()).toHaveLength(1));
+    expect(body()).toEqual({ value: "100", basis: "net" });
+  });
+
+  it("A5.1: сохранено 100 нетто (122 в ставке КП), «Своя ставка» набрано 100.00, переключено на «Без НДС» — «Сохранить» доступна, PUT basis=shown", async () => {
+    const view = renderBlock({ vatView: "shown", line: saved100 });
+    expect(agreedField()).toHaveValue("122.00");
+    await userEvent.clear(agreedField());
+    await userEvent.type(agreedField(), "100.00");
+    view.rerender(blockElement({ vatView: "net", line: saved100 }));
+    // В «Без НДС» сохранено ровно 100.00, но черновик набран в базе shown: с 122.00 он различается.
+    expect(screen.getByTestId("agreed-save")).toBeEnabled();
+    await userEvent.click(screen.getByTestId("agreed-save"));
+    await waitFor(() => expect(decisions()).toHaveLength(1));
+    expect(body()).toEqual({ value: "100.00", basis: "shown" });
+  });
+
+  it("A5.1: черновик, равный сохранённому в своей базе, не правка — и при другом режиме", async () => {
+    const view = renderBlock({ vatView: "shown", line: saved100 });
+    await userEvent.type(agreedField(), "0");
+    await userEvent.type(agreedField(), "{Backspace}");
+    view.rerender(blockElement({ vatView: "net", line: saved100 }));
+    expect(screen.getByTestId("agreed-save")).toBeDisabled();
+  });
+
+  it("A5.1: подпись поля называет базу черновика, а не текущий режим; без черновика — режим", async () => {
+    const view = renderBlock({ vatView: "shown" });
+    expect(screen.getByLabelText("Договорились, м2, с НДС 22 %")).toBeInTheDocument();
+    await userEvent.type(agreedField(), "5");
+    view.rerender(blockElement({ vatView: "net" }));
+    expect(screen.getByLabelText("Договорились, м2, с НДС 22 %")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Договорились, м2, без НДС")).not.toBeInTheDocument();
+  });
+
+  it("A5.1: после записи черновик сбрасывается — подпись и база снова по режиму", async () => {
+    const view = renderBlock({ vatView: "shown" });
+    await userEvent.type(agreedField(), "122");
+    await userEvent.click(screen.getByTestId("agreed-save"));
+    await waitFor(() => expect(decisions()).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId("agreed-save")).toBeDisabled());
+    view.rerender(blockElement({ vatView: "net" }));
+    expect(screen.getByLabelText("Договорились, м2, без НДС")).toBeInTheDocument();
+  });
+
+  it("A5.2: черновик набран, открыта другая строка — поле новой строки без черновика", async () => {
+    const view = renderBlock({ vatView: "shown" });
+    await userEvent.type(agreedField(), "122");
+    view.rerender(blockElement({ vatView: "shown", line: { position_item_id: OUR_PRICE_LINE_ID + 1 } }));
+    expect(agreedField()).toHaveValue("");
+    expect(screen.getByTestId("agreed-save")).toBeDisabled();
+  });
+
+  it("A5.3 (критерий 5б): при «Единая 20 %» блок берёт export_agreed в ставке КП (22 %), а не agreed (20 %)", () => {
+    renderBlock({
+      vatView: "shown",
+      line: {
+        agreed: agreedFixture({ net: "1000", shown: "1200" }),
+        export_agreed: { net: "1000", shown: "1220" },
+      },
+    });
+    expect(screen.getByTestId("export-ours")).toHaveTextContent("1 220,00");
+    expect(screen.getByTestId("export-ours")).not.toHaveTextContent("1 200,00");
+    expect(agreedField()).toHaveValue("1220.00");
+    expect(screen.getByLabelText("Договорились, м2, с НДС 22 %")).toBeInTheDocument();
+  });
+
+  it("A5.3: у наблюдателя без правки значение «Договорились» — тоже из export_agreed", () => {
+    renderBlock({
+      canEdit: false,
+      vatView: "shown",
+      line: {
+        agreed: agreedFixture({ net: "1000", shown: "1200" }),
+        export_agreed: { net: "1000", shown: "1220" },
+      },
+    });
+    expect(screen.getByTestId("agreed-value")).toHaveTextContent("1 220,00");
   });
 });

@@ -1538,21 +1538,29 @@ describe("параметр line: открытая строка живёт в а�
     expect(screen.getByTestId("offer-page")).not.toHaveAttribute("data-open-line");
   });
 
-  it("отказ приведения: панель идёт без ряда, и ссылка аналога «Открыть в смете» — тоже без inflation_series_id", async () => {
+  it("отказ приведения: панель получает свой отказ и идёт без ряда, ссылка аналога «Открыть в смете» — тоже без inflation_series_id", async () => {
     handlerState.ourPriceRefusal = "amendment_date_missing";
     server.use(
-      http.get("/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId/lines/:positionItemId", () =>
-        HttpResponse.json({
+      http.get("/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId/lines/:positionItemId", ({ request }) => {
+        // Как сервер: с рядом приведение отказывает, без ряда — номинальные цифры.
+        if (new URL(request.url).searchParams.has("inflation_series_id")) {
+          return HttpResponse.json(
+            { detail: { code: "amendment_date_missing", message: "У допсоглашения нет даты.", estimate_ids: [9001] } },
+            { status: 422 }
+          );
+        }
+        return HttpResponse.json({
           ...ourPriceLineViewFixture(),
           line: workLineFixture({ position_item_id: 5001 }),
           analogs: [ourPriceAnalogFixture({ analog_id: 8001, contract_id: 14 })],
-        })
-      )
+        });
+      })
     );
     renderPage("?inflation=3&line=5001");
     await loaded();
     const analog = await screen.findByTestId("analog-8001");
     const href = within(analog).getByRole("link", { name: /Открыть в смете/ }).getAttribute("href");
-    expect(href).toBe("/contracts/14/lines/8001?vat_mode=net&panel_vat=net&kp_line=5001");
+    // Показаны номинальные цифры: ряда в запросе страницы строки нет; выбор «Привести» с рядом 3 для возврата остаётся.
+    expect(href).toBe("/contracts/14/lines/8001?vat_mode=net&panel_vat=net&panel_series=3&panel_inflation=3&kp_line=5001");
   });
 });

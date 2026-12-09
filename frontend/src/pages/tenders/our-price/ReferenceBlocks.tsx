@@ -35,7 +35,9 @@ export interface ReferencePanelProps {
   tenderId: number;
   roundId: number;
   offerId: number;
+  /** Ряд и единая ставка показанных цифр панели: поиск и запись цели идут с ними. */
   seriesId: number | null;
+  singleRate: string | null;
   data: OurPriceLineView;
   vat: VatView;
   /** Запись цели и диалог выбора — только `admin`; остальные видят блоки и поиск без кнопок. */
@@ -47,12 +49,30 @@ export interface ReferencePanelProps {
  * зоне»), блок Г (семья по связи), «Найти в договорах» и диалог выбора справочной цели. У системы ничего
  * этого нет. Запись цели идёт под серым слоем панели: у неё тот же ключ мутации, что у решений 4б.
  */
-export function ReferencePanel({ tenderId, roundId, offerId, seriesId, data, vat, canEdit }: ReferencePanelProps) {
+export function ReferencePanel({
+  tenderId,
+  roundId,
+  offerId,
+  seriesId,
+  singleRate,
+  data,
+  vat,
+  canEdit,
+}: ReferencePanelProps) {
   const { line } = data;
   const [committed, setCommitted] = useState("");
   const [units, setUnits] = useState<ReferenceUnits>("all");
   const [target, setTarget] = useState<ReferenceTarget | null>(null);
-  const search = useReferenceSearch(tenderId, roundId, offerId, line.position_item_id, committed, units, seriesId, null);
+  const search = useReferenceSearch(
+    tenderId,
+    roundId,
+    offerId,
+    line.position_item_id,
+    committed,
+    units,
+    seriesId,
+    singleRate
+  );
   const put = usePutReferenceTarget(tenderId, roundId, offerId, seriesId);
   if (line.kind !== "work") return null;
 
@@ -126,7 +146,7 @@ export function ReferencePanel({ tenderId, roundId, offerId, seriesId, data, vat
           onSearch={setCommitted}
           onUnits={setUnits}
           search={{ data: search.data?.response, isFetching: search.isFetching, isError: search.isError, error: search.error }}
-          vat={vat}
+          vat={searchView(vat, search.data?.sent.singleRate ?? null)}
           kpUnit={kpUnit}
           canChoose={canEdit}
           busy={put.isPending}
@@ -155,6 +175,11 @@ export function ReferencePanel({ tenderId, roundId, offerId, seriesId, data, vat
       )}
     </>
   );
+}
+
+/** Выдача поиска, посчитанная в единой ставке, — в поле `shown`, как бы ни называлось положение панели. */
+function searchView(vat: VatView, answeredRate: string | null): VatView {
+  return answeredRate !== null ? "shown" : vat;
 }
 
 function linkTitle(group: ReferenceLinkGroup, kpUnit: string | null): string {

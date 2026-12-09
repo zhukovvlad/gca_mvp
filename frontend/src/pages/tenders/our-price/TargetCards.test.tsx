@@ -12,6 +12,7 @@ import {
   OUR_PRICE_ROUND_ID,
   OUR_PRICE_TENDER_ID,
   ourPriceAnalogFixture,
+  panelPosition,
   workLineFixture,
   workLineViewFixture,
 } from "@/test/fixtures";
@@ -353,8 +354,7 @@ function renderPanel(make: () => ReturnType<typeof workLineViewFixture>, seriesI
       roundId={OUR_PRICE_ROUND_ID}
       offerId={OUR_PRICE_OFFER_ID}
       positionItemId={OUR_PRICE_LINE_ID}
-      seriesId={seriesId}
-      vat="net"
+      position={panelPosition({ seriesId, adjust: seriesId !== null })}
       vatRate={null}
       onClose={() => {}}
     />,

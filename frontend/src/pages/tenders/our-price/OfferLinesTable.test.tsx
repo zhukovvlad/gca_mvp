@@ -612,6 +612,21 @@ describe("решения 4б в строках таблицы", () => {
     expect(screen.getByTestId("agreed-1")).toHaveTextContent("договорились 1 506,17");
   });
 
+  it("A5.3 (критерий 5б): «Единая 20 %» — метка «договорились» из agreed (20 %), а не из export_agreed (ставка КП 22 %)", () => {
+    renderTable(
+      [
+        line(1, {
+          agreed: agreedFixture({ net: "1000", shown: "1200" }),
+          export_agreed: { net: "1000", shown: "1220" },
+        }),
+      ],
+      { vat: "shown" }
+    );
+    const label = screen.getByTestId("agreed-1");
+    expect(label).toHaveTextContent("договорились 1 200,00");
+    expect(label).not.toHaveTextContent("1 220,00");
+  });
+
   it("вид чисел: 30 знаков в ответе печатаются двумя знаками", () => {
     renderTable([line(1, { agreed: agreedFixture({ net: "1234.56789012345678901234567890" }) })]);
     const text = screen.getByTestId("agreed-1").textContent ?? "";

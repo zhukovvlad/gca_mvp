@@ -239,7 +239,7 @@ function answersRequest<R>(
  * этапа или участника. Ответ, пришедший не по порядку, кадром не становится: кадр следует за
  * текущим запросом, а не за последним пришедшим.
  */
-export function useShownFrame<R extends PricedResponse>(
+export function useShownFrame<R extends object>(
   current: FrameInput<R> | undefined,
   requested: Position,
   inScope: (kept: R) => boolean,
@@ -275,7 +275,7 @@ export function useShownFrame<R extends PricedResponse>(
       view,
       rate: sent.singleRate,
       seriesId: sent.seriesId,
-      inflation: data.inflation ?? null,
+      inflation: (data as { inflation?: OurPriceInflation }).inflation ?? null,
       refused: frame.refused,
     },
   };
@@ -437,6 +437,60 @@ export function useTenderPriceScreen<R extends PricedResponse>(args: TenderPrice
 }
 
 // ---------------------------------------------------------------------------
+//  Панель строки: свой запрос, откат на номинал, свой показанный кадр
+// ---------------------------------------------------------------------------
+
+/** Единая ставка запроса панели и поиска: только при «Единой» и только когда она известна. */
+export function panelRequestRate(position: Position): string | null {
+  return position.vatMode === "single" ? position.singleRate : null;
+}
+
+/** Ряд запроса панели и поиска: только при «Привести». */
+export function panelRequestSeries(position: Position): number | null {
+  return position.adjust ? position.seriesId : null;
+}
+
+/**
+ * Положение панели для кадра: «Единая» без известной ставки запрашивается как «Без НДС» (запроса со
+ * ставкой нет), иначе положение экрана как есть.
+ */
+export function panelRequestedPosition(position: Position): Position {
+  return position.vatMode === "single" && position.singleRate === null ? { ...position, vatMode: "net" } : position;
+}
+
+/**
+ * Чтение панели в положении экрана и его откат на номинал при отказе приведения (то же решение, что у
+ * экранов этапа и разбора, но у панели свой запрос, свой отказ и свой кадр): запрос со ставкой и рядом;
+ * отказ приведения у него даёт второй запрос с той же ставкой без ряда, его ошибка — ошибка панели.
+ * Возвращает ответ источника (в том числе заглушку прошлого ключа), признак отказа и ошибку.
+ */
+export function usePanelRead<R>(
+  position: Position,
+  { useRead }: { useRead: (singleRate: string | null, seriesId: number | null, opts: { enabled: boolean }) => Stage<R> }
+) {
+  const rate = panelRequestRate(position);
+  const series = panelRequestSeries(position);
+  const primary = useRead(rate, series, { enabled: true });
+  const refused = series !== null && inflationRefusalCode(primary.error) !== undefined;
+  const nominal = useRead(rate, null, { enabled: refused });
+  const source = refused ? nominal : primary;
+  return {
+    /** Ответ источника; заглушка прошлого ключа тоже. */
+    data: source.data,
+    isPlaceholderData: source.isPlaceholderData,
+    isFetching: source.isFetching,
+    refused,
+    failure: source.isError ? source.error : null,
+    /** Нужного ответа ещё нет: на экране прежние цифры. */
+    recalculating: source.data === undefined || source.isPlaceholderData,
+    /** Вход кадра: только настоящий ответ на текущий запрос, не заглушка. */
+    frameInput: (source.data === undefined || source.isPlaceholderData ? undefined : { fetched: source.data, refused }) as
+      | FrameInput<R>
+      | undefined,
+  };
+}
+
+// ---------------------------------------------------------------------------
 //  Подписи и мелочи
 // ---------------------------------------------------------------------------
 
@@ -472,26 +526,39 @@ export function articleKey(id: number | null): string {
 }
 
 /**
- * Адрес «Открыть в смете» из панели строки КП: страница строки в смете договора аналога.
- * Положение панели едет как есть: «с НДС» при известной ставке — `single` по этой ставке
- * (строкой, как пришла: `16.50` остаётся `16.50`), иначе `net`; ряд — тот, с которым панель
- * получила цифры (`null` при отказе приведения), в запрос и в «откуда пришли». `target_month`
- * не передаётся: месяц разрешает сервер по этапу.
+ * Адрес «Открыть в смете» из панели строки КП: страница строки в смете договора аналога (спека
+ * tender-controls §3.5). Два входа. `shown` — положение ПОКАЗАННЫХ цифр панели (режим, ставка и ряд
+ * показанного ответа): по нему открывается страница строки: `own` — `single` по ставке КП `kpRate`
+ * (строкой, как пришла: `16.50` остаётся `16.50`; ставки КП нет — `net`), `single` — по своей ставке,
+ * `net` — без НДС; ряд при «Привести» идёт и в запрос страницы (`inflation_series_id`), и в «откуда
+ * пришли». `position` — ВЫБРАННОЕ положение экрана (контролы): из него ключи возврата `panel_vat` /
+ * `panel_rate` / `panel_series` / `panel_inflation` — после отказа ИПЦ или пока ответ не пришёл
+ * «Вернуться к панели» несёт выбор пользователя, а не показанное. `panel_rate` — ключ адреса экрана
+ * `savedSingleRate` в любом режиме (она хранится независимо от режима), без ключа — ставка «Единой».
+ * `target_month` не передаётся: месяц разрешает сервер по этапу.
  */
 export function contractLineHref(input: {
   contractId: number;
   analogId: number;
   kpLineId: number;
-  vat: VatView;
-  vatRate: Decimal | null;
-  seriesId: number | null;
+  shown: Position;
+  position: Position;
+  kpRate: Decimal | null;
+  savedSingleRate: string | null;
 }): string {
-  const { contractId, analogId, kpLineId, vat, vatRate, seriesId } = input;
-  const query: string[] =
-    vat === "shown" && vatRate !== null
-      ? ["vat_mode=single", `single_rate=${vatRate}`, "panel_vat=shown"]
-      : ["vat_mode=net", "panel_vat=net"];
-  if (seriesId !== null) query.push(`inflation_series_id=${seriesId}`, `panel_inflation=${seriesId}`);
+  const { contractId, analogId, kpLineId, shown, position, kpRate, savedSingleRate } = input;
+  // Режим без своей ставки (нет базы КП, нет единой) — как «Без НДС».
+  const effective = (p: Position) =>
+    (p.vatMode === "own" && kpRate === null) || (p.vatMode === "single" && p.singleRate === null) ? "net" : p.vatMode;
+  const pageVat = effective(shown);
+  const pageRate = pageVat === "single" ? shown.singleRate : pageVat === "own" ? kpRate : null;
+  const query: string[] = pageRate === null ? ["vat_mode=net"] : ["vat_mode=single", `single_rate=${pageRate}`];
+  query.push(`panel_vat=${effective(position)}`);
+  const panelRate = savedSingleRate ?? (position.vatMode === "single" ? position.singleRate : null);
+  if (panelRate !== null) query.push(`panel_rate=${panelRate}`);
+  if (shown.adjust && shown.seriesId !== null) query.push(`inflation_series_id=${shown.seriesId}`);
+  if (position.seriesId !== null) query.push(`panel_series=${position.seriesId}`);
+  if (position.adjust && position.seriesId !== null) query.push(`panel_inflation=${position.seriesId}`);
   query.push(`kp_line=${kpLineId}`);
   return `/contracts/${contractId}/lines/${analogId}?${query.join("&")}`;
 }

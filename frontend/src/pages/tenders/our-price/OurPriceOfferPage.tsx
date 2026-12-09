@@ -288,9 +288,10 @@ export default function OurPriceOfferPage() {
         roundId={roundId}
         offerId={offerId}
         positionItemId={openLine}
-        // При отказе ИПЦ экран стоит на номинальных цифрах — панель за тем же рядом получила бы тот же отказ.
-        seriesId={screen.refused ? null : screen.requestSeriesId}
-        vat={view}
+        // Положение экрана: панель читает свой ответ в нём, откатывается на номинал при своём отказе и
+        // показывает цифры по своему кадру.
+        position={screen.position}
+        savedSingleRate={url.position.singleRate}
         vatRate={participant.vat_rate}
         canResolve={currentUser?.role === "admin"}
         onClose={() => setOpenLine(null)}

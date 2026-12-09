@@ -112,19 +112,29 @@ export function pricesCaption(
   return `Цены с НДС ${rateText(prices.base_rate)} (ставка файла), ${tail}`;
 }
 
+/** Положение панели, с которым пришли на страницу (`panel_*` адреса); `null` — не известно. */
+export interface PanelPosition {
+  vat: "own" | "single" | "net" | null;
+  /** Единая ставка адреса панели (хранится независимо от режима). */
+  rate: string | null;
+  /** Выбранный ряд панели (и в «Номинале»). */
+  series: number | null;
+  /** Ряд при «Привести»; `null` — «Номинал». */
+  inflation: number | null;
+}
+
 /**
- * «Вернуться к панели» — одна функция для полосы и для ошибки `line_not_found`
- * (спека §3.4, §3.5): `line` всегда, `vat=shown` только при `shown`, `inflation` только
- * при ряде.
+ * «Вернуться к панели» — одна функция для полосы и для ошибки `line_not_found` (спека §3.4, §3.5, tender-controls
+ * §3.5): `line` всегда, остальное — ключи положения экрана тендера (`vat_mode`, `single_rate`, `series`,
+ * `inflation=adjust`) из `panel_*`, каждый только если он известен. Ставка едет в любом режиме: «Единая 20 % →
+ * Без НДС → … → Единая» должна вернуть 20 %, а не предвыбор.
  */
-export function panelHref(
-  returnTo: ReturnTo,
-  panelVat: "shown" | "net" | null,
-  panelInflation: number | null
-): string {
+export function panelHref(returnTo: ReturnTo, panel: PanelPosition): string {
   const query = [`line=${returnTo.kp_line_id}`];
-  if (panelVat === "shown") query.push("vat=shown");
-  if (panelInflation !== null) query.push(`inflation=${panelInflation}`);
+  if (panel.vat !== null) query.push(`vat_mode=${panel.vat}`);
+  if (panel.rate !== null) query.push(`single_rate=${panel.rate}`);
+  if (panel.series !== null) query.push(`series=${panel.series}`);
+  if (panel.inflation !== null) query.push("inflation=adjust");
   return `/tenders/${returnTo.tender_id}/rounds/${returnTo.round_id}/our-price/offers/${returnTo.offer_id}?${query.join("&")}`;
 }
 
@@ -133,14 +143,17 @@ export function panelHref(
  * название ряда панели, `null` — «Номинал».
  */
 export function panelNote(
-  panelVat: "shown" | "net" | null,
+  panelVat: PanelPosition["vat"],
   origin: ContractLineOrigin,
-  panelSeries: string | null
+  panelSeries: string | null,
+  panelRate: string | null = null
 ): string {
   const vat =
-    panelVat === "shown"
+    panelVat === "own"
       ? `с НДС ${origin.kp_rate === null ? "" : `${rateText(origin.kp_rate)} `}по ставке КП`
-      : "без НДС";
+      : panelVat === "single"
+        ? `с НДС ${panelRate === null ? "" : `${rateText(panelRate)} `}по единой ставке`
+        : "без НДС";
   const inflation =
     panelSeries === null
       ? "без приведения"

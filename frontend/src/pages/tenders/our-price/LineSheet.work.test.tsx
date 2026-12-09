@@ -25,6 +25,7 @@ import {
   ourPriceParamFixture,
   workLineViewFixture,
   zoneChainFixture,
+  panelPosition,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
@@ -45,8 +46,7 @@ const baseProps: LineSheetProps = {
   roundId: OUR_PRICE_ROUND_ID,
   offerId: OUR_PRICE_OFFER_ID,
   positionItemId: OUR_PRICE_LINE_ID,
-  seriesId: null,
-  vat: "net",
+  position: panelPosition(),
   vatRate: null,
   onClose: () => {},
 };
@@ -699,7 +699,7 @@ describe("карточки цели в панели", () => {
 describe("«В файл подрядчику»: сохранение цели", () => {
   it("без ряда ИПЦ параметр в адрес не попадает", async () => {
     serve(() => workLineViewFixture());
-    renderSheet({ seriesId: null });
+    renderSheet({ position: panelPosition() });
     await userEvent.click(within(await screen.findByTestId("figure-freshest")).getByRole("button"));
     await waitFor(() => expect(targets()).toHaveLength(1));
     expect(new URL(targets()[0].url).searchParams.has("inflation_series_id")).toBe(false);
@@ -707,7 +707,7 @@ describe("«В файл подрядчику»: сохранение цели", 
 
   it("«сделать целью» у аналога: PUT с kind analog и его analog_id, рядом ИПЦ экрана", async () => {
     serve(() => workLineViewFixture());
-    renderSheet({ seriesId: 3 });
+    renderSheet({ position: panelPosition({ seriesId: 3, adjust: true }) });
     await screen.findByTestId("analogs-table");
     await userEvent.click(within(screen.getByTestId("analog-8002")).getByRole("button", { name: "сделать целью" }));
     await waitFor(() => expect(targets()).toHaveLength(1));
@@ -756,7 +756,7 @@ describe("«В файл подрядчику»: сохранение цели", 
   it("422 analog_unavailable: тост «аналог больше не в остатке» и перезапрос панели", async () => {
     handlerState.kpFileDecisionOutcome = "analog_unavailable";
     const asked = serve(() => workLineViewFixture());
-    renderSheet({ seriesId: 3 });
+    renderSheet({ position: panelPosition({ seriesId: 3, adjust: true }) });
     await screen.findByTestId("analogs-table");
     const before = asked.length;
     await userEvent.click(within(screen.getByTestId("analog-8002")).getByRole("button", { name: "сделать целью" }));
@@ -816,7 +816,7 @@ describe("сборная строка", () => {
 
   it("сборная строка в виде «с НДС»: справка по частям берёт shown", async () => {
     serve(() => compositeLineViewFixture());
-    renderSheet({ vat: "shown", vatRate: "22.00" });
+    renderSheet({ position: panelPosition({ vatMode: "own" }), vatRate: "22.00" });
     expect(await screen.findByTestId("part-501")).toHaveTextContent("44 164,15");
   });
 });
@@ -984,7 +984,7 @@ describe("панель строки, похожей на комплект", () =
 
   it("в виде «с НДС» цены показанные и подписаны ставкой КП", async () => {
     serve(() => lumpView());
-    renderSheet({ vat: "shown", vatRate: "22.00" });
+    renderSheet({ position: panelPosition({ vatMode: "own" }), vatRate: "22.00" });
     expect(await screen.findByTestId("lump-why")).toHaveTextContent(`× 84${NB}495${NB}983,45${NB}₽ с НДС 22 %.`);
   });
 
