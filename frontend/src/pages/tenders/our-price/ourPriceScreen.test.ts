@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { articleKey, contractLineHref } from "./ourPriceScreen";
+import { articleKey, contractLineHref, pricesCaption, vatViewOf, type ShownPrices } from "./ourPriceScreen";
 
 const base = { contractId: 14, analogId: 8001, kpLineId: 5001 };
 
@@ -48,5 +48,36 @@ describe("articleKey — ключ статьи в адресе и в раскр�
   it("id — строкой; у «Нераспределённого» нет id — unallocated", () => {
     expect(articleKey(11)).toBe("11");
     expect(articleKey(null)).toBe("unallocated");
+  });
+});
+
+describe("pricesCaption и vatViewOf — подпись по показанному кадру (A4.8)", () => {
+  const shown = (over: Partial<ShownPrices>): ShownPrices => ({
+    view: "own",
+    rate: null,
+    seriesId: null,
+    inflation: null,
+    refused: false,
+    ...over,
+  });
+  const own = { historyRate: null, participantRate: null, scope: "round" as const };
+
+  it("net: «Цены без НДС», поле пары net", () => {
+    expect(pricesCaption(shown({ view: "net" }), own)).toBe("Цены без НДС");
+    expect(vatViewOf(shown({ view: "net" }))).toBe("net");
+  });
+
+  it("single: ставка показанного ответа, дробная печатается с запятой", () => {
+    expect(pricesCaption(shown({ view: "single", rate: "20" }), own)).toBe("Цены с НДС 20 % — единая ставка");
+    expect(pricesCaption(shown({ view: "single", rate: "16.50" }), own)).toBe("Цены с НДС 16,5 % — единая ставка");
+    expect(vatViewOf(shown({ view: "single", rate: "20" }))).toBe("shown");
+  });
+
+  it("own: ставка этапа или участника, а без единой ставки этапа — «по ставке каждого КП»", () => {
+    expect(pricesCaption(shown({}), { ...own, historyRate: "22" })).toBe("Цены с НДС 22 % — ставка КП");
+    expect(pricesCaption(shown({}), { ...own, scope: "offer", participantRate: "10" })).toBe(
+      "Цены с НДС 10 % — ставка КП"
+    );
+    expect(pricesCaption(shown({}), own)).toBe("Цены с НДС по ставке каждого КП");
   });
 });

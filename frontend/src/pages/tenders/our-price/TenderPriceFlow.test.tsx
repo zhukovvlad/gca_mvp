@@ -1,0 +1,91 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Route, Routes, useLocation } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+
+import { handlerState } from "@/test/handlers";
+import { OUR_PRICE_OFFER_ID, OUR_PRICE_ROUND_ID, OUR_PRICE_TENDER_ID } from "@/test/fixtures";
+import { renderWithProviders } from "@/test/utils";
+
+import KpFilePage from "./KpFilePage";
+import OurPriceOfferPage from "./OurPriceOfferPage";
+import OurPriceRoundPage from "./OurPriceRoundPage";
+import { KP_FILE_EXPORT_LABEL } from "./ourPriceCopy";
+
+const STAGE = `/tenders/${OUR_PRICE_TENDER_ID}/rounds/${OUR_PRICE_ROUND_ID}/our-price`;
+
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="loc">{location.pathname + location.search}</div>;
+}
+
+function renderFlow(search: string) {
+  return renderWithProviders(
+    <>
+      <Routes>
+        <Route path="/tenders/:tenderId/rounds/:roundId/our-price" element={<OurPriceRoundPage />} />
+        <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
+        <Route
+          path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId/file"
+          element={<KpFilePage />}
+        />
+      </Routes>
+      <LocationProbe />
+    </>,
+    { initialRoute: STAGE + search, initialUser: { id: 1, email: "u@example.com", role: "admin" } }
+  );
+}
+
+const loc = () => screen.getByTestId("loc").textContent ?? "";
+const params = () => new URL(loc(), "http://x").searchParams;
+
+describe("Положение цен проходит три экрана тендера (A4.1)", () => {
+  it("круг: этап «Единая 20 %» + ряд 2 + «Номинал», ячейка → разбор, файл, хлебная крошка назад, «Привести» — режим, ставка и ряд на каждом шаге", async () => {
+    const user = userEvent.setup();
+    handlerState.ourPriceRequests.length = 0;
+    renderFlow("?vat_mode=single&single_rate=20&series=2");
+    await screen.findByTestId("round-header");
+
+    // Вход в разбор — по ячейке матрицы (статья 11 участника 7001).
+    await user.click(within(await screen.findByTestId("cell-11-7001")).getByRole("link"));
+    await waitFor(() => expect(loc()).toContain("/offers/"));
+    expect(params().get("vat_mode")).toBe("single");
+    expect(params().get("single_rate")).toBe("20");
+    expect(params().get("series")).toBe("2");
+    expect(screen.getByRole("button", { name: "Единая" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() =>
+      expect(screen.getByTestId("prices-caption")).toHaveTextContent("Цены с НДС 20 % — единая ставка")
+    );
+
+    await user.click(await screen.findByRole("link", { name: KP_FILE_EXPORT_LABEL }));
+    await waitFor(() => expect(loc()).toContain("/file"));
+    expect(params().get("vat_mode")).toBe("single");
+    expect(params().get("single_rate")).toBe("20");
+    expect(params().get("series")).toBe("2");
+    // На файле адрес не переписывается, а «Своя ставка» нажата.
+    expect(await screen.findByRole("button", { name: "Своя ставка" })).toHaveAttribute("aria-pressed", "true");
+    expect(params().get("vat_mode")).toBe("single");
+
+    const crumb = (await screen.findAllByRole("link")).find((a) =>
+      (a.getAttribute("href") ?? "").includes(`/offers/${OUR_PRICE_OFFER_ID}?`)
+    );
+    expect(crumb).toBeDefined();
+    await user.click(crumb!);
+    await waitFor(() => expect(loc()).not.toContain("/file"));
+    expect(params().get("vat_mode")).toBe("single");
+    expect(params().get("single_rate")).toBe("20");
+    expect(params().get("series")).toBe("2");
+
+    await user.click(await screen.findByRole("button", { name: "Привести" }));
+    await waitFor(() => expect(params().get("inflation")).toBe("adjust"));
+    expect(params().get("vat_mode")).toBe("single");
+    expect(params().get("single_rate")).toBe("20");
+    expect(params().get("series")).toBe("2");
+    await waitFor(() => {
+      const offers = handlerState.ourPriceRequests.filter((r) => r.kind === "offer");
+      const last = new URL(offers[offers.length - 1].url).searchParams;
+      expect(last.get("single_rate")).toBe("20");
+      expect(last.get("inflation_series_id")).toBe("2");
+    });
+  });
+});

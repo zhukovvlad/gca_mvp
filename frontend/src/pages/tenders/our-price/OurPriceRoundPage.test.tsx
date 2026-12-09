@@ -15,16 +15,13 @@ import type { InflationSeries, OurPriceRound } from "@/types/domain";
 
 import OurPriceRoundPage from "./OurPriceRoundPage";
 import {
-  INFLATION_SWITCH_LABEL,
   KP_NOT_ADJUSTED_NOTE,
   NO_INFLATION_CAPTION,
   PRICES_CAPTION_NET,
-  PRICES_CAPTION_SHOWN_MIXED,
   RECALC_LABEL,
   VAT_BASE_ASSIGN_LABEL,
   VAT_BASE_FIELD_LABEL,
   VAT_BASE_SAVE_LABEL,
-  VAT_SWITCH_LABEL,
   errorLabel,
 } from "./ourPriceCopy";
 
@@ -53,6 +50,12 @@ function renderPage(search = "", options: { role?: "admin" | "member" } = {}) {
 const roundRequests = () => handlerState.ourPriceRequests.filter((r) => r.kind === "round");
 const seriesParam = (index: number) =>
   new URL(roundRequests()[index].url).searchParams.get("inflation_series_id");
+const rateParam = (index: number) => new URL(roundRequests()[index].url).searchParams.get("single_rate");
+const vatButton = (name: "Своя ставка" | "Единая" | "Без НДС") => screen.getByRole("button", { name });
+const inflationButton = (name: "Номинал" | "Привести") => screen.getByRole("button", { name });
+const isPressed = (button: HTMLElement) => button.getAttribute("aria-pressed") === "true";
+const seriesSelect = () => screen.getByRole("combobox", { name: /Ряд индексов/ });
+const caption = () => screen.getByTestId("prices-caption");
 
 async function loaded() {
   await screen.findByTestId("cell-11-7001");
@@ -110,17 +113,31 @@ describe("состояния экрана", () => {
     expect(screen.getByTestId("row-total")).toBeInTheDocument();
   });
 
-  it("кнопка разбора ведёт на разбор участника и несёт переключатели адреса; у «КП не загружено» её нет", async () => {
-    renderPage("?vat=shown&inflation=1");
+  it("кнопка разбора ведёт на разбор участника и несёт все четыре ключа положения; у «КП не загружено» её нет", async () => {
+    renderPage("?vat_mode=single&single_rate=22&series=2&inflation=adjust");
     await loaded();
+    const carried = "vat_mode=single&single_rate=22&series=2&inflation=adjust";
     expect(within(screen.getByTestId("card-7001")).getByRole("link")).toHaveAttribute(
       "href",
-      `${ROUTE}/offers/7001?vat=shown&inflation=1`
+      `${ROUTE}/offers/7001?${carried}`
     );
     expect(within(screen.getByTestId("card-7002")).queryByRole("link")).not.toBeInTheDocument();
     expect(within(screen.getByTestId("cell-11-7001")).getByRole("link")).toHaveAttribute(
       "href",
-      `${ROUTE}/offers/7001?vat=shown&inflation=1&article=11`
+      `${ROUTE}/offers/7001?${carried}&article=11`
+    );
+  });
+
+  it("старые ключи ?vat=shown&inflation=1 переписываются одним replace и едут в ссылках в новом виде", async () => {
+    renderPage("?vat=shown&inflation=1");
+    await loaded();
+    await waitFor(() =>
+      expect(screen.getByTestId("loc")).toHaveTextContent(`${ROUTE}?vat_mode=own&series=1&inflation=adjust`)
+    );
+    expect(screen.getByTestId("loc").textContent).not.toContain("vat=shown");
+    expect(within(screen.getByTestId("card-7001")).getByRole("link")).toHaveAttribute(
+      "href",
+      `${ROUTE}/offers/7001?vat_mode=own&series=1&inflation=adjust`
     );
   });
 
@@ -165,94 +182,282 @@ describe("состояния экрана", () => {
 });
 
 describe("НДС", () => {
-  it("?vat=shown переключает показ без нового запроса и без серого слоя", async () => {
+  it("адрес без ключей: «Без НДС», «Номинал», первый активный ряд выбран, запрос без ставки и ряда (критерий 8)", async () => {
+    renderPage();
+    await loaded();
+    expect(isPressed(vatButton("Без НДС"))).toBe(true);
+    expect(isPressed(inflationButton("Номинал"))).toBe(true);
+    await waitFor(() => expect(seriesSelect()).toHaveTextContent("Росстат, ИПЦ, декабрь к декабрю"));
+    expect(roundRequests()).toHaveLength(1);
+    expect(rateParam(0)).toBeNull();
+    expect(seriesParam(0)).toBeNull();
+    expect(screen.getByTestId("loc")).toHaveTextContent(`${ROUTE}`);
+    expect(screen.getByTestId("loc").textContent).not.toContain("?");
+  });
+
+  it("«Своя ставка» ↔ «Без НДС» переключает поле ответа без нового запроса и без серого слоя", async () => {
     renderPage();
     await loaded();
     expect(roundRequests()).toHaveLength(1);
-    const cell = screen.getByTestId("cell-11-7001");
-    expect(cell).toHaveTextContent("110 000,00");
+    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("110 000,00");
 
-    fireEvent.click(screen.getByRole("switch", { name: VAT_SWITCH_LABEL }));
+    fireEvent.click(vatButton("Своя ставка"));
     await waitFor(() => expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00"));
-    expect(screen.getByTestId("loc")).toHaveTextContent("vat=shown");
+    expect(screen.getByTestId("loc")).toHaveTextContent("vat_mode=own");
     expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
     expect(roundRequests()).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("switch", { name: VAT_SWITCH_LABEL }));
+    fireEvent.click(vatButton("Без НДС"));
     await waitFor(() => expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("110 000,00"));
-    expect(screen.getByTestId("loc")).not.toHaveTextContent("vat=");
+    expect(screen.getByTestId("loc")).toHaveTextContent("vat_mode=net");
     expect(roundRequests()).toHaveLength(1);
   });
 
-  it("заход с ?vat=shown: подписи ставок — у каждого своя, у общей колонки — нетто с причиной", async () => {
-    renderPage("?vat=shown");
+  it("vat_mode=own: подписи ставок — у каждого своя, общая колонка — нетто с причиной, подпись цен — по ставке каждого КП", async () => {
+    renderPage("?vat_mode=own");
     await loaded();
-    expect(screen.getByRole("switch", { name: VAT_SWITCH_LABEL })).toBeChecked();
-    expect(screen.getByTestId("round-header")).toHaveTextContent(PRICES_CAPTION_SHOWN_MIXED);
+    expect(isPressed(vatButton("Своя ставка"))).toBe(true);
+    expect(caption()).toHaveTextContent("Цены с НДС по ставке каждого КП");
     expect(screen.getByTestId("card-7001")).toHaveTextContent("с НДС 22 %");
     expect(screen.getByTestId("col-7001")).toHaveTextContent("с НДС 22 %");
     expect(screen.getByTestId("fork-head")).toHaveTextContent("без НДС — ставки участников разные");
     expect(screen.getByTestId("fork-11")).toHaveTextContent("90 000,00");
   });
 
-  it("одна ставка у всех участников: шапка пишет «цены с НДС 22 %» (ставка «22.00» — без хвоста), общая колонка — в shown", async () => {
+  it("одна ставка у всех участников: «Цены с НДС 22 % — ставка КП» (ставка «22.00» — без хвоста), общая колонка — в shown", async () => {
     const base = ourPriceRoundFixture();
     const round: OurPriceRound = { ...base, history: { ...base.history, shown_rate: "22.00" } };
     server.use(http.get(ROUND_PATH, () => HttpResponse.json(round)));
-    renderPage("?vat=shown");
+    renderPage("?vat_mode=own");
     await loaded();
-    const header = screen.getByTestId("round-header");
-    expect(header).toHaveTextContent("цены с НДС 22 %");
-    expect(header).not.toHaveTextContent("22.00");
-    expect(header).not.toHaveTextContent(PRICES_CAPTION_SHOWN_MIXED);
+    expect(caption()).toHaveTextContent("Цены с НДС 22 % — ставка КП");
+    expect(caption()).not.toHaveTextContent("22.00");
     expect(screen.getByTestId("fork-head")).toHaveTextContent("с НДС 22 %");
     expect(screen.getByTestId("fork-11")).toHaveTextContent("109 800,00");
   });
 
-  it("неизвестное значение ?vat= — это нетто", async () => {
-    renderPage("?vat=gross");
+  it("неизвестное значение ?vat_mode= — это «Без НДС»", async () => {
+    renderPage("?vat_mode=gross");
     await loaded();
-    expect(screen.getByRole("switch", { name: VAT_SWITCH_LABEL })).not.toBeChecked();
+    expect(isPressed(vatButton("Без НДС"))).toBe(true);
     expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("110 000,00");
   });
 
-  it("переключатель НДС выключен, когда ни у одного участника нет известной базы", async () => {
-    const base = ourPriceRoundFixture();
-    const round: OurPriceRound = {
-      ...base,
-      participants: base.participants.map((p) => ({ ...p, vat_rate: null })),
-    };
-    server.use(http.get(ROUND_PATH, () => HttpResponse.json(round)));
+  it("запрос несёт single_rate только при «Единой», inflation_series_id — только при «Привести» (A4.2)", async () => {
+    renderPage("?vat_mode=own&single_rate=22&series=2");
+    await loaded();
+    expect(roundRequests()).toHaveLength(1);
+    expect(rateParam(0)).toBeNull();
+    expect(seriesParam(0)).toBeNull();
+  });
+
+  it("прямая ссылка vat_mode=single&single_rate=20&series=2&inflation=adjust: положение и запрос single_rate=20, ряд 2 (A4.1)", async () => {
+    renderPage("?vat_mode=single&single_rate=20&series=2&inflation=adjust");
+    await waitFor(() => expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("132 000,00"));
+    expect(isPressed(vatButton("Единая"))).toBe(true);
+    expect(isPressed(inflationButton("Привести"))).toBe(true);
+    expect(seriesSelect()).toHaveTextContent("Внутренняя оценка ПЭО");
+    const last = new URL(roundRequests()[roundRequests().length - 1].url).searchParams;
+    expect(last.get("single_rate")).toBe("20");
+    expect(last.get("inflation_series_id")).toBe("2");
+    expect(caption()).toHaveTextContent("Цены с НДС 20 % — единая ставка");
+    expect(screen.getByTestId("col-7001")).toHaveTextContent("с НДС 20 %");
+  });
+
+  it("список «Единая ставка» — варианты ответа; выбор ставки пишет single_rate и режим single", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get(ROUND_PATH, ({ request }) => {
+        handlerState.ourPriceRequests.push({ kind: "round", url: request.url });
+        return HttpResponse.json(
+          ourPriceRoundFixture({
+            singleRate: new URL(request.url).searchParams.get("single_rate"),
+            rates: ["20.00", "22.00"],
+          })
+        );
+      })
+    );
     renderPage();
     await loaded();
-    expect(screen.getByRole("switch", { name: VAT_SWITCH_LABEL })).toHaveAttribute("aria-disabled", "true");
+    // Список «Единая ставка» открывается, когда нажата «Единая»: без ключа ставки берётся preselected.
+    expect(screen.getByRole("combobox", { name: /Единая ставка/ })).toBeDisabled();
+    await user.click(vatButton("Единая"));
+    await waitFor(() => expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00"));
+    expect(rateParam(roundRequests().length - 1)).toBe("22.00");
+    await user.click(screen.getByRole("combobox", { name: /Единая ставка/ }));
+    await user.click(await screen.findByRole("option", { name: "20,00 %" }));
+    await waitFor(() => expect(screen.getByTestId("loc")).toHaveTextContent("vat_mode=single&single_rate=20.00"));
+    await waitFor(() => expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("132 000,00"));
+    expect(caption()).toHaveTextContent("Цены с НДС 20 % — единая ставка");
+  });
+
+  it("ставка «16.5» печатается «16,5 %» по эху ответа в подписи цен и колонках (Review Focus 1)", async () => {
+    renderPage("?vat_mode=single&single_rate=16.5");
+    await waitFor(() => expect(caption()).toHaveTextContent("Цены с НДС 16,5 % — единая ставка"));
+    expect(screen.getByTestId("col-7001")).toHaveTextContent("с НДС 16,5 %");
+    expect(screen.getByTestId("fork-head")).toHaveTextContent("с НДС 16,5 %");
+    expect(screen.getByTestId("col-7003")).toHaveTextContent("база НДС неизвестна");
+  });
+
+  it("участник без базы подписан «база НДС неизвестна» в любом режиме", async () => {
+    renderPage();
+    await loaded();
+    expect(screen.getByTestId("col-7003")).toHaveTextContent("база НДС неизвестна");
+    fireEvent.click(vatButton("Своя ставка"));
+    await waitFor(() => expect(screen.getByTestId("col-7003")).toHaveTextContent("база НДС неизвестна"));
+  });
+
+  it("поле «В ценах» — месяц этапа из round.target_month, недоступно, и в «Номинале», и после «Привести» (критерий 9а)", async () => {
+    renderPage();
+    await loaded();
+    const month = () => screen.getByLabelText("В ценах") as HTMLInputElement;
+    expect(month().value).toBe("2026-03");
+    expect(month()).toBeDisabled();
+    fireEvent.click(inflationButton("Привести"));
+    await waitFor(() => expect(screen.getByTestId("round-header")).toHaveTextContent("Цены приведены к марту 2026"));
+    expect(month().value).toBe("2026-03");
+    expect(month()).toBeDisabled();
+  });
+
+  it("round.target_month = null: поле пусто", async () => {
+    server.use(http.get(ROUND_PATH, () => HttpResponse.json(ourPriceRoundFixture({ targetMonth: null }))));
+    renderPage();
+    await loaded();
+    expect((screen.getByLabelText("В ценах") as HTMLInputElement).value).toBe("");
+  });
+});
+
+describe("доступность режимов (спека §3.2, Review Focus 2)", () => {
+  const noBases = (): OurPriceRound => {
+    const base = ourPriceRoundFixture({ rates: [] });
+    return { ...base, participants: base.participants.map((p) => ({ ...p, vat_rate: null })) };
+  };
+
+  it("rates == []: «Своя ставка» и «Единая» недоступны с подсказкой, «Без НДС» нажата", async () => {
+    server.use(http.get(ROUND_PATH, () => HttpResponse.json(noBases())));
+    renderPage();
+    await loaded();
+    expect(vatButton("Своя ставка")).toBeDisabled();
+    expect(vatButton("Единая")).toBeDisabled();
+    expect(vatButton("Своя ставка")).toHaveAttribute("title", "Ни у одного участника база НДС не известна");
+    expect(isPressed(vatButton("Без НДС"))).toBe(true);
+  });
+
+  it("rates == []: vat_mode=single в адресе показан «Без НДС», адрес не переписан, запроса с single_rate нет", async () => {
+    server.use(
+      http.get(ROUND_PATH, ({ request }) => {
+        handlerState.ourPriceRequests.push({ kind: "round", url: request.url });
+        return HttpResponse.json(noBases());
+      })
+    );
+    renderPage("?vat_mode=single&single_rate=20");
+    await loaded();
+    expect(isPressed(vatButton("Без НДС"))).toBe(true);
+    expect(isPressed(vatButton("Единая"))).toBe(false);
+    expect(caption()).toHaveTextContent("Цены без НДС");
+    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("110 000,00");
+    expect(roundRequests().every((r) => !new URL(r.url).searchParams.has("single_rate"))).toBe(true);
+    expect(screen.getByTestId("loc")).toHaveTextContent("vat_mode=single&single_rate=20");
+  });
+
+  it("ссылка vat_mode=single&single_rate=20 на этапе с базами: сначала запрос без ставки, затем с single_rate=20", async () => {
+    renderPage("?vat_mode=single&single_rate=20");
+    await waitFor(() => expect(roundRequests().length).toBeGreaterThanOrEqual(2));
+    expect(rateParam(0)).toBeNull();
+    expect(rateParam(1)).toBe("20");
+  });
+});
+
+describe("первое чтение по неполной ссылке (A4.4)", () => {
+  it("?vat_mode=single&inflation=adjust при задержанных ответе без ставки и списке рядов: скелет, затем один запрос со ставкой preselected и первым рядом", async () => {
+    let releaseRound!: () => void;
+    let releaseSeries!: () => void;
+    let releaseSingle!: () => void;
+    const roundGate = new Promise<void>((resolve) => (releaseRound = resolve));
+    const seriesGate = new Promise<void>((resolve) => (releaseSeries = resolve));
+    const singleGate = new Promise<void>((resolve) => (releaseSingle = resolve));
+    server.use(
+      http.get(ROUND_PATH, async ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        handlerState.ourPriceRequests.push({ kind: "round", url: request.url });
+        if (!params.has("single_rate")) await roundGate;
+        else await singleGate;
+        return HttpResponse.json(
+          ourPriceRoundFixture({
+            singleRate: params.get("single_rate"),
+            withInflation: params.has("inflation_series_id"),
+            rates: ["20.00", "22.00"],
+          })
+        );
+      }),
+      http.get("/api/v1/inflation-series", async () => {
+        await seriesGate;
+        return HttpResponse.json(handlerState.inflationSeries);
+      })
+    );
+    const { container } = renderPage("?vat_mode=single&inflation=adjust");
+    expect(container.querySelector(".container-page .animate-pulse")).not.toBeNull();
+    releaseRound();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Ряда ещё нет (список задержан): ни одного запроса, цифр нет — под «Единой» нет чужих цифр.
+    expect(screen.queryByTestId("cell-11-7001")).not.toBeInTheDocument();
+    expect(roundRequests().every((r) => !new URL(r.url).searchParams.has("single_rate"))).toBe(true);
+    releaseSeries();
+    // Ответ без ставки пришёл (по нему известны варианты), запрос со ставкой ушёл и задержан: всё ещё
+    // скелет — номинальные нетто-цифры этого ответа под «Единой» и «Привести» не показываются.
+    await waitFor(() =>
+      expect(roundRequests().some((r) => new URL(r.url).searchParams.has("single_rate"))).toBe(true)
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(container.querySelector(".container-page .animate-pulse")).not.toBeNull();
+    expect(screen.queryByTestId("cell-11-7001")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("prices-caption")).not.toBeInTheDocument();
+    releaseSingle();
+    await waitFor(() => expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00"));
+    const withRate = roundRequests().filter((r) => new URL(r.url).searchParams.has("single_rate"));
+    expect(withRate).toHaveLength(1);
+    const params = new URL(withRate[0].url).searchParams;
+    expect(params.get("single_rate")).toBe("22.00");
+    expect(params.get("inflation_series_id")).toBe("1");
+    expect(caption()).toHaveTextContent("Цены с НДС 22 % — единая ставка");
+    expect(caption()).toHaveTextContent("Цены приведены к марту 2026");
+  });
+
+  it("рядов нет: «Номинал», «Привести» недоступна, запрос без ряда", async () => {
+    handlerState.inflationSeries = [];
+    renderPage("?inflation=adjust");
+    await loaded();
+    expect(isPressed(inflationButton("Номинал"))).toBe(true);
+    expect(inflationButton("Привести")).toBeDisabled();
+    expect(roundRequests().every((r) => !new URL(r.url).searchParams.has("inflation_series_id"))).toBe(true);
+  });
+
+  it("список рядов упал: запрос без ряда, сказано, что выбрать ряд нельзя", async () => {
+    server.use(http.get("/api/v1/inflation-series", () => HttpResponse.json({ detail: "x" }, { status: 500 })));
+    renderPage("?inflation=adjust");
+    await loaded();
+    expect(await screen.findByText(/Список рядов не загрузился/)).toBeInTheDocument();
+    expect(isPressed(inflationButton("Номинал"))).toBe(true);
   });
 });
 
 describe("ИПЦ", () => {
-  it("галочка выключена по умолчанию, запрос без ряда", async () => {
+  it("«Номинал» по умолчанию, запрос без ряда, подпись «без приведения»", async () => {
     renderPage();
     await loaded();
-    expect(screen.getByRole("switch", { name: INFLATION_SWITCH_LABEL })).not.toBeChecked();
+    expect(isPressed(inflationButton("Номинал"))).toBe(true);
     expect(seriesParam(0)).toBeNull();
-    expect(screen.getByTestId("round-header")).not.toHaveTextContent(NO_INFLATION_CAPTION);
+    expect(caption()).toHaveTextContent(NO_INFLATION_CAPTION);
   });
 
-  it("при включённом ряде подпись шапки говорит, что КП не приводится", async () => {
-    renderPage("?inflation=3");
+  it("при «Привести» подпись говорит, что КП не приводится", async () => {
+    renderPage("?series=1&inflation=adjust");
     await loaded();
-    const header = screen.getByTestId("round-header");
-    await waitFor(() => expect(header).toHaveTextContent(KP_NOT_ADJUSTED_NOTE));
-    expect(header).toHaveTextContent("Цены приведены к марту 2026 по ряду «Ряд А»; ");
+    await waitFor(() => expect(caption()).toHaveTextContent(KP_NOT_ADJUSTED_NOTE));
+    expect(caption()).toHaveTextContent("Цены приведены к марту 2026 по ряду «Ряд А»; ");
   });
 
-  it("без ряда пояснения про КП нет", async () => {
-    renderPage();
-    await loaded();
-    expect(screen.getByTestId("round-header")).not.toHaveTextContent(KP_NOT_ADJUSTED_NOTE);
-  });
-
-  it("включение ставит в адрес id первого активного ряда по id, а не по порядку списка", async () => {
+  it("«Привести» ставит в адрес inflation=adjust и берёт первый активный ряд по id, а не по порядку списка", async () => {
     const row = (id: number, active: boolean): InflationSeries => ({
       ...sampleInflationSeries[0],
       id,
@@ -262,23 +467,29 @@ describe("ИПЦ", () => {
     handlerState.inflationSeries = [row(5, true), row(2, true), row(1, false)];
     renderPage();
     await loaded();
-    const toggle = screen.getByRole("switch", { name: INFLATION_SWITCH_LABEL });
-    await waitFor(() => expect(toggle).not.toHaveAttribute("aria-disabled", "true"));
-    fireEvent.click(toggle);
+    await waitFor(() => expect(seriesSelect()).toHaveTextContent("Ряд 2"));
+    fireEvent.click(inflationButton("Привести"));
     await waitFor(() => expect(roundRequests()).toHaveLength(2));
     expect(seriesParam(1)).toBe("2");
-    expect(screen.getByTestId("loc")).toHaveTextContent("inflation=2");
+    expect(screen.getByTestId("loc")).toHaveTextContent("inflation=adjust");
     expect(await screen.findByTestId("round-header")).toHaveTextContent("Цены приведены к марту 2026");
   });
 
-  it.each(["abc", "0", "1.5"])("?inflation=%s — не ряд: запрос без ряда, галочка выключена", async (raw) => {
+  it.each(["abc", "0", "1.5"])("?inflation=%s — не ряд: запрос без ряда, «Номинал» нажата", async (raw) => {
     renderPage(`?inflation=${raw}`);
     await loaded();
     expect(seriesParam(0)).toBeNull();
-    expect(screen.getByRole("switch", { name: INFLATION_SWITCH_LABEL })).not.toBeChecked();
+    expect(isPressed(inflationButton("Номинал"))).toBe(true);
   });
 
-  it("нет ни одного активного ряда: галочка недоступна; ряд в адресе — доступна, чтобы её снять", async () => {
+  it("невалидный ?series=abc читается как отсутствующий: первый активный ряд", async () => {
+    renderPage("?series=abc&inflation=adjust");
+    await waitFor(() => expect(roundRequests().length).toBeGreaterThan(0));
+    await loaded();
+    expect(seriesParam(roundRequests().length - 1)).toBe("1");
+  });
+
+  it("нет ни одного активного ряда: «Привести» недоступна; ряд в адресе (архивный) — доступна и нажата", async () => {
     const row = (id: number, active: boolean): InflationSeries => ({
       ...sampleInflationSeries[0],
       id,
@@ -288,16 +499,13 @@ describe("ИПЦ", () => {
     handlerState.inflationSeries = [row(3, false)];
     const first = renderPage();
     await loaded();
-    await waitFor(() =>
-      expect(screen.getByRole("switch", { name: INFLATION_SWITCH_LABEL })).toHaveAttribute("aria-disabled", "true")
-    );
+    await waitFor(() => expect(inflationButton("Привести")).toBeDisabled());
     first.unmount();
 
-    renderPage("?inflation=3");
+    renderPage("?series=3&inflation=adjust");
     await loaded();
-    const toggle = screen.getByRole("switch", { name: INFLATION_SWITCH_LABEL });
-    expect(toggle).toBeChecked();
-    expect(toggle).not.toHaveAttribute("aria-disabled", "true");
+    expect(inflationButton("Привести")).not.toBeDisabled();
+    expect(isPressed(inflationButton("Привести"))).toBe(true);
   });
 
   it("архивный ряд из адреса остаётся в выборе ряда под своим именем", async () => {
@@ -308,28 +516,29 @@ describe("ИПЦ", () => {
       is_active: false,
     };
     handlerState.inflationSeries = [{ ...sampleInflationSeries[0], id: 1, name: "Ряд 1", is_active: true }, archived];
-    renderPage("?inflation=3");
+    renderPage("?series=3&inflation=adjust");
     await loaded();
-    await waitFor(() => expect(screen.getByRole("combobox")).toHaveTextContent("Архивный ряд Х"));
+    await waitFor(() => expect(seriesSelect()).toHaveTextContent("Архивный ряд Х"));
   });
 
-  it("выключение убирает ряд из адреса и возвращает номинал", async () => {
-    renderPage("?inflation=1");
+  it("«Номинал» снимает inflation, но выбранный ряд остаётся в адресе; затем «Привести» возвращает тот же ряд", async () => {
+    renderPage("?series=2&inflation=adjust");
     await loaded();
-    const toggle = screen.getByRole("switch", { name: INFLATION_SWITCH_LABEL });
-    expect(toggle).toBeChecked();
-    fireEvent.click(toggle);
-    await waitFor(() => expect(screen.getByTestId("loc")).not.toHaveTextContent("inflation="));
-    await waitFor(() => expect(screen.getByRole("switch", { name: INFLATION_SWITCH_LABEL })).not.toBeChecked());
+    expect(isPressed(inflationButton("Привести"))).toBe(true);
+    fireEvent.click(inflationButton("Номинал"));
+    await waitFor(() => expect(screen.getByTestId("loc")).not.toHaveTextContent("inflation=adjust"));
+    expect(screen.getByTestId("loc")).toHaveTextContent("series=2");
+    await waitFor(() => expect(isPressed(inflationButton("Номинал"))).toBe(true));
+    fireEvent.click(inflationButton("Привести"));
+    await waitFor(() => expect(seriesParam(roundRequests().length - 1)).toBe("2"));
   });
 
-  it("смена ряда: серый слой с подписью поверх прежних цифр, пока идёт запрос; затем слой уходит", async () => {
+  it("смена режима: серый слой с подписью поверх прежних цифр, пока идёт запрос; затем слой уходит", async () => {
     renderPage();
     await loaded();
-    const toggle = screen.getByRole("switch", { name: INFLATION_SWITCH_LABEL });
-    await waitFor(() => expect(toggle).not.toHaveAttribute("aria-disabled", "true"));
+    await waitFor(() => expect(inflationButton("Привести")).not.toBeDisabled());
     const hold = holdRequests("get", ROUND_PATH);
-    fireEvent.click(toggle);
+    fireEvent.click(inflationButton("Привести"));
     const overlay = await screen.findByTestId("recalc-overlay");
     expect(overlay).toHaveTextContent(RECALC_LABEL);
     expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("110 000,00");
@@ -359,8 +568,11 @@ describe("отказ приведения ИПЦ", () => {
       expect(screen.getByTestId("inflation-refusal")).toHaveTextContent(message);
       expect(screen.getByTestId("inflation-refusal")).not.toHaveTextContent("остались в адресе");
       expect(screen.getByTestId("round-header")).toHaveTextContent(NO_INFLATION_CAPTION);
-      expect(screen.getByTestId("loc")).toHaveTextContent("inflation=3");
+      expect(screen.getByTestId("loc")).toHaveTextContent("series=3&inflation=adjust");
       expect(screen.getAllByTestId("inflation-refusal")).toHaveLength(1);
+      // Критерий 9а: после отказа ИПЦ «В ценах» — всё тот же round.target_month номинального ответа.
+      expect((screen.getByLabelText("В ценах") as HTMLInputElement).value).toBe("2026-03");
+      expect(screen.getByLabelText("В ценах")).toBeDisabled();
     }
   );
 
@@ -417,6 +629,216 @@ describe("отказ приведения ИПЦ", () => {
     renderPage("?inflation=3");
     expect(await screen.findByText(errorLabel(500))).toBeInTheDocument();
     expect(screen.queryByTestId("cell-11-7001")).not.toBeInTheDocument();
+  });
+});
+
+describe("отложенные ответы и показанный кадр (критерий 5а, Review Focus 4)", () => {
+  function gate() {
+    let release!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { promise, release };
+  }
+
+  const RATES = ["20.00", "22.00"];
+  const roundJson = (params: URLSearchParams) =>
+    ourPriceRoundFixture({
+      singleRate: params.get("single_rate"),
+      withInflation: params.has("inflation_series_id"),
+      rates: RATES,
+    });
+
+  it("«Единая 22 %» → «Единая 20 %» (задержан) → снова «22 %»: ответ 20 %, пришедший после, не показывается", async () => {
+    const user = userEvent.setup();
+    const g20 = gate();
+    server.use(
+      http.get(ROUND_PATH, async ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        handlerState.ourPriceRequests.push({ kind: "round", url: request.url });
+        if (params.get("single_rate") === "20.00") await g20.promise;
+        return HttpResponse.json(roundJson(params));
+      })
+    );
+    renderPage("?vat_mode=single&single_rate=22.00");
+    await waitFor(() => expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00"));
+    expect(caption()).toHaveTextContent("Цены с НДС 22 % — единая ставка");
+
+    await user.click(screen.getByRole("combobox", { name: /Единая ставка/ }));
+    await user.click(await screen.findByRole("option", { name: "20,00 %" }));
+    await screen.findByTestId("recalc-overlay");
+    // Ответа на 20 % ещё нет: цифры и подпись — прежние, 22 %.
+    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00");
+    expect(caption()).toHaveTextContent("Цены с НДС 22 % — единая ставка");
+    expect(screen.getByTestId("col-7001")).toHaveTextContent("с НДС 22 %");
+
+    await user.click(screen.getByRole("combobox", { name: /Единая ставка/ }));
+    await user.click(await screen.findByRole("option", { name: "22,00 %" }));
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00");
+
+    // Ответ на 20 %, пришедший после 22 %, поверх текущего положения не показывается.
+    g20.release();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00");
+    expect(caption()).toHaveTextContent("Цены с НДС 22 % — единая ставка");
+    expect(caption()).not.toHaveTextContent("20 %");
+    expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
+  });
+
+  it("«Единая 20» → «Своя ставка» → «Привести» → «Единая» (ответ задержан): под слоем — кадр «Своя ставка + Привести», затем «Единая 20 %» с приведением (m1)", async () => {
+    const user = userEvent.setup();
+    const gSingle = gate();
+    server.use(
+      http.get(ROUND_PATH, async ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        handlerState.ourPriceRequests.push({ kind: "round", url: request.url });
+        if (params.get("single_rate") !== null && params.has("inflation_series_id")) await gSingle.promise;
+        return HttpResponse.json(roundJson(params));
+      })
+    );
+    renderPage("?vat_mode=single&single_rate=20.00&series=2");
+    await waitFor(() => expect(caption()).toHaveTextContent("Цены с НДС 20 % — единая ставка"));
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+
+    await user.click(vatButton("Своя ставка"));
+    await waitFor(() => expect(caption()).toHaveTextContent("ставк"));
+    await waitFor(() => expect(caption()).not.toHaveTextContent("единая ставка"));
+    await user.click(inflationButton("Привести"));
+    await waitFor(() => expect(caption()).not.toHaveTextContent(NO_INFLATION_CAPTION));
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+    const figureBefore = screen.getByTestId("cell-11-7001").textContent;
+    const captionBefore = caption().textContent;
+
+    await user.click(vatButton("Единая"));
+    await screen.findByTestId("recalc-overlay");
+    // Ответа на «Единую» с рядом нет: под слоем — кадр, что был на экране, а не старый ответ «Единой 20 %».
+    expect(screen.getByTestId("cell-11-7001").textContent).toBe(figureBefore);
+    expect(caption().textContent).toBe(captionBefore);
+    expect(caption()).not.toHaveTextContent("единая ставка");
+
+    gSingle.release();
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+    expect(caption()).toHaveTextContent("Цены с НДС 20 % — единая ставка");
+    expect(caption()).not.toHaveTextContent(NO_INFLATION_CAPTION);
+  });
+
+  it("«Единая 20 %» → «Единая 22 %» → «Своя ставка»: старые цифры 20 % под своей подписью, затем «Своя ставка» не затирается поздним ответом 22 %", async () => {
+    const user = userEvent.setup();
+    const g22 = gate();
+    server.use(
+      http.get(ROUND_PATH, async ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        handlerState.ourPriceRequests.push({ kind: "round", url: request.url });
+        if (params.get("single_rate") === "22.00") await g22.promise;
+        return HttpResponse.json(roundJson(params));
+      })
+    );
+    renderPage("?vat_mode=single&single_rate=20.00");
+    await waitFor(() => expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("132 000,00"));
+    expect(caption()).toHaveTextContent("Цены с НДС 20 % — единая ставка");
+
+    await user.click(screen.getByRole("combobox", { name: /Единая ставка/ }));
+    await user.click(await screen.findByRole("option", { name: "22,00 %" }));
+    await screen.findByTestId("recalc-overlay");
+    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("132 000,00");
+    expect(caption()).toHaveTextContent("Цены с НДС 20 % — единая ставка");
+    expect(screen.getByTestId("col-7001")).toHaveTextContent("с НДС 20 %");
+
+    fireEvent.click(vatButton("Своя ставка"));
+    await waitFor(() => expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00"));
+    expect(caption()).toHaveTextContent("Цены с НДС по ставке каждого КП");
+    g22.release();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00");
+    expect(caption()).toHaveTextContent("Цены с НДС по ставке каждого КП");
+    expect(isPressed(vatButton("Своя ставка"))).toBe(true);
+  });
+
+  it("«Своя ставка» → «Единая» (ответ со ставкой задержан): под серым слоем цифры и подпись «Своей ставки», а не «Без НДС» (plainView кадра)", async () => {
+    const gSingle = gate();
+    server.use(
+      http.get(ROUND_PATH, async ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        handlerState.ourPriceRequests.push({ kind: "round", url: request.url });
+        if (params.has("single_rate")) await gSingle.promise;
+        return HttpResponse.json(roundJson(params));
+      })
+    );
+    renderPage("?vat_mode=own");
+    await waitFor(() => expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00"));
+    expect(caption()).toHaveTextContent("Цены с НДС по ставке каждого КП");
+
+    fireEvent.click(vatButton("Единая"));
+    await screen.findByTestId("recalc-overlay");
+    await waitFor(() => expect(roundRequests().some((r) => new URL(r.url).searchParams.has("single_rate"))).toBe(true));
+    // Ответа на ставку нет: показан ответ «Своей ставки» — его поле пары и его подпись, не нетто под «Единой».
+    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00");
+    expect(caption()).toHaveTextContent("Цены с НДС по ставке каждого КП");
+    expect(caption()).not.toHaveTextContent("единая ставка");
+
+    gSingle.release();
+    await waitFor(() => expect(caption()).toHaveTextContent("Цены с НДС 22 % — единая ставка"));
+    expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
+  });
+
+  it("отказ ИПЦ: «Единая 20 %» + ряд 1 → «Единая 22 %» (422 с рядом), номинал задержан — цифры 20 % с подписью 20 % и рядом 1; после — цифры 22 % «без приведения» и баннер", async () => {
+    const user = userEvent.setup();
+    const nominal22 = gate();
+    server.use(
+      http.get(ROUND_PATH, async ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        handlerState.ourPriceRequests.push({ kind: "round", url: request.url });
+        if (params.get("single_rate") === "22.00") {
+          if (params.has("inflation_series_id")) {
+            return HttpResponse.json(
+              { detail: { code: "missing_inflation_years", message: "В ряду нет значений за 2024 год.", missing_years: [2024] } },
+              { status: 422 }
+            );
+          }
+          await nominal22.promise;
+        }
+        return HttpResponse.json(roundJson(params));
+      })
+    );
+    renderPage("?vat_mode=single&single_rate=20.00&series=1&inflation=adjust");
+    await waitFor(() => expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("132 000,00"));
+    expect(caption()).toHaveTextContent("Цены приведены к марту 2026 по ряду «Ряд А»");
+
+    await user.click(screen.getByRole("combobox", { name: /Единая ставка/ }));
+    await user.click(await screen.findByRole("option", { name: "22,00 %" }));
+    await screen.findByTestId("inflation-refusal");
+    // Номинальный ответ на 22 % задержан: видны цифры 20 % с подписью 20 % и уровнем ряда 1.
+    expect(screen.getByTestId("recalc-overlay")).toBeInTheDocument();
+    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("132 000,00");
+    expect(caption()).toHaveTextContent("Цены с НДС 20 % — единая ставка");
+    expect(caption()).toHaveTextContent("Цены приведены к марту 2026 по ряду «Ряд А»");
+
+    nominal22.release();
+    await waitFor(() => expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00"));
+    expect(caption()).toHaveTextContent("Цены с НДС 22 % — единая ставка");
+    expect(caption()).toHaveTextContent(NO_INFLATION_CAPTION);
+    expect(caption()).not.toHaveTextContent("Ряд А");
+    expect(screen.getByTestId("inflation-refusal")).toBeInTheDocument();
+    expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
+  });
+
+  it("номинальный ответ и тот же номинал после отказа — один ключ кеша: «без приведения» с баннером только после отказа", async () => {
+    renderPage();
+    await loaded();
+    expect(caption()).toHaveTextContent(NO_INFLATION_CAPTION);
+    expect(screen.queryByTestId("inflation-refusal")).not.toBeInTheDocument();
+
+    handlerState.ourPriceRefusal = "missing_inflation_years";
+    fireEvent.click(inflationButton("Привести"));
+    await screen.findByTestId("inflation-refusal");
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+    expect(caption()).toHaveTextContent(NO_INFLATION_CAPTION);
+    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("110 000,00");
+
+    fireEvent.click(inflationButton("Номинал"));
+    await waitFor(() => expect(screen.queryByTestId("inflation-refusal")).not.toBeInTheDocument());
+    expect(caption()).toHaveTextContent(NO_INFLATION_CAPTION);
   });
 });
 
@@ -491,7 +913,7 @@ describe("правки по ревью", () => {
     const { container } = renderPage("?inflation=3");
     await screen.findByTestId("inflation-refusal");
     await loaded();
-    const trigger = screen.getByRole("combobox");
+    const trigger = seriesSelect();
     await userEvent.click(trigger);
     await userEvent.click(await screen.findByRole("option", { name: /Внутренняя оценка/ }));
     await waitFor(() => expect(screen.queryByTestId("inflation-refusal")).not.toBeInTheDocument());
@@ -515,8 +937,8 @@ describe("правки по ревью", () => {
     expect(screen.queryByText(errorLabel(404))).not.toBeInTheDocument();
   });
 
-  it("?vat=shown при недоступном переключателе: показ нетто, переключатель снят", async () => {
-    const base = ourPriceRoundFixture();
+  it("?vat=shown (старый ключ) при этапе без баз: показ нетто, «Своя ставка» недоступна", async () => {
+    const base = ourPriceRoundFixture({ rates: [] });
     const round: OurPriceRound = {
       ...base,
       participants: base.participants.map((p) => ({ ...p, vat_rate: null })),
@@ -524,9 +946,10 @@ describe("правки по ревью", () => {
     server.use(http.get(ROUND_PATH, () => HttpResponse.json(round)));
     renderPage("?vat=shown");
     await loaded();
-    expect(screen.getByRole("switch", { name: VAT_SWITCH_LABEL })).not.toBeChecked();
+    expect(isPressed(vatButton("Без НДС"))).toBe(true);
+    expect(vatButton("Своя ставка")).toBeDisabled();
     expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("110 000,00");
-    expect(screen.getByTestId("round-header")).toHaveTextContent(PRICES_CAPTION_NET);
+    expect(caption()).toHaveTextContent(PRICES_CAPTION_NET);
   });
 });
 

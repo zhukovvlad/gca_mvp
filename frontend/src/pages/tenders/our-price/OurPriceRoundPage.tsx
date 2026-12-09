@@ -15,14 +15,14 @@ import type { Decimal, OurPriceRound } from "@/types/domain";
 import { ArticlesMatrix } from "./ArticlesMatrix";
 import { CatalogProgressAlert } from "./CatalogProgressAlert";
 import { InflationRefusalSection } from "./InflationRefusalSection";
-import type { VatView } from "./money";
-import { OurPriceHeader } from "./OurPriceHeader";
 import {
   BACK_LABEL,
   BREADCRUMB_OUR_PRICE,
   BREADCRUMB_TENDERS,
   ERROR_TITLE,
   errorLabel,
+  HINT_BASE_UNKNOWN,
+  HINT_NO_BASES,
   inflationCaptionOf,
   NO_INFLATION_CAPTION,
   RECALC_LABEL,
@@ -31,13 +31,14 @@ import {
   UNALLOCATED_ARTICLE,
 } from "./ourPriceCopy";
 import {
-  inflationRefusalCode,
-  useKeptData,
-  useUrlSwitches,
-  vatCaption,
-  withNominalFallback,
+  pricesCaption,
+  unavailableModesOf,
+  useTenderPriceScreen,
+  useTenderPriceUrl,
+  vatViewOf,
 } from "./ourPriceScreen";
 import { ParticipantCard } from "./ParticipantCard";
+import { PriceControls } from "./PriceControls";
 import { RecalcOverlay } from "./RecalcOverlay";
 
 /** Минимальный ₽/м² среди участников по нетто: числа сравниваются как десятичные строки. */
@@ -51,30 +52,31 @@ function cheapestNet(participants: OurPriceRound["participants"]): Decimal | nul
 
 /**
  * Экран этапа «Против нашей цены» (спека 4а §2.13): карточки участников и таблица
- * «статьи × участники». Состояние — в адресе: `?vat=shown` (по умолчанию нетто) и
- * `?inflation=<id>` (по умолчанию без приведения). Отказ приведения не роняет
- * экран: показываются номинальные цифры второго запроса и баннер отказа.
+ * «статьи × участники». Положение блока управления — в адресе: `vat_mode`, `single_rate`,
+ * `series`, `inflation=adjust` (спека tender-controls §3.1). Цифры и подписи — по показанному
+ * ответу, а не по адресу. Отказ приведения не роняет экран: показываются номинальные цифры
+ * второго запроса и баннер отказа.
  */
 export default function OurPriceRoundPage() {
   const params = useParams();
   const tenderId = Number(params.tenderId);
   const roundId = Number(params.roundId);
-  const { searchParams, urlView, seriesId, onVat, onSeries } = useUrlSwitches();
+  const url = useTenderPriceUrl();
   const qc = useQueryClient();
   const { data: currentUser } = useCurrentUser();
 
-  const roundQ = useOurPriceRound(tenderId, roundId, seriesId);
-  const refusalCode = inflationRefusalCode(roundQ.error);
-  const refused = refusalCode !== undefined;
-  // Номинальный запрос идёт вторым и только при отказе; ряд в адресе остаётся.
-  const nominalQ = useOurPriceRound(tenderId, roundId, null, { enabled: refused });
+  const screen = useTenderPriceScreen<OurPriceRound>({
+    scopeKey: `${tenderId}:${roundId}`,
+    url,
+    useStage: (singleRate, seriesId, opts) => useOurPriceRound(tenderId, roundId, seriesId, singleRate, opts),
+    inScope: (kept) => kept.tender.id === tenderId && kept.round.id === roundId,
+    unavailable: (kept) => unavailableModesOf(kept, "round", { noBases: HINT_NO_BASES, baseUnknown: HINT_BASE_UNKNOWN }),
+  });
+  const { frame, failure, refusalCode } = screen;
 
-  const { current, failure } = withNominalFallback(refused, roundQ, nominalQ);
-  const data = useKeptData(current, (kept) => kept.tender.id === tenderId && kept.round.id === roundId);
-
-  /** Адрес разбора участника: переключатели экрана едут с ним, статья — по ячейке. */
+  /** Адрес разбора участника: положение блока едет с ним, статья — по ячейке. */
   function offerHref(offerId: number, article: number | typeof UNALLOCATED_ARTICLE | null): string {
-    const next = new URLSearchParams(searchParams);
+    const next = url.carry(new URLSearchParams());
     if (article !== null) next.set("article", String(article));
     const query = next.toString();
     return `/tenders/${tenderId}/rounds/${roundId}/our-price/offers/${offerId}${query ? `?${query}` : ""}`;
@@ -86,12 +88,12 @@ export default function OurPriceRoundPage() {
     const status = isAxiosError(failure) ? failure.response?.status : undefined;
     return (
       <div className="container-page py-8">
-        <EmptyState title={ERROR_TITLE} description={errorLabel(status, seriesId !== null, apiErrorDetail(failure))} action={backLink} />
+        <EmptyState title={ERROR_TITLE} description={errorLabel(status, screen.position.adjust, apiErrorDetail(failure))} action={backLink} />
       </div>
     );
   }
 
-  if (data === undefined) {
+  if (frame === undefined) {
     return (
       <div className="container-page py-8">
         <Skeleton className="h-96" />
@@ -99,15 +101,12 @@ export default function OurPriceRoundPage() {
     );
   }
 
+  const { data, shown } = frame;
   const { tender, round, participants } = data;
-  // Переключатель недоступен (ни у кого нет известной ставки) — показ нетто, что бы ни стояло в адресе.
-  const vatToggleEnabled = participants.some((p) => p.state === "ok" && p.vat_rate !== null);
-  const view: VatView = vatToggleEnabled ? urlView : "net";
-  const inflationCaption = refused
-    ? NO_INFLATION_CAPTION
-    : data.inflation === undefined
-      ? null
-      : inflationCaptionOf(data.inflation.sentence);
+  const view = vatViewOf(shown);
+  const singleRate = shown.view === "single" ? shown.rate : null;
+  const inflationCaption =
+    shown.inflation === null ? NO_INFLATION_CAPTION : inflationCaptionOf(shown.inflation.sentence);
   const best = cheapestNet(participants);
 
   const subtitle = roundSubtitle({
@@ -126,36 +125,46 @@ export default function OurPriceRoundPage() {
           { label: BREADCRUMB_OUR_PRICE },
         ]}
       />
-      <OurPriceHeader
-        title={
-          <>
-            <h1 className="font-serif text-3xl font-medium tracking-tight text-fg">
-              {roundTitle(round.stage_no, participants.length)}
-            </h1>
-            <p className="mt-1 text-sm text-fg-secondary">{subtitle}</p>
-          </>
-        }
-        vatCaption={vatCaption(view, data.history.shown_rate)}
-        inflationCaption={inflationCaption}
-        vat={view}
-        onVat={onVat}
-        seriesId={seriesId}
-        onSeries={onSeries}
-        vatToggleEnabled={vatToggleEnabled}
-      />
+      <div data-testid="round-header" className="space-y-4">
+        <div className="min-w-0">
+          <h1 className="font-serif text-3xl font-medium tracking-tight text-fg">
+            {roundTitle(round.stage_no, participants.length)}
+          </h1>
+          <p className="mt-1 text-sm text-fg-secondary">{subtitle}</p>
+        </div>
+        <PriceControls
+          position={screen.position}
+          rateOptions={data.vat_options.rates}
+          unavailable={frame.unavailable}
+          targetMonth={round.target_month}
+          series={screen.series.list}
+          seriesListFailed={screen.series.failed}
+          selectedSeriesName={shown.inflation?.series_name}
+          caption={{
+            vat: pricesCaption(shown, { historyRate: data.history.shown_rate, participantRate: null, scope: "round" }),
+            inflation: inflationCaption,
+          }}
+          onVatMode={url.setVatMode}
+          onSingleRate={url.setSingleRate}
+          onSeries={url.setSeries}
+          onAdjust={url.setAdjust}
+        />
+      </div>
 
       <InflationRefusalSection
         refusalCode={refusalCode}
-        error={roundQ.error}
-        seriesId={seriesId}
+        error={screen.primary.error}
+        seriesId={screen.position.seriesId}
         canEdit={currentUser?.role === "admin"}
-        // Ряд мог измениться: отказ и цифры этого этапа перезапрашиваются.
-        onSeriesEdited={() => qc.invalidateQueries({ queryKey: qk.tenders.ourPriceRound(tenderId, roundId, seriesId) })}
+        // Ряд мог измениться: отказ и цифры этого этапа перезапрашиваются (все ставки).
+        onSeriesEdited={() =>
+          qc.invalidateQueries({ queryKey: qk.tenders.ourPriceRoundAllSeries(tenderId, roundId) })
+        }
       />
 
       <CatalogProgressAlert progress={data.progress} />
 
-      <RecalcOverlay active={roundQ.isPlaceholderData || current === undefined} label={RECALC_LABEL}>
+      <RecalcOverlay active={screen.recalculating} label={RECALC_LABEL}>
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             {participants.map((participant) => (
@@ -163,6 +172,7 @@ export default function OurPriceRoundPage() {
                 key={participant.offer_id}
                 participant={participant}
                 view={view}
+                singleRate={singleRate}
                 cheapest={
                   best !== null &&
                   participant.per_sqm !== null &&
@@ -174,7 +184,7 @@ export default function OurPriceRoundPage() {
               />
             ))}
           </div>
-          <ArticlesMatrix round={data} view={view} offerHref={offerHref} />
+          <ArticlesMatrix round={data} view={view} singleRate={singleRate} offerHref={offerHref} />
         </div>
       </RecalcOverlay>
     </div>

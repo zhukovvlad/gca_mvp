@@ -161,7 +161,8 @@ function LineSheetBody({
   const canEdit = currentUser?.role === "admin";
   const saving = useIsMutating({ mutationKey: kpDecisionMutationKey(tenderId, roundId, offerId) }) > 0;
   // Автоматическая ступень остаётся известной и при предпросмотре другой: это тот же запрос, пока выбора нет.
-  const autoQuery = useOurPriceLine(tenderId, roundId, offerId, positionItemId, null, seriesId);
+  // Единая ставка панели — задача панели (свой показанный кадр); пока панель читает без неё.
+  const autoQuery = useOurPriceLine(tenderId, roundId, offerId, positionItemId, null, seriesId, null);
   // Ступень системы и правило пользователя сервер вместе не принимает: просмотр идёт без ступени.
   const query = useOurPriceLine(
     tenderId,
@@ -170,9 +171,10 @@ function LineSheetBody({
     positionItemId,
     ignore === null ? rung : null,
     seriesId,
+    null,
     ignore
   );
-  const data = query.data;
+  const data = query.data?.response;
   const resetRule = () => setIgnore(null);
   const toggleParam = (parameterId: number, ignored: boolean) => {
     const rule = data?.rule ?? null;
@@ -185,7 +187,7 @@ function LineSheetBody({
     setIgnore(sameAsCatalog ? null : [...next].sort((a, b) => a - b));
   };
   // Строка на действующей ступени: у неё ручная ступень, лестница и метка «авто» / «ручная».
-  const baseLine = autoQuery.data?.line ?? null;
+  const baseLine = autoQuery.data?.response.line ?? null;
 
   return (
     <>

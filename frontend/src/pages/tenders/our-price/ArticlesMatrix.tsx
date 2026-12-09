@@ -45,6 +45,8 @@ import { ariaSort, compareNullable, nextSort, type SortDir, type SortState } fro
 export interface ArticlesMatrixProps {
   round: OurPriceRound;
   view: VatView;
+  /** Единая ставка показанного ответа: колонки при `single` подписаны ею, а не ставкой КП. */
+  singleRate?: string | null;
   /**
    * Адрес разбора участника: `null` — без раскрытой статьи («Итого»),
    * `UNALLOCATED_ARTICLE` — строка «Нераспределённое».
@@ -81,21 +83,29 @@ function toneOf(perSqmNet: Decimal | null, fork: OurPriceFork | null): Tone | nu
   return null;
 }
 
-/** Подпись ставки участника под его заголовком колонки. */
-function participantVatCaption(participant: OurPriceParticipant, view: VatView): string {
+/**
+ * Подпись ставки участника под его заголовком колонки: участник без базы — «база НДС неизвестна»
+ * в любом режиме; при единой ставке — она (эхо ответа), иначе ставка КП.
+ */
+function participantVatCaption(
+  participant: OurPriceParticipant,
+  view: VatView,
+  singleRate: string | null
+): string {
+  if (participant.vat_rate === null) return VAT_UNKNOWN_LABEL;
   if (view === "net") return VAT_NET_LABEL;
-  return participant.vat_rate === null ? VAT_UNKNOWN_LABEL : vatShownLabel(participant.vat_rate);
+  return vatShownLabel(singleRate ?? participant.vat_rate);
 }
 
-function forkCaption(round: OurPriceRound, view: VatView): string {
+function forkCaption(round: OurPriceRound, view: VatView, singleRate: string | null): string {
   if (view === "net") return VAT_NET_LABEL;
-  const rate = round.history.shown_rate;
+  const rate = singleRate ?? round.history.shown_rate;
   return rate === null ? VAT_MIXED_RATES_LABEL : vatShownLabel(rate);
 }
 
-/** Вилка общей колонки: `shown` только при одной ставке участников, иначе нетто. */
-function forkView(round: OurPriceRound, view: VatView): VatView {
-  return view === "shown" && round.history.shown_rate !== null ? "shown" : "net";
+/** Вилка общей колонки: `shown` при единой ставке или при одной ставке участников, иначе нетто. */
+function forkView(round: OurPriceRound, view: VatView, singleRate: string | null): VatView {
+  return view === "shown" && (singleRate !== null || round.history.shown_rate !== null) ? "shown" : "net";
 }
 
 /**
@@ -104,7 +114,7 @@ function forkView(round: OurPriceRound, view: VatView): VatView {
  * класса и по колонке на участника. Цену и сумму «целиком» выбирает `pick` — ни
  * одной арифметики над деньгами.
  */
-export function ArticlesMatrix({ round, view, offerHref }: ArticlesMatrixProps) {
+export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: ArticlesMatrixProps) {
   const [sort, setSort] = useState<SortState<SortKey>>({ key: "article", dir: "asc" });
 
   function onSort(key: SortKey) {
@@ -132,7 +142,7 @@ export function ArticlesMatrix({ round, view, offerHref }: ArticlesMatrixProps) 
     });
   }, [round.articles, sort]);
 
-  const fView = forkView(round, view);
+  const fView = forkView(round, view, singleRate);
 
   function renderCell(article: OurPriceRoundArticle, rowKey: string, participant: OurPriceParticipant) {
     const cell: OurPriceCell | undefined = article.cells.find((c) => c.offer_id === participant.offer_id);
@@ -256,7 +266,7 @@ export function ArticlesMatrix({ round, view, offerHref }: ArticlesMatrixProps) 
               <TableHead data-testid="fork-head" aria-sort={ariaSort(sort, "fork")} className="text-right">
                 <SortHead label={FORK_COLUMN_LABEL} sortKey="fork" sort={sort} onSort={onSort} align="right" />
                 <span className="block text-xs font-normal text-fg-secondary">
-                  {forkCaption(round, view)}
+                  {forkCaption(round, view, singleRate)}
                 </span>
               </TableHead>
               {round.participants.map((participant) => (
@@ -274,7 +284,7 @@ export function ArticlesMatrix({ round, view, offerHref }: ArticlesMatrixProps) 
                     align="right"
                   />
                   <span className="block text-xs font-normal text-fg-secondary">
-                    {participantVatCaption(participant, view)}
+                    {participantVatCaption(participant, view, singleRate)}
                   </span>
                 </TableHead>
               ))}

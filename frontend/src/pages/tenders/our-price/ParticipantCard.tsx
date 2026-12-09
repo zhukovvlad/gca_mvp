@@ -28,6 +28,8 @@ import {
 export interface ParticipantCardProps {
   participant: OurPriceParticipant;
   view: VatView;
+  /** Единая ставка показанного ответа: подпись карточки при `single`. */
+  singleRate?: string | null;
   /** Минимальный ₽/м² среди участников этапа — решает страница по нетто. */
   cheapest: boolean;
   /** Адрес разбора; `null` — разбирать нечего (КП не загружено). */
@@ -36,9 +38,10 @@ export interface ParticipantCardProps {
   roundId: number;
 }
 
-function vatCaption(participant: OurPriceParticipant, view: VatView): string {
+function vatCaption(participant: OurPriceParticipant, view: VatView, singleRate: string | null): string {
+  if (participant.vat_rate === null) return VAT_UNKNOWN_LABEL;
   if (view === "net") return VAT_NET_LABEL;
-  return participant.vat_rate === null ? VAT_UNKNOWN_LABEL : vatShownLabel(participant.vat_rate);
+  return vatShownLabel(singleRate ?? participant.vat_rate);
 }
 
 function Row({
@@ -79,7 +82,15 @@ function Row({
  * наших договоров класса, суммы «выше самых низких и самых свежих / ниже самой низкой / разные
  * единицы / не с чем сравнить» и вход в разбор. Числа выбирает `pick`.
  */
-export function ParticipantCard({ participant, view, cheapest, href, tenderId, roundId }: ParticipantCardProps) {
+export function ParticipantCard({
+  participant,
+  view,
+  singleRate = null,
+  cheapest,
+  href,
+  tenderId,
+  roundId,
+}: ParticipantCardProps) {
   const reason = emptyReasonOf(participant);
   const perSqm = pick(participant.per_sqm, view);
   const totals = participant.totals;
@@ -99,7 +110,7 @@ export function ParticipantCard({ participant, view, cheapest, href, tenderId, r
           {cheapest && <Badge variant="secondary">{CHEAPEST_PER_SQM_LABEL}</Badge>}
         </CardTitle>
         {participant.state !== "no_estimate" && (
-          <p className="text-xs text-fg-secondary">{vatCaption(participant, view)}</p>
+          <p className="text-xs text-fg-secondary">{vatCaption(participant, view, singleRate)}</p>
         )}
       </CardHeader>
       <CardContent className="space-y-3 text-sm">

@@ -397,11 +397,12 @@ describe("LineZoneBlock: свежая панель после решения", (
       OUR_PRICE_OFFER_ID,
       OUR_PRICE_LINE_ID,
       null,
+      null,
       null
     );
     if (query.data === undefined) return null;
     const answer = { failed: query.isError, fetching: query.isFetching || query.isPlaceholderData };
-    return <LineZoneBlock chain={query.data.zone_chain} canEdit answer={answer} />;
+    return <LineZoneBlock chain={query.data.response.zone_chain} canEdit answer={answer} />;
   }
 
   it("кнопки заняты, пока не ответила панель; второй выбор не уходит; после ответа смена зоны требует окна", async () => {

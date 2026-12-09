@@ -4983,6 +4983,8 @@ export const handlers = [
       ourPriceRoundFixture({
         inProgress: nthOf(handlerState.ourPriceRoundInProgress, index),
         withInflation: new URL(request.url).searchParams.has("inflation_series_id"),
+        // Единая ставка — эхом, как пришла: сервер отдаёт `vat_options.single_rate` ненормализованным.
+        singleRate: new URL(request.url).searchParams.get("single_rate"),
       })
     );
   }),
@@ -4995,6 +4997,7 @@ export const handlers = [
       ourPriceOfferFixture({
         inProgress: nthOf(handlerState.ourPriceOfferInProgress, index),
         withInflation: new URL(request.url).searchParams.has("inflation_series_id"),
+        singleRate: new URL(request.url).searchParams.get("single_rate"),
       })
     );
   }),

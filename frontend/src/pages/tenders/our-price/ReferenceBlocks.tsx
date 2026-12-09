@@ -52,7 +52,7 @@ export function ReferencePanel({ tenderId, roundId, offerId, seriesId, data, vat
   const [committed, setCommitted] = useState("");
   const [units, setUnits] = useState<ReferenceUnits>("all");
   const [target, setTarget] = useState<ReferenceTarget | null>(null);
-  const search = useReferenceSearch(tenderId, roundId, offerId, line.position_item_id, committed, units, seriesId);
+  const search = useReferenceSearch(tenderId, roundId, offerId, line.position_item_id, committed, units, seriesId, null);
   const put = usePutReferenceTarget(tenderId, roundId, offerId, seriesId);
   if (line.kind !== "work") return null;
 
@@ -79,7 +79,7 @@ export function ReferencePanel({ tenderId, roundId, offerId, seriesId, data, vat
     const pools: RefRow[][] = [
       ...data.reference_zones.map((g) => g.rows),
       ...data.reference_links.map((g) => g.rows),
-      search.data?.rows ?? [],
+      search.data?.response.rows ?? [],
     ];
     for (const rows of pools) {
       const found = rows.find((r) => r.analog_id === analogId);
@@ -125,7 +125,7 @@ export function ReferencePanel({ tenderId, roundId, offerId, seriesId, data, vat
           units={units}
           onSearch={setCommitted}
           onUnits={setUnits}
-          search={search}
+          search={{ data: search.data?.response, isFetching: search.isFetching, isError: search.isError, error: search.error }}
           vat={vat}
           kpUnit={kpUnit}
           canChoose={canEdit}

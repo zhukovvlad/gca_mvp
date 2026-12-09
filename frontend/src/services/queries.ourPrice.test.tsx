@@ -68,8 +68,8 @@ describe("адреса", () => {
     const wrapper = wrapperFor(queryClient);
     const { result, rerender } = renderHook(
       ({ series }: { series: number | null }) => ({
-        round: useOurPriceRound(T, R, series),
-        offer: useOurPriceOffer(T, R, O, series),
+        round: useOurPriceRound(T, R, series, null),
+        offer: useOurPriceOffer(T, R, O, series, null),
       }),
       { wrapper, initialProps: { series: null as number | null } }
     );
@@ -89,7 +89,7 @@ describe("адреса", () => {
     const queryClient = makeClient();
     const { result, rerender } = renderHook(
       ({ rung }: { rung: { level: "v" | "f"; scope: "cls" | "all" } | null }) =>
-        useOurPriceLine(T, R, O, P, rung, null),
+        useOurPriceLine(T, R, O, P, rung, null, null),
       { wrapper: wrapperFor(queryClient), initialProps: { rung: null as { level: "v" | "f"; scope: "cls" | "all" } | null } }
     );
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -109,7 +109,7 @@ describe("адреса", () => {
   it("ourPriceLine: смена ряда - новый запрос с inflation_series_id (ряд входит в ключ панели)", async () => {
     const queryClient = makeClient();
     const { result, rerender } = renderHook(
-      ({ series }: { series: number | null }) => useOurPriceLine(T, R, O, P, null, series),
+      ({ series }: { series: number | null }) => useOurPriceLine(T, R, O, P, null, series, null),
       { wrapper: wrapperFor(queryClient), initialProps: { series: null as number | null } }
     );
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -122,13 +122,13 @@ describe("адреса", () => {
     const queryClient = makeClient();
     const { result } = renderHook(
       () => ({
-        round: useOurPriceRound(T, R, null, { enabled: false }),
-        offer: useOurPriceOffer(T, R, O, null, { enabled: false }),
+        round: useOurPriceRound(T, R, null, null, { enabled: false }),
+        offer: useOurPriceOffer(T, R, O, null, null, { enabled: false }),
       }),
       { wrapper: wrapperFor(queryClient) }
     );
     // Соседний включённый запрос того же клиента: MSW живой, счётчики не пусты по случайности.
-    const { result: line } = renderHook(() => useOurPriceLine(T, R, O, P, null, null), {
+    const { result: line } = renderHook(() => useOurPriceLine(T, R, O, P, null, null, null), {
       wrapper: wrapperFor(queryClient),
     });
     await vi.waitFor(() => expect(line.current.isSuccess).toBe(true));
@@ -140,11 +140,11 @@ describe("адреса", () => {
 
   it("ourPriceLine без строки (positionItemId = null) запроса не шлёт", async () => {
     const queryClient = makeClient();
-    const { result } = renderHook(() => useOurPriceLine(T, R, O, null, null, null), {
+    const { result } = renderHook(() => useOurPriceLine(T, R, O, null, null, null, null), {
       wrapper: wrapperFor(queryClient),
     });
     // Соседний запрос того же клиента доказывает, что MSW живой и счётчик не пуст по случайности.
-    const { result: round } = renderHook(() => useOurPriceRound(T, R, null), {
+    const { result: round } = renderHook(() => useOurPriceRound(T, R, null, null), {
       wrapper: wrapperFor(queryClient),
     });
     await vi.waitFor(() => expect(round.current.isSuccess).toBe(true));
@@ -162,7 +162,7 @@ describe("опрос", () => {
     fakeIntervals();
     const queryClient = makeClient();
     const { result } = renderHook(
-      () => (kind === "round" ? useOurPriceRound(T, R, null) : useOurPriceOffer(T, R, O, null)),
+      () => (kind === "round" ? useOurPriceRound(T, R, null, null) : useOurPriceOffer(T, R, O, null, null)),
       { wrapper: wrapperFor(queryClient) }
     );
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -175,7 +175,7 @@ describe("опрос", () => {
     await vi.waitFor(() => expect(requestsOf(kind)).toHaveLength(2));
     await vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS);
     await vi.waitFor(() => expect(requestsOf(kind)).toHaveLength(3));
-    await vi.waitFor(() => expect(result.current.data?.progress.in_progress).toBe(0));
+    await vi.waitFor(() => expect(result.current.data?.response.progress.in_progress).toBe(0));
 
     await vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS * 4);
     expect(requestsOf(kind)).toHaveLength(3);
@@ -188,7 +188,7 @@ describe("опрос", () => {
     fakeIntervals();
     const queryClient = makeClient();
     const { result } = renderHook(
-      () => (kind === "round" ? useOurPriceRound(T, R, null) : useOurPriceOffer(T, R, O, null)),
+      () => (kind === "round" ? useOurPriceRound(T, R, null, null) : useOurPriceOffer(T, R, O, null, null)),
       { wrapper: wrapperFor(queryClient) }
     );
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -204,7 +204,7 @@ describe("опрос", () => {
     fakeIntervals();
     const queryClient = makeClient();
     const { result } = renderHook(
-      () => (kind === "round" ? useOurPriceRound(T, R, null) : useOurPriceOffer(T, R, O, null)),
+      () => (kind === "round" ? useOurPriceRound(T, R, null, null) : useOurPriceOffer(T, R, O, null, null)),
       { wrapper: wrapperFor(queryClient) }
     );
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -229,7 +229,7 @@ describe("поток обновления", () => {
     const offersBefore = requestsOf("offer").length;
     handlerState.ourPriceRoundInProgress = [2, 0];
     fakeIntervals();
-    const { result } = renderHook(() => useOurPriceRound(T, R, null), {
+    const { result } = renderHook(() => useOurPriceRound(T, R, null, null), {
       wrapper: wrapperFor(queryClient),
     });
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -255,7 +255,7 @@ describe("поток обновления", () => {
     await prefetchOffer(queryClient, R);
     handlerState.ourPriceRoundInProgress = [2, 2];
     fakeIntervals();
-    const { result } = renderHook(() => useOurPriceRound(T, R, null), {
+    const { result } = renderHook(() => useOurPriceRound(T, R, null, null), {
       wrapper: wrapperFor(queryClient),
     });
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -275,19 +275,19 @@ describe("поток обновления", () => {
     const queryClient = makeClient();
     const { result } = renderHook(
       () => ({
-        offer: useOurPriceOffer(T, R, O, null),
-        line: useOurPriceLine(T, R, O, P, null, null),
+        offer: useOurPriceOffer(T, R, O, null, null),
+        line: useOurPriceLine(T, R, O, P, null, null, null),
       }),
       { wrapper: wrapperFor(queryClient) }
     );
-    await vi.waitFor(() => expect(result.current.line.data?.line.state).toBe("in_progress"));
+    await vi.waitFor(() => expect(result.current.line.data?.response.line.state).toBe("in_progress"));
     // Первый ответ разбора панель не трогает.
     expect(requestsOf("line")).toHaveLength(1);
 
     await vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS);
     await vi.waitFor(() => expect(requestsOf("offer")).toHaveLength(2));
     await vi.waitFor(() => expect(requestsOf("line")).toHaveLength(2));
-    await vi.waitFor(() => expect(result.current.line.data?.line.state).toBe("comparable"));
+    await vi.waitFor(() => expect(result.current.line.data?.response.line.state).toBe("comparable"));
   });
 
   it("выключенный экземпляр хука разбора панели не инвалидирует: на ответ разбора — ровно один запрос панели", async () => {
@@ -297,16 +297,16 @@ describe("поток обновления", () => {
     const queryClient = makeClient();
     const { result } = renderHook(
       () => ({
-        offer: useOurPriceOffer(T, R, O, null),
+        offer: useOurPriceOffer(T, R, O, null, null),
         // Тот же ключ, что у живого экземпляра, но запрос выключен: он тоже видит ответ.
-        disabled: useOurPriceOffer(T, R, O, null, { enabled: false }),
-        line: useOurPriceLine(T, R, O, P, null, null),
+        disabled: useOurPriceOffer(T, R, O, null, null, { enabled: false }),
+        line: useOurPriceLine(T, R, O, P, null, null, null),
       }),
       { wrapper: wrapperFor(queryClient) }
     );
-    await vi.waitFor(() => expect(result.current.line.data?.line.state).toBe("in_progress"));
+    await vi.waitFor(() => expect(result.current.line.data?.response.line.state).toBe("in_progress"));
     await vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS);
-    await vi.waitFor(() => expect(result.current.line.data?.line.state).toBe("comparable"));
+    await vi.waitFor(() => expect(result.current.line.data?.response.line.state).toBe("comparable"));
     await vi.advanceTimersByTimeAsync(50);
     expect(requestsOf("offer")).toHaveLength(2);
     expect(requestsOf("line")).toHaveLength(2);
@@ -335,8 +335,8 @@ describe("поток обновления", () => {
     fakeIntervals();
     const { result } = renderHook(
       () => ({
-        offer: useOurPriceOffer(T, R, O, null),
-        line: useOurPriceLine(T, R, O, P, null, null),
+        offer: useOurPriceOffer(T, R, O, null, null),
+        line: useOurPriceLine(T, R, O, P, null, null, null),
       }),
       { wrapper: wrapperFor(queryClient) }
     );
@@ -356,9 +356,9 @@ describe("поток обновления", () => {
     const queryClient = makeClient();
     const { result, rerender } = renderHook(
       ({ series }: { series: number | null }) => ({
-        offer: useOurPriceOffer(T, R, O, series),
+        offer: useOurPriceOffer(T, R, O, series, null),
         // Ключ панели неизменен: её перезапрос может вызвать только инвалидация разбором.
-        line: useOurPriceLine(T, R, O, P, null, null),
+        line: useOurPriceLine(T, R, O, P, null, null, null),
       }),
       { wrapper: wrapperFor(queryClient), initialProps: { series: null as number | null } }
     );
@@ -368,7 +368,7 @@ describe("поток обновления", () => {
 
     rerender({ series: S });
     expect(result.current.offer.isPlaceholderData).toBe(true);
-    await vi.waitFor(() => expect(result.current.offer.data?.inflation?.series_id).toBe(S));
+    await vi.waitFor(() => expect(result.current.offer.data?.response.inflation?.series_id).toBe(S));
     expect(result.current.offer.isPlaceholderData).toBe(false);
     await act(async () => {});
     // Первый настоящий ответ нового ключа — первый, а placeholder ответом не считается.
@@ -386,15 +386,15 @@ describe("поток обновления", () => {
     await prefetchOffer(queryClient, R);
     handlerState.ourPriceRoundInProgress = [5, 3];
     const { result, rerender } = renderHook(
-      ({ series }: { series: number | null }) => useOurPriceRound(T, R, series),
+      ({ series }: { series: number | null }) => useOurPriceRound(T, R, series, null),
       { wrapper: wrapperFor(queryClient), initialProps: { series: null as number | null } }
     );
-    await vi.waitFor(() => expect(result.current.data?.progress.in_progress).toBe(5));
+    await vi.waitFor(() => expect(result.current.data?.response.progress.in_progress).toBe(5));
 
     // Ряд сменился: на экране прежние данные (5 не разобрано), настоящий ответ — 3.
     rerender({ series: S });
     expect(result.current.isPlaceholderData).toBe(true);
-    await vi.waitFor(() => expect(result.current.data?.progress.in_progress).toBe(3));
+    await vi.waitFor(() => expect(result.current.data?.response.progress.in_progress).toBe(3));
     expect(result.current.isPlaceholderData).toBe(false);
     expect(queryClient.getQueryState(offerKey(R))?.isInvalidated).toBe(false);
   });
@@ -404,7 +404,7 @@ describe("placeholderData", () => {
   it("смена ряда у того же этапа отдаёт прежние данные, смена этапа - нет", async () => {
     const queryClient = makeClient();
     const { result, rerender } = renderHook(
-      ({ round, series }: { round: number; series: number | null }) => useOurPriceRound(T, round, series),
+      ({ round, series }: { round: number; series: number | null }) => useOurPriceRound(T, round, series, null),
       { wrapper: wrapperFor(queryClient), initialProps: { round: R, series: null as number | null } }
     );
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -420,10 +420,32 @@ describe("placeholderData", () => {
     expect(result.current.data).toBeUndefined();
   });
 
+  it("A4.5: смена ставки под новым ключом отдаёт прежний ответ со своим sent; ключ номинала равен ключу без ряда", async () => {
+    const queryClient = makeClient();
+    const { result, rerender } = renderHook(
+      ({ rate }: { rate: string | null }) => useOurPriceRound(T, R, null, rate),
+      { wrapper: wrapperFor(queryClient), initialProps: { rate: null as string | null } }
+    );
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const before = result.current.data;
+    expect(before?.sent).toEqual({ seriesId: null, singleRate: null });
+
+    rerender({ rate: "22" });
+    expect(result.current.isPlaceholderData).toBe(true);
+    // Прежний ответ несёт прежние параметры запроса, а не новые: кадр строится по ним.
+    expect(result.current.data?.sent).toEqual({ seriesId: null, singleRate: null });
+    expect(result.current.data?.response).toBe(before?.response);
+    await vi.waitFor(() => expect(result.current.isPlaceholderData).toBe(false));
+    expect(result.current.data?.sent).toEqual({ seriesId: null, singleRate: "22" });
+    expect(new URL(requestsOf("round").at(-1)!.url).searchParams.get("single_rate")).toBe("22");
+
+    expect(qk.tenders.ourPriceRound(T, R, null, null)).toEqual(qk.tenders.ourPriceRound(T, R, null));
+  });
+
   it("разбор: смена ряда оставляет данные, смена участника - нет", async () => {
     const queryClient = makeClient();
     const { result, rerender } = renderHook(
-      ({ offer, series }: { offer: number; series: number | null }) => useOurPriceOffer(T, R, offer, series),
+      ({ offer, series }: { offer: number; series: number | null }) => useOurPriceOffer(T, R, offer, series, null),
       { wrapper: wrapperFor(queryClient), initialProps: { offer: O, series: null as number | null } }
     );
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -442,7 +464,7 @@ describe("placeholderData", () => {
     const queryClient = makeClient();
     const { result, rerender } = renderHook(
       ({ pid, level }: { pid: number; level: "v" | "f" | null }) =>
-        useOurPriceLine(T, R, O, pid, level === null ? null : { level, scope: "cls" }, null),
+        useOurPriceLine(T, R, O, pid, level === null ? null : { level, scope: "cls" }, null, null),
       { wrapper: wrapperFor(queryClient), initialProps: { pid: P, level: null as "v" | "f" | null } }
     );
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -468,10 +490,10 @@ describe("отказ не повторяется при retry: 1 по умолч
     const { result } = renderHook(
       () =>
         which === "этап"
-          ? useOurPriceRound(T, R, S)
+          ? useOurPriceRound(T, R, S, null)
           : which === "разбор"
-            ? useOurPriceOffer(T, R, O, S)
-            : useOurPriceLine(T, R, O, P, null, S),
+            ? useOurPriceOffer(T, R, O, S, null)
+            : useOurPriceLine(T, R, O, P, null, S, null),
       { wrapper: wrapperFor(queryClient) }
     );
     // Запас больше задержки повтора по умолчанию (1 с): с повтором ошибка пришла бы после второго запроса.
@@ -489,7 +511,7 @@ describe("отказы приведения", () => {
     handlerState.ourPriceRefusal = code;
     const queryClient = makeClient();
     const { result } = renderHook(
-      () => ({ withSeries: useOurPriceRound(T, R, S), nominal: useOurPriceRound(T, R, null) }),
+      () => ({ withSeries: useOurPriceRound(T, R, S, null), nominal: useOurPriceRound(T, R, null, null) }),
       { wrapper: wrapperFor(queryClient) }
     );
     await vi.waitFor(() => expect(result.current.nominal.isSuccess).toBe(true));

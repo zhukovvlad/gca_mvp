@@ -434,6 +434,18 @@ export const rateStandardsApi = {
 const offerUrl = (tenderId: number, roundId: number, offerId: number) =>
   `/v1/tenders/${tenderId}/rounds/${roundId}/our-price/offers/${offerId}`;
 
+/**
+ * Параметры цен четырёх чтений «Против нашей цены»: ряд приведения и единая ставка показа уходят
+ * только когда заданы. Ставка идёт строкой как есть — `16.5` не превращается в число.
+ */
+const priceParams = (seriesId: number | null, singleRate: string | null) => {
+  const params = {
+    ...(seriesId === null ? {} : { inflation_series_id: seriesId }),
+    ...(singleRate === null ? {} : { single_rate: singleRate }),
+  };
+  return Object.keys(params).length === 0 ? undefined : params;
+};
+
 const lineDecisionUrl = (tenderId: number, roundId: number, offerId: number, positionItemId: number) =>
   `${offerUrl(tenderId, roundId, offerId)}/lines/${positionItemId}`;
 
@@ -531,10 +543,15 @@ export const tendersApi = {
    * Экран этапа «Против нашей цены» (спека 4а §2.12). `seriesId = null` — запрос
    * без `inflation_series_id`: ключа приведения в ответе нет.
    */
-  ourPriceRound: (tenderId: number, roundId: number, seriesId: number | null): Promise<OurPriceRound> =>
+  ourPriceRound: (
+    tenderId: number,
+    roundId: number,
+    seriesId: number | null,
+    singleRate: string | null = null
+  ): Promise<OurPriceRound> =>
     api
       .get<OurPriceRound>(`/v1/tenders/${tenderId}/rounds/${roundId}/our-price`, {
-        params: seriesId === null ? undefined : { inflation_series_id: seriesId },
+        params: priceParams(seriesId, singleRate),
       })
       .then((r) => r.data),
   /** Разбор участника: статьи с суммами и все строки его КП. */
@@ -542,11 +559,12 @@ export const tendersApi = {
     tenderId: number,
     roundId: number,
     offerId: number,
-    seriesId: number | null
+    seriesId: number | null,
+    singleRate: string | null = null
   ): Promise<OurPriceOffer> =>
     api
       .get<OurPriceOffer>(`/v1/tenders/${tenderId}/rounds/${roundId}/our-price/offers/${offerId}`, {
-        params: seriesId === null ? undefined : { inflation_series_id: seriesId },
+        params: priceParams(seriesId, singleRate),
       })
       .then((r) => r.data),
   /** Панель строки; `rung = null` — автоматическая ступень, без `level` и `scope` в адресе. */
@@ -557,6 +575,7 @@ export const tendersApi = {
     positionItemId: number,
     rung: { level: RungLevel; scope: RungScope } | null,
     seriesId: number | null,
+    singleRate: string | null = null,
     /** Правило пользователя: id главных параметров, которые не учитываются; `null` - правило каталога. */
     ignore: number[] | null = null
   ): Promise<OurPriceLineView> =>
@@ -566,7 +585,7 @@ export const tendersApi = {
         {
           params: {
             ...(rung === null ? {} : { level: rung.level, scope: rung.scope }),
-            ...(seriesId === null ? {} : { inflation_series_id: seriesId }),
+            ...priceParams(seriesId, singleRate),
             // Пустая строка - «все главные должны совпасть», не отсутствие параметра.
             ...(ignore === null ? {} : { ignore: [...ignore].sort((a, b) => a - b).join(",") }),
           },
@@ -643,14 +662,15 @@ export const tendersApi = {
     positionItemId: number,
     query: string,
     units: ReferenceUnits,
-    seriesId: number | null
+    seriesId: number | null,
+    singleRate: string | null = null
   ): Promise<ReferenceSearchResult> =>
     api
       .get<ReferenceSearchResult>(`${lineDecisionUrl(tenderId, roundId, offerId, positionItemId)}/reference-search`, {
         params: {
           q: query,
           units,
-          ...(seriesId === null ? {} : { inflation_series_id: seriesId }),
+          ...priceParams(seriesId, singleRate),
         },
       })
       .then((r) => r.data),
