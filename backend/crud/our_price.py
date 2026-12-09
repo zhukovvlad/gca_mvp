@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from crud.common import DomainError, iso
-from crud.comparison import InflationPlan, _inflation_sentence
+from crud.comparison import InflationPlan, _inflation_sentence, _mode_then_larger
 from crud.kp_decisions import (
     CODE_UNKNOWN_RUNG,
     CODE_UNKNOWN_VAT_BASE,
@@ -703,8 +703,15 @@ def _tender_view(head: _Head) -> dict:
     }
 
 
-def _round_view(head: _Head) -> dict:
-    return {"id": head.round_id, "stage_no": head.stage_no, "label": head.label, "held_on": iso(head.held_on)}
+def _round_view(head: _Head, target_month: YearMonth | None) -> dict:
+    """Этап; `target_month` — та же цель, что у приведения по ИПЦ (спека экранов тендера §2.6), `ГГГГ-ММ`."""
+    return {
+        "id": head.round_id,
+        "stage_no": head.stage_no,
+        "label": head.label,
+        "held_on": iso(head.held_on),
+        "target_month": None if target_month is None else f"{target_month.year:04d}-{target_month.month:02d}",
+    }
 
 
 def _history_view(scene: _Scene, rate: Decimal | None) -> dict:
@@ -729,9 +736,18 @@ def _history_view(scene: _Scene, rate: Decimal | None) -> dict:
     }
 
 
-def _vat_options_view(single_rate: Decimal | None) -> dict:
-    """Поле `vat_options` ответов этапа и разбора: пока только ставка, по которой посчитан ответ."""
-    return {"single_rate": None if single_rate is None else str(single_rate)}
+def _vat_options_view(db: Session, round_id: int, single_rate: Decimal | None) -> dict:
+    """Поле `vat_options` ответов этапа и разбора (спека экранов тендера §2.3): известные базы КП всех
+    участников этапа по возрастанию, предвыбор (самая частая, при равенстве бо́льшая) и ставка, по которой
+    посчитан ответ. Базы читаются здесь, вне кеша сцены, той же `kp_vat_bases`, что даёт `participant.base`;
+    число запросов не зависит от числа участников."""
+    estimate_ids = [raw[3] for raw in _load_participants(db, round_id) if raw[3] is not None]
+    bases = [base for base in kp_vat_bases(db, estimate_ids).values() if base is not None] if estimate_ids else []
+    return {
+        "rates": sorted(set(bases)),
+        "preselected": _mode_then_larger(bases),
+        "single_rate": None if single_rate is None else str(single_rate),
+    }
 
 
 def build_round_view(
@@ -795,7 +811,7 @@ def build_round_view(
 
     result = {
         "tender": _tender_view(head),
-        "round": _round_view(head),
+        "round": _round_view(head, scene.target_month),
         "progress": _progress(
             scene.kp_lines, {pid: res for ev in evaluations.values() for pid, res in ev.lines.items()}
         ),
@@ -803,7 +819,7 @@ def build_round_view(
         "participants": participant_views,
         "articles": articles,
         "total": total_row,
-        "vat_options": _vat_options_view(single_rate),
+        "vat_options": _vat_options_view(db, head.round_id, single_rate),
     }
     if scene.plan is not None:
         result["inflation"] = _inflation_view(scene.plan)
@@ -1705,7 +1721,7 @@ def build_offer_view(
 
     result = {
         "tender": _tender_view(head),
-        "round": _round_view(head),
+        "round": _round_view(head, scene.target_month),
         "progress": _progress({participant.estimate_id: rows}, evaluation.lines),
         "history": _history_view(scene, rate),
         "participants": [view],
@@ -1719,7 +1735,7 @@ def build_offer_view(
             )
             for row in rows
         ],
-        "vat_options": _vat_options_view(single_rate),
+        "vat_options": _vat_options_view(db, head.round_id, single_rate),
     }
     if scene.plan is not None:
         result["inflation"] = _inflation_view(scene.plan)
@@ -2766,6 +2782,7 @@ def build_file_inputs(
         object_title=head.object_title,
         stage_number=head.stage_no,
         stage_date=head.held_on,
+        target_month=scene.target_month,
         contractor_title=participant.contractor_title,
         exported_on=exported_on,
         lump_targets=lump_targets,

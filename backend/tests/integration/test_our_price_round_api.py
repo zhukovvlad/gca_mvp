@@ -279,12 +279,145 @@ class TestRoute:
             "object": {"id": stage.tender.object_id, "title": stage.tender.object.title, "area_total_sp": "1000"},
             "rate_class": {"id": stage.rate_class.id, "title": "Класс Т"},
         }
-        assert body["round"] == {"id": rnd.id, "stage_no": 1, "label": None, "held_on": "2026-08-10"}
+        assert body["round"] == {
+            "id": rnd.id,
+            "stage_no": 1,
+            "label": None,
+            "held_on": "2026-08-10",
+            "target_month": "2026-08",
+        }
 
     def test_round_without_held_on_has_null_date(self, member_client, stage):
         rnd = stage.round(held_on=None)
 
         assert _ok(member_client, stage.tender, rnd)["round"]["held_on"] is None
+
+
+# ---------------------------------------------------------------------------
+#  Список ставок и месяц этапа (спека экранов тендера §2.3, §2.6)
+# ---------------------------------------------------------------------------
+
+
+def _vat_stage(stage, bases):
+    """Этап с участниками, чьи базы НДС КП перечислены (`None` — база неизвестна)."""
+    stage.history(D("100"))
+    rnd = stage.round()
+    parts = []
+    for index, base in enumerate(bases):
+        part = stage.participant(rnd, f"Подрядчик {index}", vat=base)
+        stage.kp(part, D("144"))
+        parts.append(part)
+    return rnd, parts
+
+
+class TestVatOptions:
+    def test_rates_are_the_distinct_known_bases_ascending_and_preselected_is_the_most_frequent(
+        self, member_client, stage
+    ):
+        rnd, _ = _vat_stage(stage, [D("22"), D("20"), D("22")])
+
+        options = _ok(member_client, stage.tender, rnd)["vat_options"]
+
+        assert [D(rate) for rate in options["rates"]] == [D("20"), D("22")]
+        assert D(options["preselected"]) == D("22")
+        assert options["single_rate"] is None
+
+    def test_a_tie_in_frequency_is_preselected_to_the_larger_rate(self, member_client, stage):
+        rnd, _ = _vat_stage(stage, [D("20"), D("22")])
+
+        options = _ok(member_client, stage.tender, rnd)["vat_options"]
+
+        assert [D(rate) for rate in options["rates"]] == [D("20"), D("22")]
+        assert D(options["preselected"]) == D("22")
+
+    def test_the_most_frequent_wins_over_a_larger_but_rarer_rate(self, member_client, stage):
+        rnd, _ = _vat_stage(stage, [D("20"), D("20"), D("22")])
+
+        assert D(_ok(member_client, stage.tender, rnd)["vat_options"]["preselected"]) == D("20")
+
+    def test_unknown_bases_are_not_rates(self, member_client, stage):
+        rnd, _ = _vat_stage(stage, [None, D("20"), None])
+
+        options = _ok(member_client, stage.tender, rnd)["vat_options"]
+
+        assert [D(rate) for rate in options["rates"]] == [D("20")]
+        assert D(options["preselected"]) == D("20")
+
+    def test_with_no_known_base_the_list_is_empty_and_nothing_is_preselected(self, member_client, stage):
+        rnd, _ = _vat_stage(stage, [None, None])
+
+        options = _ok(member_client, stage.tender, rnd)["vat_options"]
+
+        assert options["rates"] == []
+        assert options["preselected"] is None
+
+    def test_a_participant_without_an_estimate_adds_no_rate(self, member_client, stage):
+        rnd, _ = _vat_stage(stage, [D("20")])
+        stage.participant(rnd, "Подрядчик без сметы", estimate=False)
+
+        assert [D(r) for r in _ok(member_client, stage.tender, rnd)["vat_options"]["rates"]] == [D("20")]
+
+    def test_the_rates_do_not_depend_on_the_single_rate_asked(self, member_client, stage):
+        rnd, _ = _vat_stage(stage, [D("20"), D("22")])
+
+        options = _ok(member_client, stage.tender, rnd, single_rate="20")["vat_options"]
+
+        assert [D(rate) for rate in options["rates"]] == [D("20"), D("22")]
+        assert D(options["preselected"]) == D("22")
+        assert D(options["single_rate"]) == D("20")
+
+    def test_statement_count_does_not_grow_with_participants(self, member_client, stage, db_session):
+        rnd, _ = _vat_stage(stage, [D("20"), D("22")])
+        with count_statements(db_session) as small:
+            assert _get(member_client, stage.tender, rnd).status_code == 200
+
+        for index in range(3):
+            extra = stage.participant(rnd, f"Подрядчик {index}Я", vat=D("22"))
+            stage.kp(extra, D("144"))
+        with count_statements(db_session) as large:
+            body = _ok(member_client, stage.tender, rnd)
+
+        assert len(body["participants"]) == 5
+        assert len(small) == len(large)
+
+
+class TestRoundTargetMonth:
+    def test_it_is_the_month_of_held_on_and_equals_the_target_of_the_series(self, member_client, stage, db_session):
+        stage.history(D("100"))
+        rnd = stage.round(held_on=dt.date(2026, 8, 10))
+        part = stage.participant(rnd, "Подрядчик А", prepared=dt.date(2026, 3, 5))
+        stage.kp(part, D("144"))
+        series_id = fx.series_with_years(db_session, SERIES_NAME, FULL_YEARS)
+
+        plain = _ok(member_client, stage.tender, rnd)
+        with_series = _ok(member_client, stage.tender, rnd, inflation_series_id=series_id)
+
+        assert plain["round"]["target_month"] == "2026-08"
+        assert with_series["round"]["target_month"] == with_series["inflation"]["target_month"] == "2026-08"
+        assert "inflation" not in plain
+
+    def test_without_held_on_it_is_the_month_of_the_latest_preparation_date(self, member_client, stage, db_session):
+        stage.history(D("100"))
+        rnd = stage.round(held_on=None)
+        for title, prepared in (("Подрядчик А", dt.date(2026, 3, 5)), ("Подрядчик Б", dt.date(2026, 5, 20))):
+            stage.kp(stage.participant(rnd, title, prepared=prepared), D("144"))
+        series_id = fx.series_with_years(db_session, SERIES_NAME, FULL_YEARS)
+
+        plain = _ok(member_client, stage.tender, rnd)
+        with_series = _ok(member_client, stage.tender, rnd, inflation_series_id=series_id)
+
+        assert plain["round"]["target_month"] == "2026-05"
+        assert with_series["round"]["target_month"] == with_series["inflation"]["target_month"] == "2026-05"
+
+    def test_without_both_it_is_null_and_the_answer_without_a_series_is_200(self, member_client, stage):
+        stage.history(D("100"))
+        rnd = stage.round(held_on=None)
+        stage.kp(stage.participant(rnd, "Подрядчик А", prepared=None), D("144"))
+
+        response = _get(member_client, stage.tender, rnd)
+
+        assert response.status_code == 200
+        assert _json(response)["round"]["target_month"] is None
 
 
 # ---------------------------------------------------------------------------

@@ -225,7 +225,7 @@ def test_round_single_rate_shows_every_amount_as_the_exact_net_restated(member_c
     low, high = exact.total_fork
     assert _shown(body["total"]["ours_class_per_sqm"]["min"]) == net_to_gross(low, TWENTY)
     assert _shown(body["total"]["ours_class_per_sqm"]["max"]) == net_to_gross(high, TWENTY)
-    assert body["vat_options"] == {"single_rate": "20"}
+    assert body["vat_options"]["single_rate"] == "20"
 
 
 def test_round_without_single_rate_names_no_rate_and_keeps_each_participant_in_its_own(
@@ -236,7 +236,7 @@ def test_round_without_single_rate_names_no_rate_and_keeps_each_participant_in_i
 
     body = _round_ok(member_client, stage.tender, scene.rnd)
 
-    assert body["vat_options"] == {"single_rate": None}
+    assert body["vat_options"]["single_rate"] is None
     # две разные базы: общей колонки истории нет, у каждого участника — его ставка
     assert body["history"]["shown_rate"] is None
     net_b = estimate_net_total(exact.roots_by_estimate[scene.b.estimate.id])
@@ -307,7 +307,7 @@ def test_unknown_base_offer_breakdown_has_the_history_and_the_fork_in_the_single
     (view,) = body["participants"]
     assert (view["vat_rate"], view["per_sqm"], view["totals"]) == (None, None, None)
     assert all(line["kp"] == {"unit_price": None, "total": None} for line in body["lines"])
-    assert body["vat_options"] == {"single_rate": "20"}
+    assert body["vat_options"]["single_rate"] == "20"
 
 
 # ---------------------------------------------------------------------------
@@ -341,7 +341,7 @@ def test_offer_breakdown_single_rate_moves_the_history_the_lines_and_the_totals_
     assert _pair(body["total"]["ours_class_per_sqm"]["min"]) == (D("1"), D("1.2"))
     # те же нетто без `single_rate`: только показанное идёт в ставке КП
     assert _pair(_line_of(plain, scene.item)["kp"]["unit_price"]) == (D("120"), D("146.4"))
-    assert body["vat_options"] == {"single_rate": "20"}
+    assert body["vat_options"]["single_rate"] == "20"
 
 
 def test_offer_node_totals_take_the_net_in_the_kp_base_and_show_it_in_the_single_rate(member_client, stage) -> None:
@@ -474,7 +474,8 @@ def test_the_single_base_scene_answers_the_same_with_and_without_the_rate_of_its
     for line in (pairs["panel"][0]["line"], _line_of(pairs["offer"][0], scene.item)):
         assert line["agreed"] is not None
         assert {key: line["agreed"][key] for key in ("net", "shown")} == line["export_agreed"]
-    assert pairs["round"][0]["vat_options"] == pairs["offer"][0]["vat_options"] == {"single_rate": None}
+    assert pairs["round"][0]["vat_options"] == pairs["offer"][0]["vat_options"]
+    assert pairs["round"][0]["vat_options"]["single_rate"] is None
     assert pairs["panel"][0]["single_rate"] is None
 
 

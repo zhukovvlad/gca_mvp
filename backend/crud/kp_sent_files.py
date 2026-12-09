@@ -109,6 +109,7 @@ def preview_view(header: FileHeader, rows: Sequence[FileSection | FileLine]) -> 
             "exported_on": header.exported_on,
             "inflation_series": header.inflation_series,
             "inflation_target_month": header.inflation_target_month,
+            "target_month": header.target_month,
         },
         "columns": file_columns(header.inflation_years is not None),
         "rows": [
