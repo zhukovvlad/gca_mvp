@@ -5,6 +5,7 @@
 **Спека:** [`docs/superpowers/specs/2026-12-10-wave-scope-design.md`](../specs/2026-12-10-wave-scope-design.md), редакция 4, гейт 2 одобрен 10.12.2026
 **Дизайн:** [`docs/superpowers/design/2026-12-10-wave-scope.md`](../design/2026-12-10-wave-scope.md), редакция 7
 **Ветка:** `feat/wave-scope` от `main` (`da4093c`), черновой PR #132
+**Редакция 2** — по ревью Codex редакции 1 (раздел «Ревью Codex» в конце); спека §7.1–7.2 поправлена тем же коммитом.
 
 **Goal:** авто-волна после правки семей спрашивает только задетые строки, кандидатов поиска и
 контрольную выборку, остальным оставляет прошлый ответ с отметкой; ответ контроля в правленую семью
@@ -40,7 +41,20 @@ shadcn/ui, MSW, Vitest.
   `0038` обратима.
 - Репозиторий публичный: в тестах и фикстурах — вымышленные данные.
 - Тестовая база: `TEST_DATABASE_URL="postgresql+psycopg://postgres@localhost:5459/gca_test"`, pytest с
-  `-n 0`. `gca_dev` — только чтение до мержа; обработчик очереди не возобновлять (`claim_paused = t`,
+  `-n 0`.
+- **Миграции и DDL — только с явной целью и проверкой цели до DDL.** Alembic берёт адрес из
+  `DATABASE_URL` (`alembic/env.py`; `alembic.ini` пуст), а `backend/.env` указывает на `gca_dev`;
+  `load_dotenv` уже заданную переменную не перекрывает. Каждая команда миграции задаёт `DATABASE_URL`
+  явно и сначала проверяет имя базы:
+
+  ```bash
+  cd backend && export DATABASE_URL="postgresql+psycopg://postgres@localhost:5459/<база>" \
+    && uv run python -c "import os, sqlalchemy as sa; n = sa.create_engine(os.environ['DATABASE_URL']).connect().execute(sa.text('select current_database()')).scalar(); assert n == '<база>', n; print('цель', n)" \
+    && uv run alembic <команда>
+  ```
+
+  `<база>` — `gca_test` в задачах, `gca_wave_rehearsal` в репетиции; `gca_dev` — только при выкатке,
+  по слову пользователя. `gca_dev` — только чтение до мержа; обработчик очереди не возобновлять (`claim_paused = t`,
   `manual_relay`).
 - Фронтовые тесты — из `C:\…` с заглавной буквой диска.
 - Исполнители — Sonnet 5.5 с рассуждением, модель указывается в каждом вызове. Исполнитель гоняет
@@ -113,19 +127,23 @@ shadcn/ui, MSW, Vitest.
 2. **Модуль `services/wave_scope.py`** — только чистые функции (основы, части определения, `E`, `W`,
    `P`, роль строки, выборка контроля) без доступа к базе; `plan_wave` остаётся в `family_waves.py` и
    собирает входы. Так правило ролей проверяется unit-тестами по таблице, без базы.
-3. **Отпечатки предпросмотра для присоединения** (спека §5, `hash`): `estimate_enqueue` дополнительно
-   отдаёт отпечаток подсказки каждого применимого контекста (`Mapping[int, str]`), а
-   `_preview_and_pairs` — его вместе с парами. Подтверждение сравнивает с ним
+3. **Отпечатки предпросмотра для присоединения** (спека §5, `hash`): новая `estimate_enqueue_full`
+   отдаёт `EnqueueEstimate` — пары, резерв, кэш и отпечаток подсказки каждого применимого контекста;
+   `estimate_enqueue` остаётся с прежним кортежем `(pairs, reserve, cached)` и становится обёрткой над
+   ней, поэтому её потребители (`semantic_decisions.py:1095`, тесты вариантов, параметров, очереди,
+   волн — 17 вызовов, проверено `grep` 10.12.2026) не меняются. `_preview_and_pairs` переходит на
+   `estimate_enqueue_full` и отдаёт отпечатки вместе с парами. Подтверждение сравнивает с ним
    `report.suggestion_request_hashes` своей сверки по всем обработанным контекстам: расхождение — 409
    (правка справочника между проверкой хэша и сверкой), как сейчас для поставленного. Хэш
    предпросмотра от этих отпечатков не зависит (в каноническом JSON их нет) — показанная оценка не
    меняется.
 4. **`Preview.kept: int | None = None`** — заполняется только у ревизии единицы; маршрут отдаёт поле
    только если оно не `None`.
-5. **`unapplied_suggestion_ids`** получает `wave_ids: Sequence[int] | None` вместо `wave_id` и
-   возвращает `dict[int, list[int]]`; вызовы с одной волной берут элемент словаря. Вызов без волн
-   (тик, шаг 0) возвращает прежний `list[int]` через отдельное имя `unapplied_suggestion_ids_all` —
-   чтобы тип ответа не зависел от аргумента.
+5. **`unapplied_suggestion_ids` не меняется** (её зовут `reapply_unapplied`, `_finish_one`,
+   `_rollback_state`, тесты тика и сводки — проверено `grep` 10.12.2026). Рядом заводится
+   `unapplied_by_wave(db, thresholds, *, wave_ids) -> dict[int, list[int]]` — один запрос на набор
+   волн; её зовёт только `_count_answers`. Спека §7.2 правится тем же коммитом плана: вместо смены
+   сигнатуры — новая функция.
 6. **Порядок сцен по задачам** — таблица критериев спеки §12: задача 1 — 16; задача 2 — 1, 2, 5, 8,
    13, 24, 25, 29, 30, 31; задача 3 — 3, 4, 11, 12, 21, 22, 26, 27 и §10; задача 4 — 18, 23 с
    вариантами; задача 5 — 6, 7, 9, 10, 14, 15, 19, 20, 28; задача 6 — экран 6.3 и 7.3; сцена 17
@@ -219,6 +237,14 @@ def _last_answers(db: Session, context_ids: list[int]) -> dict[int, LastAnswer] 
   сценах существующих тестов закреплённых (`test_waves_launch.py`).
 - Настройки спеки §2.4 читаются с умолчаниями 0.05 / 30 / 100 / 0.02 / 0.6 / 0.6; отрицательная доля
   и `MIN > MAX` — ошибка валидации.
+- **Совместимость на границе миграции:** `_begin_wave` этой задачи пишет `scope = 'full'` и
+  `scope_reason = 'revision'` у ревизии, `'policy1'` у авто-волны (план ещё прежний, правило §3 —
+  задача 2); после задачи 1 запуск авто-волны и ревизии проходит `ck_family_waves_scope`. Фикстуры,
+  вставляющие начатые волны напрямую (`INSERT INTO family_waves` или `FamilyWave(...)` с
+  `started_at`; по `grep` 10.12.2026 — `test_waves_launch.py`, `test_waves_mark.py`,
+  `test_waves_race.py`, `test_waves_revision.py`, `test_waves_schema.py`, `test_waves_tick.py` и
+  помощник `make_wave` в `test_waves_summary.py`, которым пользуется `test_waves_rollback.py`),
+  получают `scope` и `scope_reason` в этой же задаче.
 
 **Имена**
 - Заводятся этой задачей: всё из блока выше; `SEMANTIC_WAVE_CONTROL_SHARE`,
@@ -234,12 +260,13 @@ def _last_answers(db: Session, context_ids: list[int]) -> dict[int, LastAnswer] 
   (unit).
 
 **Проверка**
-- `cd backend && uv run pytest -n 0 tests/integration/test_wave_scope_schema.py tests/integration/test_reask_migration.py tests/integration/test_semantic_queue_api.py tests/integration/test_semantic_queue_decisions.py tests/integration/test_semantic_queue_reconcile.py tests/integration/test_semantic_queue_schema.py tests/integration/test_semantic_queue_worker.py tests/integration/test_waves_launch.py tests/integration/test_waves_tick.py tests/integration/test_work_variants_schema.py tests/unit/test_semantic_queue_request.py tests/unit/test_semantic_queue_settings.py`.
-  ДО: новый — файла нет; прочие — снять `--collect-only` до правки (функций `def test_`: 7 + 117 + 90
-  + 55 + 75 + 75 + 54 + 26 + 179 + 55 + 9). ПОСЛЕ: новый — не меньше 14; прочие — не меньше прежнего,
-  все зелёные.
-- `uv run alembic upgrade head && uv run alembic downgrade -1 && uv run alembic upgrade head` на
-  тестовой базе; `uv run ruff check .`
+- `cd backend && uv run pytest -n 0 tests/integration/test_wave_scope_schema.py tests/integration/test_reask_migration.py tests/integration/test_semantic_queue_api.py tests/integration/test_semantic_queue_decisions.py tests/integration/test_semantic_queue_reconcile.py tests/integration/test_semantic_queue_schema.py tests/integration/test_semantic_queue_worker.py tests/integration/test_waves_launch.py tests/integration/test_waves_tick.py tests/integration/test_waves_race.py tests/integration/test_waves_revision.py tests/integration/test_waves_schema.py tests/integration/test_waves_mark.py tests/integration/test_waves_summary.py tests/integration/test_waves_rollback.py tests/integration/test_work_variants_schema.py tests/unit/test_semantic_queue_request.py tests/unit/test_semantic_queue_settings.py`.
+  ДО (`--collect-only`, `main` `da4093c`, 10.12.2026): новый — файла нет; 8 + 199 + 112 + 65 + 95 + 75
+  + 57 + 29 + 21 + 33 + 47 + 28 + 48 + 23 + 292 + 60 + 37 = 1 229. ПОСЛЕ: новый — не меньше 14; прочие — не меньше
+  прежнего, все зелёные.
+- Миграция туда и обратно на `gca_test` командой из Global Constraints (`<база>` = `gca_test`,
+  `<команда>` — по очереди `upgrade head`, `downgrade -1`, `upgrade head`; проверка цели перед
+  каждой); `uv run ruff check .`
 
 ### Task 2: план авто-волны — роли, основы, состав в фазе A
 
@@ -286,7 +313,20 @@ class WavePlan:
     roles: Mapping[int, Role]                 # все рассмотренные, кроме kept
     kept: Mapping[int, str]                   # контекст -> нынешний request_hash
     control_edits: Mapping[int, frozenset[int]]
-def plan_wave(db: Session, wave: FamilyWave) -> WavePlan
+def plan_wave(db: Session, wave: FamilyWave) -> WavePlan   # = plan_roles(load_plan_inputs(...))
+
+@dataclass(frozen=True)
+class PlanInputs:
+    kind: Literal["auto", "revision"]
+    force_full: bool
+    unit_change: bool                              # среди правок есть family_updated с unit_id
+    merge_targets: frozenset[int]                  # into_family_id событий family_merged волны
+    materials: Mapping[int, ContextRequestMaterial]   # применимые контексты единицы
+    pinned: frozenset[int]
+    last: Mapping[int, LastAnswer]
+    snapshots: Mapping[str, tuple[Mapping, ...]]   # candidates_hash -> снимок
+def load_plan_inputs(db: Session, wave: FamilyWave) -> PlanInputs   # снимки — из таблицы 2.1
+def plan_roles(inputs: PlanInputs, *, wave_id: int, settings: Settings) -> WavePlan  # без базы
 ```
 
 - `_begin_wave` пишет `scope`, `scope_reason`, `policy_version = 2` и строки `family_wave_members`
@@ -338,7 +378,7 @@ def plan_wave(db: Session, wave: FamilyWave) -> WavePlan
   (таймаут блокировки теста — 5 с). Снятие: внешний ключ на `catalog_contexts` в тестовой схеме → тест
   падает по таймауту.
 - Число запросов `plan_wave` к базе одинаково для единицы из 20 и из 200 строк при 1 и при 3 различных
-  снимках.
+  снимках; `plan_roles` к базе не обращается (вызов на `PlanInputs` без сессии).
 
 **Имена**
 - Заводятся этой задачей: всё из блока выше.
@@ -349,7 +389,8 @@ def plan_wave(db: Session, wave: FamilyWave) -> WavePlan
 
 **Проверка**
 - `cd backend && uv run pytest -n 0 tests/unit/test_wave_scope.py tests/integration/test_wave_scope_plan.py tests/integration/test_waves_launch.py tests/integration/test_waves_race.py tests/integration/test_waves_mark.py`.
-  ДО: два новых — файлов нет; прочие — по `--collect-only` после задачи 1. ПОСЛЕ: новые — не меньше 40
+  ДО: два новых — файлов нет; `test_waves_launch.py` + `test_waves_race.py` + `test_waves_mark.py` на
+  `main` — 57 + 21 + 28 = 106, плюс добавленное задачей 1 (число — из её отчёта). ПОСЛЕ: новые — не меньше 40
   вместе; прочие — не меньше прежнего (тесты `test_waves_launch.py`, ожидавшие «все незакреплённые в
   плане», переходят на волну, где правка задевает всех, либо на `scope = 'full'`; список — в отчёте),
   все зелёные.
@@ -398,7 +439,8 @@ def expand_wave(db: Session, wave: FamilyWave, *, reason: Literal["control", "in
 - Сцена 26 (барьер): последний контрольный ответ коммитится между шагами (1) и (2) `_finish_one` →
   волна `expanded`, не `done`. Снятие шага (3) → тест падает.
 - Сцена 27: контроль назвал правленую B, до тика B слита в C (`family_id` подсказки переписан на C) →
-  сигнал есть, `expansion.family_id` в статусе — B.
+  сигнал есть, `expansion_suggestion_id` волны — эта подсказка, её `answered_family_id` — B (семья в
+  статусе и сводке — задача 5).
 - Повторный тик расширенной волны второго расширения не делает; у `scope = 'full'` сигнал не
   проверяется.
 - Сцена 21: волна расширилась, до отправки остатка новая правка → остаток передан ждущей волне,
@@ -419,7 +461,8 @@ def expand_wave(db: Session, wave: FamilyWave, *, reason: Literal["control", "in
 
 **Проверка**
 - `cd backend && uv run pytest -n 0 tests/integration/test_wave_scope_expand.py tests/integration/test_waves_tick.py tests/integration/test_waves_revision.py tests/integration/test_waves_race.py`.
-  ДО: новый — файла нет; прочие — по `--collect-only` после задачи 2. ПОСЛЕ: новый — не меньше 16;
+  ДО: новый — файла нет; `test_waves_tick.py` + `test_waves_revision.py` + `test_waves_race.py` на
+  `main` — 29 + 33 + 21 = 83, плюс добавленное задачами 1–2 (из их отчётов). ПОСЛЕ: новый — не меньше 16;
   прочие — не меньше прежнего, все зелёные.
 - `uv run ruff check .`
 
@@ -439,15 +482,16 @@ def expand_wave(db: Session, wave: FamilyWave, *, reason: Literal["control", "in
 
 ```python
 # semantic_reconcile.py
-def estimate_enqueue(db, context_ids, family_ids, *, kinds=...) -> EnqueueEstimate
+def estimate_enqueue_full(db, context_ids, family_ids=(), *, kinds=...) -> EnqueueEstimate
+def estimate_enqueue(db, context_ids, family_ids=(), *, kinds=...) \
+    -> tuple[list[Fingerprint], Decimal, Decimal]          # прежняя, обёртка над _full
 @dataclass(frozen=True)
 class EnqueueEstimate:
     pairs: list[Fingerprint]
     reserve_usd: Decimal
     cached_usd: Decimal
     suggestion_request_hashes: Mapping[int, str]   # применимые контексты -> отпечаток подсказки
-    # кортежная распаковка прежних вызовов заменяется полями; хэш предпросмотра от
-    # suggestion_request_hashes не зависит
+    # хэш предпросмотра от suggestion_request_hashes не зависит
 
 # semantic_decisions.py
 def _preview_and_pairs(db, context_ids, *, family_ids=(), kinds=...) \
@@ -477,9 +521,13 @@ ApprovedEntry = TypedDict("ApprovedEntry", {"hash": str, "paid": bool})
 - Строка без `paid`, чьё живое задание кончилось `done` до тика → исход «отвечено», без нового
   задания; `error` → пропуск без денег.
 - Ревизия, снявшая хоть одну строку, имеет `released_count > 0` (дата полного прохода — задача 5).
+- `estimate_enqueue` на тех же входах даёт то же, что `estimate_enqueue_full` по полям `pairs`,
+  `reserve_usd`, `cached_usd`; `preview_hash` оценки ревизии до и после задачи одинаков на одной
+  фикстуре.
 
 **Имена**
-- Заводятся этой задачей: `EnqueueEstimate`, `ApprovedEntry`; третий элемент `_preview_and_pairs`.
+- Заводятся этой задачей: `estimate_enqueue_full`, `EnqueueEstimate`, `ApprovedEntry`; третий элемент
+  `_preview_and_pairs`. `estimate_enqueue` — прежний кортеж на прежних вызовах (утверждение ниже).
 - Существуют, проверено `grep` 10.12.2026: `estimate_enqueue` — `services/semantic_reconcile.py:1600`;
   `ReconcileReport.suggestion_request_hashes` — `:192`; `_publish_suggestions` — `:1946`;
   `_preview_and_pairs` — `services/semantic_decisions.py:733`; `confirm_unit_reask` — `:812`;
@@ -488,7 +536,9 @@ ApprovedEntry = TypedDict("ApprovedEntry", {"hash": str, "paid": bool})
 
 **Проверка**
 - `cd backend && uv run pytest -n 0 tests/integration/test_wave_scope_revision.py tests/integration/test_waves_revision.py tests/integration/test_semantic_queue_decisions.py tests/integration/test_semantic_queue_reconcile.py tests/integration/test_semantic_queue_api.py`.
-  ДО: новый — файла нет; прочие — по `--collect-only` после задачи 3. ПОСЛЕ: новый — не меньше 10;
+  ДО: новый — файла нет; `test_waves_revision.py` + `test_semantic_queue_decisions.py` +
+  `test_semantic_queue_reconcile.py` + `test_semantic_queue_api.py` на `main` — 33 + 112 + 65 + 199 =
+  409, плюс добавленное задачами 1–3. ПОСЛЕ: новый — не меньше 10;
   прочие — не меньше прежнего минус тесты 409 за отложенные (список и замена — в отчёте), все зелёные.
 - `uv run ruff check .`
 
@@ -536,9 +586,8 @@ class WaveInfo(TypedDict):   # + поля
 class Preview:   # + поле
     kept: int | None = None
 
-def unapplied_suggestion_ids(db, thresholds, *, published_before=None,
-                             wave_ids: Sequence[int]) -> dict[int, list[int]]
-def unapplied_suggestion_ids_all(db, thresholds, *, published_before=None) -> list[int]
+def unapplied_by_wave(db, thresholds, *, wave_ids: Sequence[int]) -> dict[int, list[int]]
+# unapplied_suggestion_ids — без изменений
 ```
 
 Основание утверждений: спека §6.1–§6.3 (бэкенд), §7.1–§7.2, решения плана 4–5; сцены 6, 7, 9, 10,
@@ -562,14 +611,17 @@ def unapplied_suggestion_ids_all(db, thresholds, *, published_before=None) -> li
   отметкой; у остальных оценок поля в ответе API нет.
 - `WaveInfo`: у суженной волны `composition` с ролями из `family_wave_members`; у расширенной —
   `expansion` с семьёй `answered_family_id` и её названием; у ждущей `composition = None`.
+- Сцена 27 в статусе и сводке: волна расширена ответом в B, затем B слита в C → `expansion.family_id`
+  — B, название — «B» (архивная семья читается по `id`).
 - Сцена 19: число запросов `wave_infos` при 1 и при 10 показанных волнах одинаково; при 30 волнах в
   истории единицы в ответе — последняя `done` за 7 дней, если открытых нет.
-- `unapplied_suggestion_ids(wave_ids=[a, b])` даёт то же, что два вызова по одной волне прежней
-  функцией, на фикстуре с недоприменёнными ответами в обеих.
+- `unapplied_by_wave(wave_ids=[a, b])` даёт то же, что `unapplied_suggestion_ids(wave_id=a)` и
+  `(wave_id=b)`, на фикстуре с недоприменёнными ответами в обеих; волна без таких ответов — ключ с
+  пустым списком.
 - Число запросов `_coverage_scan` не зависит от числа контекстов (20 против 200).
 
 **Имена**
-- Заводятся этой задачей: `WaveComposition`, `WaveExpansion`, новые поля, `unapplied_suggestion_ids_all`.
+- Заводятся этой задачей: `WaveComposition`, `WaveExpansion`, новые поля, `unapplied_by_wave`.
 - Существуют, проверено `grep` 10.12.2026: `_coverage_scan` — `crud/semantic_queue.py:1242`;
   `_covers_context` — `:1215`; `heavy_status_parts` — `:1317`; `RevisionUnitInfo` — `:204`;
   `WAVE_VISIBLE_DAYS` — `services/family_waves.py:644`; `UnitHashes` — `services/family_change.py:262`;
@@ -577,7 +629,9 @@ def unapplied_suggestion_ids_all(db, thresholds, *, published_before=None) -> li
 
 **Проверка**
 - `cd backend && uv run pytest -n 0 tests/integration/test_wave_scope_coverage.py tests/integration/test_waves_summary.py tests/integration/test_waves_rollback.py tests/integration/test_waves_tick.py tests/integration/test_semantic_queue_api.py tests/integration/test_reask_disposition.py`.
-  ДО: новый — файла нет; прочие — по `--collect-only` после задачи 4. ПОСЛЕ: новый — не меньше 18;
+  ДО: новый — файла нет; `test_waves_summary.py` + `test_waves_rollback.py` + `test_waves_tick.py` +
+  `test_semantic_queue_api.py` + `test_reask_disposition.py` на `main` — 48 + 23 + 29 + 199 + 57 = 356,
+  плюс добавленное задачами 1–4. ПОСЛЕ: новый — не меньше 18;
   прочие — не меньше прежнего, все зелёные.
 - `uv run ruff check .`
 
@@ -619,9 +673,10 @@ def unapplied_suggestion_ids_all(db, thresholds, *, published_before=None) -> li
 
 **Проверка**
 - `cd C:\Users\zhukov_v\Projects\GCA_MVP\frontend && npx vitest run src/pages/families/WavesBlock.test.tsx src/pages/families/WaveSummarySheet.test.tsx src/pages/families/RevisionUnitsDialog.test.tsx src/pages/families/SuggestionsTab.test.tsx src/pages/families/PreviewDialog.test.tsx`.
-  ДО: `RevisionUnitsDialog.test.tsx` — файла нет; прочие — снять `npx vitest list` до правки. ПОСЛЕ:
-  новый — не меньше 4; прочие — не меньше прежнего, все зелёные.
-- `npx tsc --noEmit`, `npx eslint src/pages/families src/types src/test`.
+  ДО (`npx vitest list`, `main` `da4093c`, 10.12.2026): `RevisionUnitsDialog.test.tsx` — файла нет;
+  13 + 27 + 23 + 37 = 100. ПОСЛЕ: новый — не меньше 4; прочие — не меньше прежнего, все зелёные.
+- `npx tsc -b` (как в `npm run build`: корневой `tsconfig.json` — `files: []` со ссылками на
+  проекты, `--noEmit` по нему кода не проверяет), `npx eslint src/pages/families src/types src/test`.
 - Приёмка оркестратором: стенд ветки на копии `gca_dev` после миграции, блок волн в состояниях
   `narrow` (идёт и готово), `expanded`, `full`; список ревизии; обе темы, ховер.
 
@@ -629,10 +684,23 @@ def unapplied_suggestion_ids_all(db, thresholds, *, published_before=None) -> li
 
 После задачи 6 и приёмки, тем же PR, оркестратор:
 
-- **Репетиция миграции (сцена 17):** копия `gca_dev` → `alembic upgrade head`: снимков 45, колонки
-  нет, подсказок 49 568 с действующей ссылкой; роли плана единицы «шт» до и после миграции равны (план
-  считается функцией задачи 2 на копии до и после, сравнение составов). Затем `VACUUM FULL
-  family_suggestions` на копии — размер таблицы до и после в devlog.
+- **Репетиция миграции (сцена 17)** на базе `gca_wave_rehearsal` (копия `gca_dev`: `pg_dump -Fc` →
+  `pg_restore`, порт 5459), все команды — с явным `DATABASE_URL` и проверкой цели (Global
+  Constraints):
+  1. до миграции, на копии, только чтение: число подсказок, различных пар «отпечаток — снимок» и
+     различных отпечатков, размер `family_suggestions` — ожидаемые числа для шагов ниже (49 568 / 45 —
+     ориентир 10.12, не ожидание);
+  2. до миграции: `PlanInputs` единицы «шт» для ждущей волны-заглушки (не записывается) собирается
+     скриптом репетиции — материалы через `load_request_material`, последние ответы и снимки — SQL по
+     колонке `candidates_snapshot` в те же `LastAnswer` и словарь снимков; результат — `pickle` в
+     скретчпад;
+  3. `alembic upgrade head`; затем: снимков — столько, сколько различных отпечатков в шаге 1, колонки
+     нет, у каждой подсказки ссылка действует;
+  4. после миграции: `load_plan_inputs` той же волны-заглушки; `PlanInputs` шага 2 и шага 4 **равны**
+     (материалы, последние ответы, снимки), и `plan_roles` с `wave_id = 1` и одними настройками даёт
+     на обоих одинаковые `roles`, `kept`, `control_edits`;
+  5. `VACUUM FULL family_suggestions` с той же проверкой цели; размер таблицы до и после — в devlog.
+  Скрипт репетиции — в `tasks/wave-scope/` (вне гита), в репозиторий не идёт.
 - **`docs/reference/schema.md`** — `family_candidate_snapshots`, `family_wave_members`, столбцы
   `family_waves`, без `candidates_snapshot`.
 - **`docs/reference/screens.md`** — блок «Пересмотр семей» (охват, расширение), «Ревизия единицы…»
@@ -646,3 +714,20 @@ def unapplied_suggestion_ids_all(db, thresholds, *, published_before=None) -> li
   family_suggestions`, перезапуск 8260.
 
 ## Ревью Codex
+
+**Редакция 1** (`8b9e9d9`) — доработка, шесть замечаний; в редакции 2:
+
+1. [P1] команда миграции без явной цели → `DATABASE_URL` в каждой команде и проверка имени базы до
+   DDL; то же в репетиции и при `VACUUM FULL` (Global Constraints, задача 1, финал);
+2. [P1] CHECK `scope` раньше, чем `_begin_wave` его пишет → задача 1 пишет `scope = 'full'` с
+   `revision` / `policy1` и чинит прямые фикстуры начатых волн (семь файлов и помощник
+   `make_wave`, найдены `grep`); её команда выбирает эти файлы;
+3. [P2] сравнение планов на `0037` невозможно → чистый `plan_roles(PlanInputs)`, репетиция сравнивает
+   входы, собранные со старой колонки и с новой таблицы, и роли на них (задача 2, финал);
+4. [P2] потребители сменённых сигнатур → сигнатуры не меняются: `estimate_enqueue_full` рядом с
+   прежней `estimate_enqueue`, `unapplied_by_wave` рядом с прежней `unapplied_suggestion_ids`
+   (решения плана 3 и 5; спека §7.2 поправлена);
+5. [P2] сцена 27 в статусе до контракта статуса → в задаче 3 — сигнал и подсказка, в задаче 5 —
+   семья в статусе и сводке;
+6. [P2] `tsc --noEmit` по корневому конфигу ничего не проверяет → `npx tsc -b`; числа выбора тестов
+   ДО сняты `--collect-only` и `vitest list` на `main`.
