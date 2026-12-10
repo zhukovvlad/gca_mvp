@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import type { Decimal, OurPriceOffer } from "@/types/domain";
 
 import { formatMoney, pick, type VatView } from "./money";
-import { PER_SQM_UNIT, STRIP_LEGEND_CLASS, STRIP_LEGEND_OTHER, STRIP_THIS_OFFER, STRIP_TITLE } from "./ourPriceCopy";
+import { PER_SQM_REASON_LABEL, PER_SQM_UNIT, STRIP_LEGEND_CLASS, STRIP_LEGEND_OTHER, STRIP_THIS_OFFER, STRIP_TITLE } from "./ourPriceCopy";
 
 export interface PerSqmStripProps {
   offer: OurPriceOffer;
@@ -41,11 +41,14 @@ function extremes(values: Decimal[]): { lo: Decimal; hi: Decimal } {
  * Полоса «цена на м² объекта против наших договоров» (дизайн 3.3): точки договоров —
  * темнее у класса объекта — и метка этого КП. Ось общая у всех точек: в «показанном»
  * виде она только при одной ставке участников (`history.shown_rate`), иначе — в нетто.
+ * У КП без цены (база НДС неизвестна, нет площади) полоса строится по точкам истории без
+ * метки КП, а причина названа подписью (спека tender-controls §3.4а); нет ни точек, ни цены —
+ * полосы нет.
  */
 export function PerSqmStrip({ offer, vat }: PerSqmStripProps) {
   const view: VatView = vat === "shown" && offer.history.shown_rate !== null ? "shown" : "net";
-  const me = pick(offer.participants[0].per_sqm, view);
-  if (me === null) return null;
+  const participant = offer.participants[0];
+  const me = pick(participant.per_sqm, view);
 
   const classId = offer.tender.rate_class.id;
   const points = offer.history.contracts
@@ -63,7 +66,10 @@ export function PerSqmStrip({ offer, vat }: PerSqmStripProps) {
     })
     .sort((a, b) => compareDecimalStrings(a.value, b.value) ?? 0);
 
-  const { lo, hi } = extremes([...points.map((p) => p.value), me]);
+  if (me === null && points.length === 0) return null;
+  const reason = participant.per_sqm_reason === null ? null : PER_SQM_REASON_LABEL[participant.per_sqm_reason];
+
+  const { lo, hi } = extremes([...points.map((p) => p.value), ...(me === null ? [] : [me])]);
   const degenerate = compareDecimalStrings(lo, hi) === 0;
   const left = degenerate ? LEFT_CENTER : LEFT_ON_AXIS;
   const at = (value: Decimal) => ({ "--v": value }) as CSSProperties;
@@ -96,20 +102,27 @@ export function PerSqmStrip({ offer, vat }: PerSqmStripProps) {
                 )}
               />
             ))}
-            <div
-              data-testid="strip-me"
-              style={at(me)}
-              className={cn(
-                "absolute top-0 h-full w-1 -translate-x-1/2 rounded-sm bg-warning-text",
-                left
-              )}
-            >
-              <span className="absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap text-xs font-semibold text-warning-text">
-                {STRIP_THIS_OFFER} · {formatMoney(me, "")}
-              </span>
-            </div>
+            {me !== null && (
+              <div
+                data-testid="strip-me"
+                style={at(me)}
+                className={cn(
+                  "absolute top-0 h-full w-1 -translate-x-1/2 rounded-sm bg-warning-text",
+                  left
+                )}
+              >
+                <span className="absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap text-xs font-semibold text-warning-text">
+                  {STRIP_THIS_OFFER} · {formatMoney(me, "")}
+                </span>
+              </div>
+            )}
           </div>
         </div>
+        {me === null && reason !== null && (
+          <p data-testid="strip-me-reason" className="text-xs text-fg-secondary">
+            {STRIP_THIS_OFFER}: {reason}
+          </p>
+        )}
         <div className="flex flex-wrap gap-2 text-xs">
           {points.map((point) => (
             <span

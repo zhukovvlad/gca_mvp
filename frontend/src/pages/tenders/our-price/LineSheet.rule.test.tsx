@@ -16,6 +16,7 @@ import {
   ourPriceParamFixture,
   workLineViewFixture,
   zoneChainFixture,
+  panelPosition,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders, waitForDialogFocus } from "@/test/utils";
@@ -41,8 +42,7 @@ const baseProps: LineSheetProps = {
   roundId: OUR_PRICE_ROUND_ID,
   offerId: OUR_PRICE_OFFER_ID,
   positionItemId: OUR_PRICE_LINE_ID,
-  seriesId: null,
-  vat: "net",
+  position: panelPosition(),
   vatRate: null,
   onClose: () => {},
 };

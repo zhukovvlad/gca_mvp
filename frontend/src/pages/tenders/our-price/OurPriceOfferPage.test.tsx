@@ -36,6 +36,7 @@ import {
   KP_NOT_ADJUSTED_NOTE,
   LINE_STATE_LABEL,
   NO_INFLATION_CAPTION,
+  PER_SQM_REASON_LABEL,
   PER_SQM_UNIT,
   PRICES_CAPTION_NET,
   VAT_BASE_ASSIGN_LABEL,
@@ -233,14 +234,14 @@ describe("состояния экрана", () => {
 
 describe("путь и переключатель участников", () => {
   it("путь: тендер, этап со ссылкой назад с переключателями адреса, участник без ссылки", async () => {
-    renderPage("?vat=shown&inflation=3&article=11");
+    renderPage("?vat_mode=own&series=3&inflation=adjust&article=11");
     await loaded();
     const nav = screen.getByRole("navigation", { name: "Хлебные крошки" });
     expect(within(nav).getByRole("link", { name: "Тендеры" })).toHaveAttribute("href", "/tenders");
     expect(within(nav).getByRole("link", { name: "Тендер Т" })).toHaveAttribute("href", `/tenders/${OUR_PRICE_TENDER_ID}`);
     expect(within(nav).getByRole("link", { name: "этап 3: все участники" })).toHaveAttribute(
       "href",
-      `${STAGE}?vat=shown&inflation=3`
+      `${STAGE}?vat_mode=own&series=3&inflation=adjust`
     );
     expect(within(nav).queryByRole("link", { name: "Подрядчик А" })).not.toBeInTheDocument();
     expect(nav).toHaveTextContent("Подрядчик А");
@@ -254,12 +255,12 @@ describe("путь и переключатель участников", () => {
   });
 
   it("кнопки других участников этапа — из карточки тендера, только с КП; текущий отмечен", async () => {
-    renderPage("?vat=shown&inflation=3&article=11");
+    renderPage("?vat_mode=single&single_rate=22&series=3&inflation=adjust&article=11");
     await loaded();
     const switcher = await screen.findByTestId("participant-switcher");
     expect(within(switcher).getByRole("link", { name: "Подрядчик В" })).toHaveAttribute(
       "href",
-      `${STAGE}/offers/7003?vat=shown&inflation=3`
+      `${STAGE}/offers/7003?vat_mode=single&single_rate=22&series=3&inflation=adjust`
     );
     expect(within(switcher).queryByRole("link", { name: "Подрядчик Б" })).not.toBeInTheDocument();
     expect(within(switcher).queryByText("Подрядчик Б")).not.toBeInTheDocument();
@@ -378,7 +379,7 @@ describe("плитки-фильтры", () => {
 
   it("подписи плиток — названия фильтров; суммы плиток — из totals в выбранном виде", async () => {
     serve(filterOffer());
-    renderPage("?vat=shown");
+    renderPage("?vat_mode=own");
     await loaded();
     expect(screen.getByTestId("tile-above_lowest")).toHaveTextContent(FILTER_LABEL.above_lowest);
     expect(screen.getByTestId("tile-above_lowest")).toHaveTextContent("+146 400,00");
@@ -386,7 +387,7 @@ describe("плитки-фильтры", () => {
     expect(screen.getByTestId("tile-below_lowest")).not.toHaveTextContent("+36 600,00");
     expect(screen.getByTestId("tile-unit_mismatch")).toHaveTextContent("6 100,00");
     expect(screen.getByTestId("tile-not_comparable")).toHaveTextContent("9 760,00");
-    fireEvent.click(screen.getByRole("switch", { name: /НДС/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Без НДС" }));
     await waitFor(() => expect(screen.getByTestId("tile-above_lowest")).toHaveTextContent("120 000,00"));
   });
 
@@ -395,7 +396,7 @@ describe("плитки-фильтры", () => {
     await loaded();
     expect(screen.getByTestId("tile-per_sqm")).toHaveTextContent("110 000,00");
     expect(screen.getByTestId("tile-per_sqm")).toHaveTextContent("+10,0 % к медиане наших");
-    fireEvent.click(screen.getByRole("switch", { name: /НДС/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Своя ставка" }));
     await waitFor(() => expect(screen.getByTestId("tile-per_sqm")).toHaveTextContent("134 200,00"));
   });
 
@@ -426,18 +427,63 @@ describe("плитки-фильтры", () => {
     expect(screen.getByTestId("tile-per_sqm")).toHaveTextContent("—");
   });
 
-  it("нет ₽/м²: вместо цены — причина полем участника, полосы нет", async () => {
+  const withoutPrice = (history: "points" | "empty"): OurPriceOffer => {
     const base = ourPriceOfferFixture();
-    serve({
+    return {
       ...base,
+      history: history === "empty" ? { ...base.history, contracts: [], per_sqm: [] } : base.history,
       participants: [
         { ...base.participants[0], state: "unknown_vat_base", per_sqm: null, per_sqm_reason: "unknown_vat_base", class_median_pct: null, totals: null },
       ],
-    });
+    };
+  };
+
+  it("нет ₽/м² (база неизвестна): плитка — причина полем участника; полоса строится по точкам истории без маркера КП, с подписью причины (A4.10)", async () => {
+    serve(withoutPrice("points"));
     renderPage();
     await loaded();
     expect(screen.getByTestId("tile-per_sqm")).toHaveTextContent(EMPTY_REASON_LABEL.unknown_vat_base);
+    expect(screen.getByTestId("per-sqm-strip")).toBeInTheDocument();
+    expect(screen.getByTestId("strip-dot-101")).toBeInTheDocument();
+    expect(screen.queryByTestId("strip-me")).not.toBeInTheDocument();
+    expect(screen.getByTestId("strip-me-reason")).toHaveTextContent(PER_SQM_REASON_LABEL.unknown_vat_base);
+  });
+
+  it("нет ₽/м² и нет точек истории — полосы нет", async () => {
+    serve(withoutPrice("empty"));
+    renderPage();
+    await loaded();
     expect(screen.queryByTestId("per-sqm-strip")).not.toBeInTheDocument();
+  });
+
+  it("участник без базы в «Единой 20 %»: история участника — в 20 %, маркера КП нет", async () => {
+    server.use(
+      http.get(OFFER_PATH, ({ request }) => {
+        const rate = new URL(request.url).searchParams.get("single_rate");
+        const base = withoutPrice("points");
+        return HttpResponse.json({
+          ...base,
+          history: {
+            ...base.history,
+            shown_rate: rate,
+            per_sqm: [{ contract_id: 101, net: "100000", shown: rate === null ? null : "120000" }],
+          },
+        });
+      })
+    );
+    renderPage("?vat_mode=single&single_rate=20");
+    await waitFor(() => expect(screen.getByTestId("strip-dot-101").style.getPropertyValue("--v")).toBe("120000"));
+    expect(screen.queryByTestId("strip-me")).not.toBeInTheDocument();
+    expect(screen.getByTestId("strip-me-reason")).toBeInTheDocument();
+  });
+
+  it("пустая история и известная цена КП — маркер КП по центру, как раньше (Review Focus 3)", async () => {
+    const base = ourPriceOfferFixture();
+    serve({ ...base, history: { ...base.history, contracts: [], per_sqm: [] } });
+    renderPage();
+    await loaded();
+    expect(screen.getByTestId("strip-me").className).toContain("left-1/2");
+    expect(screen.queryByTestId("strip-me-reason")).not.toBeInTheDocument();
   });
 
   it("totals нет: плитки показывают прочерки в суммах, счётчики считаются по строкам, фильтр работает", async () => {
@@ -946,9 +992,9 @@ describe("НДС и ИПЦ", () => {
     await loaded();
     expect(offerRequests()).toHaveLength(1);
     expect(screen.getByTestId("to-ours-5001")).toHaveTextContent("+20 000,00");
-    fireEvent.click(screen.getByRole("switch", { name: /НДС/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Своя ставка" }));
     await waitFor(() => expect(screen.getByTestId("to-ours-5001")).toHaveTextContent("+24 400,00"));
-    expect(screen.getByTestId("loc")).toHaveTextContent("vat=shown");
+    expect(screen.getByTestId("loc")).toHaveTextContent("vat_mode=own");
     expect(screen.getByTestId("loc")).toHaveTextContent("article=11");
     expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
     expect(offerRequests()).toHaveLength(1);
@@ -963,8 +1009,11 @@ describe("НДС и ИПЦ", () => {
     expect(seriesParam(1)).toBeNull();
     expect(screen.getByTestId("inflation-refusal")).toHaveTextContent("У допсоглашения договора 1 нет даты подготовки сметы.");
     expect(screen.getByTestId("round-header")).toHaveTextContent(NO_INFLATION_CAPTION);
-    expect(screen.getByTestId("loc")).toHaveTextContent("inflation=3");
+    expect(screen.getByTestId("loc")).toHaveTextContent("series=3&inflation=adjust");
     expect(screen.getByTestId("to-ours-5001")).toHaveTextContent("+20 000,00");
+    // Критерий 9а: после отказа ИПЦ «В ценах» — всё тот же round.target_month номинального ответа.
+    expect((screen.getByLabelText("В ценах") as HTMLInputElement).value).toBe("2026-03");
+    expect(screen.getByLabelText("В ценах")).toBeDisabled();
   });
 
   it("missing_inflation_years: баннер называет выбранный ряд; закрытие диалога ряда перезапрашивает разбор", async () => {
@@ -985,14 +1034,58 @@ describe("НДС и ИПЦ", () => {
     );
   });
 
-  it("?vat=shown при неизвестной ставке участника: показ нетто, переключатель снят", async () => {
+  it("база участника неизвестна, у этапа базы есть: «Своя ставка» недоступна с подсказкой, «Единая» и «Без НДС» доступны; ?vat=shown показан как «Без НДС»", async () => {
     const base = ourPriceOfferFixture();
     serve({ ...base, participants: [{ ...base.participants[0], vat_rate: null }] });
     renderPage("?vat=shown&article=11");
     await loaded();
-    expect(screen.getByRole("switch", { name: /НДС/ })).not.toBeChecked();
+    const own = screen.getByRole("button", { name: "Своя ставка" });
+    expect(own).toBeDisabled();
+    expect(own).toHaveAttribute("title", "База НДС КП неизвестна");
+    expect(screen.getByRole("button", { name: "Единая" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Без НДС" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("to-ours-5001")).toHaveTextContent("+20 000,00");
     expect(screen.getByTestId("round-header")).toHaveTextContent(PRICES_CAPTION_NET);
+  });
+
+  it("rates == []: «Своя ставка» и «Единая» недоступны, vat_mode=single показан «Без НДС», запроса с single_rate нет (Review Focus 2)", async () => {
+    server.use(
+      http.get(OFFER_PATH, ({ request }) => {
+        handlerState.ourPriceRequests.push({ kind: "offer", url: request.url });
+        return HttpResponse.json(ourPriceOfferFixture({ rates: [] }));
+      })
+    );
+    renderPage("?vat_mode=single&single_rate=20&article=11");
+    await loaded();
+    expect(screen.getByRole("button", { name: "Своя ставка" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Единая" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Без НДС" })).toHaveAttribute("aria-pressed", "true");
+    expect(offerRequests().every((r) => !new URL(r.url).searchParams.has("single_rate"))).toBe(true);
+    expect(screen.getByTestId("loc")).toHaveTextContent("vat_mode=single&single_rate=20");
+  });
+
+  it("«Единая 20 %»: запрос single_rate=20, цифры и подпись цен в 20 %, у участника с базой — подпись «единая ставка»", async () => {
+    renderPage("?vat_mode=single&single_rate=20&article=11");
+    await waitFor(() => expect(screen.getByTestId("tile-per_sqm")).toHaveTextContent("132 000,00"));
+    expect(offerRequests().map((r) => new URL(r.url).searchParams.get("single_rate"))).toEqual([null, "20"]);
+    expect(screen.getByTestId("round-header")).toHaveTextContent("Цены с НДС 20 % — единая ставка");
+  });
+
+  it("«Своя ставка»: «Цены с НДС 22 % — ставка КП»", async () => {
+    renderPage("?vat_mode=own&article=11");
+    await loaded();
+    expect(screen.getByTestId("prices-caption")).toHaveTextContent("Цены с НДС 22 % — ставка КП");
+  });
+
+  it("поле «В ценах» — round.target_month в «Номинале» и после «Привести» (критерий 9а)", async () => {
+    renderPage("?article=11");
+    await loaded();
+    const month = () => screen.getByLabelText("В ценах") as HTMLInputElement;
+    expect(month().value).toBe("2026-03");
+    expect(month()).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Привести" }));
+    await waitFor(() => expect(screen.getByTestId("round-header")).toHaveTextContent("Цены приведены к марту 2026"));
+    expect(month().value).toBe("2026-03");
   });
 
   it("с рядом: подпись приведения из ответа", async () => {
@@ -1004,8 +1097,8 @@ describe("НДС и ИПЦ", () => {
   it("смена ряда: серый слой поверх прежних цифр, пока идёт запрос", async () => {
     renderPage();
     await loaded();
-    const toggle = screen.getByRole("switch", { name: "Привести по ИПЦ" });
-    await waitFor(() => expect(toggle).not.toHaveAttribute("aria-disabled", "true"));
+    const toggle = screen.getByRole("button", { name: "Привести" });
+    await waitFor(() => expect(toggle).not.toBeDisabled());
     const hold = holdRequests("get", OFFER_PATH);
     fireEvent.click(toggle);
     expect(await screen.findByTestId("recalc-overlay")).toBeInTheDocument();
@@ -1037,7 +1130,7 @@ describe("прежние цифры под слоем — только свое�
     const { container } = renderPage("?inflation=3");
     await screen.findByTestId("inflation-refusal");
     await loaded();
-    await userEvent.click(screen.getByRole("combobox"));
+    await userEvent.click(screen.getByRole("combobox", { name: /Ряд индексов/ }));
     await userEvent.click(await screen.findByRole("option", { name: /Внутренняя оценка/ }));
     await waitFor(() => expect(screen.queryByTestId("inflation-refusal")).not.toBeInTheDocument());
     expect(screen.getByTestId("recalc-overlay")).toBeInTheDocument();
@@ -1205,9 +1298,12 @@ describe("выгрузка файла подрядчику и база НДС", 
   });
 
   it("с рядом ИПЦ в адресе ссылка несёт тот же ряд", async () => {
-    renderPage("?inflation=5");
+    renderPage("?vat_mode=single&single_rate=22&series=5&inflation=adjust");
     await loaded();
-    expect(exportLink()).toHaveAttribute("href", `${ROUTE}/file?inflation=5`);
+    expect(exportLink()).toHaveAttribute(
+      "href",
+      `${ROUTE}/file?vat_mode=single&single_rate=22&series=5&inflation=adjust`
+    );
   });
 
   it("у member кнопка выгрузки есть, а «Назначить базу НДС» нет", async () => {
@@ -1438,25 +1534,33 @@ describe("параметр line: открытая строка живёт в а�
     await waitFor(() => expect(screen.getByTestId("loc")).toHaveTextContent("/offers/7003"));
     await loaded();
     expect(screen.getByTestId("loc")).not.toHaveTextContent("line=");
-    expect(screen.getByTestId("loc")).toHaveTextContent("vat=shown");
+    expect(screen.getByTestId("loc")).toHaveTextContent("vat_mode=own");
     expect(screen.getByTestId("offer-page")).not.toHaveAttribute("data-open-line");
   });
 
-  it("отказ приведения: панель идёт без ряда, и ссылка аналога «Открыть в смете» — тоже без inflation_series_id", async () => {
+  it("отказ приведения: панель получает свой отказ и идёт без ряда, ссылка аналога «Открыть в смете» — тоже без inflation_series_id", async () => {
     handlerState.ourPriceRefusal = "amendment_date_missing";
     server.use(
-      http.get("/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId/lines/:positionItemId", () =>
-        HttpResponse.json({
+      http.get("/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId/lines/:positionItemId", ({ request }) => {
+        // Как сервер: с рядом приведение отказывает, без ряда — номинальные цифры.
+        if (new URL(request.url).searchParams.has("inflation_series_id")) {
+          return HttpResponse.json(
+            { detail: { code: "amendment_date_missing", message: "У допсоглашения нет даты.", estimate_ids: [9001] } },
+            { status: 422 }
+          );
+        }
+        return HttpResponse.json({
           ...ourPriceLineViewFixture(),
           line: workLineFixture({ position_item_id: 5001 }),
           analogs: [ourPriceAnalogFixture({ analog_id: 8001, contract_id: 14 })],
-        })
-      )
+        });
+      })
     );
     renderPage("?inflation=3&line=5001");
     await loaded();
     const analog = await screen.findByTestId("analog-8001");
     const href = within(analog).getByRole("link", { name: /Открыть в смете/ }).getAttribute("href");
-    expect(href).toBe("/contracts/14/lines/8001?vat_mode=net&panel_vat=net&kp_line=5001");
+    // Показаны номинальные цифры: ряда в запросе страницы строки нет; выбор «Привести» с рядом 3 для возврата остаётся.
+    expect(href).toBe("/contracts/14/lines/8001?vat_mode=net&panel_vat=net&panel_series=3&panel_inflation=3&kp_line=5001");
   });
 });

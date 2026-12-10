@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { handlerState } from "@/test/handlers";
@@ -27,14 +27,22 @@ const PREVIEW_PATH = `${BASE}/export-preview`;
 const COMMENT_PATH = `${BASE}/lines/:positionItemId/comment`;
 const ROUTE = `/tenders/${OUR_PRICE_TENDER_ID}/rounds/${OUR_PRICE_ROUND_ID}/our-price/offers/${OUR_PRICE_OFFER_ID}/file`;
 
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="loc">{location.pathname + location.search}</div>;
+}
+
 function renderPage(search = "", role: "admin" | "member" = "admin", queryClient = createTestQueryClient()) {
   return renderWithProviders(
-    <Routes>
-      <Route
-        path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId/file"
-        element={<KpFilePage />}
-      />
-    </Routes>,
+    <>
+      <LocationProbe />
+      <Routes>
+        <Route
+          path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId/file"
+          element={<KpFilePage />}
+        />
+      </Routes>
+    </>,
     { initialRoute: ROUTE + search, initialUser: { id: 1, email: "u@example.com", role }, queryClient }
   );
 }
@@ -348,5 +356,50 @@ describe("KpFilePage: правка комментария и «Скачать xl
     await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
     expect(screen.getByTestId(`cell-${OUR_PRICE_LINE_ID}-comment`)).toHaveTextContent("Новый текст");
     await waitFor(() => expect(downloadButton()).toBeEnabled());
+  });
+});
+
+describe("KpFilePage: блок параметров цен (A4.7, A4.9)", () => {
+  const vatBtn = (name: string) => screen.getByRole("button", { name });
+
+  it("A4.7: «Своя ставка» нажата, «Единая» и «Без НДС» недоступны с подсказкой, адрес не переписан", async () => {
+    renderPage("?vat_mode=net&single_rate=20");
+    await loaded();
+    expect(vatBtn("Своя ставка")).toHaveAttribute("aria-pressed", "true");
+    expect(vatBtn("Единая")).toBeDisabled();
+    expect(vatBtn("Без НДС")).toBeDisabled();
+    expect(screen.getByTestId("prices-caption")).toHaveTextContent("Цены в ставке НДС КП");
+    expect(screen.getByTestId("loc")).toHaveTextContent(`${ROUTE}?vat_mode=net&single_rate=20`);
+  });
+
+  it("A4.7: хлебная крошка назад несёт исходные vat_mode, single_rate и ряд", async () => {
+    renderPage("?vat_mode=single&single_rate=20&series=5&inflation=adjust");
+    await loaded();
+    const back = Array.from(document.querySelectorAll("a")).find((a) =>
+      (a.getAttribute("href") ?? "").includes(`/offers/${OUR_PRICE_OFFER_ID}?`)
+    );
+    expect(back).toBeDefined();
+    const params = new URL(back!.getAttribute("href")!, "http://x").searchParams;
+    expect(params.get("vat_mode")).toBe("single");
+    expect(params.get("single_rate")).toBe("20");
+    expect(params.get("series")).toBe("5");
+  });
+
+  it("A4.9: поле «В ценах» берёт месяц из шапки файла: в Номинале, после «Привести» и после отказа", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await loaded();
+    expect(screen.getByLabelText("В ценах")).toHaveValue("2026-03");
+    expect(screen.getByLabelText("В ценах")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Привести" }));
+    await waitFor(() => expect(screen.getByLabelText("В ценах")).toHaveValue("2026-03"));
+  });
+
+  it("A4.9: после отказа ИПЦ месяц остаётся из шапки", async () => {
+    refuseSeries();
+    renderPage("?inflation=5");
+    await loaded();
+    await screen.findByTestId("inflation-refusal");
+    expect(screen.getByLabelText("В ценах")).toHaveValue("2026-03");
   });
 });

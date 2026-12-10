@@ -10,22 +10,24 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { useCurrentUser } from "@/hooks/useAuth";
 import { parseId } from "@/lib/urlParams";
 import { apiErrorDetail, useOurPriceOffer, useTender } from "@/services/queries";
+import type { OurPriceOffer } from "@/types/domain";
 import { qk } from "@/services/queryKeys";
 
 import { CatalogProgressAlert } from "./CatalogProgressAlert";
 import { InflationRefusalSection } from "./InflationRefusalSection";
 import { LineSheet } from "./LineSheet";
 import { NotComparableBreakdown } from "./NotComparableBreakdown";
-import type { VatView } from "./money";
 import { OfferArticlesTable } from "./OfferArticlesTable";
 import { OfferTiles, type OfferFilter } from "./OfferTiles";
-import { OurPriceHeader } from "./OurPriceHeader";
+import { PriceControls } from "./PriceControls";
 import { VatBaseDialog } from "./VatBaseDialog";
 import {
   BACK_LABEL,
   BREADCRUMB_TENDERS,
   ERROR_TITLE,
   errorLabel,
+  HINT_BASE_UNKNOWN,
+  HINT_NO_BASES,
   inflationCaptionOf,
   KP_FILE_BLOCKED_NOTE,
   KP_FILE_EXPORT_LABEL,
@@ -38,11 +40,11 @@ import {
 } from "./ourPriceCopy";
 import {
   articleKey,
-  inflationRefusalCode,
-  useKeptData,
-  useUrlSwitches,
-  vatCaption,
-  withNominalFallback,
+  pricesCaption,
+  unavailableModesOf,
+  useTenderPriceScreen,
+  useTenderPriceUrl,
+  vatViewOf,
 } from "./ourPriceScreen";
 import { PerSqmStrip } from "./PerSqmStrip";
 import { RecalcOverlay } from "./RecalcOverlay";
@@ -50,7 +52,8 @@ import { RecalcOverlay } from "./RecalcOverlay";
 /**
  * Разбор участника «Против нашей цены» (спека 4а §2.14): путь и переключатель
  * участников, плитки-фильтры, полоса ₽/м², статьи с раскрытием по строкам. Состояние —
- * в адресе: `?vat=`, `?inflation=` (как на экране этапа), `?article=` — статья,
+ * в адресе: `vat_mode`, `single_rate`, `series`, `inflation=adjust` (как на экране этапа,
+ * спека tender-controls §3.1), `?article=` — статья,
  * раскрытая при входе, и `?line=` — открытая панель строки (без `?article=` при входе
  * раскрывается корень статьи этой строки). Кнопки других участников берутся из карточки тендера: эндпоинт
  * этапа тяжёлый, и звать его ради имён значило бы удвоить нагрузку.
@@ -60,23 +63,21 @@ export default function OurPriceOfferPage() {
   const tenderId = Number(params.tenderId);
   const roundId = Number(params.roundId);
   const offerId = Number(params.offerId);
-  const { searchParams, urlView, seriesId, onVat, onSeries } = useUrlSwitches();
+  const url = useTenderPriceUrl();
+  const { searchParams } = url;
   const qc = useQueryClient();
   const { data: currentUser } = useCurrentUser();
   const cardQ = useTender(tenderId);
 
-  const offerQ = useOurPriceOffer(tenderId, roundId, offerId, seriesId);
-  const refusalCode = inflationRefusalCode(offerQ.error);
-  const refused = refusalCode !== undefined;
-  // Номинальный запрос идёт вторым и только при отказе; ряд в адресе остаётся.
-  const nominalQ = useOurPriceOffer(tenderId, roundId, offerId, null, { enabled: refused });
-
-  const { current, failure } = withNominalFallback(refused, offerQ, nominalQ);
-  const data = useKeptData(
-    current,
-    (kept) =>
-      kept.tender.id === tenderId && kept.round.id === roundId && kept.participants[0].offer_id === offerId
-  );
+  const screen = useTenderPriceScreen<OurPriceOffer>({
+    scopeKey: `${tenderId}:${roundId}`,
+    url,
+    useStage: (singleRate, seriesId, opts) => useOurPriceOffer(tenderId, roundId, offerId, seriesId, singleRate, opts),
+    inScope: (kept) =>
+      kept.tender.id === tenderId && kept.round.id === roundId && kept.participants[0].offer_id === offerId,
+    unavailable: (kept) => unavailableModesOf(kept, "offer", { noBases: HINT_NO_BASES, baseUnknown: HINT_BASE_UNKNOWN }),
+  });
+  const { frame, failure, refusalCode } = screen;
 
   const [filter, setFilter] = useState<OfferFilter>("all");
   const [, setSearchParams] = useSearchParams();
@@ -108,14 +109,14 @@ export default function OurPriceOfferPage() {
       <div className="container-wide py-8">
         <EmptyState
           title={ERROR_TITLE}
-          description={errorLabel(status, seriesId !== null, apiErrorDetail(failure))}
+          description={errorLabel(status, screen.position.adjust, apiErrorDetail(failure))}
           action={backLink}
         />
       </div>
     );
   }
 
-  if (data === undefined) {
+  if (frame === undefined) {
     return (
       <div className="container-wide py-8">
         <Skeleton className="h-96" />
@@ -123,31 +124,25 @@ export default function OurPriceOfferPage() {
     );
   }
 
+  const { data, shown } = frame;
   const { tender, round } = data;
   const participant = data.participants[0];
   // Строки нет среди строк разбора — экран без панели и без ошибки.
   const openLine = lineParam !== null && data.lines.some((l) => l.position_item_id === lineParam) ? lineParam : null;
   const entryRow = entryLine === null ? undefined : data.lines.find((l) => l.position_item_id === entryLine);
   const initialArticle = searchParams.get("article") ?? (entryRow === undefined ? null : articleKey(entryRow.article_id));
-  // Переключатель недоступен (база НДС участника неизвестна) — показ нетто, что бы ни стояло в адресе.
-  const vatToggleEnabled = participant.vat_rate !== null;
-  const view: VatView = vatToggleEnabled ? urlView : "net";
-  const inflationCaption = refused
-    ? NO_INFLATION_CAPTION
-    : data.inflation === undefined
-      ? null
-      : inflationCaptionOf(data.inflation.sentence);
+  const view = vatViewOf(shown);
+  const inflationCaption =
+    shown.inflation === null ? NO_INFLATION_CAPTION : inflationCaptionOf(shown.inflation.sentence);
 
-  // Переключатели адреса едут в соседние экраны; раскрытая статья — нет.
-  const switches = new URLSearchParams();
-  if (urlView === "shown") switches.set("vat", "shown");
-  if (seriesId !== null) switches.set("inflation", String(seriesId));
+  // Положение блока едет в соседние экраны как есть; раскрытая статья — нет.
+  const switches = url.carry(new URLSearchParams());
   const query = switches.toString() === "" ? "" : `?${switches.toString()}`;
   const stagePath = `/tenders/${tenderId}/rounds/${roundId}/our-price`;
   const stageHref = `${stagePath}${query}`;
   const offerHref = (id: number) => `${stagePath}/offers/${id}${query}`;
-  // Файл подрядчику открывается с тем же рядом ИПЦ, что и разбор; вид НДС в файле не переключается.
-  const fileHref = `${stagePath}/offers/${offerId}/file${seriesId === null ? "" : `?inflation=${seriesId}`}`;
+  // Файл подрядчику открывается с тем же положением блока, что и разбор; вид НДС в файле не переключается.
+  const fileHref = `${stagePath}/offers/${offerId}/file${query}`;
   const baseUnknown = participant.state === "unknown_vat_base";
 
   const card = cardQ.data;
@@ -202,26 +197,15 @@ export default function OurPriceOfferPage() {
           )}
         </div>
       )}
-      <OurPriceHeader
-        title={
-          <>
+      <div data-testid="round-header" className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="min-w-0">
             <h1 className="font-serif text-3xl font-medium tracking-tight text-fg">
               {offerTitle(participant.contractor.title)}
             </h1>
-            <p className="mt-1 text-sm text-fg-secondary">
-              {subtitle}
-            </p>
-          </>
-        }
-        vatCaption={vatCaption(view, data.history.shown_rate)}
-        inflationCaption={inflationCaption}
-        vat={view}
-        onVat={onVat}
-        seriesId={seriesId}
-        onSeries={onSeries}
-        vatToggleEnabled={vatToggleEnabled}
-        actions={
-          baseUnknown ? (
+            <p className="mt-1 text-sm text-fg-secondary">{subtitle}</p>
+          </div>
+          {baseUnknown ? (
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" variant="outline" size="sm" disabled>
                 {KP_FILE_EXPORT_LABEL}
@@ -235,24 +219,45 @@ export default function OurPriceOfferPage() {
             <Link to={fileHref} className={buttonVariants({ variant: "outline", size: "sm" })}>
               {KP_FILE_EXPORT_LABEL}
             </Link>
-          )
-        }
-      />
+          )}
+        </div>
+        <PriceControls
+          position={screen.position}
+          rateOptions={data.vat_options.rates}
+          unavailable={frame.unavailable}
+          targetMonth={round.target_month}
+          series={screen.series.list}
+          seriesListFailed={screen.series.failed}
+          selectedSeriesName={shown.inflation?.series_name}
+          caption={{
+            vat: pricesCaption(shown, {
+              historyRate: data.history.shown_rate,
+              participantRate: participant.vat_rate,
+              scope: "offer",
+            }),
+            inflation: inflationCaption,
+          }}
+          onVatMode={url.setVatMode}
+          onSingleRate={url.setSingleRate}
+          onSeries={url.setSeries}
+          onAdjust={url.setAdjust}
+        />
+      </div>
 
       <InflationRefusalSection
         refusalCode={refusalCode}
-        error={offerQ.error}
-        seriesId={seriesId}
+        error={screen.primary.error}
+        seriesId={screen.position.seriesId}
         canEdit={currentUser?.role === "admin"}
-        // Ряд мог измениться: отказ и цифры этого участника перезапрашиваются.
+        // Ряд мог измениться: отказ и цифры этого участника перезапрашиваются (все ставки).
         onSeriesEdited={() =>
-          qc.invalidateQueries({ queryKey: qk.tenders.ourPriceOffer(tenderId, roundId, offerId, seriesId) })
+          qc.invalidateQueries({ queryKey: qk.tenders.ourPriceOfferAllSeries(tenderId, roundId, offerId) })
         }
       />
 
       <CatalogProgressAlert progress={data.progress} />
 
-      <RecalcOverlay active={offerQ.isPlaceholderData || current === undefined} label={RECALC_LABEL}>
+      <RecalcOverlay active={screen.recalculating} label={RECALC_LABEL}>
         <div className="space-y-4">
           <OfferTiles offer={data} vat={view} filter={filter} onFilter={setFilter} />
           {filter === "not_comparable" && participant.totals !== null && (
@@ -283,9 +288,10 @@ export default function OurPriceOfferPage() {
         roundId={roundId}
         offerId={offerId}
         positionItemId={openLine}
-        // При отказе ИПЦ экран стоит на номинальных цифрах — панель за тем же рядом получила бы тот же отказ.
-        seriesId={refused ? null : seriesId}
-        vat={view}
+        // Положение экрана: панель читает свой ответ в нём, откатывается на номинал при своём отказе и
+        // показывает цифры по своему кадру.
+        position={screen.position}
+        savedSingleRate={url.position.singleRate}
         vatRate={participant.vat_rate}
         canResolve={currentUser?.role === "admin"}
         onClose={() => setOpenLine(null)}

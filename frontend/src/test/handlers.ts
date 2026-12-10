@@ -2197,7 +2197,7 @@ export const handlerState: HandlerState = {
   ourPriceLineStates: ["comparable"],
   ourPriceRequests: [],
   referenceSearchRequests: [],
-  referenceSearchResult: { rows: [], total_lines: 0, truncated: false },
+  referenceSearchResult: { rows: [], total_lines: 0, truncated: false, single_rate: null },
   familyLinks: {},
   familyLinkRequests: [],
   familyLinkRefusal: null,
@@ -2921,7 +2921,7 @@ export function resetHandlerState() {
   handlerState.ourPriceLineStates = ["comparable"];
   handlerState.ourPriceRequests = [];
   handlerState.referenceSearchRequests = [];
-  handlerState.referenceSearchResult = { rows: [], total_lines: 0, truncated: false };
+  handlerState.referenceSearchResult = { rows: [], total_lines: 0, truncated: false, single_rate: null };
   handlerState.familyLinks = {};
   handlerState.familyLinkRequests = [];
   handlerState.familyLinkRefusal = null;
@@ -4983,6 +4983,8 @@ export const handlers = [
       ourPriceRoundFixture({
         inProgress: nthOf(handlerState.ourPriceRoundInProgress, index),
         withInflation: new URL(request.url).searchParams.has("inflation_series_id"),
+        // Единая ставка — эхом, как пришла: сервер отдаёт `vat_options.single_rate` ненормализованным.
+        singleRate: new URL(request.url).searchParams.get("single_rate"),
       })
     );
   }),
@@ -4995,6 +4997,7 @@ export const handlers = [
       ourPriceOfferFixture({
         inProgress: nthOf(handlerState.ourPriceOfferInProgress, index),
         withInflation: new URL(request.url).searchParams.has("inflation_series_id"),
+        singleRate: new URL(request.url).searchParams.get("single_rate"),
       })
     );
   }),
@@ -5012,6 +5015,7 @@ export const handlers = [
         ourPriceLineViewFixture({
           lineState: nthOf(handlerState.ourPriceLineStates, index),
           rung: level && scope ? { level, scope } : null,
+          singleRate: params.get("single_rate"),
         })
       );
     }
@@ -5020,7 +5024,10 @@ export const handlers = [
     "/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId/lines/:positionItemId/reference-search",
     ({ request }) => {
       handlerState.referenceSearchRequests.push(request.url);
-      return HttpResponse.json(handlerState.referenceSearchResult);
+      return HttpResponse.json({
+        ...handlerState.referenceSearchResult,
+        single_rate: new URL(request.url).searchParams.get("single_rate"),
+      });
     }
   ),
   /**

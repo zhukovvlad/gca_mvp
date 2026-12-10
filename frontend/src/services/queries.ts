@@ -3205,16 +3205,31 @@ export function useUnitPrivacyRelease() {
 export const OUR_PRICE_POLL_MS = 5000;
 
 /**
- * Опрос, пока каталог ещё разбирает строки КП: сигнал — `progress.in_progress`
- * собственного ответа запроса (§2.11). Погас — интервала нет; в фоне не опрашиваем.
+ * Ответ чтения «Против нашей цены» вместе с параметрами, с которыми запрос реально ушёл
+ * (спека tender-controls §3.1а). Положение денег показанного ответа выводится из `sent`, а не из
+ * адреса: заглушка прошлого ответа (`placeholderData`) несёт `sent` ПРОШЛОГО запроса, и экран
+ * называет цифры тем, чем они посчитаны, пока новый ответ не пришёл.
  */
-function ourPricePollInterval(data: { progress: { in_progress: number } } | undefined) {
-  return data !== undefined && data.progress.in_progress > 0 ? OUR_PRICE_POLL_MS : false;
+export interface Fetched<T> {
+  response: T;
+  sent: { singleRate: string | null; seriesId: number | null };
+}
+
+function fetched<T>(response: T, singleRate: string | null, seriesId: number | null): Fetched<T> {
+  return { response, sent: { singleRate, seriesId } };
 }
 
 /**
- * Прежние данные на время смены ряда ИПЦ (или ступени): запрос прошлого ключа
- * отличается от нового только хвостом — рядом, у панели ещё и ступенью. Любое
+ * Опрос, пока каталог ещё разбирает строки КП: сигнал — `progress.in_progress`
+ * собственного ответа запроса (§2.11). Погас — интервала нет; в фоне не опрашиваем.
+ */
+function ourPricePollInterval(data: Fetched<{ progress: { in_progress: number } }> | undefined) {
+  return data !== undefined && data.response.progress.in_progress > 0 ? OUR_PRICE_POLL_MS : false;
+}
+
+/**
+ * Прежние данные на время смены ряда ИПЦ, единой ставки (или ступени): запрос прошлого ключа
+ * отличается от нового только хвостом — рядом и ставкой, у панели ещё и ступенью. Любое
  * другое различие (этап, участник, строка) — скелет, а не чужие цифры.
  */
 function keepOurPricePrevious<T>(
@@ -3238,19 +3253,23 @@ export function useOurPriceRound(
   tenderId: number,
   roundId: number,
   seriesId: number | null,
+  singleRate: string | null,
   opts?: { enabled?: boolean }
 ) {
   const qc = useQueryClient();
-  const queryKey = qk.tenders.ourPriceRound(tenderId, roundId, seriesId);
+  const queryKey = qk.tenders.ourPriceRound(tenderId, roundId, seriesId, singleRate);
   const query = useQuery({
     queryKey,
-    queryFn: () => tendersApi.ourPriceRound(tenderId, roundId, seriesId),
+    queryFn: () =>
+      tendersApi
+        .ourPriceRound(tenderId, roundId, seriesId, singleRate)
+        .then((response) => fetched(response, singleRate, seriesId)),
     enabled: opts?.enabled ?? true,
     retry: false,
     refetchInterval: (q) => ourPricePollInterval(q.state.data),
     refetchIntervalInBackground: false,
     placeholderData: (previous, previousQuery) =>
-      keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 1),
+      keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 2),
   });
 
   // Число разобранных строк прошлого ответа по ключу; в кеше запроса его нет.
@@ -3258,7 +3277,7 @@ export function useOurPriceRound(
   const { data, dataUpdatedAt, isPlaceholderData } = query;
   useEffect(() => {
     if (data === undefined || isPlaceholderData) return;
-    const parsed = data.progress.lines_total - data.progress.in_progress;
+    const parsed = data.response.progress.lines_total - data.response.progress.in_progress;
     const keyText = JSON.stringify(queryKey);
     const previous = parsedByKey.current.get(keyText);
     parsedByKey.current.set(keyText, parsed);
@@ -3282,19 +3301,23 @@ export function useOurPriceOffer(
   roundId: number,
   offerId: number,
   seriesId: number | null,
+  singleRate: string | null,
   opts?: { enabled?: boolean }
 ) {
   const qc = useQueryClient();
-  const queryKey = qk.tenders.ourPriceOffer(tenderId, roundId, offerId, seriesId);
+  const queryKey = qk.tenders.ourPriceOffer(tenderId, roundId, offerId, seriesId, singleRate);
   const query = useQuery({
     queryKey,
-    queryFn: () => tendersApi.ourPriceOffer(tenderId, roundId, offerId, seriesId),
+    queryFn: () =>
+      tendersApi
+        .ourPriceOffer(tenderId, roundId, offerId, seriesId, singleRate)
+        .then((response) => fetched(response, singleRate, seriesId)),
     enabled: opts?.enabled ?? true,
     retry: false,
     refetchInterval: (q) => ourPricePollInterval(q.state.data),
     refetchIntervalInBackground: false,
     placeholderData: (previous, previousQuery) =>
-      keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 1),
+      keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 2),
   });
 
   const answeredKeys = useRef(new Set<string>());
@@ -3325,7 +3348,9 @@ export function useOurPriceLine(
   positionItemId: number | null,
   rung: { level: RungLevel; scope: RungScope } | null,
   seriesId: number | null,
-  ignore: number[] | null = null
+  singleRate: string | null,
+  ignore: number[] | null = null,
+  opts?: { enabled?: boolean }
 ) {
   const queryKey = qk.tenders.ourPriceLine(
     tenderId,
@@ -3335,17 +3360,20 @@ export function useOurPriceLine(
     rung?.level ?? null,
     rung?.scope ?? null,
     seriesId,
-    ignore
+    ignore,
+    singleRate
   );
   return useQuery({
     queryKey,
     queryFn: () =>
-      tendersApi.ourPriceLine(tenderId, roundId, offerId, positionItemId as number, rung, seriesId, ignore),
-    enabled: positionItemId !== null,
+      tendersApi
+        .ourPriceLine(tenderId, roundId, offerId, positionItemId as number, rung, seriesId, singleRate, ignore)
+        .then((response) => fetched(response, singleRate, seriesId)),
+    enabled: positionItemId !== null && (opts?.enabled ?? true),
     retry: false,
-    // Хвост ключа - ступень, область, ряд и правило: смена любого из них держит старые цифры под серым слоем.
+    // Хвост ключа - ступень, область, ряд, правило и ставка: смена любого из них держит старые цифры под серым слоем.
     placeholderData: (previous, previousQuery) =>
-      keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 4),
+      keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 5),
   });
 }
 
@@ -3599,12 +3627,25 @@ export function useReferenceSearch(
   positionItemId: number,
   query: string,
   units: ReferenceUnits,
-  seriesId: number | null
+  seriesId: number | null,
+  singleRate: string | null
 ) {
   const text = query.trim();
   return useQuery({
-    queryKey: qk.tenders.ourPriceReferenceSearch(tenderId, roundId, offerId, positionItemId, text, units, seriesId),
-    queryFn: () => tendersApi.referenceSearch(tenderId, roundId, offerId, positionItemId, text, units, seriesId),
+    queryKey: qk.tenders.ourPriceReferenceSearch(
+      tenderId,
+      roundId,
+      offerId,
+      positionItemId,
+      text,
+      units,
+      seriesId,
+      singleRate
+    ),
+    queryFn: () =>
+      tendersApi
+        .referenceSearch(tenderId, roundId, offerId, positionItemId, text, units, seriesId, singleRate)
+        .then((response) => fetched(response, singleRate, seriesId)),
     enabled: text.length >= REFERENCE_QUERY_MIN,
     retry: false,
   });
@@ -3620,12 +3661,13 @@ function readReferenceRow(
   analogId: number
 ): RefRow | null {
   let found: RefRow | null = null;
-  const cached = qc.getQueriesData<OurPriceLineView | ReferenceSearchResult>({
+  const cached = qc.getQueriesData<Fetched<OurPriceLineView | ReferenceSearchResult>>({
     queryKey: qk.tenders.ourPriceLinesOfOffer(tenderId, roundId, offerId),
     type: "active",
   });
-  for (const [key, data] of cached) {
-    if (data === undefined || key[6] !== positionItemId) continue;
+  for (const [key, entry] of cached) {
+    if (entry === undefined || key[6] !== positionItemId) continue;
+    const data = entry.response;
     const rows: RefRow[] =
       "reference_zones" in data
         ? [...data.reference_zones.flatMap((g) => g.rows), ...data.reference_links.flatMap((g) => g.rows)]

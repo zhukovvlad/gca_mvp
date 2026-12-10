@@ -1056,6 +1056,7 @@ export default function ComparePage() {
                       variant="ghost"
                       size="sm"
                       aria-pressed={bucket === value}
+                      data-label={BUCKET_LABELS[value]}
                       className={cn(
                         SEGMENTED_ITEM_CLASS,
                         bucket === value && SEGMENTED_ITEM_ACTIVE_CLASS

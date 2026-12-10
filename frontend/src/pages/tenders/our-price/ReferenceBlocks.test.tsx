@@ -15,7 +15,10 @@ import {
   refRowFixture,
   referenceLineViewFixture,
   referenceLinkGroupFixture,
+  referenceSearchFixture,
+  referenceSearchRowFixture,
   referenceZoneGroupFixture,
+  panelPosition,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
@@ -32,8 +35,7 @@ const baseProps: LineSheetProps = {
   roundId: OUR_PRICE_ROUND_ID,
   offerId: OUR_PRICE_OFFER_ID,
   positionItemId: OUR_PRICE_LINE_ID,
-  seriesId: null,
-  vat: "net",
+  position: panelPosition(),
   vatRate: null,
   onClose: () => {},
 };
@@ -313,7 +315,7 @@ describe("«сделать целью»: права и запись", () => {
 
   it("admin: строка той же единицы, пересчёта нет — сразу PUT с origin zone и conversion null", async () => {
     serve(() => referenceLineViewFixture());
-    renderSheet(ADMIN, { seriesId: 3 });
+    renderSheet(ADMIN, { position: panelPosition({ seriesId: 3, adjust: true }) });
     const row = await screen.findByTestId("ref-row-zone-territory-9001");
     await userEvent.click(within(row).getByRole("button", { name: /сделать целью/ }));
     await waitFor(() => expect(targets()).toHaveLength(1));
@@ -404,3 +406,42 @@ describe("«сделать целью»: права и запись", () => {
     expect(screen.queryByTestId("sheet-reference-zones")).not.toBeInTheDocument();
   });
 });
+
+describe("единая ставка в справочных блоках и поиске (A5.5)", () => {
+  const searchRows = () =>
+    referenceSearchFixture([referenceSearchRowFixture({ price: { net: "8372.92", shown: "10047.50" } })]);
+  const zoneRows = () =>
+    referenceLineViewFixture({
+      zones: [referenceZoneGroupFixture({ rows: [refRowFixture({ price: { net: "8372.92", shown: "10047.50" } })] })],
+    });
+
+  async function searchFor(text: string) {
+    await userEvent.type(await screen.findByTestId("reference-search-input"), text);
+    await userEvent.click(screen.getByRole("button", { name: "Найти" }));
+  }
+
+  it("«Единая 20 %»: сервер получил reference-search с single_rate=20, строка выдачи и блок А печатают price (20 %)", async () => {
+    serve(zoneRows);
+    handlerState.referenceSearchResult = searchRows();
+    renderSheet(ADMIN, { position: panelPosition({ vatMode: "single", singleRate: "20" }) });
+    expect(await screen.findByTestId("ref-row-zone-territory-9001")).toHaveTextContent("10 047,50 ₽/м3");
+    await searchFor("подготовка");
+    await waitFor(() => expect(handlerState.referenceSearchRequests).toHaveLength(1));
+    const asked = new URL(handlerState.referenceSearchRequests[0]);
+    expect(asked.pathname).toContain("/reference-search");
+    expect(asked.searchParams.get("single_rate")).toBe("20");
+    expect(await screen.findByTestId("ref-row-search-9001")).toHaveTextContent("10 047,50 ₽/м3");
+    expect(screen.getByTestId("ref-row-search-9001")).not.toHaveTextContent("8 372,92");
+  });
+
+  it("«Без НДС» при сохранённой ставке 20 в положении: поиск ставки не несёт, строка печатает net", async () => {
+    serve(zoneRows);
+    handlerState.referenceSearchResult = searchRows();
+    renderSheet(ADMIN, { position: panelPosition({ vatMode: "net", singleRate: "20" }) });
+    await searchFor("подготовка");
+    await waitFor(() => expect(handlerState.referenceSearchRequests).toHaveLength(1));
+    expect(new URL(handlerState.referenceSearchRequests[0]).searchParams.has("single_rate")).toBe(false);
+    expect(await screen.findByTestId("ref-row-search-9001")).toHaveTextContent("8 372,92 ₽/м3");
+  });
+});
+

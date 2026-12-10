@@ -3584,6 +3584,19 @@ export interface OurPriceRoundHead {
   stage_no: number;
   label: string | null;
   held_on: string | null;
+  /** Месяц этапа `ГГГГ-ММ` — цель приведения; `null`, если её нет. Клиент месяц не вычисляет. */
+  target_month: string | null;
+}
+
+/**
+ * Варианты «Единой ставки» этапа (спека tender-controls §2.3): базы НДС КП всех участников по возрастанию,
+ * самая частая (`preselected`) и ставка, по которой посчитан ответ (`single_rate`, эхо запроса как пришло:
+ * `"20"`, а не `"20.00"`; `null` без единой ставки). Ставки сравниваются числом, не строкой.
+ */
+export interface OurPriceVatOptions {
+  rates: Decimal[];
+  preselected: Decimal | null;
+  single_rate: Decimal | null;
 }
 
 export interface OurPriceHistoryContract {
@@ -4084,6 +4097,11 @@ export interface OurPriceLine {
   choice: TargetChoice | null;
   /** «Договорились» по строке (спека 4б §2.3); `null` - решения нет. */
   agreed: AgreedValue | null;
+  /**
+   * То же решение парой в ставке КП (спека tender-controls §2.4): блок выгрузки и «Договорились» берут его,
+   * а не `agreed`, который идёт в ставке показа. `null` - решения нет.
+   */
+  export_agreed: MoneyPair | null;
   /** Чей комментарий у строки: свой, шаблонный или никакого. Текст отдаёт только панель. */
   comment_kind: CommentKind | null;
   /** Ручная ступень (спека 4б §2.5); `null` - ступень автоматическая. */
@@ -4150,6 +4168,9 @@ export interface RefRow {
   conversion: RefConversion;
   /** Номинал в единице КП: номинал ÷ точное `N` (как в файле); `null` - пересчёта нет. */
   kp_unit_nominal: MoneyPair | null;
+  /** Номинал и номинал в единице КП в ставке КП: источник числа блока выгрузки (не зависят от единой ставки). */
+  export_nominal: MoneyPair;
+  export_kp_unit_nominal: MoneyPair | null;
   no_conversion_reason: string | null;
   kp_unit_price: MoneyPair | null;
   deviation_pct: Decimal | null;
@@ -4257,6 +4278,8 @@ export interface ReferenceSearchResult {
   rows: ReferenceSearchRow[];
   total_lines: number;
   truncated: boolean;
+  /** Единая ставка запроса, как пришла; `null` без параметра. */
+  single_rate: Decimal | null;
 }
 
 export type ReferenceUnits = "all" | "kp";
@@ -4310,6 +4333,7 @@ export interface OurPriceRound {
   tender: OurPriceTender;
   round: OurPriceRoundHead;
   progress: OurPriceProgress;
+  vat_options: OurPriceVatOptions;
   history: OurPriceHistory;
   inflation?: OurPriceInflation;
   participants: OurPriceParticipant[];
@@ -4322,6 +4346,7 @@ export interface OurPriceOffer {
   tender: OurPriceTender;
   round: OurPriceRoundHead;
   progress: OurPriceProgress;
+  vat_options: OurPriceVatOptions;
   history: OurPriceHistory;
   inflation?: OurPriceInflation;
   /** Один элемент: сам участник. */
@@ -4382,6 +4407,8 @@ export interface OurPriceLineView {
   comment: { kind: CommentKind | null; text: string | null; template_text: string | null };
   /** `null` — переключателей нет (системная строка, комплект, строка без лестницы); спека А12 §4.1. */
   rule: LineRule | null;
+  /** Единая ставка запроса, как пришла (эхо: `"20"`); `null` без параметра. */
+  single_rate: Decimal | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -4407,6 +4434,8 @@ export interface KpFileHeader {
   inflation_series: string | null;
   /** `ГГГГ-ММ`. */
   inflation_target_month: string | null;
+  /** Месяц этапа `ГГГГ-ММ` независимо от ряда (поле «В ценах»); `null` - у этапа нет цели. */
+  target_month: string | null;
 }
 
 /** Столбец листа: `key` - поле строки файла, `title` - подпись. */
@@ -4962,7 +4991,13 @@ export interface ContractLineOrigin {
   /** Цена за единицу в режиме НДС ответа; по инфляции не приводится. */
   price: Decimal | null;
   contractor_title: string | null;
-  tender: { id: number; tender_number: string | null; title: string };
+  /** `object` — объект тендера (ссылка в полосе «откуда пришли»). */
+  tender: {
+    id: number;
+    tender_number: string | null;
+    title: string;
+    object: { id: number; title: string };
+  };
   round: { id: number; stage_no: number };
   offer_id: number;
   /** Ставка участника (как `participant.vat_rate` экрана участника). */

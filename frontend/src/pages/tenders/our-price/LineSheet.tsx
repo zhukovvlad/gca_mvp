@@ -18,7 +18,15 @@ import { PartsReference } from "./PartsReference";
 import { ReferencePanel } from "./ReferenceBlocks";
 import { ReferenceTargetCard, TargetCards } from "./TargetCards";
 import { targetAnalogId, type TargetStrategy } from "./targetSelection";
-import { contractLineHref } from "./ourPriceScreen";
+import {
+  contractLineHref,
+  panelRequestedPosition,
+  usePanelRead,
+  useShownFrame,
+  vatViewOf,
+  type Position,
+  type ShownPrices,
+} from "./ourPriceScreen";
 import { PARAMS_COPY } from "./paramsCopy";
 import { WorkParamsSection } from "./WorkParamsSection";
 
@@ -89,8 +97,13 @@ export interface LineSheetProps {
   offerId: number;
   /** Строка, чья панель открыта; `null` — панель закрыта. */
   positionItemId: number | null;
-  seriesId: number | null;
-  vat: VatView;
+  /**
+   * Положение экрана (спека tender-controls §3.4): режим НДС, единая ставка и ряд. Панель сама читает свой
+   * ответ в нём и показывает цифры по ПОКАЗАННОМУ кадру (`useShownFrame`), а не по положению.
+   */
+  position: Position;
+  /** Единая ставка из адреса экрана (хранится независимо от режима): едет в «Вернуться к панели». */
+  savedSingleRate?: string | null;
   /** Ставка КП участника: подпись «с НДС 22 %». `null` — база НДС неизвестна. */
   vatRate: Decimal | null;
   /** Подпись «ждёт решения администратора» — ссылка на карточку контекста (только `admin`). */
@@ -148,8 +161,8 @@ function LineSheetBody({
   roundId,
   offerId,
   positionItemId,
-  seriesId,
-  vat,
+  position,
+  savedSingleRate = null,
   vatRate,
   canResolve = false,
 }: BodyProps) {
@@ -161,18 +174,37 @@ function LineSheetBody({
   const canEdit = currentUser?.role === "admin";
   const saving = useIsMutating({ mutationKey: kpDecisionMutationKey(tenderId, roundId, offerId) }) > 0;
   // Автоматическая ступень остаётся известной и при предпросмотре другой: это тот же запрос, пока выбора нет.
-  const autoQuery = useOurPriceLine(tenderId, roundId, offerId, positionItemId, null, seriesId);
+  // Запросы панели идут со ставкой и рядом экрана; при отказе приведения у них свой откат на номинал.
+  const autoRead = usePanelRead(position, {
+    useRead: (singleRate, seriesId, opts) =>
+      useOurPriceLine(tenderId, roundId, offerId, positionItemId, null, seriesId, singleRate, null, opts),
+  });
   // Ступень системы и правило пользователя сервер вместе не принимает: просмотр идёт без ступени.
-  const query = useOurPriceLine(
-    tenderId,
-    roundId,
-    offerId,
-    positionItemId,
-    ignore === null ? rung : null,
-    seriesId,
-    ignore
+  const query = usePanelRead(position, {
+    useRead: (singleRate, seriesId, opts) =>
+      useOurPriceLine(
+        tenderId,
+        roundId,
+        offerId,
+        positionItemId,
+        ignore === null ? rung : null,
+        seriesId,
+        singleRate,
+        ignore,
+        opts
+      ),
+  });
+  // Свой показанный кадр панели (спека §3.1а): цифры и подписи — того ответа, что показан, пока новый не пришёл.
+  const frame = useShownFrame<OurPriceLineView>(
+    query.frameInput,
+    panelRequestedPosition(position),
+    () => true,
+    () => ({})
   );
-  const data = query.data;
+  // Запрос нового ключа с ошибкой данных не оставляет (заглушка уходит): панель стоит на ошибке, а кадр хранится, но
+  // не рисуется. Повторное чтение того же ключа с ошибкой данные сохраняет — их и показываем, кнопки закрыты.
+  const data = query.data === undefined && query.failure !== null ? undefined : frame?.data;
+  const shown = frame?.shown;
   const resetRule = () => setIgnore(null);
   const toggleParam = (parameterId: number, ignored: boolean) => {
     const rule = data?.rule ?? null;
@@ -185,7 +217,7 @@ function LineSheetBody({
     setIgnore(sameAsCatalog ? null : [...next].sort((a, b) => a - b));
   };
   // Строка на действующей ступени: у неё ручная ступень, лестница и метка «авто» / «ручная».
-  const baseLine = autoQuery.data?.line ?? null;
+  const baseLine = autoRead.data?.response.line ?? null;
 
   return (
     <>
@@ -193,7 +225,7 @@ function LineSheetBody({
         <SheetTitle>{data === undefined ? SHEET_TITLE : data.line.title}</SheetTitle>
         <SheetDescription>{data === undefined ? SHEET_DESCRIPTION : subtitle(data.line)}</SheetDescription>
       </SheetHeader>
-      {data === undefined && query.isError && ignore === null && (
+      {data === undefined && query.failure !== null && ignore === null && (
         <div
           role="alert"
           className="mx-4 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning-text"
@@ -201,40 +233,41 @@ function LineSheetBody({
           {SHEET_ERROR_LABEL}
         </div>
       )}
-      {data === undefined && query.isError && ignore !== null && (
+      {data === undefined && query.failure !== null && ignore !== null && (
         // Отказ или сбой запроса с правилом: без кнопки возврата панель осталась бы без выхода.
         <div
           role="alert"
           data-testid="rule-refusal"
           className="mx-4 space-y-2 rounded-lg border border-border bg-surface-sunken px-3 py-2 text-sm"
         >
-          <p>{apiErrorDetail(query.error) ?? SHEET_ERROR_LABEL}</p>
+          <p>{apiErrorDetail(query.failure) ?? SHEET_ERROR_LABEL}</p>
           <Button type="button" variant="outline" size="sm" onClick={resetRule}>
             {PARAMS_COPY.rule.reset}
           </Button>
         </div>
       )}
-      {data === undefined && !query.isError && (
+      {data === undefined && query.failure === null && (
         <div className="space-y-2 px-4">
           <Skeleton className="h-4 w-[80%]" />
           <Skeleton className="h-4 w-full" />
           <Skeleton className="h-4 w-[60%]" />
         </div>
       )}
-      {data !== undefined && (
-        <RecalcOverlay active={query.isPlaceholderData || saving} label={saving ? SAVING_LABEL : RECALC_LABEL}>
+      {data !== undefined && shown !== undefined && (
+        <RecalcOverlay active={query.recalculating || saving} label={saving ? SAVING_LABEL : RECALC_LABEL}>
           <PanelContent
             tenderId={tenderId}
             roundId={roundId}
             offerId={offerId}
             data={data}
             baseLine={baseLine}
-            vat={vat}
+            shown={shown}
+            position={position}
+            savedSingleRate={savedSingleRate}
             vatRate={vatRate}
             canResolve={canResolve}
             canEdit={canEdit}
-            answer={{ failed: query.isError, fetching: query.isFetching || query.isPlaceholderData }}
-            seriesId={seriesId}
+            answer={{ failed: query.failure !== null, fetching: query.isFetching || query.recalculating }}
             rung={rung}
             onRung={setRung}
             ignored={ignore}
@@ -277,14 +310,17 @@ interface PanelContentProps {
   data: OurPriceLineView;
   /** Строка на действующей ступени; `null`, пока её ответ не пришёл. */
   baseLine: OurPriceLine | null;
-  vat: VatView;
+  /** Показанные цифры: режим, единая ставка и ряд ответа, чьи цифры на экране (подписи и ссылки — по ним). */
+  shown: ShownPrices;
+  /** Положение экрана: из него берётся выбранный ряд для возврата из сметы. */
+  position: Position;
+  savedSingleRate: string | null;
+  /** Ставка КП участника. */
   vatRate: Decimal | null;
   canResolve: boolean;
   canEdit: boolean;
   /** Состояние запроса панели: блок зоны открывает кнопки только на подтверждённом ответе. */
   answer: PanelAnswer;
-  /** Ряд ИПЦ экрана: выбор цели работы проверяется сервером с ним. */
-  seriesId: number | null;
   rung: Rung | null;
   onRung: (rung: Rung | null) => void;
   /** Правило пользователя из состояния панели; `null` - правило каталога. */
@@ -299,12 +335,13 @@ function PanelContent({
   offerId,
   data,
   baseLine,
-  vat,
+  shown,
+  position,
+  savedSingleRate,
   vatRate,
   canResolve,
   canEdit,
   answer,
-  seriesId,
   rung,
   onRung,
   ignored,
@@ -312,9 +349,29 @@ function PanelContent({
   onResetRule,
 }: PanelContentProps) {
   const { line } = data;
-  // «Открыть в смете» у аналогов: страница строки договора получает положение панели, с которым пришли цифры.
+  // Цифры панели — в поле пары показанного кадра; ряд цели и поиска — ряд показанного ответа (при отказе — номинал).
+  const vat = vatViewOf(shown);
+  const seriesId = shown.seriesId;
+  // Единая ставка в подписи цен; без неё — ставка КП участника.
+  const labelRate = shown.rate ?? vatRate;
+  // «Открыть в смете» у аналогов: страница строки договора получает положение ПОКАЗАННЫХ цифр — режим, ставку и ряд
+  // видимого ответа; для возврата — выбранный ряд и ставка адреса экрана.
+  const shownPosition: Position = {
+    vatMode: shown.view,
+    singleRate: shown.rate,
+    seriesId: shown.seriesId,
+    adjust: shown.seriesId !== null,
+  };
   const openHref = (contractId: number, analogId: number) =>
-    contractLineHref({ contractId, analogId, kpLineId: line.position_item_id, vat, vatRate, seriesId });
+    contractLineHref({
+      contractId,
+      analogId,
+      kpLineId: line.position_item_id,
+      shown: shownPosition,
+      position,
+      kpRate: vatRate,
+      savedSingleRate,
+    });
   const stateText = lineStateLabel(line);
   // Просмотр правила пользователя (спека А12 §5 п. 4, 6): ничего не пишет, решений строки не показывает.
   const preview = data.rule?.preview ?? null;
@@ -354,7 +411,7 @@ function PanelContent({
           {line.kind === "work" && <LineZoneBlock chain={data.zone_chain} canEdit={canAct} answer={answer} />}
         </Section>
       )}
-      <Prices line={line} vat={vat} vatRate={vatRate} hideToOurs={ruleMode} />
+      <Prices line={line} vat={vat} vatRate={labelRate} single={shown.view === "single"} hideToOurs={ruleMode} />
       <WorkParamsSection
         params={line.params}
         basis={line.params_basis}
@@ -431,7 +488,7 @@ function PanelContent({
             data-testid="lump-why"
             className="rounded-md border border-border bg-surface-sunken px-2.5 py-1.5 text-[12.5px] text-fg"
           >
-            {lumpWhy(line.lump, vat, vatRate)}
+            {lumpWhy(line.lump, vat, labelRate)}
           </p>
           {!ruleMode && <LumpBlock line={line} canEdit={canEdit} vat={vat} />}
         </Section>
@@ -508,6 +565,7 @@ function PanelContent({
           roundId={roundId}
           offerId={offerId}
           seriesId={seriesId}
+          singleRate={shown.rate}
           data={data}
           vat={vat}
           canEdit={canEdit}
@@ -558,11 +616,14 @@ function Prices({
   line,
   vat,
   vatRate,
+  single = false,
   hideToOurs = false,
 }: {
   line: OurPriceLine;
   vat: VatView;
+  /** Ставка подписи: единая ставка показанного ответа, иначе ставка КП. */
   vatRate: Decimal | null;
+  single?: boolean;
   /** Просмотр правила: «К самой низкой» - итог, который он не меняет (спека А12 §5 п. 6). */
   hideToOurs?: boolean;
 }) {
@@ -577,7 +638,7 @@ function Prices({
   const unit = line.unit === null ? "" : ` ${line.unit}`;
   return (
     <Section title={SHEET_SECTION.prices} testId="sheet-prices">
-      <p className="text-sm font-medium">{priceBasisLabel(vat, vatRate)}</p>
+      <p className="text-sm font-medium">{priceBasisLabel(vat, vatRate, single)}</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-fg-secondary">{SHEET_FIELD.kpPrice}</dt>
         <dd data-testid="sheet-kp-price" className="font-mono tabular-nums">

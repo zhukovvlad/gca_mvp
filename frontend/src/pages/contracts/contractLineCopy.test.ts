@@ -104,20 +104,32 @@ describe("panelHref — возврат к панели строки КП", () =>
   const returnTo: ReturnTo = { tender_id: 5, round_id: 8, offer_id: 31, kp_line_id: 7001 };
   const base = "/tenders/5/rounds/8/our-price/offers/31?line=7001";
 
-  it("панель с НДС по ставке КП и рядом: vat=shown и inflation", () => {
-    expect(panelHref(returnTo, "shown", 3)).toBe(`${base}&vat=shown&inflation=3`);
+  const none = { vat: null, rate: null, series: null, inflation: null } as const;
+
+  it("«Единая 20 %», ряд 2, «Привести»: четыре ключа экрана тендера (A5.6)", () => {
+    expect(panelHref(returnTo, { vat: "single", rate: "20", series: 2, inflation: 2 })).toBe(
+      `${base}&vat_mode=single&single_rate=20&series=2&inflation=adjust`
+    );
   });
 
-  it("панель без НДС и без ряда: только line", () => {
-    expect(panelHref(returnTo, "net", null)).toBe(base);
+  it("«Привести» не нажато: ряд едет, inflation=adjust — нет", () => {
+    const href = panelHref(returnTo, { vat: "single", rate: "20", series: 2, inflation: null });
+    expect(href).toBe(`${base}&vat_mode=single&single_rate=20&series=2`);
   });
 
-  it("положение панели не известно (null): vat не пишется", () => {
-    expect(panelHref(returnTo, null, 2)).toBe(`${base}&inflation=2`);
+  it("панель «Без НДС», ставка сохранена в адресе: single_rate едет и при net", () => {
+    expect(panelHref(returnTo, { vat: "net", rate: "20", series: null, inflation: null })).toBe(
+      `${base}&vat_mode=net&single_rate=20`
+    );
   });
 
-  it("vat=shown только при shown, line — всегда", () => {
-    expect(panelHref(returnTo, "shown", null)).toBe(`${base}&vat=shown`);
+  it("«Своя ставка» и без ряда: vat_mode=own, ничего больше", () => {
+    expect(panelHref(returnTo, { ...none, vat: "own" })).toBe(`${base}&vat_mode=own`);
+  });
+
+  it("положение панели не известно (null): только line и ряд, vat_mode не пишется", () => {
+    expect(panelHref(returnTo, { ...none, series: 2, inflation: 2 })).toBe(`${base}&series=2&inflation=adjust`);
+    expect(panelHref(returnTo, none)).toBe(base);
   });
 });
 
@@ -132,8 +144,11 @@ describe("пояснения полосы и пометка «Смета не п
   });
 
   it("«В панели цены…» называет ставку КП, месяц этапа и ряд", () => {
-    expect(panelNote("shown", sampleContractLineOrigin, SERIES_NAME)).toBe(
+    expect(panelNote("own", sampleContractLineOrigin, SERIES_NAME)).toBe(
       `В панели цены: с НДС 22${NB}% по ставке КП, приведены к августу 2025 по ряду «${SERIES_NAME}».`
+    );
+    expect(panelNote("single", sampleContractLineOrigin, null, "20")).toBe(
+      `В панели цены: с НДС 20${NB}% по единой ставке, без приведения.`
     );
     expect(panelNote("net", sampleContractLineOrigin, null)).toBe(
       "В панели цены: без НДС, без приведения."

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from crud.common import DomainError
 from crud.lump_sum import typical_rates
 from crud.not_analog import load_not_analog_marks
-from crud.our_price import reference_lump_view, reference_row_view, search_context
+from crud.our_price import reference_lump_view, reference_row_view, search_context, show_rate
 from crud.our_price_inflation import plan_history_inflation, round_target_month
 from crud.our_price_load import (
     KpLineRow,
@@ -153,8 +153,13 @@ def search_reference(
     q: str,
     units: Literal["all", "kp"],
     inflation_series_id: int | None,
+    single_rate: Decimal | None = None,
 ) -> dict:
-    """Выдача поиска `{rows, total_lines, truncated}` по строке КП `pid` оффера `offer_id`.
+    """Выдача поиска `{rows, total_lines, truncated, single_rate}` по строке КП `pid` оффера `offer_id`.
+
+    `single_rate` — единая ставка показа (спека экранов тендера §2.2): `price`, `nominal` и прочие деньги
+    строк идут в ней, `export_nominal` и `export_kp_unit_nominal` — в ставке КП; ответ называет ставку
+    верхним полем `single_rate` (`null` без неё).
 
     Строка выдачи — строка блока А панели (`reference_row_view`) с зоной или `null`, плюс
     `conversion_kind`: `none` (единицы равны), `link` (пересчёт по связи, `conversion` несёт `N`,
@@ -329,12 +334,18 @@ def search_reference(
             kp_unit_id=row.unit_id,
             details=details,
             steps=steps,
-            lump=reference_lump_view(line_of[ref.position_item_id], participant.base, unit_labels),
+            lump=reference_lump_view(line_of[ref.position_item_id], show_rate(participant, single_rate), unit_labels),
             marks=marks_of[ref.position_item_id],
+            single_rate=single_rate,
         )
         view["conversion_kind"] = kind_of[ref.position_item_id]
         rows.append(view)
-    return {"rows": rows, "total_lines": len(built), "truncated": len(folded) > SEARCH_LIMIT}
+    return {
+        "rows": rows,
+        "total_lines": len(built),
+        "truncated": len(folded) > SEARCH_LIMIT,
+        "single_rate": None if single_rate is None else str(single_rate),
+    }
 
 
 def _find_lines(

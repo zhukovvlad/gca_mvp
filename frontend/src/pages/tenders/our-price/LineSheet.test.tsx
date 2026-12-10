@@ -20,6 +20,7 @@ import {
   ourPriceLineViewFixture,
   workLineFixture,
   zoneChainFixture,
+  panelPosition,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { createTestQueryClient, renderWithProviders, waitForDialogFocus } from "@/test/utils";
@@ -104,8 +105,7 @@ const baseProps: LineSheetProps = {
   roundId: OUR_PRICE_ROUND_ID,
   offerId: OUR_PRICE_OFFER_ID,
   positionItemId: OUR_PRICE_LINE_ID,
-  seriesId: null,
-  vat: "net",
+  position: panelPosition(),
   vatRate: null,
   onClose: () => {},
 };
@@ -203,7 +203,7 @@ describe("цены панели", () => {
 
   it("с НДС: подпись называет ставку и «договоры — по ставке КП», цифры в ставке КП", async () => {
     serveView(() => view());
-    renderSheet({ vat: "shown", vatRate: "22.00" });
+    renderSheet({ position: panelPosition({ vatMode: "own" }), vatRate: "22.00" });
     expect(await screen.findByTestId("sheet-prices")).toHaveTextContent("с НДС 22 % (договоры — по ставке КП)");
     expect(screen.getByTestId("sheet-kp-price")).toHaveTextContent("1 464,00");
     expect(screen.getByTestId("sheet-to-ours")).toHaveTextContent("+24 400,00");
@@ -212,7 +212,7 @@ describe("цены панели", () => {
 
   it("с НДС, но без ставки КП: подпись не «без НДС», а «база НДС неизвестна»; цифры — прочерки", async () => {
     serveView(() => view({ kp: { unit_price: pair("1200", null), total: pair("120000.00", null) }, to_lowest: pair("20000.00", null), lowest: { value: pair("1000", null), analog_id: null, contract_id: null, from_all_classes: false } }));
-    renderSheet({ vat: "shown", vatRate: null });
+    renderSheet({ position: panelPosition({ vatMode: "own" }), vatRate: null });
     const prices = await screen.findByTestId("sheet-prices");
     expect(prices).toHaveTextContent(VAT_UNKNOWN_LABEL);
     expect(prices).not.toHaveTextContent(VAT_NET_LABEL);
@@ -524,7 +524,7 @@ describe("системная строка", () => {
     serveView(() =>
       view({ kind: "system", group: { lines: 2, share: "0.4", kp_per_sqm: pair("500", "610") } }, { group_lines: family() })
     );
-    renderSheet({ vat: "shown", vatRate: "22" });
+    renderSheet({ position: panelPosition({ vatMode: "own" }), vatRate: "22" });
     const member = await screen.findByTestId("group-line-5002");
     expect(member).toHaveTextContent("146 400,00");
     expect(member).not.toHaveTextContent("120 000,00");
@@ -616,7 +616,7 @@ describe("договоры ступени", () => {
 
   it("ставка договора — в выбранном виде: с НДС берётся показанная", async () => {
     serveView(() => view({}, { contracts: [contract(101, { rate: pair("900.123", "1098.15") })] }));
-    renderSheet({ vat: "shown", vatRate: "22" });
+    renderSheet({ position: panelPosition({ vatMode: "own" }), vatRate: "22" });
     expect(await screen.findByTestId("contract-101")).toHaveTextContent("1 098,15");
     expect(screen.getByTestId("contract-101")).not.toHaveTextContent("900,123");
   });
@@ -850,16 +850,60 @@ describe("в составе страницы разбора", () => {
     expect(requestsOf("line").map((r) => new URL(r.url).searchParams.get("inflation_series_id"))).toEqual(["3"]);
   });
 
-  it("при отказе ИПЦ панель идёт за номинальными цифрами экрана, а не за отказавшим рядом", async () => {
+  it("A5.5, A5.6: «Единая 20 %» со страницы — панель просит single_rate=20, «Открыть в смете» ведёт в single 20 с положением панели", async () => {
+    const asked = serveView(() => ({
+      ...ourPriceLineViewFixture({ singleRate: "20" }),
+      line: workLineFixture({ position_item_id: OUR_PRICE_LINE_ID }),
+      analogs: [ourPriceAnalogFixture({ analog_id: 8001, contract_id: 14 })],
+    }));
+    renderPage("?vat_mode=single&single_rate=20&series=1&inflation=adjust&article=11");
+    await screen.findByTestId("tile-per_sqm");
+    fireEvent.click(screen.getByTestId(`line-${OUR_PRICE_LINE_ID}`));
+    const analog = await screen.findByTestId("analog-8001");
+    expect(asked.length).toBeGreaterThan(0);
+    for (const r of requestsOf("line")) expect(new URL(r.url).searchParams.get("single_rate")).toBe("20");
+    const params = new URL(
+      within(analog).getByRole("link", { name: /Открыть в смете/ }).getAttribute("href") ?? "",
+      "http://x"
+    ).searchParams;
+    expect(params.get("vat_mode")).toBe("single");
+    expect(params.get("single_rate")).toBe("20");
+    expect(params.get("panel_vat")).toBe("single");
+    expect(params.get("panel_rate")).toBe("20");
+    expect(params.get("panel_series")).toBe("1");
+    expect(params.get("inflation_series_id")).toBe("1");
+  });
+
+  it("A5.6: «Без НДС» при ставке 20 в адресе — ссылка в смету в net, но panel_rate=20 едет (ставка не зависит от режима)", async () => {
+    serveView(() => ({
+      ...ourPriceLineViewFixture(),
+      line: workLineFixture({ position_item_id: OUR_PRICE_LINE_ID }),
+      analogs: [ourPriceAnalogFixture({ analog_id: 8001, contract_id: 14 })],
+    }));
+    renderPage("?vat_mode=net&single_rate=20&article=11");
+    await screen.findByTestId("tile-per_sqm");
+    fireEvent.click(screen.getByTestId(`line-${OUR_PRICE_LINE_ID}`));
+    const analog = await screen.findByTestId("analog-8001");
+    const params = new URL(
+      within(analog).getByRole("link", { name: /Открыть в смете/ }).getAttribute("href") ?? "",
+      "http://x"
+    ).searchParams;
+    expect(params.get("vat_mode")).toBe("net");
+    expect(params.get("panel_vat")).toBe("net");
+    expect(params.get("panel_rate")).toBe("20");
+    for (const r of requestsOf("line")) expect(new URL(r.url).searchParams.has("single_rate")).toBe(false);
+  });
+
+  it("при отказе ИПЦ панель получает свой отказ и сама откатывается на номинал: запрос с рядом, затем без него", async () => {
     handlerState.ourPriceRefusal = "amendment_date_missing";
     renderPage("?inflation=3&article=11");
     await screen.findByTestId("tile-per_sqm");
     fireEvent.click(screen.getByTestId(`line-${OUR_PRICE_LINE_ID}`));
     expect(await screen.findByTestId("sheet-prices")).toBeInTheDocument();
     expect(screen.queryByText(SHEET_ERROR_LABEL)).not.toBeInTheDocument();
-    const lines = requestsOf("line");
-    expect(lines.length).toBeGreaterThan(0);
-    for (const r of lines) expect(new URL(r.url).searchParams.has("inflation_series_id")).toBe(false);
+    const series = requestsOf("line").map((r) => new URL(r.url).searchParams.get("inflation_series_id"));
+    // Панель спрашивает за рядом экрана, получает отказ и сама идёт за номиналом (без ряда).
+    expect(series).toEqual(["3", null]);
   });
 
   it("вид НДС и ставка участника доходят до панели: «с НДС» — цифры и подпись в ставке КП", async () => {
@@ -976,7 +1020,7 @@ describe("«Для выгрузки»: сохранение под серым с
     const { rerender } = renderSheet();
     await screen.findByLabelText("Договорились, м2, без НДС");
     const before = asked.length;
-    rerender(<LineSheet {...baseProps} vat="shown" vatRate="22.00" />);
+    rerender(<LineSheet {...baseProps} position={panelPosition({ vatMode: "own" })} vatRate="22.00" />);
     expect(await screen.findByLabelText("Договорились, м2, с НДС 22 %")).toBeInTheDocument();
     expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
     expect(asked).toHaveLength(before);
@@ -1348,10 +1392,10 @@ describe("«Открыть в смете» из панели: адрес стр�
 
   it("«с НДС», ставка 22, ряд 3: ссылка аналога и исключённого несёт single, shown и ряд", async () => {
     serveWork(workLineFixture({ position_item_id: OUR_PRICE_LINE_ID }));
-    renderSheet({ vat: "shown", vatRate: "22", seriesId: 3 });
+    renderSheet({ position: panelPosition({ vatMode: "own", seriesId: 3, adjust: true }), vatRate: "22" });
     await opened();
     const analog = await screen.findByTestId("analog-8001");
-    const query = `vat_mode=single&single_rate=22&panel_vat=shown&inflation_series_id=3&panel_inflation=3&kp_line=${OUR_PRICE_LINE_ID}`;
+    const query = `vat_mode=single&single_rate=22&panel_vat=own&inflation_series_id=3&panel_series=3&panel_inflation=3&kp_line=${OUR_PRICE_LINE_ID}`;
     expect(within(analog).getByRole("link", { name: /Открыть в смете/ })).toHaveAttribute(
       "href",
       `/contracts/14/lines/8001?${query}`
@@ -1362,7 +1406,7 @@ describe("«Открыть в смете» из панели: адрес стр�
 
   it("«без НДС» и без ряда (отказ приведения отдаёт seriesId = null): net и ни одного параметра ряда", async () => {
     serveWork(workLineFixture({ position_item_id: OUR_PRICE_LINE_ID }));
-    renderSheet({ vat: "net", vatRate: "22", seriesId: null });
+    renderSheet({ position: panelPosition(), vatRate: "22" });
     await opened();
     const analog = await screen.findByTestId("analog-8001");
     expect(within(analog).getByRole("link", { name: /Открыть в смете/ })).toHaveAttribute(
@@ -1375,7 +1419,7 @@ describe("«Открыть в смете» из панели: адрес стр�
     serveWork(
       workLineFixture({ position_item_id: OUR_PRICE_LINE_ID, work_rung: null, no_history_reason: "excluded" })
     );
-    renderSheet({ vat: "net", vatRate: null, seriesId: null });
+    renderSheet({ position: panelPosition(), vatRate: null });
     await opened();
     const excluded = await screen.findByTestId("excluded-8101");
     expect(within(excluded).getByRole("link", { name: /Открыть в смете/ })).toHaveAttribute(
@@ -1384,3 +1428,185 @@ describe("«Открыть в смете» из панели: адрес стр�
     );
   });
 });
+
+describe("панель: единая ставка, свой показанный кадр и «Открыть в смете» (A5.4-A5.6)", () => {
+  /** Цена строки КП в показанном поле зависит от ставки запроса: 20 -> 1 200, 22 -> 1 220, без ставки -> 1 464. */
+  const SHOWN_BY_RATE: Record<string, string> = { "20": "1200", "22": "1220" };
+  const single = (singleRate: string, over: Partial<Parameters<typeof panelPosition>[0]> = {}) =>
+    panelPosition({ vatMode: "single", singleRate, ...over });
+
+  function workView(search: URLSearchParams): OurPriceLineView {
+    const rate = search.get("single_rate");
+    const shown = rate === null ? "1464" : (SHOWN_BY_RATE[rate] ?? "1");
+    return {
+      ...ourPriceLineViewFixture({ singleRate: rate }),
+      line: workLineFixture({
+        position_item_id: OUR_PRICE_LINE_ID,
+        kp: { unit_price: pair("1000", shown), total: pair("100000.00", "146400.00") },
+      }),
+      analogs: [ourPriceAnalogFixture({ analog_id: 8001, contract_id: 14 })],
+    };
+  }
+
+  function gateOf() {
+    let release!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { promise, release };
+  }
+
+  const REFUSAL = {
+    detail: { code: "missing_inflation_years", message: "В ряду нет значений за 2024 год.", missing_years: [2024] },
+  };
+
+  /** Запросы панели по порядку (адрес параметров); `hold` придерживает ответ на запрос, если вернёт промис. */
+  function serveWork(hold: (search: URLSearchParams) => Promise<void> | null = () => null, refuseSeries?: string) {
+    const asked: URLSearchParams[] = [];
+    server.use(
+      http.get(LINE_PATH, async ({ request }) => {
+        const search = new URL(request.url).searchParams;
+        asked.push(search);
+        if (refuseSeries !== undefined && search.get("inflation_series_id") === refuseSeries) {
+          return HttpResponse.json(REFUSAL, { status: 422 });
+        }
+        const held = hold(search);
+        if (held !== null) await held;
+        return HttpResponse.json(workView(search));
+      })
+    );
+    return asked;
+  }
+
+  const analogLink = () => within(screen.getByTestId("analog-8001")).getByRole("link", { name: /Открыть в смете/ });
+  const linkParams = () => new URL(analogLink().getAttribute("href") ?? "", "http://x").searchParams;
+  const kpPrice = () => screen.getByTestId("sheet-kp-price");
+  const basis = () => within(screen.getByTestId("sheet-prices")).getByText(/НДС|Цены/, { selector: "p" });
+
+  it("A5.5: при «Единая 20 %» запросы панели несут single_rate=20, а при «Своя ставка» и «Без НДС» ставки в запросе нет", async () => {
+    const asked = serveWork();
+    const view = renderSheet({ position: single("20") });
+    await screen.findByTestId("analog-8001");
+    expect(asked.length).toBeGreaterThan(0);
+    for (const search of asked) expect(search.get("single_rate")).toBe("20");
+
+    asked.length = 0;
+    view.rerender(<LineSheet {...baseProps} position={panelPosition({ vatMode: "net", singleRate: "20" })} />);
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0));
+    await screen.findByTestId("analog-8001");
+    for (const search of asked) expect(search.has("single_rate")).toBe(false);
+  });
+
+  it("A5.4: «Единая 20 %» + ряд 1 → ряд 2, ответ панели — отказ, номинальный задержан: ссылка — с рядом 1 и ставкой 20; после — без ряда", async () => {
+    const nominal = gateOf();
+    let holding = false;
+    const asked = serveWork(
+      (search) => (holding && search.get("inflation_series_id") === null ? nominal.promise : null),
+      "2"
+    );
+    const view = renderSheet({ position: single("20", { seriesId: 1, adjust: true }) });
+    await screen.findByTestId("analog-8001");
+    expect(linkParams().get("inflation_series_id")).toBe("1");
+    expect(linkParams().get("single_rate")).toBe("20");
+
+    holding = true;
+    view.rerender(<LineSheet {...baseProps} position={single("20", { seriesId: 2, adjust: true })} />);
+    // Отказ на ряд 2 пришёл, номинальный запрос ушёл и держится.
+    await waitFor(() =>
+      expect(asked.filter((s) => s.get("inflation_series_id") === null && s.get("single_rate") === "20")).toHaveLength(1)
+    );
+    expect(screen.getByTestId("recalc-overlay")).toBeInTheDocument();
+    expect(linkParams().get("inflation_series_id")).toBe("1");
+    expect(linkParams().get("single_rate")).toBe("20");
+    // Возврат несёт выбор пользователя (ряд 2), пока страница строки открывается по показанному (ряд 1).
+    expect(linkParams().get("panel_series")).toBe("2");
+    expect(linkParams().get("panel_inflation")).toBe("2");
+
+    nominal.release();
+    await waitFor(() => expect(linkParams().has("inflation_series_id")).toBe(false));
+    expect(linkParams().get("single_rate")).toBe("20");
+    // После отказа выбор остаётся «Привести» с рядом 2: «Вернуться к панели» вернёт его, а страница — в номинале.
+    expect(linkParams().get("panel_inflation")).toBe("2");
+    expect(linkParams().get("panel_series")).toBe("2");
+    expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
+  });
+
+  it("A5.5, критерий 5а: «Единая 20 %» → «Единая 22 %» (ответ задержан) → «Своя ставка» (задержан): под слоем прежние цифры с их подписью и ссылкой, и ни разу цифры одной ставки под подписью другой", async () => {
+    const g22 = gateOf();
+    const gOwn = gateOf();
+    serveWork((search) => {
+      if (search.get("single_rate") === "22") return g22.promise;
+      if (search.get("single_rate") === null) return gOwn.promise;
+      return null;
+    });
+    // Ответ без ставки придерживается только после первого показа: на старте идёт 20.
+    const view = renderSheet({ position: single("20") });
+    await screen.findByTestId("analog-8001");
+    expect(basis()).toHaveTextContent("с НДС 20 % — единая ставка");
+    expect(kpPrice()).toHaveTextContent("1 200,00");
+
+    view.rerender(<LineSheet {...baseProps} position={single("22")} />);
+    await waitFor(() => expect(screen.getByTestId("recalc-overlay")).toBeInTheDocument());
+    expect(basis()).toHaveTextContent("с НДС 20 % — единая ставка");
+    expect(kpPrice()).toHaveTextContent("1 200,00");
+    expect(linkParams().get("single_rate")).toBe("20");
+
+    g22.release();
+    await waitFor(() => expect(basis()).toHaveTextContent("с НДС 22 % — единая ставка"));
+    expect(kpPrice()).toHaveTextContent("1 220,00");
+    expect(linkParams().get("single_rate")).toBe("22");
+    expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
+
+    view.rerender(<LineSheet {...baseProps} position={panelPosition({ vatMode: "own", singleRate: "22" })} vatRate="22.00" />);
+    await waitFor(() => expect(screen.getByTestId("recalc-overlay")).toBeInTheDocument());
+    expect(basis()).toHaveTextContent("с НДС 22 % — единая ставка");
+    expect(kpPrice()).toHaveTextContent("1 220,00");
+
+    gOwn.release();
+    await waitFor(() => expect(basis()).toHaveTextContent("(договоры — по ставке КП)"));
+    expect(kpPrice()).toHaveTextContent("1 464,00");
+    expect(linkParams().get("vat_mode")).toBe("single");
+    expect(linkParams().get("panel_vat")).toBe("own");
+  });
+
+  it("критерий 5а: ответ, пришедший не по порядку, поверх текущего положения не показывается", async () => {
+    const g22 = gateOf();
+    serveWork((search) => (search.get("single_rate") === "22" ? g22.promise : null));
+    const view = renderSheet({ position: single("20") });
+    await screen.findByTestId("analog-8001");
+    view.rerender(<LineSheet {...baseProps} position={single("22")} />);
+    await waitFor(() => expect(screen.getByTestId("recalc-overlay")).toBeInTheDocument());
+    view.rerender(<LineSheet {...baseProps} position={single("20")} />);
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+    g22.release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(basis()).toHaveTextContent("с НДС 20 % — единая ставка");
+    expect(kpPrice()).toHaveTextContent("1 200,00");
+    expect(linkParams().get("single_rate")).toBe("20");
+  });
+
+  it("A5.6: из «Единая 20 %» и ряда 2 «Открыть в смете» — single 20 и положение панели single / 20 / ряд 2", async () => {
+    serveWork();
+    renderSheet({ position: single("20", { seriesId: 2, adjust: true }), savedSingleRate: "20" });
+    await screen.findByTestId("analog-8001");
+    const params = linkParams();
+    expect(params.get("vat_mode")).toBe("single");
+    expect(params.get("single_rate")).toBe("20");
+    expect(params.get("panel_vat")).toBe("single");
+    expect(params.get("panel_rate")).toBe("20");
+    expect(params.get("panel_series")).toBe("2");
+    expect(params.get("inflation_series_id")).toBe("2");
+  });
+
+  it("A5.6: «Единая 20 % → Без НДС»: ссылка в net, а панель несёт сохранённую ставку 20", async () => {
+    serveWork();
+    renderSheet({ position: panelPosition({ vatMode: "net", singleRate: "20" }), savedSingleRate: "20" });
+    await screen.findByTestId("analog-8001");
+    const params = linkParams();
+    expect(params.get("vat_mode")).toBe("net");
+    expect(params.has("single_rate")).toBe(false);
+    expect(params.get("panel_vat")).toBe("net");
+    expect(params.get("panel_rate")).toBe("20");
+  });
+});
+

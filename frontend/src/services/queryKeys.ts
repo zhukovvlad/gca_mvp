@@ -222,14 +222,20 @@ export const qk = {
      * иерархичны: `ourPriceOffersOfRound` — префикс всех разборов этапа,
      * `ourPriceLinesOfOffer` — префикс всех панелей строк участника. Новый ответ
      * этапа инвалидирует первый, новый ответ разбора — второй; ряд ИПЦ (или его
-     * отсутствие, `null`) — последний элемент ключа.
+     * отсутствие, `null`) и единая ставка показа (`null` — без неё) — хвост ключа: ставка
+     * последняя. Префиксы по ряду и ставке накрывают все положения.
      */
-    ourPriceRound: (tenderId: number, roundId: number, seriesId: number | null) =>
-      ["tenders", "our-price", "round", tenderId, roundId, seriesId] as const,
+    ourPriceRound: (tenderId: number, roundId: number, seriesId: number | null, singleRate: string | null = null) =>
+      ["tenders", "our-price", "round", tenderId, roundId, seriesId, singleRate] as const,
     ourPriceOffersOfRound: (tenderId: number, roundId: number) =>
       ["tenders", "our-price", "offer", tenderId, roundId] as const,
-    ourPriceOffer: (tenderId: number, roundId: number, offerId: number, seriesId: number | null) =>
-      ["tenders", "our-price", "offer", tenderId, roundId, offerId, seriesId] as const,
+    ourPriceOffer: (
+      tenderId: number,
+      roundId: number,
+      offerId: number,
+      seriesId: number | null,
+      singleRate: string | null = null
+    ) => ["tenders", "our-price", "offer", tenderId, roundId, offerId, seriesId, singleRate] as const,
     ourPriceLinesOfOffer: (tenderId: number, roundId: number, offerId: number) =>
       ["tenders", "our-price", "line", tenderId, roundId, offerId] as const,
     ourPriceLine: (
@@ -241,7 +247,8 @@ export const qk = {
       scope: string | null,
       seriesId: number | null,
       /** Правило пользователя (спека А12 §5 п. 3): отсортированный список или `null` - правило каталога. */
-      ignore: number[] | null = null
+      ignore: number[] | null = null,
+      singleRate: string | null = null
     ) =>
       [
         "tenders",
@@ -255,6 +262,7 @@ export const qk = {
         scope,
         seriesId,
         ignore === null ? null : [...ignore].sort((a, b) => a - b),
+        singleRate,
       ] as const,
     /** Поиск справочных строк строки КП: под префиксом панелей, решение по строке обновляет и его. */
     ourPriceReferenceSearch: (
@@ -264,9 +272,23 @@ export const qk = {
       positionItemId: number,
       query: string,
       units: string,
-      seriesId: number | null
+      seriesId: number | null,
+      singleRate: string | null = null
     ) =>
-      ["tenders", "our-price", "line", tenderId, roundId, offerId, positionItemId, "reference-search", query, units, seriesId] as const,
+      [
+        "tenders",
+        "our-price",
+        "line",
+        tenderId,
+        roundId,
+        offerId,
+        positionItemId,
+        "reference-search",
+        query,
+        units,
+        seriesId,
+        singleRate,
+      ] as const,
     /** Префиксы по ряду ИПЦ: все ряды (и `null`) одного этапа, разбора, панелей. */
     ourPriceRoundAllSeries: (tenderId: number, roundId: number) =>
       ["tenders", "our-price", "round", tenderId, roundId] as const,

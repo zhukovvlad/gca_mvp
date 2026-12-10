@@ -434,8 +434,18 @@ describe("Строка в смете договора — полоса «отк�
     expect(within(strip).getByText(/этап 2/)).toBeInTheDocument();
     expect(within(strip).getByRole("link", { name: "Вернуться к панели" })).toHaveAttribute(
       "href",
-      "/tenders/5/rounds/8/our-price/offers/31?line=7001&vat=shown&inflation=1"
+      "/tenders/5/rounds/8/our-price/offers/31?line=7001&vat_mode=own&series=1&inflation=adjust"
     );
+  });
+
+  it("после «этап N» стоит ссылка на объект тендера /objects/{id} с его названием", async () => {
+    renderLine(PANEL_LINK);
+    await ready();
+
+    const strip = screen.getByRole("region", { name: "Откуда пришли" });
+    const link = within(strip).getByRole("link", { name: "ЖК Северный" });
+    expect(link).toHaveAttribute("href", "/objects/10");
+    expect(strip.textContent!.indexOf("этап 2")).toBeLessThan(strip.textContent!.indexOf("ЖК Северный"));
   });
 
   it("в положении панели: «Цены на странице — в том же виде, что в панели.»", async () => {
@@ -467,7 +477,60 @@ describe("Строка в смете договора — полоса «отк�
       within(screen.getByRole("region", { name: "Откуда пришли" })).getByRole("link", {
         name: "Вернуться к панели",
       })
-    ).toHaveAttribute("href", "/tenders/5/rounds/8/our-price/offers/31?line=7001");
+    ).toHaveAttribute("href", "/tenders/5/rounds/8/our-price/offers/31?line=7001&vat_mode=net");
+  });
+});
+
+describe("Строка в смете договора — положение панели в `single` (A5.6, A5.7)", () => {
+  const back = () =>
+    within(screen.getByRole("region", { name: "Откуда пришли" })).getByRole("link", { name: "Вернуться к панели" });
+  const backParams = () => new URL(back().getAttribute("href") ?? "", "http://x").searchParams;
+  const note = () => screen.getByTestId("line-origin-note");
+  const PANEL_SINGLE =
+    "?kp_line=7001&vat_mode=single&single_rate=20&panel_vat=single&panel_rate=20&panel_series=1&inflation_series_id=1&panel_inflation=1";
+
+  it("«Вернуться к панели» из «Единая 20 %», ряд 1 и «Привести»: vat_mode=single&single_rate=20&series=1&inflation=adjust", async () => {
+    renderLine(PANEL_SINGLE);
+    await ready();
+    expect(back().getAttribute("href")).toBe(
+      "/tenders/5/rounds/8/our-price/offers/31?line=7001&vat_mode=single&single_rate=20&series=1&inflation=adjust"
+    );
+  });
+
+  it("«Единая 20 % → Без НДС → Открыть в смете → Вернуться → Единая»: панель «Без НДС» несёт ставку 20, а не предвыбор", async () => {
+    renderLine("?kp_line=7001&vat_mode=net&panel_vat=net&panel_rate=20");
+    await ready();
+    const params = backParams();
+    expect(params.get("vat_mode")).toBe("net");
+    expect(params.get("single_rate")).toBe("20");
+    expect(params.has("inflation")).toBe(false);
+  });
+
+  it("старое panel_vat=shown читается как own: возврат — vat_mode=own, ряд из panel_inflation", async () => {
+    renderLine("?kp_line=7001&vat_mode=single&single_rate=22&panel_vat=shown&panel_inflation=1&inflation_series_id=1");
+    await ready();
+    const params = backParams();
+    expect(params.get("vat_mode")).toBe("own");
+    expect(params.get("series")).toBe("1");
+    expect(params.get("inflation")).toBe("adjust");
+    expect(params.has("single_rate")).toBe(false);
+  });
+
+  it("страница в single 20, панель single 20 с тем же рядом: «в том же виде, что в панели» (ставки сравниваются числом: 20.00 и 20)", async () => {
+    renderLine(
+      "?kp_line=7001&vat_mode=single&single_rate=20&panel_vat=single&panel_rate=20.00&inflation_series_id=1&panel_inflation=1"
+    );
+    await waitFor(() => expect(note()).toHaveTextContent("Цены на странице — в том же виде, что в панели."));
+  });
+
+  it("панель single 22, страница single 20: не совпали — «В панели цены: с НДС 22 % по единой ставке»", async () => {
+    renderLine("?kp_line=7001&vat_mode=single&single_rate=20&panel_vat=single&panel_rate=22&inflation_series_id=1&panel_inflation=1");
+    await waitFor(() => expect(note()).toHaveTextContent(sp(`В панели цены: с НДС 22${NB}% по единой ставке`)));
+  });
+
+  it("панель «Своя ставка» при ставке КП 22 и страница single 22: тоже «в том же виде»", async () => {
+    renderLine("?kp_line=7001&vat_mode=single&single_rate=22&panel_vat=own&inflation_series_id=1&panel_inflation=1");
+    await waitFor(() => expect(note()).toHaveTextContent("Цены на странице — в том же виде, что в панели."));
   });
 });
 
@@ -520,7 +583,7 @@ describe("Строка в смете договора — ошибки (крит
     expect(screen.getByText(/Вернитесь к панели: аналоги пересчитаны/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Вернуться к панели" })).toHaveAttribute(
       "href",
-      "/tenders/5/rounds/8/our-price/offers/31?line=7001&vat=shown&inflation=3"
+      "/tenders/5/rounds/8/our-price/offers/31?line=7001&vat_mode=own&series=3&inflation=adjust"
     );
     expect(screen.getByRole("link", { name: "К карточке договора" })).toHaveAttribute("href", "/contracts/1");
     expect(screen.queryByTestId("line-table")).not.toBeInTheDocument();
@@ -545,8 +608,7 @@ describe("Строка в смете договора — ошибки (крит
     expect(path).toBe("/contracts/1/lines/29932");
     const params = new URLSearchParams(query);
     expect(params.has("kp_line")).toBe(false);
-    expect(params.has("panel_vat")).toBe(false);
-    expect(params.has("panel_inflation")).toBe(false);
+    for (const key of ["panel_vat", "panel_rate", "panel_series", "panel_inflation"]) expect(params.has(key)).toBe(false);
     expect(params.get("vat_mode")).toBe("net");
     expect(params.get("inflation_series_id")).toBe("1");
   });

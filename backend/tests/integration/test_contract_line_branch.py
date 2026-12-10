@@ -420,11 +420,28 @@ def test_origin_without_prices(client, db_session, factories):
     assert origin["kp_line_id"] == kp_item.id
     assert origin["title"] == "Строка предложения"
     assert origin["offer_id"] == offer.id
-    assert origin["tender"] == {"id": tender.id, "tender_number": tender.tender_number, "title": tender.title}
+    assert origin["tender"] == {
+        "id": tender.id,
+        "tender_number": tender.tender_number,
+        "title": tender.title,
+        "object": {"id": tender.object_id, "title": tender.object.title},
+    }
     assert origin["round"] == {"id": rnd.id, "stage_no": 2}
     assert origin["contractor_title"]
     assert Decimal(origin["kp_rate"]) == Decimal("16.50")
     assert "kp_rate" not in body and "target_month" not in body
+
+
+def test_origin_tender_object_is_the_object_of_the_tender_not_of_the_contract(client, db_session, factories):
+    scene = branch_scene(db_session, factories)
+    kp_item, _, _, tender = kp_scene(db_session, factories)
+    assert scene.contract.object_id != tender.object_id
+
+    origin = get_line(client, scene.contract.id, scene.item10.id, kp_line=kp_item.id).json()["origin"]
+
+    assert origin["tender"]["object"] == {"id": tender.object_id, "title": tender.object.title}
+    assert origin["tender"]["object"]["id"] != scene.contract.object_id
+    assert origin["tender"]["object"]["title"] != scene.contract.object.title
 
 
 def test_without_kp_line_origin_is_null(client, db_session, factories):

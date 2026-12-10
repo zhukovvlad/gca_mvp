@@ -119,6 +119,8 @@ def _kp_origin(db: Session, kp_line_id: int) -> _KpLine | None:
             Tender.tender_number,
             Tender.title,
             PositionItem.unit_cost_total,
+            Tender.object_id,
+            ObjectModel.title,
         )
         .select_from(PositionItem)
         .join(Proposal, Proposal.id == PositionItem.proposal_id)
@@ -127,6 +129,7 @@ def _kp_origin(db: Session, kp_line_id: int) -> _KpLine | None:
         .join(Offer, Offer.id == Estimate.offer_id)
         .join(TenderRound, TenderRound.id == Offer.round_id)
         .join(Tender, Tender.id == Offer.tender_id)
+        .join(ObjectModel, ObjectModel.id == Tender.object_id)
         .outerjoin(Contractor, Contractor.id == Proposal.contractor_id)
         .outerjoin(UnitOfMeasure, UnitOfMeasure.id == PositionItem.unit_id)
         .where(PositionItem.id == kp_line_id, PositionItem.is_chapter.is_(False))
@@ -134,13 +137,18 @@ def _kp_origin(db: Session, kp_line_id: int) -> _KpLine | None:
     if row is None:
         return None
     (line_id, title, unit, contractor_title, estimate_id, offer_id, round_id, stage_no,
-     tender_id, tender_number, tender_title, unit_gross) = row
+     tender_id, tender_number, tender_title, unit_gross, object_id, object_title) = row
     origin = {
         "kp_line_id": line_id,
         "title": title,
         "unit": unit,
         "contractor_title": contractor_title,
-        "tender": {"id": tender_id, "tender_number": tender_number, "title": tender_title},
+        "tender": {
+            "id": tender_id,
+            "tender_number": tender_number,
+            "title": tender_title,
+            "object": {"id": object_id, "title": object_title},
+        },
         "round": {"id": round_id, "stage_no": stage_no},
         "offer_id": offer_id,
     }

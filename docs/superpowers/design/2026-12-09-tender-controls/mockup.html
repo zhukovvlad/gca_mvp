@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="ru" data-theme="light"><head>
+<script>try{var t=localStorage.getItem("mock-theme");if(t!=="light"&&t!=="dark")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}</script><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Против нашей цены: блок управления на экранах тендера — макет v1</title>
+<style>
+@font-face{font-family:"Geist Variable";font-weight:100 900;font-display:swap;src:url("../../../../frontend/node_modules/@fontsource-variable/geist/files/geist-cyrillic-wght-normal.woff2") format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Geist Variable";font-weight:100 900;font-display:swap;src:url("../../../../frontend/node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Geist Variable";font-weight:100 900;font-display:swap;src:url("../../../../frontend/node_modules/@fontsource-variable/geist/files/geist-latin-ext-wght-normal.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Cormorant Garamond";font-weight:400;src:url("../../../../frontend/node_modules/@fontsource/cormorant-garamond/files/cormorant-garamond-cyrillic-400-normal.woff2") format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Cormorant Garamond";font-weight:500;src:url("../../../../frontend/node_modules/@fontsource/cormorant-garamond/files/cormorant-garamond-cyrillic-500-normal.woff2") format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Cormorant Garamond";font-weight:400;src:url("../../../../frontend/node_modules/@fontsource/cormorant-garamond/files/cormorant-garamond-latin-400-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+2000-206F,U+20AC,U+2122,U+2212}
+@font-face{font-family:"Cormorant Garamond";font-weight:500;src:url("../../../../frontend/node_modules/@fontsource/cormorant-garamond/files/cormorant-garamond-latin-500-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+2000-206F,U+20AC,U+2122,U+2212}
+
+:root,[data-theme="light"]{
+--bg-page:#F4F2EC;--bg-surface:#FFFFFF;--bg-surface-sunken:#F7F6F2;--bg-surface-hover:#FAFAF7;--bg-section-header:#FAFAF7;
+--text-primary:#1F2128;--text-secondary:#5A5D66;--text-tertiary:#8E8B82;--text-muted:#B5B2A8;
+--border-subtle:rgba(0,0,0,.08);--border-default:rgba(0,0,0,.14);--border-strong:rgba(0,0,0,.22);
+--accent-primary:#5F8568;--accent-primary-soft:#E8F0EA;--accent-primary-border:#C9D9CD;--accent-primary-text:#3D5443;
+--action-primary:#2D3A30;--action-primary-hover:#1F2A23;--action-primary-text:#F7F6F2;
+--warning-soft:#FAF1E1;--warning-text:#6B3915;
+--mark-lowest:#2563A8;--mark-on:#FFFFFF;
+--shadow-focus:0 0 0 3px rgba(95,133,104,.25);
+}
+[data-theme="dark"]{
+--bg-page:#1A1D24;--bg-surface:#232730;--bg-surface-sunken:#1F232B;--bg-surface-hover:#262B35;--bg-section-header:#1C1F26;
+--text-primary:#EDEAE0;--text-secondary:#B5B2A8;--text-tertiary:#8E8B82;--text-muted:#6E6B65;
+--border-subtle:#2D323D;--border-default:#3A4148;--border-strong:#4A525C;
+--accent-primary:#8FAB91;--accent-primary-soft:#2A352D;--accent-primary-border:#3A4A3D;--accent-primary-text:#B8C4BB;
+--action-primary:#B8C4BB;--action-primary-hover:#C9D4CC;--action-primary-text:#1A1D24;
+--warning-soft:#353027;--warning-text:#D49A6E;
+--mark-lowest:#6DA7EC;--mark-on:#1A1D24;
+--shadow-focus:0 0 0 3px rgba(143,171,145,.3);
+}
+:root{--font-sans:"Inter","Manrope","Geist Variable","Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+--font-serif:"Cormorant Garamond","Source Serif Pro",Georgia,serif;
+--font-mono:"JetBrains Mono","SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box;border-color:var(--border-subtle)}
+html{-webkit-font-smoothing:antialiased;color-scheme:light}
+[data-theme="dark"]{color-scheme:dark}
+body{margin:0;background:var(--bg-page);color:var(--text-primary);font-family:var(--font-sans);font-size:14px;line-height:1.6}
+h1,h2,h3,p,dl,dd,ol,ul{margin:0}
+ol,ul{padding:0;list-style:none}
+a{color:inherit;text-decoration:none;cursor:pointer}
+button{font:inherit;color:inherit;cursor:pointer}
+.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.container{margin-inline:auto;max-width:1400px;padding-inline:24px}
+:focus-visible{outline:2px solid transparent;box-shadow:var(--shadow-focus)}
+
+.mockbar{background:var(--bg-surface-sunken);border-bottom:1px dashed var(--border-strong);font-size:12px}
+.mockbar .container{display:flex;align-items:center;gap:12px;height:36px}
+.mb-l{color:var(--text-secondary);font-weight:500}
+.seg{display:inline-flex;padding:2px;border:1px solid var(--border-default);border-radius:8px;background:var(--bg-surface)}
+.seg button{border:0;background:none;padding:2px 12px;border-radius:6px;font-size:12px;color:var(--text-secondary)}
+.seg button[aria-pressed="true"]{background:var(--action-primary);color:var(--action-primary-text)}
+/* TopNav */
+.topnav{position:sticky;top:0;z-index:40;height:56px;border-bottom:1px solid var(--border-subtle);background:color-mix(in srgb,var(--bg-surface) 95%,transparent);backdrop-filter:blur(8px)}
+.topnav .container{display:flex;align-items:center;gap:24px;height:100%}
+.logo{display:flex;align-items:center;gap:8px}
+.logo svg{color:var(--accent-primary)}
+.logo span{font-family:var(--font-serif);font-size:16px;line-height:1;font-weight:500;letter-spacing:-.01em}
+.nav{display:flex;flex:1;flex-wrap:wrap;align-items:center;gap:2px}
+.nav a{display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:6px;font-size:13px;font-weight:500;color:var(--text-secondary);transition:background .15s,color .15s}
+.nav a:hover{background:var(--bg-surface-hover);color:var(--text-primary)}
+.nav a.on{background:var(--bg-surface-hover);color:var(--text-primary)}
+.nav-r{display:flex;align-items:center;gap:8px}
+.iconbtn{display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:6px;background:none;color:var(--text-secondary)}
+.iconbtn:hover{background:var(--bg-surface-hover);color:var(--text-primary)}
+.iconbtn[disabled]{opacity:.4;cursor:default}
+.avatar{display:grid;place-items:center;width:28px;height:28px;border-radius:9999px;background:color-mix(in srgb,var(--accent-primary) 20%,transparent);color:var(--accent-primary);font-size:12px;font-weight:600}
+svg.i{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.sun{display:none}[data-theme="dark"] .sun{display:block}[data-theme="dark"] .moon{display:none}
+
+/* страница */
+.page{padding-top:32px;padding-bottom:64px}
+.crumbs{display:flex;align-items:center;gap:4px;font-size:12px}
+.crumbs a{color:var(--text-secondary)}.crumbs a:hover{color:var(--text-primary)}
+.crumbs svg{color:var(--text-tertiary)}
+.pagehead{margin-top:16px;padding-bottom:16px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:16px 24px;flex-wrap:wrap}
+.pagehead h1{white-space:nowrap}
+.pagehead h1{font-family:var(--font-serif);font-size:28px;line-height:1.2;font-weight:500;letter-spacing:-.01em}
+.pagehead p{margin-top:4px;font-size:13px;color:var(--text-secondary)}
+.surface{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:12px}
+.facts{margin-top:24px;padding:20px 24px;display:grid;grid-template-columns:1.1fr 1.2fr .9fr .7fr 1fr 1.3fr;gap:16px 24px}
+.facts dt{font-size:12px;color:var(--text-secondary)}
+.facts dd{margin-top:2px;font-size:14px}
+.facts .sub{font-size:12px;color:var(--text-tertiary)}
+.facts .big{font-size:17px;font-weight:600;white-space:nowrap}
+.link{color:var(--accent-primary-text)}.link:hover{text-decoration:underline}
+
+/* полоса «откуда пришли» */
+.from{margin-top:16px;display:grid;grid-template-columns:1fr auto;gap:12px 32px;align-items:center;padding:16px 24px 14px 21px;background:var(--accent-primary-soft);border:1px solid var(--accent-primary-border);border-left:3px solid var(--action-primary);border-radius:12px}
+.from .lead{font-size:12px;color:var(--accent-primary-text)}
+.from .t{margin-top:2px;font-family:var(--font-serif);font-size:25px;line-height:1.2;font-weight:500;letter-spacing:-.01em}
+.from .meta{margin-top:4px;font-size:13px;color:var(--accent-primary-text);display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline}
+.from .meta b{font-size:15px;font-weight:600;color:var(--text-primary)}
+.from .acts{display:flex;gap:8px;align-self:start}
+.from .note{grid-column:1/-1;padding-top:10px;border-top:1px solid var(--accent-primary-border);font-size:12.5px;color:var(--text-secondary)}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 10px;gap:6px;border:1px solid var(--border-default);border-radius:8px;background:var(--bg-surface);font-size:13px;font-weight:500;white-space:nowrap;transition:background .15s}
+.btn:hover{background:var(--bg-surface-sunken)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn.ghost:hover{background:color-mix(in srgb,var(--text-primary) 6%,transparent)}
+.sel{position:relative}
+.seltr{display:flex;align-items:center;justify-content:space-between;gap:8px;width:290px;height:32px;padding:0 8px 0 10px;text-align:left;white-space:nowrap;border:1px solid var(--border-default);border-radius:8px;background:var(--bg-surface);color:var(--text-primary);font-size:13px}
+.seltr svg{color:var(--text-tertiary)}
+.selpop{position:absolute;right:0;top:36px;z-index:20;min-width:100%;padding:4px;background:var(--bg-surface);border:1px solid var(--border-default);border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.12)}
+.selpop[hidden]{display:none!important}
+.seltr:disabled{opacity:.5;cursor:not-allowed}
+#serrow.off{cursor:not-allowed}
+.seltr{font-family:inherit}
+.selpop li{padding:6px 8px;border-radius:6px;font-size:13px;color:var(--text-primary);cursor:pointer;white-space:nowrap}
+.selpop li:hover,.selpop li[aria-selected=true]{background:var(--bg-surface-hover)}
+.selpop li[aria-selected=true]{font-weight:500}
+.ctrl{margin-top:16px;padding:16px}
+.crow{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 18px}
+.cell{display:flex;flex-direction:column;gap:6px}
+.clab{font-size:11px;line-height:1.4;font-weight:600;letter-spacing:.025em;text-transform:uppercase;color:var(--text-tertiary)}
+.sg{display:inline-flex;overflow:hidden;border:1px solid var(--border-default);border-radius:8px}
+.sg button{height:30px;padding:0 10px;border:0;border-left:1px solid var(--border-subtle);border-radius:0;background:var(--bg-surface);color:var(--text-secondary);font-size:12.8px;font-weight:500;white-space:nowrap}
+.sg button{display:inline-flex;flex-direction:column;align-items:center;justify-content:center}
+.sg button::after{content:attr(data-t);font-weight:600;height:0;overflow:hidden;visibility:hidden}
+.sg button:first-child{border-left:0}
+.sg button:hover{background:var(--bg-surface-sunken);color:var(--text-primary)}
+.sg button[aria-pressed="true"]{background:var(--action-primary);color:var(--action-primary-text);font-weight:600}
+.sg button[aria-pressed="true"]:hover{background:var(--action-primary-hover);color:var(--action-primary-text)}
+.infl{margin:16px 0 0;min-width:0;padding:12px 16px;border:1px solid var(--accent-primary-border);border-radius:8px;background:var(--accent-primary-soft)}
+.infl legend{padding:0 6px;font-size:11px;font-weight:700;letter-spacing:.025em;text-transform:uppercase;color:var(--accent-primary-text)}
+.seltr.w1{width:112px}.seltr.w2{width:256px}
+.seltr{height:32px}
+.selpop{left:0;right:auto}
+#month{width:160px;height:32px;padding:0 8px;border:1px solid var(--border-default);border-radius:8px;background:var(--bg-surface);color:var(--text-primary);font:inherit;font-size:13px}
+#month:disabled{opacity:.5;cursor:not-allowed}
+.sg button:disabled{opacity:.5;cursor:not-allowed}
+.selpop li[aria-selected=true]{background:var(--bg-surface-hover)}
+
+/* ===== дополнения макета v1 (экраны тендера) ===== */
+:root,[data-theme="light"]{--info-soft:#E5EEF4;--info-text:#2C4A60;--info-border:#C5D7E2;--warning-border:#E8C8A8}
+[data-theme="dark"]{--info-soft:#2A323D;--info-text:#A5C0D6;--info-border:#3A4854;--warning-border:#4A3D2E}
+.container.w-wide{max-width:1920px}
+.mockbar .container{gap:20px}
+.mockbar .grp{display:flex;align-items:center;gap:8px}
+.seg button:hover:not([aria-pressed="true"]){color:var(--text-primary)}
+
+/* блокировка hover у недоступных сегментов: подсказка остаётся, вид не меняется */
+.sg button:disabled:hover{background:var(--bg-surface);color:var(--text-secondary)}
+
+/* шапка страницы */
+.ph{margin-top:16px;display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 24px}
+.ph h1{font-family:var(--font-serif);font-size:30px;line-height:1.2;font-weight:500;letter-spacing:-.01em}
+.ph p{margin-top:4px;font-size:14px;color:var(--text-secondary)}
+.ph .acts{display:flex;align-items:center;gap:8px}
+.ctrl{margin-top:16px}
+.tools{margin-top:16px;display:flex;align-items:center;height:20px}
+.basis{margin:0;font-size:13px;line-height:20px;color:var(--text-secondary);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.basis b{font-weight:500;color:var(--text-primary)}
+.switcher{margin-top:16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:14px}
+.switcher>span{color:var(--text-secondary)}
+.btn.cur{background:var(--action-primary);color:var(--action-primary-text);border-color:transparent}
+.btn.outline{background:var(--bg-surface)}
+.btn.primary{background:var(--action-primary);color:var(--action-primary-text);border-color:transparent}
+.btn.primary:hover{background:var(--action-primary-hover)}
+.btn.lg{height:36px;padding:0 14px;font-size:14px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.content{margin-top:16px;display:grid;gap:16px}
+.content[hidden],[data-screen][hidden]{display:none}
+
+/* карточки */
+.card{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:12px;min-width:0}
+.card.pad{padding:12px}
+.ch{padding:12px 12px 0;display:grid;gap:4px}
+.ch.wide{padding:16px 16px 0}
+.ct{font-size:14px;font-weight:600;line-height:1.4}
+.cap{font-size:12px;color:var(--text-secondary)}
+.cb{padding:12px}
+.cb.wide{padding:12px 16px 16px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12px;color:var(--text-secondary)}
+.chip-dear{background:var(--warning-soft);color:var(--warning-text);border-radius:6px;padding:0 6px}
+.chip-cheap{background:var(--info-soft);color:var(--info-text);border-radius:6px;padding:0 6px}
+.badge{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:9999px;font-size:12px;font-weight:500;white-space:nowrap;border:1px solid var(--border-default);color:var(--text-secondary)}
+.badge.sec{background:var(--bg-surface-sunken);border-color:transparent;color:var(--text-primary)}
+
+/* карточки участников */
+.pcards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.pc{padding:12px;display:flex;flex-direction:column;gap:12px;font-size:14px}
+.pc .nm{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px;font-size:14px;font-weight:600}
+.pc .sub{margin-top:2px;font-size:12px;color:var(--text-secondary)}
+.pc .big{font-family:var(--font-mono);font-size:20px;font-variant-numeric:tabular-nums}
+.pc .u{font-size:12px;color:var(--text-secondary)}
+.pc .md{margin-left:8px;font-family:var(--font-mono);font-size:12px}
+.pc dl{display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:12px}
+.pc dt{color:var(--text-secondary)}
+.pc dd{text-align:right;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.pc dd.note{grid-column:1/-1;margin-top:-2px;font-size:11px;color:var(--text-secondary);font-family:var(--font-sans);text-align:left}
+.pc .why{color:var(--text-secondary)}
+.pc .foot{margin-top:auto;display:grid;gap:8px;justify-items:start}
+.dear{color:var(--warning-text)}.cheap{color:var(--info-text)}
+
+/* таблицы страниц */
+.tw{overflow-x:auto}
+.t{width:100%;border-collapse:collapse;font-size:13px}
+.t th{padding:8px 10px;font-size:12px;font-weight:500;color:var(--text-secondary);text-align:left;vertical-align:bottom;border-bottom:1px solid var(--border-default)}
+.t th.r,.t td.r{text-align:right}
+.t th small{display:block;font-size:12px;font-weight:400;color:var(--text-secondary)}
+.t td{padding:8px 10px;border-bottom:1px solid var(--border-subtle);vertical-align:top}
+.t tr:last-child td{border-bottom:0}
+.t td.n{font-family:var(--font-mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.t .code{margin-right:4px;font-family:var(--font-mono);font-size:12px;color:var(--text-muted)}
+.t tr.tot td{background:var(--bg-surface-sunken);font-weight:600;border-bottom:2px solid var(--border-default)}
+.t td.mc{padding:0}
+.t td.mc a{display:block;padding:6px 8px;text-align:right}
+.t td.mc a:hover{outline:2px solid var(--border-default);outline-offset:-2px}
+.t td.mc .v{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.t td.mc .v.best{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px}
+.t td.mc .w{display:block;font-family:var(--font-mono);font-size:12px;color:var(--text-secondary);min-height:18px}
+.t td.mc .w .mm{color:var(--warning-text)}
+.t td.mc.dear{background:var(--warning-soft);color:var(--warning-text)}
+.t td.mc.cheap{background:var(--info-soft);color:var(--info-text)}
+.t td.mc.none{text-align:right;color:var(--text-muted);padding:8px 10px}
+.t td.mc.dear .w,.t td.mc.cheap .w{color:inherit;opacity:.8}
+.hint{margin-top:8px;font-size:12px;color:var(--text-secondary)}
+.stk{position:sticky;left:0;background:var(--bg-surface)}
+.t tr.tot .stk{background:var(--bg-surface-sunken)}
+
+/* плитки участника */
+.tiles{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(5,minmax(0,1fr));gap:12px}
+.tile{display:grid;gap:2px;align-content:start;padding:12px;border:1px solid var(--border-subtle);border-radius:12px;background:var(--bg-surface);text-align:left;font-size:14px;transition:background .15s}
+button.tile:hover{background:var(--bg-surface-sunken)}
+.tile .l{font-size:12px;color:var(--text-secondary)}
+.tile .m{font-family:var(--font-mono);font-size:18px;font-variant-numeric:tabular-nums}
+.tile.cur{cursor:default}
+.tile .big{font-family:var(--font-mono);font-size:20px;font-variant-numeric:tabular-nums}
+.tile .u{font-size:12px;color:var(--text-secondary)}
+
+/* полоса ₽/м² */
+.axis{position:relative;height:24px;margin:24px 16px 0}
+.axis .ln{position:absolute;left:0;right:0;top:50%;height:1px;background:var(--border-default)}
+.axis .dot{position:absolute;top:50%;width:10px;height:10px;border-radius:9999px;transform:translate(-50%,-50%);background:var(--text-primary)}
+.axis .dot.o{background:var(--text-muted);opacity:.5}
+.axis .me{position:absolute;top:0;height:100%;width:4px;border-radius:2px;transform:translateX(-50%);background:var(--warning-text)}
+.axis .me span{position:absolute;top:-20px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:12px;font-weight:600;color:var(--warning-text)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;font-size:12px}
+.chips span{border:1px solid var(--border-subtle);border-radius:6px;padding:2px 8px;color:var(--text-secondary)}
+.chips span.s{background:var(--bg-surface-sunken);color:var(--text-primary)}
+.chips b{font-family:var(--font-mono);font-weight:600}
+
+/* таблица статей участника */
+.tgl{display:flex;align-items:center;gap:4px;border:0;background:none;padding:0;text-align:left}
+.tgl svg{color:var(--text-tertiary)}
+.bars{display:flex;align-items:center;width:112px}
+.bars .h{flex:1;display:flex}.bars .h.l{justify-content:flex-end}
+.bars i{display:block;height:6px;border-radius:2px}
+.bars .mid{width:1px;height:12px;background:var(--border-default)}
+.t td.exp{background:var(--bg-surface-sunken);padding:0}
+.t.in{font-size:12.5px}
+.t.in th{padding:6px 10px}
+.t.in td{padding:6px 10px}
+.pathrow{padding:8px 10px 0 34px;font-size:12px;color:var(--text-secondary)}
+.seg3 .btn{height:28px;border-radius:0}
+.nopr{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:8px;font-size:14px}
+.nopr .sgm{display:inline-flex;border:1px solid var(--border-default);border-radius:8px;overflow:hidden}
+.nopr .sgm button{height:28px;padding:0 10px;border:0;border-left:1px solid var(--border-subtle);border-radius:0;background:var(--bg-surface);color:var(--text-secondary);font-size:12.5px}
+.nopr .sgm button:first-child{border-left:0}
+.nopr .sgm button[aria-pressed="true"]{background:var(--action-primary);color:var(--action-primary-text)}
+
+/* файл подрядчику */
+.sheet-h{display:grid;gap:4px;font-size:14px}
+.sheet-h .a{font-weight:500}
+.sheet-h .b{color:var(--text-secondary)}
+.yrs{margin-top:8px;width:auto}
+.yrs .t{width:auto;min-width:420px}
+.tag{margin-left:6px;border:1px solid var(--warning-border);background:var(--warning-soft);color:var(--warning-text);border-radius:4px;padding:0 4px;font-size:12px}
+.t th.ours,.t td.ours{background:var(--accent-primary-soft)}
+.t td.sec{font-weight:500;background:var(--bg-section-header)}
+.t td.wrap{white-space:normal}
+.row-end{display:flex;justify-content:flex-end}
+.pill-note{display:block;color:var(--text-secondary);font-size:12px}
+@media (max-width:1279px){.pcards{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+</style></head>
+<body>
+<div class="mockbar"><div class="container">
+  <span class="mb-l">Макет</span>
+  <div class="grp"><span class="mb-l">Экран</span>
+    <div class="seg" role="group" aria-label="Экран макета"><button type="button" data-sc="round">Этап</button><button type="button" data-sc="offer">Участник</button><button type="button" data-sc="file">Файл подрядчику</button></div></div>
+  <div class="grp"><span class="mb-l">Тема</span>
+    <div class="seg" role="group" aria-label="Тема макета"><button type="button" data-th="light">Светлая</button><button type="button" data-th="dark">Тёмная</button></div></div>
+</div></div>
+<header class="topnav"><div class="container">
+  <a class="logo" href="#"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h8M8 9h2"/></svg><span>База&nbsp;расценок&nbsp;ГП</span></a>
+  <nav class="nav">
+    <a href="#"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>Главная</a>
+    <a href="#"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2M10 6h4M10 10h4M10 14h4M10 18h4"/></svg>Объекты</a>
+    <a href="#"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>Договоры</a>
+    <a href="#" class="on"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><path d="m14 13-7.5 7.5a2.1 2.1 0 0 1-3-3L11 10"/><path d="m16 16 6-6M8 8l6-6M9 7l8 8M21 11l-8-8"/></svg>Тендеры</a>
+    <a href="#"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/></svg>Ручной матчинг</a>
+    <a href="#"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><path d="m12 2 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5M3 17.5 12 22l9-4.5"/></svg>Семьи</a>
+    <a href="#"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>Справочники</a>
+    <a href="#"><svg class="i" width="14" height="14" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M16 3.1a4 4 0 0 1 0 7.8M22 21v-2a4 4 0 0 0-3-3.9"/></svg>Пользователи</a>
+  </nav>
+  <div class="nav-r">
+    <button class="iconbtn" disabled aria-label="Поиск"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
+    <button class="iconbtn" disabled aria-label="Уведомления"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button>
+    <button class="iconbtn" id="theme" aria-label="Сменить тему" title="Сменить тему">
+      <svg class="i moon" width="16" height="16" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <svg class="i sun" width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-2.93 1.41-1.41m11.32-11.32 1.41-1.41M2 12h2m16 0h2M6.34 6.34 4.93 4.93m14.14 14.14-1.41-1.41"/></svg>
+    </button>
+    <span class="avatar">ZV</span>
+  </div>
+</div></header>
+
+<main class="container page" id="page">
+  <div id="head"></div>
+
+  <section class="surface ctrl" aria-label="Параметры цен" id="ctrl">
+    <div class="crow">
+      <div class="cell"><span class="clab">НДС</span>
+        <div class="sg" id="vat-sg" role="group" aria-label="Режим НДС"><button type="button" data-vm="own">Своя ставка</button><button type="button" data-vm="single">Единая</button><button type="button" data-vm="none">Без НДС</button></div></div>
+      <div class="cell"><label class="clab" id="rate-lab">Единая ставка</label><div class="sel"><button class="seltr w1" id="rate-tr" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="rate-lab"><span id="rate-v"></span><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><ul class="selpop" id="rate-pop" role="listbox" hidden></ul></div></div>
+    </div>
+    <fieldset class="infl"><legend>Поправка на инфляцию</legend>
+      <div class="crow">
+        <div class="cell"><span class="clab">Режим</span>
+          <div class="sg" id="ip-sg" role="group" aria-label="Режим приведения"><button type="button" data-ip="0">Номинал</button><button type="button" data-ip="1">Привести</button></div></div>
+        <div class="cell"><label class="clab" id="ser-lab">Ряд индексов</label><div class="sel"><button class="seltr w2" id="ser-tr" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="ser-lab"><span id="ser-v"></span><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><ul class="selpop" id="ser-pop" role="listbox" hidden></ul></div></div>
+        <div class="cell"><label class="clab" for="month">В ценах</label><input id="month" type="text" value="Август 2025" disabled title="Цены приводятся к месяцу этапа"></div>
+      </div>
+    </fieldset>
+  </section>
+
+  <div class="tools"><p class="basis" id="basis"></p></div>
+  <div class="content" id="content"></div>
+</main>
+<script>
+"use strict";
+/* Все данные вымышленные. Деньги — в целых копейках (BigInt), округление «половина вверх». */
+const NB = " ";
+const AREA = 18450n; // м² объекта, целых
+const AREA_TXT = "18" + NB + "450,00";
+const MONTH_TXT = "августу 2025";
+const HINT_FILE = "Файл подрядчику всегда в ставке НДС его КП";
+const HINT_MONTH = "Цены приводятся к месяцу этапа";
+
+const group = w => w.replace(/\B(?=(\d{3})+(?!\d))/g, NB);
+const habs = n => (n < 0n ? -n : n);
+const hu = (n, d) => { const s = n < 0n ? -1n : 1n; const a = habs(n); return s * ((a * 2n + d) / (2n * d)); };
+const mulVat = (c, r) => hu(c * (100n + BigInt(r)), 100n);
+const fmt = c => { const neg = c < 0n; const t = habs(c).toString().padStart(3, "0"); return (neg ? "−" : "") + group(t.slice(0, -2)) + "," + t.slice(-2); };
+const money = c => fmt(c) + NB + "₽";
+const signed = c => (c < 0n ? "−" : "+") + fmt(habs(c)) + NB + "₽";
+const C = s => { const [w, f = ""] = String(s).split("."); return BigInt(w) * 100n + BigInt((f + "00").slice(0, 2)); };
+const pctTxt = x => { const t = (Math.abs(x)).toFixed(1).replace(".", ","); return (x < 0 ? "−" : "+") + t; };
+const esc = s => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+const rateTxt = r => r + NB + "%";
+
+const TENDER = "Монолитные работы, корпус 3";
+const OBJECT = "ЖК «Берёзовая роща», корпус 3";
+const SUBTITLE_TAIL = `объект ${OBJECT} · ${AREA_TXT}${NB}м² · класс Жильё — комфорт`;
+const STAGE_MONTH = "Август 2025";
+
+const P = [
+  { id: 1, t: "Вектор-Монолит", rate: 22, ours: 2 },
+  { id: 2, t: "СтройРесурс", rate: 22, ours: 0 },
+  { id: 3, t: "Гранит-Строй", rate: 20, ours: 1 },
+  { id: 4, t: "Северный каркас", rate: null, ours: 0 },
+];
+const KNOWN = [0, 1, 2];
+const SERIES = [
+  { name: "Росстат, ИПЦ, декабрь к декабрю", k: [10412n, 10000n] },
+  { name: "Фактическая инфляция по договорам", k: [10687n, 10000n] },
+];
+const RATES = [20, 22];
+
+/* статьи: код, название, нетто ₽/м² у участников 1–3, вилка наших договоров класса (нетто, номинал) */
+const ART = [
+  ["01.02", "Земляные работы и основание", ["1420.50", "1380.00", "1512.75"], ["1290.00", "1465.00"], "148 220,00"],
+  ["01.04", "Фундаменты", ["3850.20", "4120.00", "3702.40"], ["3600.00", "4050.00"], "0,00"],
+  ["02.01", "Каркас монолитный", ["11240.00", "10785.30", "11930.60"], ["9800.00", "11100.00"], "1 026 410,00"],
+  ["02.03", "Кладка и перегородки", ["2310.00", "2455.10", "2198.00"], ["2150.00", "2520.00"], "312 640,00"],
+  ["03.01", "Кровля", ["1905.40", "1760.00", "2040.00"], ["1700.00", "1980.00"], "96 300,00"],
+  ["03.02", "Фасады", ["4640.00", "4305.00", "4870.00"], ["4400.00", "4950.00"], "781 050,00"],
+].map(a => ({ code: a[0], title: a[1], n: a[2].map(C), f: [C(a[3][0]), C(a[3][1])], none: a[4] }));
+
+/* суммы по карточкам участников (нетто, копейки): выше низких, выше свежих, ниже, строк ниже, разные ед., не с чем */
+const TOT = [
+  { over: C("24380612.40"), fresh: C("18102340.00"), freshNote: "по 142 из 168 строк", below: C("-6214080.00"), belowN: 31, mm: 12, nc: C("9870455.10") },
+  { over: C("14905220.00"), fresh: C("11320118.50"), freshNote: null, below: C("-8640310.00"), belowN: 44, mm: 9, nc: C("7411902.00") },
+  { over: C("31772940.80"), fresh: null, freshNote: "у сравнимых строк нет датированных расценок", below: C("-2310450.00"), belowN: 17, mm: 21, nc: C("12054300.00") },
+];
+const CNT = [
+  { above: 96, fresh: 71, below: 31, mm: 12, nc: 38, all: 214 },
+  { above: 78, fresh: 60, below: 44, mm: 9, nc: 31, all: 214 },
+  { above: 121, fresh: 0, below: 17, mm: 21, nc: 55, all: 214 },
+];
+const HIST = [
+  ["ЖК «Липовая аллея», 2022", "Жильё — комфорт", "22480.00"],
+  ["ЖК «Речной квартал», 2023", "Жильё — комфорт", "23910.00"],
+  ["ЖК «Светлый», 2024", "Жильё — комфорт", "24650.00"],
+  ["ЖК «Сосновый бор», 2023", "Жильё — комфорт", "26120.00"],
+  ["ЖК «Зелёный двор», 2024", "Жильё — комфорт", "27340.00"],
+  ["ЖК «Тихая гавань», 2022", "Жильё — эконом", "19880.00"],
+  ["ЖК «Высота», 2024", "Жильё — бизнес", "31050.00"],
+].map(h => ({ t: h[0], cls: h[1], same: h[1] === "Жильё — комфорт", v: C(h[2]) }));
+
+/* строки раскрытой статьи «Каркас монолитный» и строки книги: название, ед., объём (тысячные), цена КП нетто, вилка */
+const LINES = [
+  ["Устройство монолитных плит перекрытия", "бетон B25, толщ. 200 мм", "м³", 2140500n, "9420.00", "8650.00", "9880.00", "Договор «Светлый», 2024"],
+  ["Устройство монолитных стен и пилонов", "бетон B30", "м³", 1380000n, "10870.00", "10120.00", "11540.00", "Договор «Речной квартал», 2023"],
+  ["Армирование монолитных конструкций", "A500C, d 8–32", "т", 412300n, "96500.00", "91400.00", "104200.00", "Договор «Зелёный двор», 2024"],
+  ["Устройство монолитных лестничных маршей", "бетон B25", "м³", 96400n, "14850.00", "15900.00", "17200.00", "Договор «Сосновый бор», 2023"],
+].map(l => ({ t: l[0], v: l[1], u: l[2], q: l[3], kp: C(l[4]), f: [C(l[5]), C(l[6])], src: l[7] }));
+const FACADE = [
+  ["Устройство вентилируемого фасада", "кассеты, подсистема сталь", "м²", 6240000n, "4380.00", "4150.00", "4690.00", "Договор «Светлый», 2024"],
+  ["Утепление фасада минераловатными плитами", "150 мм", "м²", 6240000n, "1980.00", "1850.00", "2120.00", "Договор «Высота», 2024"],
+  ["Окраска цоколя", "фасадная краска", "м²", 410000n, "640.00", "590.00", "720.00", "Договор «Зелёный двор», 2024"],
+  ["Монтаж фасадных лесов", "", "м²", 6900000n, "310.00", null, null, null],
+].map(l => ({ t: l[0], v: l[1], u: l[2], q: l[3], kp: C(l[4]), f: l[5] ? [C(l[5]), C(l[6])] : null, src: l[7] }));
+
+/* ===== состояние ===== */
+const st = { sc: "round", vm: "none", rate: 22, ipc: false, ser: 0, pr: 0 };
+const K = () => (st.ipc && st.ser >= 0 ? SERIES[st.ser].k : null);
+const adj = c => { const k = K(); return k ? hu(c * k[0], k[1]) : c; };
+const eff = () => (st.sc === "file" ? "own" : st.vm);
+
+/* цена участника на экране; null — база НДС неизвестна */
+function rateFor(p) {
+  const vm = eff();
+  if (vm === "none") return 0;
+  if (p.rate === null) return null;
+  return vm === "single" ? st.rate : p.rate;
+}
+const shown = (c, p) => { const r = rateFor(p); return r === null ? null : r === 0 ? c : mulVat(c, r); };
+/* общая колонка «наши договоры»: на экране этапа своя ставка — нетто; на экране участника — ставка КП */
+function forkShown(c, p) {
+  const vm = eff();
+  if (vm === "none") return c;
+  if (st.sc === "round") return vm === "single" ? mulVat(c, st.rate) : c;
+  return mulVat(c, vm === "single" ? st.rate : p.rate);
+}
+const fk = a => [adj(a.f[0]), adj(a.f[1])];
+
+const sumN = pi => ART.reduce((s, a) => s + a.n[pi], 0n);
+const sumF = () => ART.reduce((s, a) => { const f = fk(a); return [s[0] + f[0], s[1] + f[1]]; }, [0n, 0n]);
+const medianPct = pi => { const f = sumF(); const mid = Number(f[0] + f[1]) / 2; return ((Number(sumN(pi)) - mid) / mid) * 100; };
+const cheapestPi = () => KNOWN.reduce((b, i) => (sumN(i) < sumN(b) ? i : b), 0);
+
+const chev = d => `<svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="${d}"/></svg>`;
+const RIGHT = "m9 18 6-6-6-6", DOWN = "m6 9 6 6 6-6";
+const crumbs = items => `<nav class="crumbs" aria-label="Хлебные крошки">${items.map((x, i) => (i ? chev(RIGHT).replace('width="16" height="16"', 'width="12" height="12"') : "") + (x.a ? `<a href="#"${x.go ? ` data-go="${x.go}"` : ""}${x.pr !== undefined ? ` data-pr="${x.pr}"` : ""}>${esc(x.a)}</a>` : `<span>${esc(x.s)}</span>`)).join("")}</nav>`;
+
+/* ===== подпись цен (одна строка фиксированной высоты) ===== */
+function basisText() {
+  const vm = eff(), ipc = K();
+  let a;
+  if (st.sc === "file") a = `Цены с НДС ${rateTxt(P[st.pr].rate)} — в ставке НДС КП, как в файле`;
+  else if (st.sc === "round") a = vm === "own" ? "Цены с НДС по ставке каждого КП; наши договоры — без НДС" : vm === "single" ? `Цены с НДС ${rateTxt(st.rate)} — единая ставка` : "Цены без НДС";
+  else a = vm === "own" ? `Цены с НДС ${rateTxt(P[st.pr].rate)} — ставка КП` : vm === "single" ? `Цены с НДС ${rateTxt(st.rate)} — единая ставка` : "Цены без НДС";
+  let b;
+  if (!ipc) b = "без приведения";
+  else if (st.sc === "file") b = `наши расценки приведены к ${MONTH_TXT} по ряду «${SERIES[st.ser].name}»`;
+  else b = `наши договоры приведены к ${MONTH_TXT} по ряду «${SERIES[st.ser].name}»; КП не приводится`;
+  return `<b>${a}</b> · ${b}`;
+}
+
+/* ===== экран 1: этап ===== */
+function colCap(p) {
+  const vm = eff();
+  if (p.rate === null) return "база НДС неизвестна";
+  if (vm === "none") return "без НДС";
+  return `с НДС ${rateTxt(vm === "single" ? st.rate : p.rate)}`;
+}
+function forkCap() {
+  const vm = eff();
+  return vm === "none" ? "без НДС" : vm === "single" ? `с НДС ${rateTxt(st.rate)}` : "без НДС — ставки участников разные";
+}
+function cardHtml(p, i) {
+  const known = i < 3;
+  const best = known && i === cheapestPi();
+  let body;
+  if (!known) {
+    body = `<p class="why">база НДС КП неизвестна — сравнение недоступно</p><div class="foot"><button class="btn sm" type="button">Назначить базу НДС</button></div>`;
+  } else {
+    const t = TOT[i], m = medianPct(i);
+    const sh = c => (c === null ? "—" : money(shown(c, p)));
+    const shS = c => (c === null ? "—" : signed(shown(c, p)));
+    body = `<p><span class="big">${fmt(shown(sumN(i), p))}</span><span class="u"> ₽/м²</span><span class="md ${m < 0 ? "cheap" : "dear"}">${pctTxt(m)}${NB}% к медиане наших</span></p>
+    <dl>
+      <dt>КП выше самых низких расценок</dt><dd class="dear">${shS(t.over)}</dd>
+      <dt>КП выше самых свежих расценок</dt><dd class="dear">${shS(t.fresh)}</dd>${t.freshNote ? `<dd class="note">${t.freshNote}</dd>` : ""}
+      <dt>Ниже самой низкой расценки</dt><dd class="cheap">${signed(shown(t.below, p))} · ${t.belowN} стр.</dd>
+      <dt>Разные единицы</dt><dd>${t.mm} стр.</dd>
+      <dt>Не с чем сравнить</dt><dd>${sh(t.nc)}</dd>
+    </dl>`;
+    body += `<div class="foot">${p.ours ? `<span class="badge">у нас ${p.ours} договор${p.ours === 1 ? "" : "а"} с ним</span>` : ""}<a class="btn sm outline" href="#" data-go="offer" data-pr="${i}">Разобрать по строкам →</a></div>`;
+  }
+  return `<div class="card pc"><div><div class="nm"><span>${esc(p.t)}</span>${best ? '<span class="badge sec">дешевле всех на м²</span>' : ""}</div><p class="sub">${colCap(p)}</p></div>${body}</div>`;
+}
+function matrixRow(a, tot, key) {
+  const f = tot ? sumF() : fk(a);
+  const fmin = f[0], fmax = f[1];
+  const nets = tot ? KNOWN.map(sumN) : a.n;
+  const cells = P.map((p, pi) => {
+    if (pi > 2) return `<td class="mc none" title="база НДС КП неизвестна — сравнение недоступно">—</td>`;
+    const n = nets[pi];
+    const tone = n > fmax ? "dear" : n < fmin ? "cheap" : "";
+    const best = Math.min(...nets.map(Number)) === Number(n);
+    const whole = shown((n - fmin) * AREA, p);
+    return `<td class="mc ${tone}"><a href="#" data-go="offer" data-pr="${pi}"><span class="v ${best ? "best" : ""}">${fmt(shown(n, p))}</span><span class="w">${signed(whole)}</span></a></td>`;
+  }).join("");
+  const forkTxt = `${fmt(forkShown(fmin, P[0]))} – ${fmt(forkShown(fmax, P[0]))}`;
+  return `<tr class="${tot ? "tot" : ""}"><td class="stk">${tot ? "Итого" : `<span class="code">${a.code}</span>${esc(a.title)}`}</td><td class="n">${forkTxt}</td>${cells}</tr>`;
+}
+function roundHtml() {
+  const head = P.map(p => `<th class="r">${esc(p.t)}<small>${colCap(p)}</small></th>`).join("");
+  return `<div class="pcards">${P.map(cardHtml).join("")}</div>
+  <div class="card"><div class="ch wide"><div class="ct">Статьи × участники, ₽ на м² объекта</div>
+    <div class="legend"><span class="chip-dear">выше наших договоров</span><span class="chip-cheap">ниже наших договоров</span><span>подчёркнуто — дешевле всех участников по статье</span><span>⚠ — строки в разных единицах</span></div></div>
+    <div class="cb wide"><div class="tw"><table class="t"><thead><tr><th class="stk">Статья</th><th class="r">Наши договоры класса, ₽/м²<small>${forkCap()}</small></th>${head}</tr></thead>
+    <tbody>${matrixRow(null, true)}${ART.map(a => matrixRow(a, false)).join("")}</tbody></table></div>
+    <p class="hint">Под ценой — разница с нижней границей наших договоров класса × площадь объекта. Нажмите на ячейку — откроется разбор участника по этой статье.</p></div></div>`;
+}
+function roundHead() {
+  return crumbs([{ a: "Тендеры" }, { a: TENDER }, { s: "Против нашей цены" }]) +
+    `<div class="ph"><div><h1>Этап 3 против нашей цены · 4 участника</h1><p>14.08.2025 · ${SUBTITLE_TAIL}</p></div></div>`;
+}
+
+/* ===== экран 2: участник ===== */
+function offerHead() {
+  const p = P[st.pr];
+  const sw = KNOWN.map(i => i === st.pr ? `<button class="btn sm cur" type="button" aria-current="true">${esc(P[i].t)}</button>` : `<a class="btn sm outline" href="#" data-go="offer" data-pr="${i}">${esc(P[i].t)}</a>`).join("");
+  return crumbs([{ a: "Тендеры" }, { a: TENDER }, { a: "этап 3: все участники", go: "round" }, { s: p.t }]) +
+    `<div class="switcher"><span>Участник:</span>${sw}</div>
+    <div class="ph"><div><h1>КП «${esc(p.t)}» против нашей цены</h1><p>Этап 3, 14.08.2025 · ${SUBTITLE_TAIL}</p></div>
+    <div class="acts"><a class="btn sm outline" href="#" data-go="file" data-pr="${st.pr}">Выгрузить КП с нашими расценками</a></div></div>`;
+}
+function offerHtml() {
+  const pi = st.pr, p = P[pi], t = TOT[pi], c = CNT[pi], m = medianPct(pi);
+  const sh = x => (x === null ? "—" : money(shown(x, p)));
+  const tile = (key, label, val, cls, hint, extra) => `<button class="tile" type="button" aria-pressed="false" data-tile="${key}"><span class="l">${label}</span><span class="m ${cls}">${val}</span><span class="l">${hint}</span>${extra || ""}</button>`;
+  const tiles = `<div class="tiles">
+    <div class="card tile"><span class="l">КП на м² объекта</span><span><span class="big">${fmt(shown(sumN(pi), p))}</span><span class="u"> ₽/м²</span><span class="md ${m < 0 ? "cheap" : "dear"}" style="display:block;font-family:var(--font-mono);font-size:12px">${pctTxt(m)}${NB}% к медиане наших</span></span></div>
+    ${tile("above_lowest", "КП выше самых низких расценок", signed(shown(t.over, p)), "dear", `${c.above} стр.`)}
+    ${tile("above_freshest", "КП выше самых свежих расценок", t.fresh === null ? "—" : signed(shown(t.fresh, p)), "dear", `${c.fresh} стр.`, t.freshNote ? `<span class="l">${t.freshNote}</span>` : "")}
+    ${tile("below_lowest", "Ниже самой низкой расценки", signed(shown(t.below, p)), "cheap", `${t.belowN} стр. · риск допработ и замены`)}
+    ${tile("unit_mismatch", "Разные единицы", sh(C("3182640.00")), "", `${t.mm} стр. · вопрос подрядчику про единицу учёта`)}
+    ${tile("not_comparable", "Не с чем сравнить", sh(t.nc), "", `${c.nc} стр. · не разобраны, нет в договорах, нет цены, похожие на комплект`)}
+  </div>
+  <div><button class="btn sm primary" type="button">Все строки · ${c.all}</button></div>`;
+
+  /* полоса */
+  const meV = sumN(pi);
+  const pts = HIST.map(h => ({ ...h, v: adj(h.v) })).sort((a, b) => (a.v < b.v ? -1 : 1));
+  const vals = [...pts.map(x => x.v), meV];
+  const lo = vals.reduce((a, b) => (a < b ? a : b)), hi = vals.reduce((a, b) => (a > b ? a : b));
+  const pos = v => (Number(v - lo) / Number(hi - lo)) * 100;
+  const strip = `<div class="card"><div class="ch wide"><div class="ct">Цена на м² объекта против наших договоров, ₽</div>
+    <div class="legend"><span>● тёмные — договоры класса объекта</span><span>○ светлые — другие классы</span><span class="dear">▮ это КП</span></div></div>
+    <div class="cb wide"><div class="axis"><div class="ln"></div>${pts.map(x => `<div class="dot ${x.same ? "" : "o"}" style="left:${pos(x.v)}%" title="${esc(x.t)}: ${fmt(forkShown(x.v, p))} ₽/м²"></div>`).join("")}
+      <div class="me" style="left:${pos(meV)}%"><span>это КП · ${fmt(shown(meV, p))}</span></div></div>
+    <div class="chips">${pts.map(x => `<span class="${x.same ? "s" : ""}">${esc(x.t)}: <b>${fmt(forkShown(x.v, p))}</b></span>`).join("")}</div></div></div>`;
+
+  /* таблица статей */
+  const maxAbs = ART.reduce((m2, a) => { const d = habs(a.n[pi] - fk(a)[0]) * AREA; return d > m2 ? d : m2; }, 1n);
+  const bar = (v, tone) => `<i style="width:${Math.max(4, Math.round((Number(habs(v)) / Number(maxAbs)) * 52))}px;background:var(${tone})"></i>`;
+  const totF = sumF();
+  const totRow = `<tr class="tot"><td>Итого на м² объекта</td><td class="n">${fmt(shown(sumN(pi), p))}</td><td class="n">${fmt(forkShown(totF[0], p))} – ${fmt(forkShown(totF[1], p))}</td><td class="n">${signed(shown((sumN(pi) - totF[0]) * AREA, p))}</td><td colspan="4"></td></tr>`;
+  const OPEN = 2;
+  const rows = ART.map((a, ai) => {
+    const f = fk(a), n = a.n[pi], d = (n - f[0]) * AREA;
+    const open = ai === OPEN;
+    let r = `<tr><td><button class="tgl" type="button" aria-expanded="${open}">${chev(open ? DOWN : RIGHT)}<span class="code">${a.code}</span>${esc(a.title)}</button></td>
+      <td class="n">${fmt(shown(n, p))}</td><td class="n">${fmt(forkShown(f[0], p))} – ${fmt(forkShown(f[1], p))}</td><td class="n">${signed(shown(d, p))}</td>
+      <td><div class="bars"><div class="h l">${d < 0n ? bar(d, "--info-text") : ""}</div><div class="mid"></div><div class="h">${d > 0n ? bar(d, "--warning-text") : ""}</div></div></td>
+      <td class="n dear">${d > 0n ? signed(shown(d, p)) : "—"}</td><td class="n cheap">${d < 0n ? signed(shown(d, p)) : "—"}</td><td class="n">${a.none}</td></tr>`;
+    if (open) {
+      r += `<tr><td class="exp" colspan="8"><div class="pathrow">${esc(a.title)}</div><table class="t in"><thead><tr><th>Работа в КП · вариант</th><th>Ед.</th><th class="r">Объём</th><th class="r">Цена КП</th><th class="r">Наши договоры: вилка, ₽</th><th class="r">Самая низкая</th><th class="r">К самой низкой</th></tr></thead><tbody>
+      ${LINES.map(l => { const lf = [adj(l.f[0]), adj(l.f[1])]; const dd = l.kp - lf[0]; return `<tr><td class="wrap">${esc(l.t)}<span class="pill-note">${esc(l.v)}</span></td><td>${l.u}</td><td class="n">${qty(l.q)}</td><td class="n">${fmt(shown(l.kp, p))}</td><td class="n">${fmt(forkShown(lf[0], p))} – ${fmt(forkShown(lf[1], p))}</td><td class="n">${fmt(forkShown(lf[0], p))}</td><td class="n ${dd > 0n ? "dear" : "cheap"}">${signed(shown(dd, p)).replace(NB + "₽", "")}</td></tr>`; }).join("")}
+      </tbody></table></td></tr>`;
+    }
+    return r;
+  }).join("");
+  const table = `<div class="card"><div class="ch wide"><div class="ct">Статьи: где дороже и где ниже</div><div class="cap">⚠ — строки в разных единицах</div>
+    <div class="nopr"><span>Строки без цены в КП · <b>7</b>:</span><div class="sgm"><button type="button" aria-pressed="true">показывать</button><button type="button" aria-pressed="false">скрыть</button><button type="button" aria-pressed="false">только они</button></div><span class="cap">цена 0 или пусто — «цены нет»</span></div></div>
+    <div class="cb wide"><div class="tw"><table class="t"><thead><tr><th>Статья</th><th class="r">КП, ₽/м²</th><th class="r">Наши договоры класса, ₽/м²</th><th class="r">Статья целиком</th><th>По строкам: ← ниже · дороже →</th><th class="r">Дороже расценки</th><th class="r">Ниже платили</th><th class="r">Не с чем / разные ед.</th></tr></thead><tbody>${totRow}${rows}</tbody></table></div></div></div>`;
+  return tiles + strip + table;
+}
+const qty = q => { const t = q.toString().padStart(4, "0"); const w = t.slice(0, -3), f = t.slice(-3).replace(/0+$/, ""); return group(w) + (f ? "," + f : ""); };
+
+/* ===== экран 3: файл подрядчику ===== */
+function fileHead() {
+  return crumbs([{ a: "Тендеры" }, { a: TENDER }, { a: P[st.pr].t, go: "offer", pr: st.pr }, { s: "Файл подрядчику" }]) +
+    `<div class="ph"><div><h1>Файл подрядчику</h1><p>${esc(P[st.pr].t)} · Этап 3, 14.08.2025</p></div></div>`;
+}
+function fileHtml() {
+  const ipc = K(), p = P[st.pr];
+  const ours = c => (c === null ? "" : fmt(mulVat(adj(c), p.rate)));
+  const line = (l, no) => {
+    const kp = mulVat(l.kp, p.rate), sum = hu(kp * l.q, 1000n);
+    const o = l.f ? mulVat(adj(l.f[0]), p.rate) : null;
+    const dev = o === null ? "" : pctTxt(((Number(kp) - Number(o)) / Number(o)) * 100);
+    return `<tr><td class="n" style="text-align:left;color:var(--text-tertiary)">${no}</td><td class="wrap">${esc(l.t)}${l.v ? `<span class="pill-note">${esc(l.v)}</span>` : ""}</td><td>${l.u}</td><td class="n">${qty(l.q)}</td><td class="n">${fmt(kp)}</td><td class="n">${fmt(sum)}</td>
+      <td class="n ours">${o === null ? "" : fmt(o)}</td><td class="n ours">${dev}</td><td class="ours wrap">${l.src ? esc(l.src) : "нет в наших договорах"}</td>${ipc ? `<td class="ours n">${l.f ? "× " + (Number(ipc[0]) / Number(ipc[1])).toFixed(4).replace(".", ",") : ""}</td>` : ""}<td class="ours wrap">${l.f ? "" : "Расценки нет — уточнить у подрядчика"}</td></tr>`;
+  };
+  const colN = ipc ? 11 : 10;
+  const body = `<tr><td class="sec" colspan="${colN}">2.1 Каркас монолитный</td></tr>${LINES.map((l, i) => line(l, `2.1.${i + 1}`)).join("")}<tr><td class="sec" colspan="${colN}">3.2 Фасады</td></tr>${FACADE.map((l, i) => line(l, `3.2.${i + 1}`)).join("")}`;
+  const years = ipc ? `<div style="padding-top:8px"><div class="cap">Коэффициенты приведения по ИПЦ</div><div class="yrs"><table class="t"><tbody><tr><th>Год</th><th class="r">Коэффициент</th><th>Источник</th></tr><tr><td>2024<span class="tag">прогноз</span></td><td class="n">${(Number(ipc[0]) / Number(ipc[1])).toFixed(4).replace(".", ",")}</td><td>${esc(SERIES[st.ser].name)}</td></tr></tbody></table></div></div>` : "";
+  return `<div class="row-end"><button class="btn primary lg" type="button">${chev("M12 3v12m0 0 4-4m-4 4-4-4M5 21h14").replace("<svg", '<svg style="margin-right:2px"')}Скачать xlsx</button></div>
+  <div class="card"><div class="cb wide"><div class="sheet-h"><p class="a">${TENDER} · ${OBJECT}</p><p class="b">Этап 3, 14.08.2025 · ${esc(p.t)}</p><p>Цены с НДС ${rateTxt(p.rate)} — в ставке НДС КП</p><p>Расценки: наши договоры класса «Жильё — комфорт», нижняя граница</p><p>${ipc ? `Приведено к ${MONTH_TXT} по ряду «${esc(SERIES[st.ser].name)}»` : "Без приведения по ИПЦ"}</p>${years}</div></div>
+  <div class="cb wide" style="padding-top:0"><div class="tw"><table class="t"><thead><tr><th>№</th><th>Наименование</th><th>Ед.</th><th class="r">Объём</th><th class="r">Цена КП</th><th class="r">Сумма КП</th><th class="r ours">Наша расценка</th><th class="r ours">Отклонение, %</th><th class="ours">Источник</th>${ipc ? '<th class="r ours">Приведение</th>' : ""}<th class="ours">Комментарий</th></tr></thead><tbody>${body}</tbody></table></div></div></div>`;
+}
+
+/* ===== сборка экрана и блока управления ===== */
+function render() {
+  const sc = st.sc;
+  document.getElementById("page").classList.toggle("w-wide", sc === "offer");
+  document.getElementById("head").innerHTML = sc === "round" ? roundHead() : sc === "offer" ? offerHead() : fileHead();
+  document.getElementById("content").innerHTML = sc === "round" ? roundHtml() : sc === "offer" ? offerHtml() : fileHtml();
+  document.getElementById("basis").innerHTML = basisText();
+  document.getElementById("basis").title = document.getElementById("basis").textContent;
+  document.querySelectorAll("[data-sc]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.sc === sc)));
+  controls();
+}
+function controls() {
+  const file = st.sc === "file", vm = eff();
+  document.querySelectorAll("#vat-sg button").forEach(b => {
+    const on = b.dataset.vm === vm, off = file && b.dataset.vm !== "own";
+    b.setAttribute("aria-pressed", String(on));
+    b.disabled = off;
+    if (off) b.title = HINT_FILE; else b.removeAttribute("title");
+  });
+  const rt = document.getElementById("rate-tr");
+  rt.disabled = vm !== "single";
+  rt.title = file ? HINT_FILE : "";
+  document.getElementById("rate-v").textContent = vm === "single" ? rateTxt(st.rate) : "ставка";
+  const ipOn = !!K();
+  document.querySelectorAll("#ip-sg button").forEach(b => {
+    const isIp = b.dataset.ip === "1";
+    b.setAttribute("aria-pressed", String(isIp ? ipOn : !ipOn));
+    if (isIp) { b.disabled = st.ser < 0; b.title = st.ser < 0 ? "Сначала выберите ряд индексов" : ""; }
+  });
+  document.getElementById("ser-v").textContent = st.ser < 0 ? "Выберите ряд" : SERIES[st.ser].name;
+  document.getElementById("month").value = STAGE_MONTH;
+}
+
+/* выпадающие списки */
+function popup(trId, popId, items, current, pick) {
+  const tr = document.getElementById(trId), pop = document.getElementById(popId);
+  tr.addEventListener("click", () => {
+    const open = pop.hidden;
+    closeAll();
+    if (!open) return;
+    pop.innerHTML = items().map(([k, label]) => `<li role="option" data-k="${k}" aria-selected="${String(k) === String(current())}">${esc(label)}</li>`).join("");
+    pop.hidden = false; tr.setAttribute("aria-expanded", "true");
+  });
+  pop.addEventListener("click", e => { const li = e.target.closest("li"); if (!li) return; pick(li.dataset.k); closeAll(); render(); });
+}
+function closeAll() { document.querySelectorAll(".selpop").forEach(p => (p.hidden = true)); document.querySelectorAll(".seltr").forEach(t => t.setAttribute("aria-expanded", "false")); }
+document.addEventListener("click", e => { if (!e.target.closest(".sel")) closeAll(); });
+popup("rate-tr", "rate-pop", () => RATES.map(r => [r, rateTxt(r)]), () => st.rate, k => { st.rate = Number(k); });
+popup("ser-tr", "ser-pop", () => [[-1, "Выберите ряд"], ...SERIES.map((s, i) => [i, s.name])], () => st.ser, k => { st.ser = Number(k); if (st.ser < 0) st.ipcOn = false; });
+
+/* состояние «Привести» хранится отдельно от выбранного ряда */
+Object.defineProperty(st, "ipc", { get() { return !!this.ipcOn && this.ser >= 0; }, set(v) { this.ipcOn = v; } });
+
+document.querySelectorAll("#vat-sg button").forEach(b => b.addEventListener("click", () => { if (b.disabled) return; st.vm = b.dataset.vm; render(); }));
+document.querySelectorAll("#ip-sg button").forEach(b => b.addEventListener("click", () => { if (b.disabled) return; st.ipc = b.dataset.ip === "1"; render(); }));
+document.querySelectorAll("[data-sc]").forEach(b => b.addEventListener("click", () => { st.sc = b.dataset.sc; localStorage.setItem("mock-screen", st.sc); render(); }));
+document.getElementById("content").addEventListener("click", e => { const a = e.target.closest("[data-go]"); if (a) { e.preventDefault(); st.sc = a.dataset.go; if (a.dataset.pr) st.pr = Number(a.dataset.pr); render(); window.scrollTo(0, 0); } });
+document.getElementById("head").addEventListener("click", e => { const a = e.target.closest("[data-go]"); if (a) { e.preventDefault(); st.sc = a.dataset.go; if (a.dataset.pr) st.pr = Number(a.dataset.pr); render(); } });
+
+/* тема */
+function setTheme(t) { document.documentElement.dataset.theme = t; try { localStorage.setItem("mock-theme", t); } catch (e) {} document.querySelectorAll("[data-th]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.th === t))); }
+document.querySelectorAll("[data-th]").forEach(b => b.addEventListener("click", () => setTheme(b.dataset.th)));
+document.getElementById("theme").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+setTheme(document.documentElement.dataset.theme);
+document.querySelectorAll(".sg button").forEach(b => (b.dataset.t = b.textContent));
+const h = location.hash.slice(1);
+if (["round", "offer", "file"].includes(h)) st.sc = h;
+render();
+
+</script>
+</body></html>

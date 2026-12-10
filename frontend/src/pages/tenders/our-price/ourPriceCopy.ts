@@ -86,9 +86,10 @@ export const VAT_BASE_SAVE_FALLBACK = "Не удалось сохранить б
 export const CHEAPEST_PER_SQM_LABEL = "дешевле всех на м²";
 export const DETAIL_LINK_LABEL = "Разобрать по строкам →";
 
-/** Ставка без хвостовых нулей: «22.00» → «22». Строка, не число. */
-function rateText(rate: Decimal): string {
-  return rate.includes(".") ? rate.replace(/\.?0+$/, "") : rate;
+/** Ставка без хвостовых нулей и с запятой: «22.00» → «22», «16.50» → «16,5». Строка, не число. */
+export function rateText(rate: Decimal): string {
+  const trimmed = rate.includes(".") ? rate.replace(/\.?0+$/, "") : rate;
+  return trimmed.replace(".", ",");
 }
 
 export const VAT_NET_LABEL = "без НДС";
@@ -99,10 +100,7 @@ export function vatShownLabel(rate: Decimal): string {
   return `с НДС ${rateText(rate)} %`;
 }
 
-export const VAT_SWITCH_LABEL = "С НДС по ставке КП";
-export const INFLATION_SWITCH_LABEL = "Привести по ИПЦ";
-export const INFLATION_SERIES_LABEL = "Ряд индексов";
-export const NO_INFLATION_CAPTION = "цены без приведения";
+export const NO_INFLATION_CAPTION = "без приведения";
 export const KP_NOT_ADJUSTED_NOTE = "КП не приводится — он уже в ценах этапа";
 
 /** Подпись приведения: предложение ответа без точки и пояснение, что приводится только история (спека 4а §2.10). */
@@ -111,11 +109,25 @@ export function inflationCaptionOf(sentence: string): string {
 }
 export const RECALC_LABEL = "Пересчитываем цены…";
 
-export const PRICES_CAPTION_NET = "цены без НДС";
-export const PRICES_CAPTION_SHOWN_MIXED = "цены с НДС по ставке каждого КП";
-export function pricesCaptionShown(rate: Decimal): string {
-  return `цены ${vatShownLabel(rate)}`;
+/** Подпись цен под блоком управления (спека tender-controls §3.3): первая половина строки. */
+export const PRICES_CAPTION_NET = "Цены без НДС";
+export const PRICES_CAPTION_SHOWN_MIXED = "Цены с НДС по ставке каждого КП";
+/** Ставка КП: одна ставка у всех участников этапа либо ставка участника в разборе. */
+export function pricesCaptionKp(rate: Decimal): string {
+  return `Цены ${vatShownLabel(rate)} — ставка КП`;
 }
+export function pricesCaptionSingle(rate: Decimal): string {
+  return `Цены ${vatShownLabel(rate)} — единая ставка`;
+}
+/** Файл подрядчику: вид НДС не переключается, файл всегда в базе КП. */
+export const PRICES_CAPTION_FILE = "Цены в ставке НДС КП — как в файле";
+
+/** Подсказки недоступных режимов блока и поля «В ценах» (спека §3.2, §4). */
+export const HINT_BASE_UNKNOWN = "База НДС КП неизвестна";
+export const HINT_NO_BASES = "Ни у одного участника база НДС не известна";
+export const HINT_FILE_ALWAYS_OWN = "Файл подрядчику всегда в ставке НДС его КП";
+export const HINT_MONTH_LOCKED = "Цены приводятся к месяцу этапа";
+export const PRICE_CONTROLS_LABEL = "Параметры цен";
 
 export const ARTICLES_TITLE = "Статьи × участники, ₽ на м² объекта";
 export const ARTICLE_COLUMN_LABEL = "Статья";
@@ -897,8 +909,10 @@ export function zoneQueueHref(chainId: number): string {
  * Подпись цен панели строки. В ставке КП без ставки (база НДС неизвестна) поле «в ставке КП»
  * пусто, и называть такие цифры «без НДС» нельзя: подпись говорит, что базы нет.
  */
-export function priceBasisLabel(view: "net" | "shown", rate: Decimal | null): string {
+export function priceBasisLabel(view: "net" | "shown", rate: Decimal | null, single = false): string {
   if (view === "net") return VAT_NET_LABEL;
+  // «Единая»: и цифры панели, и договоры — в одной ставке, «по ставке КП» к ним не относится.
+  if (single && rate !== null) return `${vatShownLabel(rate)} — единая ставка`;
   return rate === null ? VAT_UNKNOWN_LABEL : `${vatShownLabel(rate)} (договоры — по ставке КП)`;
 }
 
@@ -914,6 +928,15 @@ export const SAVING_LABEL = "Сохраняем…";
 export const AGREED_PLACEHOLDER = "не договаривались";
 export const AGREED_HINT =
   "вписываете вы, GCA это число не меняет. В файл подрядчику идёт договорённое число, если оно есть, иначе наша расценка";
+
+/**
+ * Налоговая подпись крупного числа блока «В файл подрядчику»: число стоит в базе блока, а в книгу
+ * уходит цена в ставке КП, поэтому в режиме «Без НДС» подпись называет обе базы.
+ */
+export function exportAmountVatLabel(basis: "shown" | "net", vatRate: Decimal | null): string {
+  if (basis === "shown" && vatRate !== null) return `${vatShownLabel(vatRate)} — как в файле`;
+  return vatRate === null ? VAT_NET_LABEL : `${VAT_NET_LABEL} · в файле — ${vatShownLabel(vatRate)}`;
+}
 
 /** Подпись поля «Договорились»: единица строки КП и вид цены; единицы нет — без неё. */
 export function agreedLabel(unit: string | null, basis: string): string {

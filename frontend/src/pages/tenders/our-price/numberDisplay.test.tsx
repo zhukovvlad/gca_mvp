@@ -12,6 +12,7 @@ import {
   ourPriceLineViewFixture,
   ourPriceOfferFixture,
   ourPriceRoundFixture,
+  panelPosition,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
@@ -173,8 +174,7 @@ describe("панель строки: числа с длинной дробью",
         roundId={OUR_PRICE_ROUND_ID}
         offerId={OUR_PRICE_OFFER_ID}
         positionItemId={OUR_PRICE_LINE_ID}
-        seriesId={null}
-        vat={vat}
+        position={panelPosition({ vatMode: vat === "net" ? "net" : "own" })}
         vatRate="22"
         onClose={() => {}}
       />
@@ -206,8 +206,7 @@ describe("панель строки: числа с длинной дробью",
         roundId={OUR_PRICE_ROUND_ID}
         offerId={OUR_PRICE_OFFER_ID}
         positionItemId={OUR_PRICE_LINE_ID}
-        seriesId={null}
-        vat="net"
+        position={panelPosition()}
         vatRate="22"
         onClose={() => {}}
       />

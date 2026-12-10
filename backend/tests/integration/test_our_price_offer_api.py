@@ -95,12 +95,14 @@ LINE_KEYS = {
     "target_kind",
     "choice",
     "agreed",
+    "export_agreed",
     "comment_kind",
     "manual_rung",
 }
 PANEL_KEYS = {
     "line", "group_lines", "contracts", "analogs", "excluded", "reference_zones", "reference_links", "parts_reference",
     "vat_dropped", "comment", "analog_columns", "zone_chain", "rule",
+    "single_rate",
 }
 TOLERANCE = D("1e-20")
 
@@ -372,6 +374,7 @@ class TestOfferHeader:
             "categories",
             "node_totals",
             "lines",
+            "vat_options",
         }
         assert body["tender"] == round_body["tender"]
         assert body["round"] == round_body["round"]
@@ -1995,6 +1998,110 @@ class TestInflation:
         body = _ok(member_client, stage.tender, rnd, part, inflation_series_id=series_id)
 
         assert _breakdown_part(panel["line"]) == _line_of(body, item)
+
+
+# ---------------------------------------------------------------------------
+#  Список ставок и месяц этапа в разборе (спека экранов тендера §2.3, §2.6)
+# ---------------------------------------------------------------------------
+
+
+def _vat_stage(stage_, bases):
+    stage_.history(D("100"))
+    rnd = stage_.round()
+    parts = []
+    for index, base in enumerate(bases):
+        part = stage_.participant(rnd, f"Подрядчик {index}", vat=base)
+        stage_.kp(part, D("144"))
+        parts.append(part)
+    return rnd, parts
+
+
+class TestStageVatOptionsInTheBreakdown:
+    @pytest.mark.parametrize(
+        ("bases", "rates", "preselected"),
+        [
+            ([D("20"), D("22"), D("22")], [D("20"), D("22")], D("22")),
+            ([D("20"), D("22")], [D("20"), D("22")], D("22")),
+            ([D("20"), D("20"), D("22")], [D("20"), D("22")], D("20")),
+            ([None, D("20")], [D("20")], D("20")),
+            ([None, None], [], None),
+        ],
+    )
+    def test_rates_and_preselected_are_the_same_on_the_round_and_on_every_participant(
+        self, member_client, stage, bases, rates, preselected
+    ):
+        rnd, parts = _vat_stage(stage, bases)
+
+        round_options = _round_ok(member_client, stage.tender, rnd)["vat_options"]
+
+        assert [D(rate) for rate in round_options["rates"]] == rates
+        assert (None if round_options["preselected"] is None else D(round_options["preselected"])) == preselected
+        for part in parts:
+            options = _ok(member_client, stage.tender, rnd, part)["vat_options"]
+            assert options["rates"] == round_options["rates"]
+            assert options["preselected"] == round_options["preselected"]
+            assert options["single_rate"] is None
+
+    def test_the_breakdown_keeps_the_single_rate_it_was_counted_in(self, member_client, stage):
+        rnd, parts = _vat_stage(stage, [D("20"), D("22")])
+
+        options = _ok(member_client, stage.tender, rnd, parts[0], single_rate="22")["vat_options"]
+
+        assert D(options["single_rate"]) == D("22")
+        assert [D(rate) for rate in options["rates"]] == [D("20"), D("22")]
+
+    def test_the_breakdown_of_a_participant_without_a_base_still_lists_the_stage_rates(self, member_client, stage):
+        rnd, parts = _vat_stage(stage, [None, D("20")])
+
+        options = _ok(member_client, stage.tender, rnd, parts[0])["vat_options"]
+
+        assert [D(rate) for rate in options["rates"]] == [D("20")]
+
+    def test_statement_count_does_not_grow_with_participants(self, member_client, stage, db_session):
+        rnd, parts = _vat_stage(stage, [D("20"), D("22")])
+        with count_statements(db_session) as small:
+            assert _get(member_client, stage.tender, rnd, parts[0]).status_code == 200
+
+        for index in range(3):
+            extra = stage.participant(rnd, f"Подрядчик {index}Я", vat=D("22"))
+            stage.kp(extra, D("144"))
+        with count_statements(db_session) as large:
+            body = _ok(member_client, stage.tender, rnd, parts[0])
+
+        assert len(_round_ok(member_client, stage.tender, rnd)["participants"]) == 5
+        assert body["vat_options"]["rates"]
+        assert len(small) == len(large)
+
+
+class TestBreakdownTargetMonth:
+    def test_the_month_is_the_same_as_on_the_round_with_and_without_a_series(self, member_client, stage, db_session):
+        rnd, parts = _vat_stage(stage, [D("20")])
+        series_id = fx.series_with_years(db_session, SERIES_NAME, FULL_YEARS)
+
+        plain = _ok(member_client, stage.tender, rnd, parts[0])
+        with_series = _ok(member_client, stage.tender, rnd, parts[0], inflation_series_id=series_id)
+
+        assert plain["round"]["target_month"] == "2026-08"
+        assert with_series["round"]["target_month"] == with_series["inflation"]["target_month"] == "2026-08"
+        assert plain["round"] == _round_ok(member_client, stage.tender, rnd)["round"]
+
+    def test_without_held_on_it_is_the_latest_preparation_month_and_without_both_null(self, member_client, stage):
+        stage.history(D("100"))
+        rnd = stage.round(held_on=None)
+        late = stage.participant(rnd, "Подрядчик А", prepared=dt.date(2026, 5, 20))
+        stage.kp(late, D("144"))
+        early = stage.participant(rnd, "Подрядчик Б", prepared=dt.date(2026, 3, 5))
+        stage.kp(early, D("144"))
+
+        assert _ok(member_client, stage.tender, rnd, early)["round"]["target_month"] == "2026-05"
+
+        bare = stage.round(held_on=None)
+        lone = stage.participant(bare, "Подрядчик В", prepared=None)
+        stage.kp(lone, D("144"))
+        response = _get(member_client, stage.tender, bare, lone)
+
+        assert response.status_code == 200
+        assert _json(response)["round"]["target_month"] is None
 
 
 # ---------------------------------------------------------------------------

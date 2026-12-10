@@ -33,6 +33,7 @@ from crud import stage_summary as crud_stage_summary
 from crud import tender_awards as crud_tender_awards
 from crud import tenders as crud_tenders
 from crud.common import DomainError
+from crud.comparison import validate_single_rate
 from database import get_db, get_session_factory
 from models import ImportJob, ImportJobStatus, Tender, User, UserRole
 from responses import XLSX_MEDIA_TYPE, decimal_json, safe_filename_part, xlsx_response
@@ -158,26 +159,32 @@ def stage_summary(tender_id: int, offers: list[int] = Query(default=[]), db: Ses
 
 @router.get("/{tender_id}/rounds/{round_id}/our-price")
 def our_price_round(tender_id: int, round_id: int,
-                    inflation_series_id: int | None = Query(default=None), db: Session = Depends(get_db)):
+                    inflation_series_id: int | None = Query(default=None),
+                    single_rate: Decimal | None = Query(default=None), db: Session = Depends(get_db)):
     """Экран этапа «Против нашей цены» (спека 4а §2.12): участники этапа против
     последних смет договоров других объектов. Только чтение, `member` читает —
     права несёт `get_current_user` маршрутизатора. Отказы приведения по ИПЦ
-    уезжают кодированным `detail` через `raise_domain_error`."""
+    уезжают кодированным `detail` через `raise_domain_error`. `single_rate` — единая ставка показа
+    (спека экранов тендера §2.1): границы 0…100, как у сравнения, иначе 400."""
     try:
+        validate_single_rate(single_rate)
         return decimal_json(crud_our_price.build_round_view(
-            db, tender_id, round_id, inflation_series_id=inflation_series_id))
+            db, tender_id, round_id, inflation_series_id=inflation_series_id, single_rate=single_rate))
     except DomainError as e:
         raise_domain_error(e)
 
 
 @router.get("/{tender_id}/rounds/{round_id}/our-price/offers/{offer_id}")
 def our_price_offer(tender_id: int, round_id: int, offer_id: int,
-                    inflation_series_id: int | None = Query(default=None), db: Session = Depends(get_db)):
+                    inflation_series_id: int | None = Query(default=None),
+                    single_rate: Decimal | None = Query(default=None), db: Session = Depends(get_db)):
     """Разбор участника «Против нашей цены» (спека 4а §2.12, §2.14): все строки его
     КП и суммы статей. Только чтение, `member` читает. Участник без сметы — 404."""
     try:
+        validate_single_rate(single_rate)
         return decimal_json(crud_our_price.build_offer_view(
-            db, tender_id, round_id, offer_id, inflation_series_id=inflation_series_id))
+            db, tender_id, round_id, offer_id, inflation_series_id=inflation_series_id,
+            single_rate=single_rate))
     except DomainError as e:
         raise_domain_error(e)
 
@@ -186,16 +193,17 @@ def our_price_offer(tender_id: int, round_id: int, offer_id: int,
 def our_price_line(tender_id: int, round_id: int, offer_id: int, position_item_id: int,
                    level: str | None = Query(default=None), scope: str | None = Query(default=None),
                    inflation_series_id: int | None = Query(default=None), ignore: str | None = Query(default=None),
-                   db: Session = Depends(get_db)):
+                   single_rate: Decimal | None = Query(default=None), db: Session = Depends(get_db)):
     """Панель строки и предпросмотр ступени (спека 4а §2.5, §2.12). `level` и `scope`
     разбираются как строки: неполная пара, неизвестное значение и недоступная строке
     ступень дают один код `unknown_rung` (422), а не валидационную форму FastAPI. `ignore` — правило
     подбора пользователя, главные параметры через запятую (спека А12 §2): разбирается на сервере, любой
     отказ — `rule_not_applicable` (422)."""
     try:
+        validate_single_rate(single_rate)
         return decimal_json(crud_our_price.build_line_view(
             db, tender_id, round_id, offer_id, position_item_id, level=level, scope=scope,
-            inflation_series_id=inflation_series_id, ignore=ignore))
+            inflation_series_id=inflation_series_id, ignore=ignore, single_rate=single_rate))
     except DomainError as e:
         raise_domain_error(e)
 
@@ -252,14 +260,16 @@ _LINE = "/{tender_id}/rounds/{round_id}/our-price/offers/{offer_id}/lines/{posit
 @router.get(_LINE + "/reference-search")
 def search_line_reference(tender_id: int, round_id: int, offer_id: int, position_item_id: int,
                           q: str = Query(default=""), units: Literal["all", "kp"] = Query(default="all"),
-                          inflation_series_id: int | None = Query(default=None), db: Session = Depends(get_db)):
+                          inflation_series_id: int | None = Query(default=None),
+                          single_rate: Decimal | None = Query(default=None), db: Session = Depends(get_db)):
     """Поиск справочных строк договоров по словам из панели строки (спека справочных аналогов §2.12):
     только чтение, читает любой вошедший. Система — 422 `reference_not_applicable`, плохой запрос — 422
     `search_query_invalid`."""
     try:
+        validate_single_rate(single_rate)
         return decimal_json(crud_reference_search.search_reference(
             db, tender_id, round_id, offer_id, position_item_id, q=q, units=units,
-            inflation_series_id=inflation_series_id))
+            inflation_series_id=inflation_series_id, single_rate=single_rate))
     except DomainError as e:
         raise_domain_error(e)
 

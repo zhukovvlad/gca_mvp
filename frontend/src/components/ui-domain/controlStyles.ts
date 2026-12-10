@@ -65,12 +65,21 @@ export const SEGMENTED_GROUP_CLASS = "inline-flex overflow-hidden rounded-lg bor
  * `Button` `disabled:pointer-events-none` — стрелка и немая подсказка `title`
  * недоступного сегмента; `disabled:pointer-events-auto` возвращает их, а клик по
  * нативно `disabled` кнопке всё равно не срабатывает.
+ *
+ * Ширина не прыгает от нажатия (техдолг 79): нажатый сегмент жирный (`font-semibold`),
+ * и без страховки кнопка расширялась бы при выборе. Невидимая жирная копия подписи —
+ * `after:content-[attr(data-label)]` — стоит ПОД видимой (`flex-col`, `after:h-0`), и
+ * ширина кнопки всегда равна бо́льшей из двух. Горизонтальный `inline-flex` с `gap`
+ * поставил бы копию в ряд и прибавил ширину, поэтому колонка и `gap-0`. Каждый сегмент
+ * с этим классом обязан нести `data-label` — текст кнопки.
  */
 export const SEGMENTED_ITEM_CLASS =
   "cursor-pointer rounded-none border-l border-l-border-subtle bg-surface text-fg-secondary first:border-l-0 " +
   "enabled:hover:bg-surface-sunken enabled:hover:text-fg dark:enabled:hover:bg-surface-sunken " +
   "disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-fg-muted disabled:opacity-100 " +
-  "disabled:pointer-events-auto";
+  "disabled:pointer-events-auto " +
+  "flex-col gap-0 after:content-[attr(data-label)] after:block after:h-0 after:overflow-hidden " +
+  "after:invisible after:font-semibold";
 
 /**
  * Нажатый сегмент — ТЁМНАЯ заливка `--action`, а не светло-зелёная `accent-soft`.

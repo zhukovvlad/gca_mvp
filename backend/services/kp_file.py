@@ -128,6 +128,8 @@ class FileHeader:
     inflation_series: str | None
     inflation_target_month: str | None
     filename: str
+    #: Месяц этапа `ГГГГ-ММ` независимо от ряда (спека экранов тендера §2.7); только предпросмотр, в XLSX не пишется.
+    target_month: str | None = None
 
 
 @dataclass(frozen=True)
@@ -159,6 +161,8 @@ class FileContext:
     #: договора («ошибка в цене» или тендерная отметка ключа формы строки КП; спека «Не аналог» §6 п. 4); признак
     #: считает `crud.our_price._target_excluded`, ядро его не вычисляет.
     excluded_targets: frozenset[int] = frozenset()
+    #: Месяц этапа (`held_on`, иначе самая поздняя дата подготовки КП); `None` — цели нет.
+    target_month: YearMonth | None = None
 
 
 # --- вход комментария ---------------------------------------------------------------------
@@ -471,5 +475,6 @@ def build_header(context: FileContext, rows: Sequence[FileSection | FileLine]) -
         inflation_years=years,
         inflation_series=plan.series_name if plan is not None else None,
         inflation_target_month=plan.target_month if plan is not None else None,
+        target_month=None if context.target_month is None else f"{context.target_month.year:04d}-{context.target_month.month:02d}",
         filename=f"КП {contractor} этап {context.stage_number} — наши расценки {context.exported_on:%Y-%m-%d}.xlsx",
     )

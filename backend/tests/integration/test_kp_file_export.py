@@ -67,6 +67,7 @@ HEADER_KEYS = {
     "exported_on",
     "inflation_series",
     "inflation_target_month",
+    "target_month",
 }
 SECTION_KEYS = {"kind", "number", "title"}
 LINE_KEYS = {
@@ -311,6 +312,105 @@ def _table(content: bytes):
     rows = [[cell.value for cell in row] for row in ws.iter_rows()]
     start = next(index for index, row in enumerate(rows) if row[0] == "№")
     return rows[start], rows[start + 1 :], ws
+
+
+def _book_dump(content: bytes, stage) -> dict[str, dict[str, object]]:
+    """Все листы книги: лист -> адрес ячейки -> значение или формула (`openpyxl` без `data_only`).
+    Название тендера и объекта, номера объектов и договоров истории (из фабрики) и дата выгрузки (сегодня)
+    заменены метками."""
+    swaps = {
+        stage.tender.title: "<тендер>",
+        stage.tender.object.title: "<объект>",
+        dt.date.today().strftime("%d.%m.%Y"): "<дата>",
+    }
+    dump: dict[str, dict[str, object]] = {}
+    for sheet in load_workbook(io.BytesIO(content)).worksheets:
+        cells: dict[str, object] = {}
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.value is None:
+                    continue
+                value = cell.value
+                if isinstance(value, str):
+                    for old, new in swaps.items():
+                        value = value.replace(old, new)
+                    # номер объекта и договора истории даёт счётчик фабрики, от порядка тестов он зависит
+                    value = re.sub(r"ГП-\d+", "ГП-N", re.sub(r"Объект \d+", "Объект N", value))
+                cells[cell.coordinate] = value
+        dump[sheet.title] = cells
+    return dump
+
+
+#: Книга `_file_scene`, выпущенная логикой до поля `target_month` (содержимое листов записано как есть).
+EXPECTED_BOOK: dict[str, dict[str, object]] = {'Наши расценки': {'A1': 'Тендер: <тендер> · Объект: <объект>',
+                   'A2': 'Этап 1 от 10.08.2026',
+                   'A3': 'Участник: Подрядчик А',
+                   'A4': 'Дата выгрузки: <дата>',
+                   'A5': 'Цены КП и наши расценки — с НДС 20 % (база НДС этого КП)',
+                   'A6': 'Цены договоров пересчитаны в базу НДС этого КП — с НДС 20 %',
+                   'A7': 'Ценовой уровень: номинальный, без приведения',
+                   'A9': '№',
+                   'B9': 'Наименование',
+                   'C9': 'Ед.',
+                   'D9': 'Кол-во',
+                   'E9': 'Цена за ед.',
+                   'F9': 'Стоимость',
+                   'G9': 'Наша расценка за ед.',
+                   'H9': 'Отклонение, %',
+                   'I9': 'Источник',
+                   'J9': 'Комментарий',
+                   'A10': '1',
+                   'B10': 'Раздел 1',
+                   'A11': '1.1',
+                   'B11': 'Работа 9',
+                   'C11': 'Кв. метр',
+                   'D11': 10,
+                   'E11': 180,
+                   'F11': 1800,
+                   'G11': 120,
+                   'H11': 50,
+                   'I11': 'Объект N, договор № ГП-N, 2025 г.: 120,00 ₽ за Кв. метр с НДС 20 %',
+                   'J11': 'Ваша цена — 180,00 ₽ за Кв. метр с НДС 20 %. В нашем договоре по объекту Объект '
+                          'N, 2025 г., эта работа стоила 120,00 ₽ за Кв. метр с НДС 20 %. Просим снизить до '
+                          '120,00 ₽ или обосновать разницу.',
+                   'A12': '1.2',
+                   'B12': 'Работа 10',
+                   'C12': 'Кв. метр',
+                   'D12': 5,
+                   'E12': 240,
+                   'F12': 1200,
+                   'G12': 96,
+                   'H12': 150,
+                   'I12': 'Договорились 01.10.2026',
+                   'J12': 'Согласовано: 96,00 ₽ за Кв. метр с НДС 20 %. Просим отразить в следующей редакции '
+                          'КП.',
+                   'A13': '1.3',
+                   'B13': 'Работа 11',
+                   'C13': 'Кв. метр',
+                   'D13': 4,
+                   'E13': 210,
+                   'F13': 840,
+                   'G13': 120,
+                   'H13': 75,
+                   'I13': 'Объект N, договор № ГП-N, 2025 г.: 120,00 ₽ за Кв. метр с НДС 20 %',
+                   'J13': "'=1+1",
+                   'A14': '2',
+                   'B14': 'Раздел 2',
+                   'A15': '2.1',
+                   'B15': 'Работа 7',
+                   'C15': 'Кв. метр',
+                   'D15': 10,
+                   'E15': 120,
+                   'F15': 1200,
+                   'G15': 120,
+                   'H15': 0,
+                   'I15': 'Объект N, договор № ГП-N, 2025 г.: 120,00 ₽ за Кв. метр с НДС 20 %',
+                   'A16': '2.2',
+                   'B16': 'Работа 8',
+                   'C16': 'Кв. метр',
+                   'D16': 10,
+                   'E16': 50,
+                   'F16': 500}}
 
 
 def _num(cell) -> Decimal | None:
@@ -952,6 +1052,28 @@ class TestPreviewEqualsTheFile:
 
 
 class TestInflation:
+    def test_the_header_names_the_month_of_the_stage_with_and_without_a_series(self, member_client, stage, db_session):
+        rnd, part, _, series_id = _inflation_scene(stage, db_session, "ok")
+
+        nominal = _preview(member_client, stage, rnd, part)["header"]
+        reduced = _preview(member_client, stage, rnd, part, inflation_series_id=series_id)["header"]
+
+        assert nominal["inflation_target_month"] is None
+        assert nominal["target_month"] == "2026-08"
+        assert reduced["inflation_target_month"] == reduced["target_month"] == "2026-08"
+
+    def test_the_month_of_a_stage_without_a_date_is_the_latest_preparation_month_or_null(self, member_client, stage):
+        stage.history(D("100"))
+        rnd = stage.round(held_on=None)
+        part = stage.participant(rnd, "Подрядчик А", vat=D("0"), prepared=dt.date(2026, 4, 3))
+        stage.kp(part, D("120"))
+        bare = stage.round(held_on=None)
+        lone = stage.participant(bare, "Подрядчик Б", vat=D("0"), prepared=None)
+        stage.kp(lone, D("120"))
+
+        assert _preview(member_client, stage, rnd, part)["header"]["target_month"] == "2026-04"
+        assert _preview(member_client, stage, bare, lone)["header"]["target_month"] is None
+
     def test_the_block_names_the_series_the_month_and_the_years_of_the_source_contract(
         self, member_client, stage, db_session
     ):
@@ -1271,6 +1393,18 @@ class TestSentFiles:
 
         assert len(mine) == len(theirs) == 1
         assert mine[0]["id"] != theirs[0]["id"]
+
+    def test_the_book_of_the_file_keeps_every_value_and_formula_of_the_release_before_the_month_field(
+        self, member_client, stage, db_session, world, factories
+    ):
+        """Спека экранов тендера §2.7: файл не меняется. Ожидание — содержимое листов книги, выпущенной
+        логикой до поля `target_month` на той же сцене; книги сравниваются по значениям и формулам
+        ячеек, не по байтам (две независимо выпущенные книги различаются метаданными)."""
+        scene = _file_scene(stage, db_session, world, factories)
+
+        content = _export_ok(member_client, stage, scene.rnd, scene.part).content
+
+        assert _book_dump(content, stage) == EXPECTED_BOOK
 
     def test_the_download_is_the_same_bytes_as_the_post_under_the_recorded_name(
         self, member_client, stage, db_session, world, factories

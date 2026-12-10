@@ -92,6 +92,7 @@ import type {
   WorkType,
   ZoneChainInfo,
 } from "@/types/domain";
+import type { Position } from "@/pages/tenders/our-price/ourPriceScreen";
 
 export const sampleAdminUsers: AdminUser[] = [
   { id: 1, email: "a.petrov@example.com", role: "admin", is_active: true, created_at: "2026-08-01T10:00:00Z" },
@@ -2890,15 +2891,49 @@ function ourPriceCell(perSqm: MoneyPair | null): OurPriceCell {
   };
 }
 
-/** Ответ экрана этапа: три участника (КП с базой, КП без сметы, КП с неизвестной базой). */
+/**
+ * Пара «нетто → в ставке» для фикстуры единой ставки: в тесте `shown` считается обычным числом, сервер
+ * считает точно (деньги клиента — только выбор поля пары). Без ставки — `shown` по умолчанию (ставка КП).
+ */
+function pairAt(net: string, shownByDefault: string, singleRate: string | null): MoneyPair {
+  if (singleRate === null) return pair(net, shownByDefault);
+  const shown = (Math.round(Number(net) * (100 + Number(singleRate))) / 100).toString();
+  return pair(net, shown);
+}
+
+/**
+ * Ответ экрана этапа: три участника (КП с базой, КП без сметы, КП с неизвестной базой).
+ * `singleRate` — единая ставка запроса (эхо `vat_options.single_rate` как пришла): цифры участника с
+ * базой, вилка и история отвечают в ней. `rates` — варианты «Единой ставки» этапа (по умолчанию база
+ * участника А); `targetMonth` — месяц этапа.
+ */
 export function ourPriceRoundFixture(
-  opts: { inProgress?: number; withInflation?: boolean; stageNo?: number } = {}
+  opts: {
+    inProgress?: number;
+    withInflation?: boolean;
+    stageNo?: number;
+    singleRate?: string | null;
+    rates?: string[];
+    targetMonth?: string | null;
+  } = {}
 ): OurPriceRound {
-  const perSqmA = pair("110000", "134200");
+  const singleRate = opts.singleRate ?? null;
+  const rates = opts.rates ?? ["22.00"];
+  const perSqmA = pairAt("110000", "134200", singleRate);
+  const fork: OurPriceFork = {
+    min: pairAt("90000", "109800", singleRate),
+    max: pairAt("130000", "158600", singleRate),
+  };
+  const cell = (perSqm: MoneyPair | null): OurPriceCell => ({
+    per_sqm: perSqm,
+    whole: perSqm === null ? null : pairAt("500000.00", "610000.00", singleRate),
+    unit_mismatch_lines: 0,
+    ours_class_per_sqm: perSqm === null ? null : fork,
+  });
   const cells = [
-    { offer_id: 7001, ...ourPriceCell(perSqmA) },
-    { offer_id: 7002, ...ourPriceCell(null) },
-    { offer_id: 7003, ...ourPriceCell(null) },
+    { offer_id: 7001, ...cell(perSqmA) },
+    { offer_id: 7002, ...cell(null) },
+    { offer_id: 7003, ...cell(null) },
   ];
   return {
     tender: {
@@ -2907,8 +2942,15 @@ export function ourPriceRoundFixture(
       object: { id: 21, title: "Объект Т", area_total_sp: "5000" },
       rate_class: { id: 2, title: "Класс 2" },
     },
-    round: { id: OUR_PRICE_ROUND_ID, stage_no: opts.stageNo ?? 3, label: null, held_on: "2026-03-10" },
+    round: {
+      id: OUR_PRICE_ROUND_ID,
+      stage_no: opts.stageNo ?? 3,
+      label: null,
+      held_on: "2026-03-10",
+      target_month: opts.targetMonth === undefined ? "2026-03" : opts.targetMonth,
+    },
     progress: ourPriceProgress(opts.inProgress ?? 0),
+    vat_options: { rates, preselected: rates.length === 0 ? null : rates[rates.length - 1], single_rate: singleRate },
     history: {
       contracts: [
         {
@@ -2921,8 +2963,8 @@ export function ourPriceRoundFixture(
           area: "4000",
         },
       ],
-      shown_rate: null,
-      per_sqm: [{ contract_id: 101, net: "100000", shown: null }],
+      shown_rate: singleRate,
+      per_sqm: [{ contract_id: 101, net: "100000", shown: singleRate === null ? null : pairAt("100000", "", singleRate).shown }],
     },
     ...(opts.withInflation ? { inflation: ourPriceInflation() } : {}),
     participants: [
@@ -2972,7 +3014,7 @@ export function ourPriceRoundFixture(
         code: "01",
         title: "Статья 1",
         sort_order: 1,
-        ours_class_per_sqm: OUR_PRICE_FORK,
+        ours_class_per_sqm: fork,
         cells,
       },
     ],
@@ -2981,7 +3023,7 @@ export function ourPriceRoundFixture(
       code: null,
       title: "Итого на м² объекта",
       sort_order: null,
-      ours_class_per_sqm: OUR_PRICE_FORK,
+      ours_class_per_sqm: fork,
       cells,
     },
   };
@@ -3119,6 +3161,11 @@ export function ourPriceLineFixture(overrides: Partial<OurPriceLine> = {}): OurP
     target_kind: "lowest",
     choice: null,
     agreed: null,
+    // Решение в ставке КП: без явного значения повторяет `agreed` (ставка показа равна ставке КП).
+    export_agreed:
+      overrides.agreed === undefined || overrides.agreed === null
+        ? null
+        : { net: overrides.agreed.net, shown: overrides.agreed.shown },
     comment_kind: null,
     manual_rung: null,
     file_ours: pair("1000", "1220"),
@@ -3129,14 +3176,34 @@ export function ourPriceLineFixture(overrides: Partial<OurPriceLine> = {}): OurP
 
 /** Разбор участника 7001; `inProgress` — число строк, которые каталог ещё разбирает. */
 export function ourPriceOfferFixture(
-  opts: { inProgress?: number; withInflation?: boolean; lineState?: OurPriceLineState } = {}
+  opts: {
+    inProgress?: number;
+    withInflation?: boolean;
+    lineState?: OurPriceLineState;
+    singleRate?: string | null;
+    rates?: string[];
+    targetMonth?: string | null;
+  } = {}
 ): OurPriceOffer {
-  const round = ourPriceRoundFixture({ inProgress: opts.inProgress, withInflation: opts.withInflation });
-  const cell = ourPriceCell(round.participants[0].per_sqm);
+  const round = ourPriceRoundFixture({
+    inProgress: opts.inProgress,
+    withInflation: opts.withInflation,
+    singleRate: opts.singleRate,
+    rates: opts.rates,
+    targetMonth: opts.targetMonth,
+  });
+  const first = round.articles[0].cells[0];
+  const cell: OurPriceCell = {
+    per_sqm: first.per_sqm,
+    whole: first.whole,
+    unit_mismatch_lines: first.unit_mismatch_lines,
+    ours_class_per_sqm: first.ours_class_per_sqm,
+  };
   return {
     tender: round.tender,
     round: round.round,
     progress: round.progress,
+    vat_options: round.vat_options,
     history: round.history,
     ...(round.inflation ? { inflation: round.inflation } : {}),
     participants: [round.participants[0]],
@@ -3334,7 +3401,12 @@ export function ourPriceTreeOfferFixture(): OurPriceOffer {
 
 /** Панель строки: договоры выбранной ступени (без `rung` — автоматической). */
 export function ourPriceLineViewFixture(
-  opts: { lineState?: OurPriceLineState; rung?: { level: RungLevel; scope: RungScope } | null } = {}
+  opts: {
+    lineState?: OurPriceLineState;
+    rung?: { level: RungLevel; scope: RungScope } | null;
+    /** Эхо единой ставки запроса, как пришла. */
+    singleRate?: string | null;
+  } = {}
 ): OurPriceLineView {
   const rung = opts.rung ?? null;
   return {
@@ -3373,6 +3445,7 @@ export function ourPriceLineViewFixture(
     zone_chain: null,
     comment: { kind: "template", text: KP_FILE_TEMPLATE_TEXT, template_text: KP_FILE_TEMPLATE_TEXT },
     rule: null,
+    single_rate: opts.singleRate ?? null,
   };
 }
 
@@ -3677,6 +3750,14 @@ export function agreedFixture(overrides: Partial<NonNullable<OurPriceLine["agree
   };
 }
 
+/**
+ * Положение экрана, с которым открывают панель строки (`LineSheet`): по умолчанию «Без НДС», без единой
+ * ставки и без ряда. `own` — «Своя ставка», `single` — «Единая» (ставка — `singleRate`).
+ */
+export function panelPosition(overrides: Partial<Position> = {}): Position {
+  return { vatMode: "net", singleRate: null, seriesId: null, adjust: false, ...overrides };
+}
+
 /** Предпросмотр: глава, строка со своим комментарием, строка в разборе, строка без цены. */
 export function kpFilePreviewFixture(opts: { withInflation?: boolean } = {}): KpFilePreview {
   const withInflation = opts.withInflation ?? true;
@@ -3712,6 +3793,7 @@ export function kpFilePreviewFixture(opts: { withInflation?: boolean } = {}): Kp
       exported_on: "15.03.2026",
       inflation_series: withInflation ? "Ряд А" : null,
       inflation_target_month: withInflation ? "2026-03" : null,
+      target_month: "2026-03",
     },
     columns,
     rows: [
@@ -3807,6 +3889,8 @@ export function refRowFixture(overrides: Partial<RefRow> = {}): RefRow {
     needs_conversion: false,
     conversion: null,
     kp_unit_nominal: null,
+    export_nominal: overrides.nominal ?? pair("8372.92", "10215.96"),
+    export_kp_unit_nominal: overrides.kp_unit_nominal ?? null,
     no_conversion_reason: null,
     kp_unit_price: pair("8372.92", "10215.96"),
     deviation_pct: "182.4",
@@ -3917,7 +4001,7 @@ export function referenceSearchFixture(
   rows: ReferenceSearchRow[],
   overrides: Partial<ReferenceSearchResult> = {}
 ): ReferenceSearchResult {
-  return { rows, total_lines: rows.length, truncated: false, ...overrides };
+  return { rows, total_lines: rows.length, truncated: false, single_rate: null, ...overrides };
 }
 
 /** Действующая справочная цель строки: по умолчанию из поиска, без пересчёта, подсказок нет. */
@@ -4392,7 +4476,12 @@ export const sampleContractLineOrigin: NonNullable<ContractLine["origin"]> = {
   unit: "Кв. метр",
   price: "3264.11",
   contractor_title: "ООО «Альфа Строй»",
-  tender: { id: 5, tender_number: "101-ТУ", title: "Генеральный подряд" },
+  tender: {
+    id: 5,
+    tender_number: "101-ТУ",
+    title: "Генеральный подряд",
+    object: { id: 10, title: "ЖК Северный" },
+  },
   round: { id: 8, stage_no: 2 },
   offer_id: 31,
   kp_rate: "22",
