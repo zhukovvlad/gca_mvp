@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -66,7 +66,7 @@ from services.family_change import (
     lock_and_recheck_suggestion_state,
     request_family_change,
 )
-from services.family_waves import WAVE_POLICY_VERSION, launch_wave, plan_wave
+from services.family_waves import WAVE_POLICY_VERSION, ApprovedEntry, launch_wave, plan_wave
 from services.semantic_cost import RESERVE_FORMULA_VERSION, event_cap_from, tariffs_from
 from services.semantic_privacy import PrivacyDictionary, build_privacy_dictionary, find_privacy_matches
 from services.semantic_reconcile import (
@@ -75,6 +75,7 @@ from services.semantic_reconcile import (
     Fingerprint,
     ReconcileReport,
     estimate_enqueue,
+    estimate_enqueue_full,
     families_awaiting_schema,
     get_or_create_held_batch,
     reconcile_family_schemas,
@@ -736,8 +737,12 @@ def _preview_and_pairs(
     *,
     family_ids: Sequence[int] = (),
     kinds: frozenset[SemanticJobKind] = ALL_RECONCILE_KINDS,
-) -> tuple[Preview, list[Fingerprint]]:
-    pairs, reserve, cached = estimate_enqueue(db, context_ids, family_ids, kinds=kinds)
+) -> tuple[Preview, list[Fingerprint], Mapping[int, str]]:
+    """Предпросмотр, его пары и отпечатки подсказок применимых контекстов (ревизия единицы
+    записывает по ним разрешения отложенных строк, спека охвата §5). Хэш предпросмотра зависит
+    только от пар, сумм и тарифов."""
+    estimate = estimate_enqueue_full(db, context_ids, family_ids, kinds=kinds)
+    pairs, reserve, cached = estimate.pairs, estimate.reserve_usd, estimate.cached_usd
     canonical = json.dumps(
         {
             "fingerprints": [fingerprint.as_dict() for fingerprint in pairs],
@@ -756,7 +761,7 @@ def _preview_and_pairs(
         expected_cached_usd=cached,
         preview_hash=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
     )
-    return preview, pairs
+    return preview, pairs, estimate.suggestion_request_hashes
 
 
 def _preview_of(db: Session, context_ids: Sequence[int]) -> Preview:
@@ -812,19 +817,22 @@ def preview_unit_reask(db: Session, *, unit_id: int | None) -> Preview:
 def confirm_unit_reask(
     db: Session, *, unit_id: int | None, preview_hash: str, actor_id: int
 ) -> ReconcileReport:
-    """«Ревизия единицы» (спека пересмотра §6.6): после проверки хэша предпросмотра заводит
-    волну `kind = revision` сразу `running` и запускает её `launch_wave` (источник `unit_reask`).
-    Исполненное сверяется с подтверждённым до коммита: поставленные отпечатки обязаны входить в
-    отпечатки предпросмотра (правка справочника между проверкой хэша и сверкой), а список
-    отложенных контекстов — быть пуст (контекст держит другая транзакция; тик доспросил бы его
-    по уже изменившемуся отпечатку). Иначе `preview_changed`, и `_deciding` откатывает всё.
-    Задание, появившееся после проверки хэша, ревизия присоединяет (`attached`), это не отказ."""
+    """«Ревизия единицы» (спека пересмотра §6.6, охвата §5): после проверки хэша предпросмотра
+    заводит волну `kind = revision` сразу `running` и запускает её `launch_wave` (источник
+    `unit_reask`). Строка, занятая другой транзакцией, не отказ: она остаётся в отложенных, а
+    `approved_hashes` хранит её разрешения: `hash` — отпечаток подсказки из той же проверки хэша,
+    `paid` — пара `(контекст, hash)` входит в пары оценки. Разрешения пишутся до запуска: сверка
+    запуска сверяет с ними исполненное, и любое нарушение (отпечаток не равен `hash` или записи нет,
+    поставленное вне пар) снимает строку и считается в `released_count` — подтверждение при этом
+    отвечает `preview_changed`, и `_deciding` откатывает всё (правка справочника между проверкой
+    хэша и сверкой). Задание, появившееся после проверки хэша с тем же отпечатком, ревизия
+    присоединяет (`attached`), это не отказ."""
     context_ids = _unit_context_ids(db, unit_id)
-    preview, pairs = _preview_and_pairs(db, context_ids, kinds=_SUGGESTIONS_ONLY)
+    preview, pairs, request_hashes = _preview_and_pairs(db, context_ids, kinds=_SUGGESTIONS_ONLY)
     if preview.preview_hash != preview_hash:
         raise DecisionConflict(CODE_PREVIEW_CHANGED)
-    approved = {
-        (fingerprint.context_id, fingerprint.request_hash)
+    paid = {
+        fingerprint.context_id
         for fingerprint in pairs
         if SemanticJobKind(fingerprint.kind) == SemanticJobKind.family_suggestion
     }
@@ -838,9 +846,14 @@ def confirm_unit_reask(
     # Волна ещё не в сессии: план читает базу, и автосброс не должен записать её раньше,
     # чем `launch_wave` проставит `started_at` и исходы (`CK_FAMILY_WAVE_*`).
     plan = plan_wave(db, wave)
+    wave.approved_hashes = {
+        str(context_id): ApprovedEntry(hash=request_hashes[context_id], paid=context_id in paid)
+        for context_id in plan.context_ids
+        if context_id in request_hashes
+    }
     db.add(wave)
     outcome = launch_wave(db, wave, plan, source="unit_reask")
-    if wave.deferred_context_ids or not outcome.asked_pairs <= approved:
+    if wave.released_count:
         raise DecisionConflict(CODE_PREVIEW_CHANGED)
     wave_id: int | None = wave.id
     if wave.planned_count == 0 and not wave.deferred_context_ids:
@@ -941,7 +954,7 @@ def approve_batch(
         raise DecisionConflict(CODE_BATCH_DECIDED)
     context_ids = _batch_context_ids(batch)
     family_ids = _batch_family_ids(batch)
-    preview, pairs = _preview_and_pairs(db, context_ids, family_ids=family_ids)
+    preview, pairs, _hashes = _preview_and_pairs(db, context_ids, family_ids=family_ids)
     if preview.preview_hash != preview_hash:
         raise DecisionConflict(CODE_PREVIEW_CHANGED)
     batch.status = ReconcileBatchStatus.approved.value

@@ -1597,6 +1597,42 @@ def _estimate_entries(
     )
 
 
+@dataclass(frozen=True)
+class EnqueueEstimate:
+    """Оценка постановки (`estimate_enqueue_full`): набор `E` с суммами и отпечатки подсказок всех
+    применимых контекстов набора. `suggestion_request_hashes` — не только контексты из `pairs`:
+    ревизия фиксирует по ним, к какому живому заданию строки можно присоединиться (спека охвата §5).
+    Хэш предпросмотра от `suggestion_request_hashes` не зависит."""
+
+    pairs: list[Fingerprint]
+    reserve_usd: Decimal
+    cached_usd: Decimal
+    suggestion_request_hashes: Mapping[int, str]
+
+
+def estimate_enqueue_full(
+    db: Session,
+    context_ids: Collection[int],
+    family_ids: Collection[int] = (),
+    *,
+    kinds: frozenset[SemanticJobKind] = ALL_RECONCILE_KINDS,
+) -> EnqueueEstimate:
+    """Набор постановки `E` контекстов (те же отпечатки, что у
+    `held_fingerprints`), его оценка (резерв, ожидаемая цена при попадании в кэш — те же
+    суммы, что сверка кладёт в удержанную пачку) и отпечатки подсказок применимых контекстов.
+    `family_ids` добавляют схемы семей (подтверждение пачки с отпечатками
+    схем). `kinds` сужает виды (ревизия единицы считает только подсказки). Ничего не пишет."""
+    full = _plan_all(db, context_ids, family_ids, kinds=kinds)
+    entries = sorted(full.entries(), key=lambda entry: _fingerprint_sort_key(entry[0]))
+    reserve_total, cached_total = _estimate_entries(db, entries, full.free_fingerprints())
+    return EnqueueEstimate(
+        pairs=[fingerprint for fingerprint, _rendered in entries],
+        reserve_usd=reserve_total,
+        cached_usd=cached_total,
+        suggestion_request_hashes=dict(full.suggestion_request_hashes),
+    )
+
+
 def estimate_enqueue(
     db: Session,
     context_ids: Collection[int],
@@ -1604,15 +1640,10 @@ def estimate_enqueue(
     *,
     kinds: frozenset[SemanticJobKind] = ALL_RECONCILE_KINDS,
 ) -> tuple[list[Fingerprint], Decimal, Decimal]:
-    """Набор постановки `E` контекстов (те же отпечатки, что у
-    `held_fingerprints`) и его оценка `(отпечатки, резерв, ожидаемая цена при
-    попадании в кэш)` — те же суммы, что сверка кладёт в удержанную пачку.
-    `family_ids` добавляют схемы семей (подтверждение пачки с отпечатками
-    схем). `kinds` сужает виды (ревизия единицы считает только подсказки). Ничего не пишет."""
-    full = _plan_all(db, context_ids, family_ids, kinds=kinds)
-    entries = sorted(full.entries(), key=lambda entry: _fingerprint_sort_key(entry[0]))
-    reserve_total, cached_total = _estimate_entries(db, entries, full.free_fingerprints())
-    return [fingerprint for fingerprint, _rendered in entries], reserve_total, cached_total
+    """Прежний кортеж `(отпечатки, резерв, ожидаемая цена при попадании в кэш)` — обёртка над
+    `estimate_enqueue_full` для вызовов, которым отпечатки подсказок не нужны."""
+    estimate = estimate_enqueue_full(db, context_ids, family_ids, kinds=kinds)
+    return estimate.pairs, estimate.reserve_usd, estimate.cached_usd
 
 
 # ---------------------------------------------------------------------------

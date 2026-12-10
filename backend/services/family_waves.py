@@ -138,6 +138,16 @@ class LaunchOutcome:
     asked_pairs: frozenset[tuple[int, str]] = field(default=frozenset(), compare=False)
 
 
+class ApprovedEntry(TypedDict):
+    """Разрешения ревизии по отложенной строке (`family_waves.approved_hashes[str(context_id)]`,
+    спека охвата §5): `hash` — отпечаток запроса, посчитанный подтверждением; к живому заданию с
+    ним можно присоединиться. `paid` — пара `(контекст, hash)` входит в пары оценки: по этому
+    отпечатку можно поставить новое платное задание."""
+
+    hash: str
+    paid: bool
+
+
 def pinned_touched(
     material: ContextRequestMaterial,
     last: LastAnswer | None,
@@ -843,20 +853,88 @@ def _release_handed(db: Session, wave: FamilyWave, handed: set[int]) -> None:
     db.flush()
 
 
+def _release_rows(wave: FamilyWave, context_ids: Iterable[int]) -> None:
+    """Строки ревизии, снятые сверкой отпечатков, считаются в `released_count` (спека охвата §5)."""
+    wave.released_count = (wave.released_count or 0) + len(set(context_ids))
+
+
+def _changed_since_approval(db: Session, wave: FamilyWave, context_ids: list[int]) -> set[int]:
+    """Строки ревизии до сверки: нынешний отпечаток запроса (`UnitHashes`, без рендера списка семей
+    на каждую строку) не равен записанному `hash` или записи нет. Неприменимый контекст отпечатка не
+    имеет и остаётся сверке (она уберёт его из списка без исхода). Ничего не пишет."""
+    from services.family_change import UnitHashes  # цикл импорта через work_families
+
+    approved = wave.approved_hashes or {}
+    materials = load_request_material(db, context_ids)
+    hashes = UnitHashes(db, settings=app_settings)
+    changed: set[int] = set()
+    for context_id in context_ids:
+        material = materials.get(context_id)
+        if material is None or not is_applicable(material):
+            continue
+        entry = approved.get(str(context_id))
+        if entry is None or entry["hash"] != hashes.request_hash(material):
+            changed.add(context_id)
+    return changed
+
+
+def _revision_violations(
+    wave: FamilyWave, context_ids: list[int], report, outcome: LaunchOutcome
+) -> set[int]:
+    """Строки ревизии, нарушившие разрешения, по итогам сверки (спека охвата §5). Отпечаток, который
+    посчитала сама сверка, сверяется с `hash` строки ДО любого исхода: поставлено, присоединено,
+    задание держит более новая волна, «отвечено», ошибка, отказ — расхождение или отсутствие записи
+    снимает строку при каком угодно исходе. При совпадении отпечатка поставленное (созданное или
+    оживлённое) допустимо только при `paid`; присоединение — по `hash`; прочие исходы денег не стоят."""
+    approved = wave.approved_hashes or {}
+    asked = {context_id for context_id, _hash in outcome.asked_pairs}
+    violations: set[int] = set()
+    for context_id in context_ids:
+        current = report.suggestion_request_hashes.get(context_id)
+        if current is None:
+            continue  # неприменим, архивен или исчез: исхода нет
+        entry = approved.get(str(context_id))
+        if entry is None or entry["hash"] != current or (context_id in asked and not entry["paid"]):
+            violations.add(context_id)
+    return violations
+
+
+def _prune_approved(wave: FamilyWave) -> None:
+    """Разрешения хранятся только за строками, оставшимися в отложенных."""
+    if wave.approved_hashes is None:
+        return
+    keep = {str(context_id) for context_id in wave.deferred_context_ids or ()}
+    wave.approved_hashes = {
+        key: entry for key, entry in wave.approved_hashes.items() if key in keep
+    }
+
+
 def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> LaunchOutcome:
     """Доисполняет `deferred_context_ids` волны (волна `running` под `FOR NO KEY UPDATE` у вызывающего):
     сверка только подсказок с замком живых заданий текущего отпечатка, исход по заданию,
     взятому под замок (§6.2, шаг 3). Найденное задание — `attached`, созданное или оживлённое —
     `asked`, `done`/`error`/`declined` — пропуски; неприменимый или архивный контекст уходит из
     списка без исхода, занятый другой транзакцией остаётся. Исходы прибавляются к сохранённым;
-    при `planned = 0` и пустом списке волна — `done`."""
+    при `planned = 0` и пустом списке волна — `done`.
+
+    Ревизия (`kind = 'revision'`, спека охвата §5) сверяет отпечатки вместо передачи новой волне:
+    до сверки строка, чей нынешний отпечаток не равен `approved_hashes[..].hash`, снимается
+    (`released_count`), после сверки (в том же SAVEPOINT) снимаются строки с расхождением отпечатка
+    сверки при любом исходе и с постановкой без `paid`, а вся сверка откатывается к точке."""
     pending = sorted(set(wave.deferred_context_ids))
     outcome = LaunchOutcome(pinned=wave.pinned_count or 0)
-    if pending:
+    revision = wave.kind == "revision"
+    if pending and revision:
+        changed = _changed_since_approval(db, wave, pending)
+        if changed:
+            pending = [cid for cid in pending if cid not in changed]
+            wave.deferred_context_ids = pending
+            _release_rows(wave, changed)
+    elif pending:
         # Передача новой волне (§6.2, шаг 5; ревизии не касается): контекст, чья нынешняя единица
         # имеет более новую волну (ждущую или начатую позже), уходит из списка без исхода, иначе
         # сверка поставила бы задание по свежему отпечатку раньше тихого окна новой волны.
-        handed = _handed_over(db, wave, pending) if wave.kind != "revision" else set()
+        handed = _handed_over(db, wave, pending)
         if handed:
             pending = [cid for cid in pending if cid not in handed]
             wave.deferred_context_ids = pending
@@ -869,7 +947,9 @@ def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> L
         # этой волны; если видит - записи сверки по контексту откатываются до коммита, и захват
         # их не увидит. Каждый круг строго сужает список, цикл конечен. Откат к SAVEPOINT
         # снимает и замки, взятые внутри (строчные и advisory); следующий круг берёт их заново
-        # в том же порядке.
+        # в том же порядке. У ревизии то же самое по отпечаткам: сверка пишет не только новые
+        # задания, но и отмены старых и повторную публикацию готовой подсказки текущего запроса,
+        # поэтому при любом нарушении откатывается ВСЯ сверка, не одна строка.
         savepoint = db.begin_nested()
         report = reconcile_semantic_jobs(
             db, pending, cap=NO_CAP, source=source,
@@ -877,16 +957,25 @@ def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> L
             lock_current_suggestions=True,
         )
         outcome, remaining = _classify(db, wave, pending, report)
-        handed = _handed_over(db, wave, pending) if wave.kind != "revision" else set()
-        if not handed:
+        dropped = (
+            _revision_violations(wave, pending, report, outcome)
+            if revision
+            else _handed_over(db, wave, pending)
+        )
+        if not dropped:
             savepoint.commit()
             wave.deferred_context_ids = remaining
             break
         savepoint.rollback()  # сессия сбрасывает состояние объектов; `wave` перечитается
-        pending = [cid for cid in pending if cid not in handed]
+        pending = [cid for cid in pending if cid not in dropped]
         outcome = LaunchOutcome(pinned=wave.pinned_count or 0)
         wave.deferred_context_ids = pending
-        _release_handed(db, wave, handed)
+        if revision:
+            _release_rows(wave, dropped)
+        else:
+            _release_handed(db, wave, dropped)
+    if revision:
+        _prune_approved(wave)
     wave.asked_count += outcome.asked
     wave.attached_count += outcome.attached
     wave.skipped_answered += outcome.skipped_answered

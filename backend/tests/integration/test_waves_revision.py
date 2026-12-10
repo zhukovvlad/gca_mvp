@@ -423,7 +423,7 @@ class TestConfirmReconcilesWhatWasExecuted:
 
 
 class TestRevisionWithABusyContext:
-    def test_a_held_context_is_409_then_only_the_auto_wave_asks_and_a_new_confirmation_passes(
+    def test_a_held_context_is_deferred_then_the_edit_releases_it_and_only_the_auto_wave_asks(
         self, committing_session_factory, committing_db, committing_factories
     ):
         factory = committing_session_factory
@@ -435,18 +435,17 @@ class TestRevisionWithABusyContext:
         try:
             acquire_family_locks(holder, [(context, None)], release_on_failure=False)
 
-            with pytest.raises(DecisionConflict) as raised:
-                confirm_unit_reask(
-                    committing_db, unit_id=scene.unit_id, preview_hash=preview.preview_hash,
-                    actor_id=scene.user.id,
-                )
-            committing_db.rollback()
+            report = confirm_unit_reask(
+                committing_db, unit_id=scene.unit_id, preview_hash=preview.preview_hash,
+                actor_id=scene.user.id,
+            )
+            committing_db.commit()
         finally:
             holder.rollback()
             holder.close()
 
-        assert raised.value.code == "preview_changed"
-        assert not _revision_waves(committing_db)
+        (revision,) = _revision_waves(committing_db)
+        assert report.wave_id == revision.id and revision.deferred_context_ids == [context]
         assert not _jobs_of(committing_db, context)
 
         update_family(
@@ -456,9 +455,11 @@ class TestRevisionWithABusyContext:
         committing_db.commit()
         tick_waves(factory, settings=_settings(), now=_later())
 
+        (revision,) = _revision_waves(committing_db)
+        assert revision.released_count == 1 and revision.deferred_context_ids == []
         jobs = _jobs_of(committing_db, context)
         assert len(jobs) == 1 and jobs[0].wave_id is not None
-        assert not _revision_waves(committing_db)
+        assert jobs[0].wave_id != revision.id
         assert _reload(committing_db, FamilyWave, jobs[0].wave_id).kind == "auto"
 
         report = _confirm(committing_db, scene)

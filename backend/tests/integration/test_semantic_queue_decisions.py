@@ -2076,10 +2076,15 @@ class TestPreviewSnapshotRace:
                 actor_id=scene.user_id,
             )
         elif kind == "unit":
-            confirm_unit_reask(
-                committing_db, unit_id=scene.unit_id, preview_hash=preview.preview_hash,
-                actor_id=scene.user_id,
-            )
+            # Ревизия присоединяла бы задание нового отпечатка; с охватом по смыслу правки
+            # (спека §5) присоединённое с отпечатком не из проверки хэша — 409 и откат.
+            with pytest.raises(DecisionConflict) as raised:
+                confirm_unit_reask(
+                    committing_db, unit_id=scene.unit_id, preview_hash=preview.preview_hash,
+                    actor_id=scene.user_id,
+                )
+            assert raised.value.code == "preview_changed"
+            committing_db.rollback()
         else:
             confirm_config_reask(
                 committing_db, preview_hash=preview.preview_hash, actor_id=scene.user_id
