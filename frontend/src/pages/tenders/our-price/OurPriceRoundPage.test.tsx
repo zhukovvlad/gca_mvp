@@ -12,6 +12,7 @@ import { OUR_PRICE_ROUND_ID, OUR_PRICE_TENDER_ID, ourPriceRoundFixture, sampleIn
 import { server } from "@/test/server";
 import { renderWithProviders, waitForDialogFocus } from "@/test/utils";
 import { OUR_PRICE_POLL_MS } from "@/services/queries";
+import { qk } from "@/services/queryKeys";
 import type { InflationSeries, OurPriceRound } from "@/types/domain";
 
 import OurPriceRoundPage from "./OurPriceRoundPage";
@@ -394,6 +395,68 @@ describe("доступность режимов (спека §3.2, Review Focus 
     // Адрес не переписан, лишних запросов нет (цикл дал бы десятки).
     expect(screen.getByTestId("loc")).toHaveTextContent("vat_mode=single&single_rate=20");
     expect(roundRequests().length).toBeLessThanOrEqual(3);
+  });
+
+  it("перезапрос устаревшего ответа идёт на каждый ответ источника: пока перезапрашивается ряд 1, выбран ряд 2 с таким же устаревшим кешем — его запрос уходит (круг 2 Codex)", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, gcTime: Infinity, staleTime: 60_000 },
+        mutations: { retry: false },
+      },
+    });
+    // В кеше свежие (по staleTime) ответы без ставки для рядов 1 и 2, оба с вариантом ставки 20.
+    for (const seriesId of [1, 2]) {
+      queryClient.setQueryData(qk.tenders.ourPriceRound(OUR_PRICE_TENDER_ID, OUR_PRICE_ROUND_ID, seriesId, null), {
+        response: ourPriceRoundFixture({ withInflation: true, rates: ["20.00"], stageNo: seriesId === 1 ? 3 : 5 }),
+        sent: { singleRate: null, seriesId },
+      });
+    }
+    server.use(
+      http.get(ROUND_PATH, async ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        handlerState.ourPriceRequests.push({ kind: "round", url: request.url });
+        const series = params.get("inflation_series_id");
+        // «Единая» сообщает, что вариантов нет; её ответ заведомо новее кеша. Перезапрос ряда 1 долгий.
+        if (params.has("single_rate")) await delay(40);
+        else if (series === "1") await delay(4000);
+        const base = ourPriceRoundFixture({
+          withInflation: series !== null,
+          rates: [],
+          stageNo: series === "2" ? 5 : 3,
+        });
+        return HttpResponse.json({
+          ...base,
+          participants: base.participants.map((p) => ({ ...p, vat_rate: null })),
+        });
+      })
+    );
+    renderPage("?inflation=adjust&series=1", { queryClient });
+    // Экран показан по кешу ряда 1; «Единая» запрашивает ответ со ставкой, он сообщает, что вариантов нет.
+    await loaded();
+    fireEvent.click(vatButton("Единая"));
+    // Ответ «Единой» принят, кешированный ответ ряда 1 устарел и перезапрашивается (запрос задержан).
+    await waitFor(() =>
+      expect(
+        roundRequests().some((r) => {
+          const p = new URL(r.url).searchParams;
+          return !p.has("single_rate") && p.get("inflation_series_id") === "1";
+        })
+      ).toBe(true)
+    );
+    await userEvent.click(seriesSelect());
+    await userEvent.click(await screen.findByRole("option", { name: /Внутренняя оценка/ }));
+    await waitFor(() =>
+      expect(
+        roundRequests().some((r) => {
+          const p = new URL(r.url).searchParams;
+          return !p.has("single_rate") && p.get("inflation_series_id") === "2";
+        })
+      ).toBe(true)
+    );
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+    expect(isPressed(vatButton("Без НДС"))).toBe(true);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Этап 5");
+    expect(caption()).toHaveTextContent("Цены без НДС");
   });
 
   it("ссылка vat_mode=single&single_rate=20 на этапе с базами: сначала запрос без ставки, затем с single_rate=20", async () => {

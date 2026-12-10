@@ -408,7 +408,9 @@ export function useTenderPriceScreen<R extends PricedResponse>(args: TenderPrice
 
   // Ответ источника старше принятых вариантов и с другими ставками (например, закешированный ответ без
   // ставки, пока свежий ответ со ставкой уже сказал, что вариантов нет): показывать его нельзя, он
-  // перезапрашивается один раз на переход в это состояние; пока он такой, на экране прежние цифры.
+  // перезапрашивается; пока он такой, на экране прежние цифры. Перезапрос — один раз на каждый
+  // устаревший ответ источника: сам ответ (`current`) в зависимостях, иначе при смене ряда на другой
+  // устаревший ответ (флаг и `refetch` наблюдателя те же) его перезапрос не ушёл бы.
   const sourceQuery = refused ? nominal : primary;
   const outdated =
     current !== undefined &&
@@ -419,7 +421,7 @@ export function useTenderPriceScreen<R extends PricedResponse>(args: TenderPrice
   const refetchSource = sourceQuery.refetch;
   useEffect(() => {
     if (outdated) void refetchSource();
-  }, [outdated, refetchSource]);
+  }, [outdated, current, refetchSource]);
 
   const requested: Position = {
     vatMode: url.position.vatMode,
