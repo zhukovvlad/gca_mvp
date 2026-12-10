@@ -87,6 +87,16 @@ _SUGGESTIONS = frozenset({SemanticJobKind.family_suggestion})
 _THRESHOLD = Decimal("0.85")
 
 
+def _asked_units(units):
+    """Единицы, где есть что спросить (`unanswered > 0`), в прежнем виде: счётчики охвата
+    (`kept`, `no_model_answer`, дата, `wave_open`) проверяет `test_wave_scope_coverage.py`."""
+    return [
+        {key: unit[key] for key in ("unit_id", "unit_code", "unanswered")}
+        for unit in units
+        if unit["unanswered"] > 0
+    ]
+
+
 def _settings(**over) -> Settings:
     values = {
         "SEMANTIC_WAVE_QUIET_S": 0, "SEMANTIC_WAVE_TICK_S": 0,
@@ -480,7 +490,7 @@ class TestCoverageScan:
 
         units, config = _coverage_scan(db_session)
 
-        assert units == [{"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 2}]
+        assert _asked_units(units) == [{"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 2}]
         assert config is None
 
     def test_after_the_revision_the_unit_is_not_listed(self, db_session, factories):
@@ -542,7 +552,7 @@ class TestCoverageScan:
         status = admin_client.get("/api/v1/semantic/status").json()
 
         assert "stale_units" not in status
-        assert status["revision_units"] == [
+        assert _asked_units(status["revision_units"]) == [
             {"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 2}
         ]
 
@@ -608,7 +618,7 @@ class TestTransitionToWaves:
             assert [j.wave_id for j in _jobs_of(committing_db, context_id)] == [wave_a.id]
         assert suggestion_jobs(scene.context_ids) == jobs_before
         units = heavy_status_parts(committing_db)["revision_units"]
-        assert [u for u in units if u["unit_id"] == scene.unit_id] == [
+        assert _asked_units([u for u in units if u["unit_id"] == scene.unit_id]) == [
             {"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 2}
         ]
         preview = preview_unit_reask(committing_db, unit_id=scene.unit_id)

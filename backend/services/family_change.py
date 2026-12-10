@@ -1171,6 +1171,7 @@ def _load_candidates(
     narrow: bool = False,
     published_before: datetime | None = None,
     wave_id: int | None = None,
+    wave_ids: Sequence[int] | None = None,
 ) -> list[_Candidate]:
     """Опубликованные предложения «своей» семьи без решения с текущим
     отпечатком - те же условия, что у перепроверки правила публикации
@@ -1183,7 +1184,7 @@ def _load_candidates(
     `narrow` добавляет в SQL необходимые условия `assign` / `pending` (`_necessary_for_rule`);
     `published_before` берёт ответы, записанные не позже этого момента (`created_at`: ответ
     публикуется в той же транзакции, что и записывается); `wave_id` - только ответы, чья попытка
-    несёт эту волну."""
+    несёт эту волну; `wave_ids` - то же для набора волн."""
     query = (
         sa.select(
             FamilySuggestion.id,
@@ -1219,6 +1220,12 @@ def _load_candidates(
         query = query.where(
             FamilySuggestion.attempt_id.in_(
                 sa.select(SemanticJobAttempt.id).where(SemanticJobAttempt.wave_id == wave_id)
+            )
+        )
+    if wave_ids is not None:
+        query = query.where(
+            FamilySuggestion.attempt_id.in_(
+                sa.select(SemanticJobAttempt.id).where(SemanticJobAttempt.wave_id.in_(list(wave_ids)))
             )
         )
     rows = db.execute(query).all()
@@ -1282,6 +1289,35 @@ def unapplied_suggestion_ids(
         )
         if c.outcome in (RULE_ASSIGN, RULE_PENDING)
     ]
+
+
+def unapplied_by_wave(
+    db: Session, thresholds: Thresholds, *, wave_ids: Sequence[int]
+) -> dict[int, list[int]]:
+    """Недоприменённые ответы (предикат `unapplied_suggestion_ids`) по набору волн одним
+    чтением: волна -> подсказки по возрастанию `id`; у волны без таких ответов - пустой список.
+    Кандидаты загружаются один раз на весь набор (спека охвата §7.2, сцена 19); волна подсказки -
+    `wave_id` её попытки. `unapplied_suggestion_ids` не меняется."""
+    result: dict[int, list[int]] = {wave_id: [] for wave_id in wave_ids}
+    if not result:
+        return result
+    ids = [
+        candidate.suggestion_id
+        for candidate in _load_candidates(db, thresholds, narrow=True, wave_ids=list(result))
+        if candidate.outcome in (RULE_ASSIGN, RULE_PENDING)
+    ]
+    if not ids:
+        return result
+    wave_of = dict(
+        db.execute(
+            sa.select(FamilySuggestion.id, SemanticJobAttempt.wave_id)
+            .join(SemanticJobAttempt, SemanticJobAttempt.id == FamilySuggestion.attempt_id)
+            .where(FamilySuggestion.id.in_(ids))
+        ).all()
+    )
+    for suggestion_id in ids:
+        result[wave_of[suggestion_id]].append(suggestion_id)
+    return result
 
 
 def _threshold_text(threshold: Decimal | None) -> str | None:

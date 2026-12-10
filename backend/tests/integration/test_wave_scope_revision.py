@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 
 import pytest
 import sqlalchemy as sa
@@ -533,6 +534,8 @@ class TestEstimateEnqueueFull:
         )
 
         assert preview.preview_hash == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-        assert preview == preview_unit_reask(db_session, unit_id=scene.unit_id)
+        assert preview == replace(
+            preview_unit_reask(db_session, unit_id=scene.unit_id), kept=None
+        )  # `kept` - только у оценки ревизии единицы
         assert got_pairs == pairs
         assert dict(hashes) == {cid: _rendered(db_session, cid).request_hash for cid in scene.context_ids}

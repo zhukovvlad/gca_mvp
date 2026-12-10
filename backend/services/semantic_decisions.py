@@ -28,7 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -66,7 +66,13 @@ from services.family_change import (
     lock_and_recheck_suggestion_state,
     request_family_change,
 )
-from services.family_waves import WAVE_POLICY_VERSION, ApprovedEntry, launch_wave, plan_wave
+from services.family_waves import (
+    WAVE_POLICY_VERSION,
+    ApprovedEntry,
+    kept_marks,
+    launch_wave,
+    plan_wave,
+)
 from services.semantic_cost import RESERVE_FORMULA_VERSION, event_cap_from, tariffs_from
 from services.semantic_privacy import PrivacyDictionary, build_privacy_dictionary, find_privacy_matches
 from services.semantic_reconcile import (
@@ -147,6 +153,9 @@ class Preview:
     reserve_usd: Decimal
     expected_cached_usd: Decimal
     preview_hash: str
+    #: Только у оценки «Ревизия единицы»: число контекстов предпросмотра с действующей отметкой
+    #: «оставлена волной» (спека охвата §6.3); у остальных оценок `None`, и маршрут поля не отдаёт.
+    kept: int | None = None
 
 
 @dataclass(frozen=True)
@@ -810,8 +819,18 @@ _SUGGESTIONS_ONLY = frozenset({SemanticJobKind.family_suggestion})
 
 def preview_unit_reask(db: Session, *, unit_id: int | None) -> Preview:
     """Предпросмотр ревизии единицы: только подсказки; контексты с текущим ответом и живым
-    заданием отпечатка в нём не участвуют (денег не стоят)."""
-    return _preview_and_pairs(db, _unit_context_ids(db, unit_id), kinds=_SUGGESTIONS_ONLY)[0]
+    заданием отпечатка в нём не участвуют (денег не стоят). `kept` - сколько контекстов
+    предпросмотра волны охвата оставили с прошлым ответом (отметка действует, пока не сменился
+    отпечаток строки: берётся отпечаток пары предпросмотра)."""
+    preview, pairs, _hashes = _preview_and_pairs(
+        db, _unit_context_ids(db, unit_id), kinds=_SUGGESTIONS_ONLY
+    )
+    current = {
+        fingerprint.context_id: fingerprint.request_hash
+        for fingerprint in pairs
+        if SemanticJobKind(fingerprint.kind) == SemanticJobKind.family_suggestion
+    }
+    return replace(preview, kept=len(kept_marks(db, current)))
 
 
 def confirm_unit_reask(

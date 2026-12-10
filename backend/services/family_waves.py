@@ -14,7 +14,7 @@ from typing import Literal, TypedDict
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import INTERVAL
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from config import Settings
 from config import settings as app_settings
@@ -1335,6 +1335,23 @@ class WaveCounts(TypedDict):
     held: int
 
 
+class WaveComposition(TypedDict):
+    touched: int
+    search: int
+    control: int
+    full: int
+    expanded: int
+    kept: int
+
+
+class WaveExpansion(TypedDict):
+    reason: Literal["control", "inherited"]
+    at: str
+    family_id: int | None
+    family_title: str | None
+    source_wave_id: int | None
+
+
 class WaveInfo(TypedDict):
     wave_id: int
     unit_id: int | None
@@ -1348,6 +1365,11 @@ class WaveInfo(TypedDict):
     planned: int | None
     answered: int
     counts: WaveCounts
+    scope: Literal["narrow", "full", "expanded"] | None
+    scope_reason: Literal["revision", "share", "unit_change", "forced", "policy1"] | None
+    composition: WaveComposition | None
+    expansion: WaveExpansion | None
+    released: int
 
 
 class WaveEdit(TypedDict):
@@ -1454,7 +1476,7 @@ def wave_counts(
 
 def _count_answers(db: Session, wave_ids: list[int], result: dict[int, WaveCounts]) -> None:
     from crud.semantic_queue import _verdicts  # цикл импорта: статус очереди зовёт сводку волн
-    from services.family_change import UnitHashes, thresholds_from, unapplied_suggestion_ids
+    from services.family_change import UnitHashes, thresholds_from, unapplied_by_wave
 
     rows = db.execute(
         sa.select(
@@ -1491,8 +1513,11 @@ def _count_answers(db: Session, wave_ids: list[int], result: dict[int, WaveCount
         materials = load_request_material(db, {row.context_id for row in open_rows})
         verdicts = _verdicts(db, open_rows, materials, UnitHashes(db, settings=app_settings))
         thresholds = thresholds_from(app_settings)
-        for wave_id in {row.wave_id for row in open_rows if row.family_id is not None}:
-            unapplied[wave_id] = set(unapplied_suggestion_ids(db, thresholds, wave_id=wave_id))
+        wanted = sorted({row.wave_id for row in open_rows if row.family_id is not None})
+        unapplied = {
+            wave_id: set(ids)
+            for wave_id, ids in unapplied_by_wave(db, thresholds, wave_ids=wanted).items()
+        }
     rule_decisions = ("auto_accepted", "auto_pending")
     for row in rows:
         counts = result[row.wave_id]
@@ -1539,6 +1564,35 @@ def _budget_blocks(db: Session, now: datetime) -> bool:
     return spent_last_24h(db, now=now) >= app_settings.SEMANTIC_DAILY_BUDGET_USD
 
 
+def kept_marks(db: Session, current_hashes: Mapping[int, str]) -> set[int]:
+    """Контексты с действующей отметкой «оставлена волной» (спека охвата §2.2): последняя строка
+    контекста в `family_wave_members` по порядку начала волны `(started_at DESC, id DESC)` (не по
+    `wave_id`: ревизия с большим `id` может стартовать раньше ждущей волны) имеет роль `kept` и её
+    `request_hash` равен нынешнему отпечатку строки (`current_hashes`: контекст -> отпечаток). Одно
+    чтение на весь набор (`DISTINCT ON`); число запросов от числа контекстов не зависит."""
+    if not current_hashes:
+        return set()
+    rows = db.execute(
+        sa.select(
+            FamilyWaveMember.context_id, FamilyWaveMember.role, FamilyWaveMember.request_hash
+        )
+        .join(FamilyWave, FamilyWave.id == FamilyWaveMember.wave_id)
+        .where(
+            FamilyWaveMember.context_id.in_(list(current_hashes)),
+            FamilyWave.started_at.is_not(None),
+        )
+        .distinct(FamilyWaveMember.context_id)
+        .order_by(
+            FamilyWaveMember.context_id, FamilyWave.started_at.desc(), FamilyWave.id.desc()
+        )
+    )
+    return {
+        context_id
+        for context_id, role, request_hash in rows
+        if role == "kept" and request_hash == current_hashes[context_id]
+    }
+
+
 def _unit_codes(db: Session, waves: Sequence[FamilyWave]) -> dict[int, str]:
     unit_ids = {wave.unit_id for wave in waves if wave.unit_id is not None}
     if not unit_ids:
@@ -1550,11 +1604,63 @@ def _unit_codes(db: Session, waves: Sequence[FamilyWave]) -> dict[int, str]:
     )
 
 
+def _compositions(db: Session, wave_ids: Sequence[int]) -> dict[int, WaveComposition]:
+    """Состав волн по ролям строк - один сгруппированный запрос на все показанные волны (§7.1)."""
+    result = {
+        wave_id: WaveComposition(touched=0, search=0, control=0, full=0, expanded=0, kept=0)
+        for wave_id in wave_ids
+    }
+    if not result:
+        return result
+    for wave_id, role, count in db.execute(
+        sa.select(FamilyWaveMember.wave_id, FamilyWaveMember.role, sa.func.count())
+        .where(FamilyWaveMember.wave_id.in_(list(result)))
+        .group_by(FamilyWaveMember.wave_id, FamilyWaveMember.role)
+    ):
+        result[wave_id][role] = count
+    return result
+
+
+def _expansions(db: Session, waves: Sequence[FamilyWave]) -> dict[int, WaveExpansion]:
+    """Расширение расширенных волн (§7.1): семья - `answered_family_id` подсказки-сигнала
+    (неизменяемый ответ модели; слитая семья читается по `id` как архивная), у `inherited` её нет.
+    Подсказка и название семьи - одним запросом на все волны."""
+    expanded = [wave for wave in waves if wave.scope == "expanded"]
+    if not expanded:
+        return {}
+    signal_ids = [w.expansion_suggestion_id for w in expanded if w.expansion_suggestion_id]
+    families: dict[int, tuple[int | None, str | None]] = {}
+    if signal_ids:
+        families = {
+            suggestion_id: (family_id, title)
+            for suggestion_id, family_id, title in db.execute(
+                sa.select(
+                    FamilySuggestion.id, FamilySuggestion.answered_family_id, WorkFamily.title
+                )
+                .outerjoin(WorkFamily, WorkFamily.id == FamilySuggestion.answered_family_id)
+                .where(FamilySuggestion.id.in_(signal_ids))
+            )
+        }
+    result: dict[int, WaveExpansion] = {}
+    for wave in expanded:
+        family_id, title = families.get(wave.expansion_suggestion_id, (None, None))
+        result[wave.id] = WaveExpansion(
+            reason=wave.expansion_reason,
+            at=wave.expanded_at.isoformat(),
+            family_id=family_id,
+            family_title=title,
+            source_wave_id=wave.expansion_source_wave_id,
+        )
+    return result
+
+
 def _infos(
     db: Session, waves: Sequence[FamilyWave], *, now: datetime
 ) -> list[WaveInfo]:
     counts = wave_counts(db, waves, now=now)
     codes = _unit_codes(db, waves)
+    compositions = _compositions(db, [wave.id for wave in waves if wave.scope is not None])
+    expansions = _expansions(db, waves)
     infos: list[WaveInfo] = []
     for wave in waves:
         state = wave.status
@@ -1574,35 +1680,48 @@ def _infos(
                 planned=wave.planned_count,
                 answered=counts[wave.id]["checked"],
                 counts=counts[wave.id],
+                scope=wave.scope,
+                scope_reason=wave.scope_reason,
+                composition=compositions.get(wave.id),
+                expansion=expansions.get(wave.id),
+                released=wave.released_count or 0,
             )
         )
     return infos
 
 
 def wave_infos(db: Session, *, now: datetime) -> list[WaveInfo]:
-    """Волны для шапки (§6.4): по каждой единице (и по контекстам без единицы) все незавершённые
-    (`waiting`, `running`, в том числе `budget`); последняя `done` - только если незавершённых у
-    единицы нет и она завершилась за последние семь дней. Отменённые не показываются. Порядок:
-    по единице, внутри - идущая раньше ждущей. `budget` - `running` при действующей паузе по
-    времени или исчерпанном суточном бюджете и заданиях волны в `pending`."""
+    """Волны для шапки (§6.4, охвата §7.2): по каждой единице (и по контекстам без единицы) все
+    незавершённые (`waiting`, `running`, в том числе `budget`); последняя `done` - только если
+    незавершённых у единицы нет и она завершилась за последние `WAVE_VISIBLE_DAYS` дней. Отбор -
+    в SQL (две выборки: открытые и `DISTINCT ON` по ключу единицы), вся история в память не
+    читается. Отменённые не показываются. Порядок: по единице, внутри - идущая раньше ждущей.
+    `budget` - `running` при действующей паузе по времени или исчерпанном суточном бюджете и
+    заданиях волны в `pending`."""
     unit_key = sa.func.coalesce(FamilyWave.unit_id, sa.literal_column("-1"))
-    rows = db.execute(
+    open_status = ("waiting", "running")
+    open_waves = list(
+        db.execute(sa.select(FamilyWave).where(FamilyWave.status.in_(open_status))).scalars()
+    )
+    cutoff = now - timedelta(days=WAVE_VISIBLE_DAYS)
+    other = aliased(FamilyWave)  # без автокорреляции с внешней выборкой
+    open_units = sa.select(sa.func.coalesce(other.unit_id, sa.literal_column("-1"))).where(
+        other.status.in_(open_status)
+    )
+    last_done = db.execute(
         sa.select(FamilyWave)
-        .where(FamilyWave.status != "cancelled")
+        .where(
+            FamilyWave.status == "done",
+            FamilyWave.finished_at >= cutoff,
+            unit_key.not_in(open_units),
+        )
+        .distinct(unit_key)
         .order_by(unit_key, FamilyWave.id.desc())
     ).scalars().all()
-    cutoff = now - timedelta(days=WAVE_VISIBLE_DAYS)
-    by_unit: dict[int, list[FamilyWave]] = {}
-    for wave in rows:
-        by_unit.setdefault(-1 if wave.unit_id is None else wave.unit_id, []).append(wave)
-    shown: list[FamilyWave] = []
-    for key in sorted(by_unit):
-        waves = by_unit[key]
-        open_waves = [w for w in waves if w.status != "done"]
-        if open_waves:
-            shown.extend(sorted(open_waves, key=lambda w: (w.status != "running", w.id)))
-        elif waves[0].finished_at >= cutoff:
-            shown.append(waves[0])
+    shown = sorted(
+        [*open_waves, *last_done],
+        key=lambda w: (-1 if w.unit_id is None else w.unit_id, w.status != "running", w.id),
+    )
     return _infos(db, shown, now=now)
 
 
