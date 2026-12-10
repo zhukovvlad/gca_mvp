@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { revisionUnitFixture } from "@/test/fixtures";
 import { handlerState } from "@/test/handlers";
 import { server } from "@/test/server";
 import { createTestQueryClient, renderWithProviders, waitForDialogFocus } from "@/test/utils";
@@ -496,9 +497,9 @@ describe("SuggestionsTab — пересмотр семей: пояснения �
 
 describe("SuggestionsTab — «Ревизия единицы…»", () => {
   const REVISION_UNITS = [
-    { unit_id: 5, unit_code: "M2", unanswered: 82 },
-    { unit_id: 3, unit_code: "M3", unanswered: 1 },
-    { unit_id: null, unit_code: null, unanswered: 3 },
+    revisionUnitFixture({ unit_id: 5, unit_code: "M2", unanswered: 82 }),
+    revisionUnitFixture({ unit_id: 3, unit_code: "M3", unanswered: 1 }),
+    revisionUnitFixture({ unit_id: null, unit_code: null, unanswered: 3 }),
   ];
 
   it("кнопка стоит справа от отборов и несёт число единиц из revision_units", async () => {
@@ -521,7 +522,7 @@ describe("SuggestionsTab — «Ревизия единицы…»", () => {
     await waitFor(() => expect(button).toHaveAttribute("data-tone", "ok"));
   });
 
-  it("окно со списком единиц: «<ед.> — N контекстов без ответа на текущий список семей», склонение по числу", async () => {
+  it("окно со списком единиц: «<ед.> — без ответа N»", async () => {
     const user = userEvent.setup();
     handlerState.queueStatus.revision_units = REVISION_UNITS;
     await renderTab();
@@ -529,11 +530,11 @@ describe("SuggestionsTab — «Ревизия единицы…»", () => {
     await user.click(await screen.findByRole("button", { name: /Ревизия единицы…/ }));
 
     const dialog = await screen.findByRole("dialog", { name: "Ревизия единицы" });
-    const items = within(dialog).getAllByRole("button", { name: /без ответа на текущий список семей/ });
+    const items = within(dialog).getAllByRole("button", { name: / — без ответа / });
     expect(items.map((b) => b.textContent)).toEqual([
-      "м² — 82 контекста без ответа на текущий список семей",
-      "м³ — 1 контекст без ответа на текущий список семей",
-      "без единицы — 3 контекста без ответа на текущий список семей",
+      "м² — без ответа 82 · полного прохода не было",
+      "м³ — без ответа 1 · полного прохода не было",
+      "без единицы — без ответа 3 · полного прохода не было",
     ]);
   });
 
@@ -554,7 +555,7 @@ describe("SuggestionsTab — «Ревизия единицы…»", () => {
 
     await user.click(await screen.findByRole("button", { name: /Ревизия единицы…/ }));
     const list = await screen.findByRole("dialog", { name: "Ревизия единицы" });
-    await user.click(within(list).getByRole("button", { name: /^м² — 82/ }));
+    await user.click(within(list).getByRole("button", { name: /^м² — без ответа 82/ }));
 
     const preview = await screen.findByRole("dialog", { name: "Ревизия единицы м²" });
     await within(preview).findByText(/Ожидаемая цена при попадании в кэш/);
@@ -578,7 +579,7 @@ describe("SuggestionsTab — «Ревизия единицы…»", () => {
 
     await user.click(await screen.findByRole("button", { name: /Ревизия единицы…/ }));
     const list = await screen.findByRole("dialog", { name: "Ревизия единицы" });
-    await user.click(within(list).getByRole("button", { name: /^без единицы — 3/ }));
+    await user.click(within(list).getByRole("button", { name: /^без единицы — без ответа 3/ }));
 
     await screen.findByRole("dialog", { name: "Ревизия единицы без единицы" });
     await waitFor(() => expect(handlerState.previewRequests).toEqual(["unit:null"]));

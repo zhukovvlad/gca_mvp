@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/dialog";
 import type { RevisionUnitInfo } from "@/types/domain";
 
-import { pluralRu } from "./labels";
+import { dayMonthOf } from "./clock";
 
 interface RevisionUnitsDialogProps {
   open: boolean;
@@ -20,10 +20,21 @@ interface RevisionUnitsDialogProps {
   onClose: () => void;
 }
 
+const numberText = (n: number) => n.toLocaleString("ru-RU");
+
+/** «без ответа N · оставлены волнами M · без ответа модели K · полный проход ДД.ММ»; нулевые части, кроме первой, скрыты. */
+function unitStatsText(unit: RevisionUnitInfo): string {
+  const parts = [`без ответа ${numberText(unit.unanswered)}`];
+  if (unit.kept > 0) parts.push(`оставлены волнами ${numberText(unit.kept)}`);
+  if (unit.no_model_answer > 0) parts.push(`без ответа модели ${numberText(unit.no_model_answer)}`);
+  parts.push(unit.last_full_pass_at === null ? "полного прохода не было" : `полный проход ${dayMonthOf(unit.last_full_pass_at)}`);
+  return parts.join(" · ");
+}
+
 /**
  * Окно «Ревизия единицы» (спека пересмотра семей §6.6, §8): единицы, у которых есть контексты без
- * ответа на текущий список семей, — строка «<ед.> — N контекстов без ответа на текущий список
- * семей». Выбор строки открывает предпросмотр ревизии этой единицы; само окно ничего не ставит.
+ * ответа на текущий список семей, — строка «<ед.> — без ответа N · оставлены волнами M · …»
+ * (спека охвата волны §6.3). Выбор строки открывает предпросмотр ревизии этой единицы; само окно ничего не ставит.
  */
 export function RevisionUnitsDialog({ open, units, unitLabel, onSelect, onClose }: RevisionUnitsDialogProps) {
   return (
@@ -44,8 +55,7 @@ export function RevisionUnitsDialog({ open, units, unitLabel, onSelect, onClose 
             {units.map((unit) => (
               <li key={unit.unit_id ?? "none"}>
                 <Button variant="outline" className="h-auto w-full justify-start py-2 text-left whitespace-normal" onClick={() => onSelect(unit)}>
-                  {unitLabel(unit.unit_code)} — {unit.unanswered.toLocaleString("ru-RU")}{" "}
-                  {pluralRu(unit.unanswered, "контекст", "контекста", "контекстов")} без ответа на текущий список семей
+                  {unitLabel(unit.unit_code)} — {unitStatsText(unit)}
                 </Button>
               </li>
             ))}

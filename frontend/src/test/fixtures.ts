@@ -11,6 +11,7 @@ import type {
   SuspiciousLinesResponse,
   ExcludedAnalog,
   WaveCounts,
+  RevisionUnitInfo,
   WaveInfo,
   WaveSummary,
   MarkView,
@@ -4536,8 +4537,27 @@ export function waveInfoFixture(
     finished_at: null,
     planned: 2010,
     answered: 1246,
+    scope: "full",
+    scope_reason: "policy1",
+    composition: { touched: 0, search: 0, control: 0, full: 0, expanded: 0, kept: 0 },
+    expansion: null,
+    released: 0,
     ...rest,
     counts: waveCountsFixture({ checked: rest.answered ?? 1246, changed: 21, queued: 2, doubt: 17, ...counts }),
+  };
+}
+
+/** Единица в списке «Ревизия единицы…»: по умолчанию без ответа 82, остальное нулевое, полного прохода не было. */
+export function revisionUnitFixture(overrides: Partial<RevisionUnitInfo> = {}): RevisionUnitInfo {
+  return {
+    unit_id: 5,
+    unit_code: "M2",
+    unanswered: 82,
+    kept: 0,
+    no_model_answer: 0,
+    last_full_pass_at: null,
+    wave_open: false,
+    ...overrides,
   };
 }
 
@@ -4558,6 +4578,11 @@ export function waveSummaryFixture(
     finished_at: "2026-12-04T11:20:00+00:00",
     planned: 292,
     answered: 292,
+    scope: "full",
+    scope_reason: "policy1",
+    composition: { touched: 0, search: 0, control: 0, full: 0, expanded: 0, kept: 0 },
+    expansion: null,
+    released: 0,
     edits: [
       {
         event_id: 501,

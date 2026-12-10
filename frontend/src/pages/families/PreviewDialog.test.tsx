@@ -26,6 +26,42 @@ function renderDialog(target: PreviewTarget, onClose = vi.fn(), unitLabel = "м�
   return onClose;
 }
 
+describe("PreviewDialog — «из них оставлены волнами по охвату»", () => {
+  function previewWith(extra: Record<string, unknown>) {
+    server.use(
+      http.post("/api/v1/semantic/unit-reask/preview", () =>
+        HttpResponse.json({
+          context_count: 214,
+          reserve_usd: "1.9",
+          expected_cached_usd: "0.34",
+          preview_hash: "h",
+          ...extra,
+        })
+      )
+    );
+  }
+
+  it("kept > 0 — строка с числом", async () => {
+    previewWith({ kept: 37 });
+    renderDialog(UNIT);
+
+    expect(await screen.findByText("из них оставлены волнами по охвату: 37")).toBeInTheDocument();
+  });
+
+  it("kept = 0 или поля нет — строки нет", async () => {
+    previewWith({ kept: 0 });
+    const { unmount } = renderWithProviders(<PreviewDialog target={UNIT} unitLabel="м²" onClose={vi.fn()} />);
+    await screen.findByText("214");
+    expect(screen.queryByText(/оставлены волнами по охвату/)).not.toBeInTheDocument();
+    unmount();
+
+    previewWith({});
+    renderDialog(UNIT);
+    await screen.findByText("214");
+    expect(screen.queryByText(/оставлены волнами по охвату/)).not.toBeInTheDocument();
+  });
+});
+
 describe("PreviewDialog — что показывает", () => {
   it("открытие запрашивает preview и показывает число контекстов, резерв и ожидаемую цену", async () => {
     renderDialog(UNIT);

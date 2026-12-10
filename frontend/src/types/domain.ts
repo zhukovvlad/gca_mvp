@@ -2974,6 +2974,37 @@ export interface WaveInfo {
   planned: number | null;
   answered: number;
   counts: WaveCounts;
+  /** Охват волны; `null` у ждущей, пока план не собран. */
+  scope: WaveScope | null;
+  /** Почему волна сразу полная; не `null` только у `scope = "full"`. */
+  scope_reason: WaveScopeReason | null;
+  /** Состав волны по ролям строк; `null` только у ждущей. */
+  composition: WaveComposition | null;
+  /** Расширение до полной; не `null` только у `scope = "expanded"`. */
+  expansion: WaveExpansion | null;
+  /** Сколько строк волна отдала другой волне. */
+  released: number;
+}
+
+export type WaveScope = "narrow" | "full" | "expanded";
+export type WaveScopeReason = "revision" | "share" | "unit_change" | "forced" | "policy1";
+
+export interface WaveComposition {
+  touched: number;
+  search: number;
+  control: number;
+  full: number;
+  expanded: number;
+  kept: number;
+}
+
+/** `inherited`: остаток расширенной волны принят — `family_*` пусты. */
+export interface WaveExpansion {
+  reason: "control" | "inherited";
+  at: string;
+  family_id: number | null;
+  family_title: string | null;
+  source_wave_id: number | null;
 }
 
 /** Правка справочника, давшая повод волне (`edit_event_ids` по порядку). */
@@ -3013,6 +3044,14 @@ export interface RevisionUnitInfo {
   unit_id: number | null;
   unit_code: string | null;
   unanswered: number;
+  /** Контексты, оставленные суженными волнами по охвату. */
+  kept: number;
+  /** Контексты без ответа модели (задание упало или отклонено). */
+  no_model_answer: number;
+  /** ISO с поясом; `null` — полного прохода не было. */
+  last_full_pass_at: string | null;
+  /** Единица занята открытой волной. */
+  wave_open: boolean;
 }
 
 export interface ConfigStaleInfo {
@@ -3080,6 +3119,8 @@ export interface ReaskPreview {
    * а не по параметрам новой схемы, которых до ответа модели нет.
    */
   values_approximate?: boolean;
+  /** Только у ревизии единицы: контексты предпросмотра, оставленные волнами по охвату. */
+  kept?: number;
 }
 
 /** Происхождение значения параметра схемы (`family_parameter_values.origin`). */

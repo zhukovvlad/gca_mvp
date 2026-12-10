@@ -260,6 +260,12 @@ export function PreviewDialog({ target, unitLabel = "", onClose }: PreviewDialog
         </dl>
       )}
 
+      {data && data.kept !== undefined && data.kept > 0 && (
+        <p className="text-sm text-fg-secondary">
+          из них оставлены волнами по охвату: {data.kept.toLocaleString("ru-RU")}
+        </p>
+      )}
+
       {data && data.values_included === false && (
         <p role="note" className={noteClass}>
           {VALUES_NOT_INCLUDED_NOTICE}

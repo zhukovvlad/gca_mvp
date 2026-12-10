@@ -28,6 +28,7 @@ import type { WaveCounts, WaveRollbackReason, WaveSummary } from "@/types/domain
 
 import { clockOf, dayMonthOf } from "./clock";
 import { pluralRu } from "./labels";
+import { EXPANDED_LABEL, scopeLineOf } from "./waveScope";
 
 const PREVIEW_CHANGED_NOTICE =
   "Набор записей изменился, пока окно было открыто. Проверьте новые числа и подтвердите ещё раз.";
@@ -388,6 +389,22 @@ export function WaveSummarySheet({ waveId, onClose }: WaveSummarySheetProps) {
                 <>
                   <dt className="text-fg-secondary">Повод</dt>
                   <dd>{reasonText(summary)}</dd>
+                </>
+              )}
+              {scopeLineOf(summary) !== null && (
+                <>
+                  <dt className="text-fg-secondary">Охват</dt>
+                  <dd data-testid="wave-scope" className="grid justify-items-start gap-0.5">
+                    {summary.scope === "expanded" && <span>{EXPANDED_LABEL}</span>}
+                    <span>{scopeLineOf(summary)}</span>
+                    {summary.scope === "expanded" && (
+                      <OutcomeLink
+                        to={`/families?tab=journal&wave=${summary.wave_id}`}
+                        label="в журнал"
+                        onNavigate={onClose}
+                      />
+                    )}
+                  </dd>
                 </>
               )}
               <dt className="text-fg-secondary">Шла</dt>
