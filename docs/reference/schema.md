@@ -332,7 +332,8 @@ semantic_job_attempts            -- одна строка на вызов про
 family_suggestions               -- одна строка на каждый схемно-валидный ответ модели
   id, context_id NOT NULL → catalog_contexts ON DELETE RESTRICT
   job_id NOT NULL → semantic_jobs ON DELETE CASCADE, attempt_id NOT NULL → semantic_job_attempts
-  request_hash, candidates_hash text NOT NULL, candidates_snapshot jsonb NOT NULL
+  request_hash text NOT NULL, candidates_hash text NOT NULL → family_candidate_snapshots ON DELETE RESTRICT
+  #   fk_family_suggestions_snapshot (0038); столбец candidates_snapshot удалён — снимок хранится раз на отпечаток, раздел 19
   family_id NULL → work_families ON DELETE SET NULL     # NULL = «новая семья» (new_family_name заполнено)
   new_family_name NULL, confidence numeric NOT NULL, reason text NOT NULL
   is_published bool NOT NULL DEFAULT false
@@ -1012,3 +1013,43 @@ semantic_reconcile_batches.source    -- + wave (ck_semantic_reconcile_batches_so
 **Жизнь волны.** Отметка (`mark_unit_edited`) — одним `INSERT … ON CONFLICT` по частичному уникальному индексу ждущей волны, `last_edit_at`/`due_at` через `GREATEST`. Тик переводит ждущую волну в `running` короткой транзакцией (план — в `deferred_context_ids`) и доисполняет список; волна `done`, когда список пуст, нет её заданий в `pending`/`running` и нет недоприменённых ответов. Строку волны все пути берут `FOR NO KEY UPDATE` (вставка попытки проверяет внешний ключ замком `KEY SHARE`). Ревизия создаётся сразу `running`; пустая ревизия строку не сохраняет. Волны не удаляются — `RESTRICT` бережёт историю расхода.
 
 **Миграция.** Волн не создаёт (устаревшие единицы переспрашивает ревизия). `downgrade` отказывает, если есть пачки сверки с источником `wave`; иначе снимает столбцы, индексы и таблицу и возвращает прежний CHECK источника.
+
+## 19. Охват волны
+
+Миграция `0038` ([спека «Охват волны по смыслу правки»](../superpowers/specs/2026-12-10-wave-scope-design.md) разд. 2, 8, 9). Литералы CHECK продублированы в `models.py` и миграции, паритет — `test_wave_scope_schema.py`.
+
+```
+family_candidate_snapshots           -- снимок кандидатов один раз на отпечаток
+  candidates_hash text PK (pk_family_candidate_snapshots)             # _sha256_hex(snapshot), тот же, что family_suggestions.candidates_hash
+  snapshot jsonb NOT NULL            # [{id, title, unit_code, definition}, ...] по возрастанию id
+  created_at timestamptz NOT NULL default now()
+
+family_suggestions                   -- candidates_snapshot удалён
+  candidates_hash → family_candidate_snapshots ON DELETE RESTRICT     -- fk_family_suggestions_snapshot; снимок, на который ссылается подсказка, не удаляется
+
+family_wave_members                  -- состав волны: контекст, который волна рассмотрела при планировании или расширении
+  wave_id bigint NOT NULL → family_waves ON DELETE CASCADE            -- fk_family_wave_members_wave
+  context_id bigint NOT NULL         # БЕЗ внешнего ключа: вставка с ним берёт KEY SHARE на контексте и замыкает цикл замков со слиянием семей; фаза A замков контекстов не берёт
+  role text NOT NULL                 # touched|search|control|full|expanded|kept   -- ck_family_wave_members_role
+  request_hash text NULL             # отпечаток запроса строки на момент плана; только у kept
+  edited_family_ids bigint[] NULL    # только у control: семьи, ответ в которые даёт расширение
+  # PK pk_family_wave_members (wave_id, context_id)
+  # INDEX ix_family_wave_members_context ON (context_id, wave_id DESC)
+  # CHECK ck_family_wave_members_kept: (role = 'kept') = (request_hash IS NOT NULL)
+  # CHECK ck_family_wave_members_control: (role = 'control') = (edited_family_ids IS NOT NULL)
+
+family_waves                         -- + охват (все столбцы NULL/по умолчанию у ждущих волн)
+  scope text NULL                    # narrow|full|expanded; NULL ⇔ started_at NULL   -- ck_family_waves_scope
+  scope_reason text NULL             # revision|share|unit_change|forced|policy1; задан ⇔ scope = 'full'   -- ck_family_waves_scope_reason
+  force_full boolean NOT NULL default false      # ждущая волна приняла остаток расширенной
+  expanded_at timestamptz NULL, expansion_reason text NULL           # control|inherited; оба заданы ⇔ scope = 'expanded'   -- ck_family_waves_expansion
+  expansion_suggestion_id bigint NULL → family_suggestions ON DELETE SET NULL   -- fk_family_waves_expansion_suggestion
+  expansion_source_wave_id bigint NULL → family_waves ON DELETE SET NULL        -- fk_family_waves_expansion_source
+  released_count integer NOT NULL default 0      # строки, отданные другой волне или снятые ревизией
+  approved_hashes jsonb NULL         # {context_id: {"hash", "paid"}} — отложенные строки ревизии
+  # CHECK ck_family_waves_approved: approved_hashes IS NULL OR kind = 'revision'
+```
+
+**Отметка «оставлена волной».** Последняя строка контекста в `family_wave_members` по порядку начала волны `(family_waves.started_at, family_waves.id)` с `role = 'kept'` и `request_hash`, равным нынешнему отпечатку запроса строки. Любая следующая волна, спросившая строку, пишет другую роль и снимает отметку; смена запроса делает её недействительной без записи. Волны `waiting` строк состава не имеют, волны до `0038` — тоже.
+
+**Миграция.** Перед любым DDL проверяет: на один отпечаток не больше одного снимка и пересчитанный отпечаток равен хранимому, иначе `RuntimeError` с числом расхождений, схема не тронута. Снимки переносятся `DISTINCT ON (candidates_hash)`. Начатые до `0038` волны получают `scope = 'full'`, `scope_reason = 'revision'` у ревизий и `'policy1'` у авто-волн, `released_count = 0`. `downgrade` возвращает `candidates_snapshot` соединением со снимками, удаляет таблицы состава и снимков и новые столбцы волн; место на томе не возвращает (на стенде после миграции `VACUUM FULL family_suggestions`).
