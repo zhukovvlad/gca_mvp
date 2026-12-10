@@ -929,6 +929,15 @@ export const AGREED_PLACEHOLDER = "не договаривались";
 export const AGREED_HINT =
   "вписываете вы, GCA это число не меняет. В файл подрядчику идёт договорённое число, если оно есть, иначе наша расценка";
 
+/**
+ * Налоговая подпись крупного числа блока «В файл подрядчику»: число стоит в базе блока, а в книгу
+ * уходит цена в ставке КП, поэтому в режиме «Без НДС» подпись называет обе базы.
+ */
+export function exportAmountVatLabel(basis: "shown" | "net", vatRate: Decimal | null): string {
+  if (basis === "shown" && vatRate !== null) return `${vatShownLabel(vatRate)} — как в файле`;
+  return vatRate === null ? VAT_NET_LABEL : `${VAT_NET_LABEL} · в файле — ${vatShownLabel(vatRate)}`;
+}
+
 /** Подпись поля «Договорились»: единица строки КП и вид цены; единицы нет — без неё. */
 export function agreedLabel(unit: string | null, basis: string): string {
   return unit === null ? `Договорились, ${basis}` : `Договорились, ${unit}, ${basis}`;

@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { InflationControls } from "./InflationControls";
@@ -50,5 +51,29 @@ describe("InflationControls — запертый месяц", () => {
     const pressed = document.querySelectorAll("[aria-pressed]");
     expect(pressed.length).toBe(2);
     for (const node of pressed) expect(node.getAttribute("data-label")).toBe(node.textContent);
+  });
+});
+
+describe("InflationControls — пункт «Выберите ряд»", () => {
+  async function openList() {
+    await userEvent.click(screen.getByLabelText("Ряд индексов"));
+    await screen.findByRole("option", { name: sampleInflationSeries[0].name });
+  }
+
+  it("по умолчанию пункт «Выберите ряд» есть в списке", async () => {
+    setup();
+    await openList();
+    expect(screen.getByRole("option", { name: "Выберите ряд" })).toBeInTheDocument();
+  });
+
+  it("allowNoSeries={false}: пункта нет, ряды на месте", async () => {
+    setup({ allowNoSeries: false });
+    await openList();
+    expect(screen.queryByRole("option", { name: "Выберите ряд" })).not.toBeInTheDocument();
+  });
+
+  it("allowNoSeries={false} и ряд не выбран: триггер всё равно говорит «Выберите ряд»", () => {
+    setup({ allowNoSeries: false, selectedSeriesId: null });
+    expect(screen.getByLabelText("Ряд индексов")).toHaveTextContent("Выберите ряд");
   });
 });

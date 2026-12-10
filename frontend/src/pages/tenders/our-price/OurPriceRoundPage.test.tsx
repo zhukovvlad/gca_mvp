@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { QueryClient } from "@tanstack/react-query";
+import { delay, http, HttpResponse } from "msw";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -34,7 +35,7 @@ function LocationProbe() {
   return <div data-testid="loc">{location.pathname + location.search}</div>;
 }
 
-function renderPage(search = "", options: { role?: "admin" | "member" } = {}) {
+function renderPage(search = "", options: { role?: "admin" | "member"; queryClient?: QueryClient } = {}) {
   const user = { id: 1, email: "u@example.com", role: options.role ?? "admin" } as const;
   return renderWithProviders(
     <>
@@ -43,7 +44,7 @@ function renderPage(search = "", options: { role?: "admin" | "member" } = {}) {
       </Routes>
       <LocationProbe />
     </>,
-    { initialRoute: ROUTE + search, initialUser: user }
+    { initialRoute: ROUTE + search, initialUser: user, queryClient: options.queryClient }
   );
 }
 
@@ -358,6 +359,41 @@ describe("доступность режимов (спека §3.2, Review Focus 
     expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("110 000,00");
     expect(roundRequests().every((r) => !new URL(r.url).searchParams.has("single_rate"))).toBe(true);
     expect(screen.getByTestId("loc")).toHaveTextContent("vat_mode=single&single_rate=20");
+  });
+
+  it("ответ со ставкой приходит с rates == [] при ответе без ставки с rates == [20]: нет цикла рендеров, экран переходит на «Без НДС»", async () => {
+    let firstBase = true;
+    server.use(
+      http.get(ROUND_PATH, async ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        handlerState.ourPriceRequests.push({ kind: "round", url: request.url });
+        // Первый ответ без ставки — с вариантом 20; пока шёл запрос со ставкой, у этапа пропали базы,
+        // и все следующие ответы (со ставкой и без неё) приходят без вариантов.
+        if (!params.has("single_rate") && firstBase) {
+          firstBase = false;
+          return HttpResponse.json(ourPriceRoundFixture({ rates: ["20.00"] }));
+        }
+        // Время ответов разведено: ответ со ставкой заведомо новее ответа без ставки.
+        await delay(40);
+        const base = ourPriceRoundFixture({ singleRate: params.get("single_rate"), rates: [] });
+        return HttpResponse.json({
+          ...base,
+          participants: base.participants.map((p) => ({ ...p, vat_rate: null })),
+        });
+      })
+    );
+    // Как в приложении: данные свежи минуту, закешированный ответ без ставки сам не перезапрашивается.
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: 60_000 }, mutations: { retry: false } },
+    });
+    renderPage("?vat_mode=single&single_rate=20", { queryClient });
+    await waitFor(() => expect(roundRequests().length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(isPressed(vatButton("Без НДС"))).toBe(true));
+    expect(vatButton("Единая")).toBeDisabled();
+    expect(caption()).toHaveTextContent("Цены без НДС");
+    // Адрес не переписан, лишних запросов нет (цикл дал бы десятки).
+    expect(screen.getByTestId("loc")).toHaveTextContent("vat_mode=single&single_rate=20");
+    expect(roundRequests().length).toBeLessThanOrEqual(3);
   });
 
   it("ссылка vat_mode=single&single_rate=20 на этапе с базами: сначала запрос без ставки, затем с single_rate=20", async () => {
@@ -922,6 +958,14 @@ describe("правки по ревью", () => {
     expect(container.querySelector(".animate-pulse")).toBeNull();
     release();
     await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+  });
+
+  it("список рядов на экране тендера не предлагает «Выберите ряд»: из ряда 2 снять ряд нельзя", async () => {
+    renderPage("?series=2");
+    await loaded();
+    await userEvent.click(seriesSelect());
+    await screen.findByRole("option", { name: /Внутренняя оценка/ });
+    expect(screen.queryByRole("option", { name: "Выберите ряд" })).not.toBeInTheDocument();
   });
 
   it("ряд из адреса не найден (404): подпись называет сообщение сервера, а не этап", async () => {

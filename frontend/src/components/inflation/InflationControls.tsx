@@ -50,6 +50,11 @@ interface InflationControlsProps {
   /** Месяц, РАЗРЕШЁННЫЙ сервером. Пусто, пока сервер не ответил (§2.7). */
   targetMonth: string;
   onSelectSeries: (id: number | null) => void;
+  /**
+   * Предлагать ли пункт «Выберите ряд» (снимает ряд). По умолчанию да; экраны тендера его не
+   * предлагают: у них ряд по умолчанию — первый активный, и снятие ключа молча подставило бы его.
+   */
+  allowNoSeries?: boolean;
   onToggle: (enabled: boolean) => void;
   onChangeMonth: (month: string) => void;
   /**
@@ -98,6 +103,7 @@ export function InflationControls({
   enabled,
   targetMonth,
   onSelectSeries,
+  allowNoSeries = true,
   onToggle,
   onChangeMonth,
   lockedMonth,
@@ -181,7 +187,7 @@ export function InflationControls({
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={NO_SERIES}>Выберите ряд</SelectItem>
+              {allowNoSeries && <SelectItem value={NO_SERIES}>Выберите ряд</SelectItem>}
               {/*
                 Архивные ряды в опциях НЕ предлагаются (§2.10) — кроме уже
                 выбранного: он пришёл по ссылке, и убрать его из списка значило бы

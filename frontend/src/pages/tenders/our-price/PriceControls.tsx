@@ -24,7 +24,7 @@ export interface PriceControlsProps {
   caption: { vat: string; inflation: string };
   onVatMode: (mode: ComparisonVatMode) => void;
   onSingleRate: (rate: string) => void;
-  onSeries: (id: number | null) => void;
+  onSeries: (id: number) => void;
   onAdjust: (adjust: boolean) => void;
 }
 
@@ -75,7 +75,11 @@ export function PriceControls({
           enabled={position.adjust}
           targetMonth=""
           lockedMonth={{ value: targetMonth, hint: HINT_MONTH_LOCKED }}
-          onSelectSeries={onSeries}
+          // Без пункта «Выберите ряд»: ряд по умолчанию — первый активный, снять его нельзя.
+          allowNoSeries={false}
+          onSelectSeries={(id) => {
+            if (id !== null) onSeries(id);
+          }}
           onToggle={onAdjust}
           onChangeMonth={() => {}}
         />

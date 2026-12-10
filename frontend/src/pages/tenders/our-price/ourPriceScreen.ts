@@ -110,16 +110,9 @@ export function useTenderPriceUrl() {
     });
   }
 
-  /** Ряд хранится и в «Номинале»; `null` («Выберите ряд») снимает и ряд, и приведение. */
-  function setSeries(id: number | null) {
-    update((p) => {
-      if (id === null) {
-        p.delete(KEY_SERIES);
-        p.delete(KEY_INFLATION);
-      } else {
-        p.set(KEY_SERIES, String(id));
-      }
-    });
+  /** Ряд хранится и в «Номинале». Снять ряд нельзя: без ключа экран берёт первый активный. */
+  function setSeries(id: number) {
+    update((p) => p.set(KEY_SERIES, String(id)));
   }
 
   function setAdjust(adjustOn: boolean) {
@@ -369,8 +362,15 @@ export function useTenderPriceScreen<R extends PricedResponse>(args: TenderPrice
   const seriesState = useTenderPriceSeries(url);
   const { pending: seriesPending, selectedSeriesId, adjustOn, requestSeriesId: requestSeries } = seriesState;
 
-  // Варианты ставок этапа: из любого ответа этого этапа; живут в состоянии, чтобы решать, какие запросы идут.
-  const [known, setKnown] = useState<{ scopeKey: string; rates: Decimal[]; preselected: Decimal | null } | null>(null);
+  // Варианты ставок этапа: из самого свежего ответа этого этапа (`at` — время ответа, из которого они
+  // взяты); живут в состоянии, чтобы решать, какие запросы идут. Старый ответ из кеша (например, ответ
+  // без ставки, пока активен запрос со ставкой) их не откатывает.
+  const [known, setKnown] = useState<{
+    scopeKey: string;
+    rates: Decimal[];
+    preselected: Decimal | null;
+    at: number;
+  } | null>(null);
   const options = known !== null && known.scopeKey === scopeKey ? known : null;
   const wantsSingle = url.position.vatMode === "single";
   const effectiveRate = url.position.singleRate ?? options?.preselected ?? null;
@@ -393,15 +393,33 @@ export function useTenderPriceScreen<R extends PricedResponse>(args: TenderPrice
   const { current, failure } = withNominalFallback(refused, primary, nominal);
 
   // Варианты ставок запоминаются из ответа своего этапа: по ним решается, идёт ли запрос со ставкой.
+  // Принимается только ответ новее уже принятого (строго: две записи одного мгновения зациклили бы
+  // экран); принятый новее записывается с его временем, даже если ставки те же.
   const answered = (current ?? base.data)?.response;
-  if (
-    answered !== undefined &&
-    (options === null ||
-      options.preselected !== answered.vat_options.preselected ||
-      options.rates.join() !== answered.vat_options.rates.join())
-  ) {
-    setKnown({ scopeKey, rates: answered.vat_options.rates, preselected: answered.vat_options.preselected });
+  const answeredAt = current !== undefined ? (refused ? nominal : primary).dataUpdatedAt : base.dataUpdatedAt;
+  if (answered !== undefined && (options === null || answeredAt > options.at)) {
+    setKnown({
+      scopeKey,
+      rates: answered.vat_options.rates,
+      preselected: answered.vat_options.preselected,
+      at: answeredAt,
+    });
   }
+
+  // Ответ источника старше принятых вариантов и с другими ставками (например, закешированный ответ без
+  // ставки, пока свежий ответ со ставкой уже сказал, что вариантов нет): показывать его нельзя, он
+  // перезапрашивается один раз на переход в это состояние; пока он такой, на экране прежние цифры.
+  const sourceQuery = refused ? nominal : primary;
+  const outdated =
+    current !== undefined &&
+    options !== null &&
+    answeredAt < options.at &&
+    (options.preselected !== current.response.vat_options.preselected ||
+      options.rates.join() !== current.response.vat_options.rates.join());
+  const refetchSource = sourceQuery.refetch;
+  useEffect(() => {
+    if (outdated) void refetchSource();
+  }, [outdated, refetchSource]);
 
   const requested: Position = {
     vatMode: url.position.vatMode,
@@ -413,7 +431,7 @@ export function useTenderPriceScreen<R extends PricedResponse>(args: TenderPrice
   // Заглушка наблюдателя (`placeholderData`) — не ответ на текущий запрос: это может быть ответ давнего
   // положения этого же наблюдателя. Кадр её не принимает: под серым слоем остаётся то, что было на экране.
   const frame = useShownFrame<R>(
-    current === undefined || source.isPlaceholderData ? undefined : { fetched: current, refused },
+    current === undefined || source.isPlaceholderData || outdated ? undefined : { fetched: current, refused },
     requested,
     inScope,
     unavailable
@@ -429,7 +447,7 @@ export function useTenderPriceScreen<R extends PricedResponse>(args: TenderPrice
     /** Ряд запроса экрана (`null` — номинал): с ним же читает панель строки. */
     requestSeriesId: requestSeries,
     /** Серый слой: нужного ответа ещё нет, на экране — прежние цифры. */
-    recalculating: current === undefined || source.isPlaceholderData,
+    recalculating: current === undefined || source.isPlaceholderData || outdated,
     /** Положение для контролов: действующие ставка и ряд подставлены. */
     position: { ...requested, vatMode: frame?.mode ?? requested.vatMode },
     series: { list: seriesState.list, failed: seriesState.failed },

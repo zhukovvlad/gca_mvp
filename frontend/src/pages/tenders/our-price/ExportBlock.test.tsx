@@ -126,6 +126,35 @@ describe("наша расценка справкой и подписи поля"
   });
 });
 
+describe("подпись суммы: налоговая база числа и ставка файла", () => {
+  const vat = () => screen.getByTestId("export-ours-vat");
+
+  it("база shown: «с НДС 22 % — как в файле»", () => {
+    renderBlock({ vatView: "shown" });
+    expect(vat()).toHaveTextContent("с НДС 22 % — как в файле");
+  });
+
+  it("«Без НДС», ставка КП известна: число нетто, подпись называет и ставку файла", () => {
+    renderBlock({ vatView: "net" });
+    expect(vat()).toHaveTextContent("без НДС · в файле — с НДС 22 %");
+  });
+
+  it("«Без НДС», ставка КП неизвестна: просто «без НДС»", () => {
+    renderBlock({ vatView: "net", vatRate: null });
+    expect(vat()).toHaveTextContent(/^без НДС$/);
+  });
+
+  it("правка начата в базе КП, затем режим «Без НДС»: поле — «с НДС 22 %», число 100,00 — «без НДС · в файле — с НДС 22 %»", async () => {
+    const line = { file_ours: { net: "100", shown: "122" }, export_agreed: { net: "100", shown: "122" } };
+    const { rerender } = renderWithProviders(blockElement({ vatView: "shown", line }));
+    await userEvent.type(agreedField(), "1");
+    rerender(blockElement({ vatView: "net", line }));
+    expect(screen.getByLabelText("Договорились, м2, с НДС 22 %")).toBeInTheDocument();
+    expect(screen.getByTestId("export-ours")).toHaveTextContent("100,00");
+    expect(vat()).toHaveTextContent("без НДС · в файле — с НДС 22 %");
+  });
+});
+
 describe("«В файл подрядчику»: откуда число", () => {
   const choice = (kind: "freshest" | "contractor" | "analog", active = true) => ({
     kind,

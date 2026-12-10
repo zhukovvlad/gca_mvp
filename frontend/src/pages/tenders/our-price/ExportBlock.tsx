@@ -29,6 +29,7 @@ import {
   EXPORT_NOTHING_NOTE,
   EXPORT_OURS_NOTE,
   EXPORT_SOURCE,
+  exportAmountVatLabel,
   REF_TARGET,
   refExportSource,
   SAVE_LABEL,
@@ -233,6 +234,9 @@ function ExportBlockBody({
           <span data-testid="export-ours" className="font-mono text-2xl font-semibold tabular-nums">
             {fileNumber === null ? DASH : formatUnitPrice(fileNumber)}
             <span className="ml-1.5 font-sans text-sm font-normal text-fg-secondary">{unit}</span>
+            <span data-testid="export-ours-vat" className="ml-1.5 font-sans text-sm font-normal text-fg-secondary">
+              {exportAmountVatLabel(basis, vatRate)}
+            </span>
           </span>
         </p>
         <p data-testid="export-source" className="flex flex-wrap items-center gap-2">
