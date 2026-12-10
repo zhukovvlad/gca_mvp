@@ -13,6 +13,7 @@
 # ruff: noqa: F811 — фикстуры и помощники, импортированные из соседних наборов
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 from dataclasses import replace
@@ -23,6 +24,7 @@ import sqlalchemy as sa
 import services.family_waves as family_waves
 import services.semantic_decisions as decisions
 import services.semantic_reconcile as reconcile_module
+from crud.semantic_queue import _full_pass_dates
 from models import FamilySuggestion, FamilyWave, SemanticJob, SemanticJobAttempt, SemanticJobKind
 from services.family_change import acquire_family_locks
 from services.family_waves import finish_waves
@@ -214,6 +216,102 @@ class TestConfirmationWithABusyRow:
         assert (job.wave_id, job.status) == (wave.id, "pending")
         assert (wave.attached_count, wave.asked_count, wave.released_count) == (1, 0, 0)
         assert wave.deferred_context_ids == []
+
+    @pytest.mark.parametrize("job_status", ["pending", "done"])
+    def test_scene_18_a_job_already_held_by_a_newer_auto_wave_counts_as_released_only_when_live(
+        self, committing_session_factory, committing_db, committing_factories, monkeypatch,
+        job_status,
+    ):
+        """Задание текущего отпечатка уже у более новой авто-волны: строка уходит из списка, владелец и
+        попытки остаются за ней. Живое задание - снятие (`released_count`, ревизия не датирует полный
+        проход единицы); завершённое - нет."""
+        scene = _scene(committing_db, committing_factories)
+        job_id, report = _busy_row_of_the_handler(
+            committing_session_factory, committing_db, scene, monkeypatch
+        )
+        revision = _reload(committing_db, FamilyWave, report.wave_id)
+        newer = _wave_row_of(
+            committing_db, scene.unit_id, scope="narrow",
+            started_at=revision.started_at + dt.timedelta(minutes=5),
+        )
+        job = _reload(committing_db, SemanticJob, job_id)
+        committing_db.execute(
+            sa.update(SemanticJob).where(SemanticJob.id == job_id)
+            .values(wave_id=newer.id, wave_generation=job.retry_generation, status=job_status)
+        )
+        committing_db.commit()
+        before = _work(committing_db)
+
+        _tick(committing_session_factory)
+
+        wave = _reload(committing_db, FamilyWave, revision.id)
+        job = _reload(committing_db, SemanticJob, job_id)
+        live = job_status == "pending"
+        assert _work(committing_db) == before
+        assert (job.wave_id, job.status) == (newer.id, job_status)
+        assert wave.status == "done" and wave.deferred_context_ids == []
+        assert (wave.asked_count, wave.attached_count) == (0, 0)
+        assert wave.released_count == (1 if live else 0)
+        key = scene.unit_id if scene.unit_id is not None else -1
+        assert (key in _full_pass_dates(committing_db)) is (not live and wave.scope != "narrow")
+
+    def test_a_live_job_of_a_newer_wave_counts_once_when_a_round_is_rolled_back(
+        self, committing_session_factory, committing_db, committing_factories, monkeypatch
+    ):
+        """Две строки без `paid`: живое задание первой уже у более новой авто-волны, задание второй
+        отменено до тика (сверка оживила бы его вне пар - нарушение, круг откатывается). Первая
+        считается снятием один раз - в принятом круге, откаченный круг ничего не прибавляет."""
+        db = committing_db
+        scene = _two_families(db, committing_factories, titles=("Один", "Два"))
+        first, second = scene.context_ids
+        jobs = [_make_job(db, cid, status="pending", unit_id=scene.unit_id) for cid in (first, second)]
+        db.commit()
+        holder = committing_session_factory()
+        try:
+            holder.execute(
+                sa.select(SemanticJob.id)
+                .where(SemanticJob.id.in_([job.id for job in jobs]))
+                .with_for_update()
+            ).all()
+            with monkeypatch.context() as patch:
+                patch.setattr(reconcile_module, "_lock_jobs", lambda *args, **kwargs: None)
+                report = _confirm(db, scene)
+            db.commit()
+        finally:
+            holder.rollback()
+            holder.close()
+        revision = _reload(db, FamilyWave, report.wave_id)
+        assert set(revision.deferred_context_ids) == {first, second}
+        assert {entry["paid"] for entry in revision.approved_hashes.values()} == {False}
+        newer = _wave_row_of(
+            db, scene.unit_id, scope="narrow",
+            started_at=revision.started_at + dt.timedelta(minutes=5),
+        )
+        db.execute(
+            sa.update(SemanticJob).where(SemanticJob.id == jobs[0].id)
+            .values(wave_id=newer.id, wave_generation=SemanticJob.retry_generation)
+        )
+        db.execute(
+            sa.update(SemanticJob).where(SemanticJob.id == jobs[1].id)
+            .values(status="cancelled", cancel_reason="input_changed")
+        )
+        db.commit()
+        rounds: list[list[int]] = []
+        real = family_waves.reconcile_semantic_jobs
+        monkeypatch.setattr(
+            family_waves, "reconcile_semantic_jobs",
+            lambda session, ids, **kwargs: rounds.append(sorted(ids)) or real(session, ids, **kwargs),
+        )
+
+        _tick(committing_session_factory)
+
+        assert rounds == [sorted((first, second)), [first]]  # первый круг откачен нарушением второй
+        wave = _reload(db, FamilyWave, revision.id)
+        assert wave.status == "done" and wave.deferred_context_ids == []
+        assert (wave.asked_count, wave.attached_count) == (0, 0)
+        assert wave.released_count == 2  # вторая - нарушение, первая - живое задание более новой волны
+        assert _reload(db, SemanticJob, jobs[0].id).wave_id == newer.id
+        assert _reload(db, SemanticJob, jobs[1].id).status == "cancelled"
 
     @pytest.mark.parametrize("final", ["done", "error"])
     def test_a_row_without_paid_whose_live_job_ended_before_the_tick_costs_nothing(

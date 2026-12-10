@@ -136,6 +136,9 @@ class LaunchOutcome:
     # Отпечатки поставленных (созданных или оживлённых) этим запуском заданий: пары
     # `(context_id, request_hash)`. Ревизия сверяет их с отпечатками предпросмотра (§6.6).
     asked_pairs: frozenset[tuple[int, str]] = field(default=frozenset(), compare=False)
+    # Контексты, пропущенные веткой «задание держит более новая волна», у которых задание живое
+    # (`pending` / `running`): передача живого задания считается снятием строки (`released_count`).
+    handed_live: frozenset[int] = field(default=frozenset(), compare=False)
 
 
 class ApprovedEntry(TypedDict):
@@ -788,19 +791,20 @@ def _newer_owner_ids(db: Session, wave: FamilyWave, owner_ids: set[int]) -> set[
     }
 
 
-def _receiving_wave_ids(db: Session, wave: FamilyWave, context_ids: set[int]) -> list[int]:
-    """Волны, принявшие отданные контексты (спека охвата §4.3): по единице каждого контекста — самая
-    новая волна по паре `(started_at, id)`, ждущая новее любой идущей (порядок `_handed_over`)."""
-    units = set(
+def _receiving_waves(db: Session, wave: FamilyWave, context_ids: set[int]) -> dict[int, int]:
+    """Соответствие «контекст -> принявшая волна» (спека охвата §4.3): по единице контекста - самая
+    новая волна по паре `(started_at, id)`, ждущая новее любой идущей (порядок `_handed_over`).
+    Контекст, у единицы которого принявшей нет, в соответствие не попадает."""
+    unit_of = dict(
         db.execute(
-            sa.select(CatalogPosition.unit_id)
-            .join(ContextBucket, ContextBucket.catalog_position_id == CatalogPosition.id)
-            .join(CatalogContext, CatalogContext.bucket_id == ContextBucket.id)
+            sa.select(CatalogContext.id, CatalogPosition.unit_id)
+            .join(ContextBucket, ContextBucket.id == CatalogContext.bucket_id)
+            .join(CatalogPosition, CatalogPosition.id == ContextBucket.catalog_position_id)
             .where(CatalogContext.id.in_(context_ids))
-        ).scalars()
+        ).all()
     )
-    receivers: set[int] = set()
-    for unit_id in units:
+    receiver_of_unit: dict[int | None, int] = {}
+    for unit_id in set(unit_of.values()):
         rows = db.execute(
             sa.select(FamilyWave.id, FamilyWave.status, FamilyWave.started_at).where(
                 FamilyWave.unit_id.is_not_distinct_from(unit_id),
@@ -816,41 +820,56 @@ def _receiving_wave_ids(db: Session, wave: FamilyWave, context_ids: set[int]) ->
         ).all()
         waiting = [row.id for row in rows if row.status == "waiting"]
         if waiting:
-            receivers.add(max(waiting))
+            receiver_of_unit[unit_id] = max(waiting)
         elif rows:
-            receivers.add(max(rows, key=lambda row: (row.started_at, row.id)).id)
-    return sorted(receivers)
+            receiver_of_unit[unit_id] = max(rows, key=lambda row: (row.started_at, row.id)).id
+    return {
+        context_id: receiver_of_unit[unit_id]
+        for context_id, unit_id in unit_of.items()
+        if unit_id in receiver_of_unit
+    }
 
 
-def _release_handed(db: Session, wave: FamilyWave, handed: set[int]) -> None:
-    """Отданные строки считаются в `released_count`; расширенная волна или принудительно полная
-    переносит полноту принявшей (спека охвата §4.3): ждущая получает `force_full`, идущая суженная
-    расширяется как `inherited`, полная и расширенная остаются. Замок принявшей берётся здесь, когда
-    замков заданий уже нет (до сверки или после отката точки сохранения), по возрастанию `id`; после
-    замка статус читается заново: ждущая могла уйти в `running` пока ждали."""
+def _release_handed(db: Session, wave: FamilyWave, handed: set[int]) -> set[int]:
+    """Отданные строки; возвращает те, чья передача СОСТОЯЛАСЬ, - только они считаются в
+    `released_count`. Отдающая не расширенная и без `force_full` отдаёт все без замков. Расширенная
+    или принудительно полная переносит полноту принявшей (спека охвата §4.3): принявшие берутся
+    замком `SKIP LOCKED` (замков заданий уже нет: до сверки или после отката точки сохранения) по
+    возрастанию `id`, статус читается заново: ждущая получает `force_full`, идущая суженная
+    расширяется как `inherited`, полная и расширенная остаются. Принявшая завершилась (`done`),
+    занята чужим замком или не найдена - передача не состоялась, строки остаются у отдающей
+    (`launch_deferred` держит их в списке и доисполнит на следующем тике)."""
     if not handed:
-        return
-    wave.released_count = (wave.released_count or 0) + len(handed)
+        return set()
     if wave.scope != "expanded" and not wave.force_full:
-        return
-    receiver_ids = _receiving_wave_ids(db, wave, handed)
-    if not receiver_ids:
-        return
-    receivers = db.execute(
-        sa.select(FamilyWave)
-        .where(FamilyWave.id.in_(receiver_ids))
-        .order_by(FamilyWave.id)
-        .with_for_update(key_share=True)
-        .execution_options(populate_existing=True)
-    ).scalars()
-    for receiver in receivers:
-        if receiver.status == "waiting":
-            receiver.force_full = True
-        elif receiver.status == "running" and receiver.scope == "narrow":
-            expand_wave(
-                db, receiver, reason="inherited", suggestion_id=None, source_wave_id=wave.id
-            )
+        released = set(handed)
+    else:
+        receiver_of = _receiving_waves(db, wave, handed)
+        accepted: set[int] = set()
+        if receiver_of:
+            receivers = db.execute(
+                sa.select(FamilyWave)
+                .where(FamilyWave.id.in_(set(receiver_of.values())))
+                .order_by(FamilyWave.id)
+                .with_for_update(key_share=True, skip_locked=True)
+                .execution_options(populate_existing=True)
+            ).scalars()
+            for receiver in receivers:
+                if receiver.status == "waiting":
+                    receiver.force_full = True
+                elif receiver.status == "running":
+                    if receiver.scope == "narrow":
+                        expand_wave(
+                            db, receiver, reason="inherited", suggestion_id=None,
+                            source_wave_id=wave.id,
+                        )
+                else:
+                    continue
+                accepted.add(receiver.id)
+        released = {cid for cid, rid in receiver_of.items() if rid in accepted}
+    wave.released_count = (wave.released_count or 0) + len(released)
     db.flush()
+    return released
 
 
 def _release_rows(wave: FamilyWave, context_ids: Iterable[int]) -> None:
@@ -920,8 +939,13 @@ def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> L
     Ревизия (`kind = 'revision'`, спека охвата §5) сверяет отпечатки вместо передачи новой волне:
     до сверки строка, чей нынешний отпечаток не равен `approved_hashes[..].hash`, снимается
     (`released_count`), после сверки (в том же SAVEPOINT) снимаются строки с расхождением отпечатка
-    сверки при любом исходе и с постановкой без `paid`, а вся сверка откатывается к точке."""
+    сверки при любом исходе и с постановкой без `paid`, а вся сверка откатывается к точке.
+
+    Строки, отданные новой волне, но не переданные (принявшая завершилась или занята, спека охвата
+    §4.3), остаются в `deferred_context_ids` (`held`), в сверку этого вызова не идут и не дают волне
+    стать `done`. Задание строки, которое держит более новая волна и живо, считается снятием строки."""
     pending = sorted(set(wave.deferred_context_ids))
+    held: set[int] = set()
     outcome = LaunchOutcome(pinned=wave.pinned_count or 0)
     revision = wave.kind == "revision"
     if pending and revision:
@@ -937,8 +961,8 @@ def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> L
         handed = _handed_over(db, wave, pending)
         if handed:
             pending = [cid for cid in pending if cid not in handed]
-            wave.deferred_context_ids = pending
-            _release_handed(db, wave, handed)
+            held |= handed - _release_handed(db, wave, handed)
+            wave.deferred_context_ids = sorted(set(pending) | held)
     while pending:
         # Сверка и разбор - в SAVEPOINT: правка справочника коммитит изменение списка семей и
         # ждущую волну одной транзакцией, поэтому если повторная проверка передачи (следующий
@@ -964,16 +988,17 @@ def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> L
         )
         if not dropped:
             savepoint.commit()
-            wave.deferred_context_ids = remaining
+            wave.deferred_context_ids = sorted(set(remaining) | held)
+            wave.released_count = (wave.released_count or 0) + len(outcome.handed_live)
             break
         savepoint.rollback()  # сессия сбрасывает состояние объектов; `wave` перечитается
         pending = [cid for cid in pending if cid not in dropped]
         outcome = LaunchOutcome(pinned=wave.pinned_count or 0)
-        wave.deferred_context_ids = pending
         if revision:
             _release_rows(wave, dropped)
         else:
-            _release_handed(db, wave, dropped)
+            held |= dropped - _release_handed(db, wave, dropped)
+        wave.deferred_context_ids = sorted(set(pending) | held)
     if revision:
         _prune_approved(wave)
     wave.asked_count += outcome.asked
@@ -1013,6 +1038,7 @@ def _classify(db: Session, wave: FamilyWave, context_ids: list[int], report):
     attached: list[SemanticJob] = []
     answered = errors = declined = 0
     remaining: list[int] = []
+    handed_live: set[int] = set()
     for context_id in context_ids:
         if context_id not in hashes:
             continue  # неприменим, архивен или исчез: исхода нет
@@ -1024,7 +1050,11 @@ def _classify(db: Session, wave: FamilyWave, context_ids: list[int], report):
             and job.wave_id in newer_owners
             and job.wave_generation == job.retry_generation
         ):
-            continue  # задание держит более новая волна: владелец и попытки остаются за ней
+            # задание держит более новая волна: владелец и попытки остаются за ней; живое
+            # задание считается снятием строки (иначе ревизия потеряла бы её без следа)
+            if job.status in (SemanticJobStatus.pending.value, SemanticJobStatus.running.value):
+                handed_live.add(context_id)
+            continue
         elif job.id in report.suggestion_enqueued_ids:
             asked.append(job)
         elif job.status in (
@@ -1050,6 +1080,7 @@ def _classify(db: Session, wave: FamilyWave, context_ids: list[int], report):
             asked=len(asked), attached=len(attached), pinned=wave.pinned_count or 0,
             skipped_answered=answered, skipped_error=errors, skipped_declined=declined,
             asked_pairs=frozenset((job.context_id, job.request_hash) for job in asked),
+            handed_live=frozenset(handed_live),
         ),
         remaining,
     )

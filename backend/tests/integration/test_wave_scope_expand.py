@@ -570,3 +570,143 @@ class TestHandOverCarriesCompleteness:
 
         started = _wave_row(db, waiting.id)
         assert (started.status, started.scope, started.scope_reason) == ("running", "full", "forced")
+
+
+class TestHandOverKeepsCompletenessWhenTheReceiverIsGone:
+    """Передача состоялась, только если принявшая взяла строки (спека охвата §4.3); иначе они
+    остаются у отдающей и не теряют полноту. Данные вымышлены."""
+
+    def _scene(self, db, factories):
+        scene = _two_families(db, factories, titles=_TITLES)
+        for context_id in scene.context_ids:
+            _bind_source(db, scene, context_id, scene.family)
+        giver = _giver(db, scene, scope="expanded")
+        receiver = _receiver(db, scene.unit_id, scope="narrow")
+        return scene, giver, receiver
+
+    @pytest.mark.parametrize("gone_after", ["_handed_over", "_receiving_waves"])
+    def test_a_receiver_finished_before_the_lock_leaves_the_rows_with_the_giver(
+        self, committing_session_factory, committing_db, committing_factories, monkeypatch,
+        gone_after,
+    ):
+        db = committing_db
+        scene, giver, receiver = self._scene(db, committing_factories)
+        giver_id, receiver_id = giver.id, receiver.id
+        db.commit()
+        original = getattr(family_waves, gone_after)
+
+        def receiver_finishes_after(*args, **kwargs):
+            result = original(*args, **kwargs)
+            if result:
+                with committing_session_factory() as other:
+                    other.execute(
+                        sa.update(FamilyWave).where(FamilyWave.id == receiver_id)
+                        .values(status="done", finished_at=sa.func.now())
+                    )
+                    other.commit()
+            return result
+
+        monkeypatch.setattr(family_waves, gone_after, receiver_finishes_after)
+        launch_deferred(db, db.get(FamilyWave, giver_id))
+        db.commit()
+        monkeypatch.undo()
+
+        row = _wave_row(db, giver_id)
+        assert set(row.deferred_context_ids) == set(scene.context_ids)
+        assert row.released_count == 0 and row.status == "running"
+        taken = _wave_row(db, receiver_id)
+        assert taken.scope == "narrow" and taken.expansion_source_wave_id is None
+        assert _roles(db, receiver_id) == {}
+
+        # следующий тик: принявшей нет, отдающая спрашивает строки сама
+        launch_deferred(db, db.get(FamilyWave, giver_id))
+        db.commit()
+        row = _wave_row(db, giver_id)
+        assert row.released_count == 0 and row.deferred_context_ids == []
+        for context_id in scene.context_ids:
+            assert [j for j in _jobs_of(db, context_id) if j.wave_id == giver_id] != []
+
+    def test_a_busy_receiver_is_skipped_without_waiting_and_taken_on_the_next_call(
+        self, committing_session_factory, committing_db, committing_factories
+    ):
+        db = committing_db
+        scene, giver, receiver = self._scene(db, committing_factories)
+        giver_id, receiver_id = giver.id, receiver.id
+        db.commit()
+
+        with committing_session_factory() as other:
+            other.execute(
+                sa.select(FamilyWave.id).where(FamilyWave.id == receiver_id).with_for_update()
+            ).all()
+            db.execute(sa.text("SET LOCAL lock_timeout = '3s'"))  # тест не должен виснуть
+            launch_deferred(db, db.get(FamilyWave, giver_id))
+            db.commit()
+            other.rollback()
+
+        row = _wave_row(db, giver_id)
+        assert set(row.deferred_context_ids) == set(scene.context_ids)
+        assert row.released_count == 0
+        for context_id in scene.context_ids:
+            assert [j for j in _jobs_of(db, context_id) if j.wave_id == giver_id] == []
+
+        launch_deferred(db, db.get(FamilyWave, giver_id))
+        db.commit()
+
+        row = _wave_row(db, giver_id)
+        assert row.released_count == len(scene.context_ids) and row.deferred_context_ids == []
+        taken = _wave_row(db, receiver_id)
+        assert (taken.scope, taken.expansion_reason) == ("expanded", "inherited")
+        assert taken.expansion_source_wave_id == giver_id
+
+    def test_a_busy_receiver_found_by_the_recheck_after_the_reconcile_keeps_the_rows(
+        self, committing_session_factory, committing_db, committing_factories, monkeypatch
+    ):
+        """Принявшая появилась во время сверки: первая проверка передачи её не видит, повторная
+        (после сверки) видит, круг откатывается, но принявшая занята - строки, отданные повторной
+        проверкой, остаются в отложенных отдающей; следующий вызов передаёт их."""
+        db = committing_db
+        scene = _two_families(db, committing_factories, titles=_TITLES)
+        for context_id in scene.context_ids:
+            _bind_source(db, scene, context_id, scene.family)
+        giver_id = _giver(db, scene, scope="expanded").id
+        db.commit()
+        holder = committing_session_factory()
+        made: dict[str, int] = {}
+        real = family_waves.reconcile_semantic_jobs
+
+        def a_receiver_appears_and_is_held(*args, **kwargs):
+            if not made:
+                with committing_session_factory() as other:
+                    made["id"] = _receiver(other, scene.unit_id, scope="narrow").id
+                    other.commit()
+                holder.execute(
+                    sa.select(FamilyWave.id).where(FamilyWave.id == made["id"]).with_for_update()
+                ).all()
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(family_waves, "reconcile_semantic_jobs", a_receiver_appears_and_is_held)
+        try:
+            db.execute(sa.text("SET LOCAL lock_timeout = '3s'"))  # тест не должен виснуть
+            launch_deferred(db, db.get(FamilyWave, giver_id))
+            db.commit()
+        finally:
+            holder.rollback()
+            holder.close()
+        monkeypatch.undo()
+
+        assert made, "сверка не вызывалась: принявшая не появилась"
+        row = _wave_row(db, giver_id)
+        assert set(row.deferred_context_ids) == set(scene.context_ids)
+        assert row.released_count == 0 and row.status == "running"
+        for context_id in scene.context_ids:  # круг сверки откачен: заданий отдающей нет
+            assert [j for j in _jobs_of(db, context_id) if j.wave_id == giver_id] == []
+        assert _wave_row(db, made["id"]).scope == "narrow"
+
+        launch_deferred(db, db.get(FamilyWave, giver_id))
+        db.commit()
+
+        row = _wave_row(db, giver_id)
+        assert row.released_count == len(scene.context_ids) and row.deferred_context_ids == []
+        taken = _wave_row(db, made["id"])
+        assert (taken.scope, taken.expansion_reason) == ("expanded", "inherited")
+        assert taken.expansion_source_wave_id == giver_id
