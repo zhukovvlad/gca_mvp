@@ -18,6 +18,7 @@ import sqlalchemy as sa
 
 import services.family_waves as family_waves
 from config import Settings
+from config import settings as app_settings
 from models import (
     CatalogContext,
     FamilyWave,
@@ -658,8 +659,18 @@ class TestLaunchOutcomes:
 class TestRevisionLaunch:
     def test_a_revision_wave_launches_in_one_call_from_its_own_plan(self, db_session, factories):
         scene = _two_families(db_session, factories, titles=("Один", "Два"))
+        from services.family_change import UnitHashes  # цикл импорта через work_families
+
         wave = _wave(db_session, scene.unit_id, kind="revision")
         plan = plan_wave(db_session, wave)
+        # Ревизию запускает подтверждение, и оно пишет разрешения до запуска (спека охвата §5); без
+        # них тик снял бы каждую строку. Здесь — то, что записало бы подтверждение по оценке.
+        hashes = UnitHashes(db_session, settings=app_settings)
+        materials = load_request_material(db_session, list(plan.context_ids))
+        wave.approved_hashes = {
+            str(cid): {"hash": hashes.request_hash(materials[cid]), "paid": True}
+            for cid in plan.context_ids
+        }
 
         outcome = launch_wave(db_session, wave, plan, source="unit_reask")
 
