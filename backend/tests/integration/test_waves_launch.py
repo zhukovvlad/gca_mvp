@@ -25,6 +25,7 @@ from models import (
     SemanticJobAttempt,
 )
 from services.family_waves import (
+    LastAnswer,
     LaunchOutcome,
     WavePlan,
     launch_deferred,
@@ -34,7 +35,7 @@ from services.family_waves import (
     start_due_waves,
 )
 from services.semantic_reconcile import ALL_RECONCILE_KINDS, NO_CAP, reconcile_semantic_jobs
-from services.semantic_request import CandidateFamily, load_request_material
+from services.semantic_request import CandidateFamily, _sha256_hex, load_request_material
 from tests.integration.test_semantic_queue_decisions import (
     _make_attempt,
     _make_inapplicable,
@@ -50,6 +51,7 @@ from tests.integration.test_work_variants_family_change import (
     _unpublish,
 )
 from tests.integration.test_work_variants_reconcile import _joint_scene
+from tests.snapshot_helpers import put_snapshot
 
 pytestmark = pytest.mark.integration
 
@@ -80,70 +82,77 @@ def _material(*candidates):
 
 
 def _last(*seen, context_family_id=1, answered_family_id=1):
-    return SimpleNamespace(
-        candidates_snapshot=[_entry(c) for c in seen],
-        context_family_id=context_family_id,
-        answered_family_id=answered_family_id,
+    """Прошлый ответ и его снимок из таблицы: пара, которую `plan_wave` собирает по отпечатку."""
+    answer = LastAnswer(
+        suggestion_id=1, request_hash="r", candidates_hash="h",
+        context_family_id=context_family_id, answered_family_id=answered_family_id,
+        job_status="done", covering=True,
     )
+    return answer, [_entry(c) for c in seen]
+
+
+def _touched(material, last, current_family_id):
+    answer, snapshot = (None, None) if last is None else last
+    return pinned_touched(material, answer, current_family_id, snapshot)
 
 
 class TestPinnedTouched:
     def test_no_answer_is_touched_conservatively(self):
-        assert pinned_touched(_material(_candidate(1)), None, 1)
+        assert _touched(_material(_candidate(1)), None, 1)
 
     def test_a_snapshot_equal_to_the_current_list_is_not_touched(self):
         a, b = _candidate(1), _candidate(2, title="Вторая")
-        assert not pinned_touched(_material(a, b), _last(a, b, answered_family_id=2), 1)
+        assert not _touched(_material(a, b), _last(a, b, answered_family_id=2), 1)
 
     def test_an_unknown_context_family_of_the_answer_is_touched(self):
         a = _candidate(1)
-        assert pinned_touched(_material(a), _last(a, context_family_id=None), 1)
+        assert _touched(_material(a), _last(a, context_family_id=None), 1)
 
     def test_a_context_family_that_changed_since_the_answer_is_touched(self):
         a, b = _candidate(1), _candidate(2, title="Вторая")
-        assert pinned_touched(_material(a, b), _last(a, b, context_family_id=1), 2)
+        assert _touched(_material(a, b), _last(a, b, context_family_id=1), 2)
 
     @pytest.mark.parametrize("field", ["title", "definition", "unit_code"])
     def test_a_changed_record_of_the_context_family_is_touched(self, field):
         seen = _candidate(1)
         now = _candidate(1, **{field: "Иначе" if field != "unit_code" else "M3"})
-        assert pinned_touched(_material(now), _last(seen), 1)
+        assert _touched(_material(now), _last(seen), 1)
 
     def test_a_context_family_gone_from_the_list_is_touched(self):
         a, b = _candidate(1), _candidate(2, title="Вторая")
-        assert pinned_touched(_material(b), _last(a, b), 1)
+        assert _touched(_material(b), _last(a, b), 1)
 
     def test_a_context_family_missing_from_the_snapshot_is_touched(self):
         a, b = _candidate(1), _candidate(2, title="Вторая")
-        assert pinned_touched(_material(a, b), _last(b, context_family_id=1, answered_family_id=2), 1)
+        assert _touched(_material(a, b), _last(b, context_family_id=1, answered_family_id=2), 1)
 
     def test_an_answered_family_gone_from_the_list_is_touched(self):
         """Слияние A->B при неизменной B: `answered_family_id` — A, и её в списке нет."""
         a, b = _candidate(1), _candidate(2, title="Вторая")
-        assert pinned_touched(_material(b), _last(a, b, context_family_id=2, answered_family_id=1), 2)
+        assert _touched(_material(b), _last(a, b, context_family_id=2, answered_family_id=1), 2)
 
     def test_a_changed_record_of_the_answered_family_is_touched(self):
         a, b = _candidate(1), _candidate(2, title="Вторая")
         now_b = _candidate(2, title="Вторая", definition="Расширена")
-        assert pinned_touched(
+        assert _touched(
             _material(a, now_b), _last(a, b, context_family_id=1, answered_family_id=2), 1
         )
 
     def test_a_third_family_without_merges_is_not_touched(self):
         a, b, c = _candidate(1), _candidate(2, title="Вторая"), _candidate(3, title="Третья")
-        assert not pinned_touched(
+        assert not _touched(
             _material(a, b, c), _last(a, b, c, context_family_id=1, answered_family_id=2), 1
         )
 
     def test_a_new_family_answer_is_touched_by_a_new_id_in_the_list(self):
         a, b = _candidate(1), _candidate(2, title="Вторая")
-        assert pinned_touched(
+        assert _touched(
             _material(a, b), _last(a, context_family_id=1, answered_family_id=None), 1
         )
 
     def test_a_new_family_answer_stays_untouched_when_the_list_has_no_new_id(self):
         a = _candidate(1)
-        assert not pinned_touched(
+        assert not _touched(
             _material(a), _last(a, context_family_id=1, answered_family_id=None), 1
         )
 
@@ -181,9 +190,8 @@ def _answer_of(db, context_id, family, *, answered=None, context_family=None, jo
     """Ответ на текущий список: снимок = то, что модель видела сейчас."""
     suggestion = _publish(db, context_id, family_id=family.id, is_published=published)
     material = load_request_material(db, [context_id])[context_id]
-    suggestion.candidates_snapshot = (
-        snapshot if snapshot is not None else [_entry(c) for c in material.candidates]
-    )
+    snapshot = snapshot if snapshot is not None else [_entry(c) for c in material.candidates]
+    suggestion.candidates_hash = put_snapshot(db, _sha256_hex(snapshot), snapshot)
     suggestion.answered_family_id = family.id if answered is None else answered
     suggestion.context_family_id = family.id if context_family is None else context_family
     db.get(SemanticJob, suggestion.job_id).status = job_status
@@ -461,6 +469,7 @@ class TestLaunchOutcomes:
                 status="done", started_at=sa.func.now(), finished_at=sa.func.now(),
                 planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
                 skipped_answered=0, skipped_error=0, skipped_declined=0,
+                scope="full", scope_reason="policy1",
             )
         )
         db_session.flush()

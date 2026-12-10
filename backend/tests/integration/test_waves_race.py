@@ -589,7 +589,8 @@ class TestDeferredListAgainstClaimOfTheWaveJob:
             sa.text(
                 "UPDATE family_waves SET status = 'running', started_at = now(), planned_count = 0, "
                 "asked_count = 0, attached_count = 0, pinned_count = 0, skipped_answered = 0, "
-                "skipped_error = 0, skipped_declined = 0, deferred_context_ids = ARRAY[:c]::bigint[] "
+                "skipped_error = 0, skipped_declined = 0, scope = 'full', scope_reason = 'policy1', "
+                "deferred_context_ids = ARRAY[:c]::bigint[] "
                 "WHERE id = :w"
             ),
             {"c": context, "w": wave_id},
@@ -749,6 +750,7 @@ class TestOlderWaveDoesNotTakeTheJobOfANewerOne:
         plan = dict(
             planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
             skipped_answered=0, skipped_error=0, skipped_declined=0,
+            scope="full", scope_reason="policy1",
         )
         w1 = FamilyWave(
             unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
@@ -802,6 +804,7 @@ class TestOlderWaveDoesNotTakeTheJobOfANewerOne:
         plan = dict(
             planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
             skipped_answered=0, skipped_error=0, skipped_declined=0,
+            scope="full", scope_reason="policy1",
         )
         w1 = FamilyWave(
             unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
@@ -857,6 +860,7 @@ class TestOlderWaveDoesNotTakeTheJobOfANewerOne:
         plan = dict(
             planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
             skipped_answered=0, skipped_error=0, skipped_declined=0,
+            scope="full", scope_reason="policy1",
         )
         w1 = FamilyWave(
             unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
@@ -867,7 +871,7 @@ class TestOlderWaveDoesNotTakeTheJobOfANewerOne:
         earlier = now - datetime.timedelta(seconds=5)
         revision = FamilyWave(
             unit_id=scene.unit_id, status="running", kind="revision", policy_version=1,
-            edit_event_ids=[], due_at=earlier, started_at=earlier, **plan,
+            edit_event_ids=[], due_at=earlier, started_at=earlier, **{**plan, "scope_reason": "revision"},
         )
         committing_db.add(revision)
         committing_db.flush()
@@ -956,6 +960,7 @@ class TestOlderWaveDoesNotTakeTheJobOfANewerOne:
         plan = dict(
             planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
             skipped_answered=0, skipped_error=0, skipped_declined=0,
+            scope="full", scope_reason="policy1",
         )
 
         def done_wave():
@@ -1028,7 +1033,7 @@ class TestHandOverMatchesTheUnitOfTheContext:
             unit_id=None, status="running", kind="auto", policy_version=1, edit_event_ids=[],
             due_at=now, started_at=now, deferred_context_ids=[context], planned_count=0,
             asked_count=0, attached_count=0, pinned_count=0, skipped_answered=0,
-            skipped_error=0, skipped_declined=0,
+            skipped_error=0, skipped_declined=0, scope="full", scope_reason="policy1",
         )
         db_session.add(w1)
         db_session.flush()
@@ -1155,6 +1160,7 @@ class TestEditBetweenTheHandOverCheckAndTheCommit:
             edit_event_ids=[], due_at=now, started_at=now, deferred_context_ids=[context],
             planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
             skipped_answered=0, skipped_error=0, skipped_declined=0,
+            scope="full", scope_reason="policy1",
         )
         committing_db.add(w1)
         committing_db.flush()

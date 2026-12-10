@@ -2287,9 +2287,10 @@ def _seed_feature2_data(conn) -> dict:
             "INSERT INTO family_suggestions "
             "(context_id, job_id, attempt_id, request_hash, candidates_hash, "
             " candidates_snapshot, confidence, reason, is_published) "
-            "VALUES (:c, :j, :a, :h, 'c', CAST('{}' AS jsonb), 0.9, 'r', true) RETURNING id"
+            "VALUES (:c, :j, :a, :h, :ch, CAST('[]' AS jsonb), 0.9, 'r', true) RETURNING id"
         ),
-        {"c": context_ids[1], "j": job_ids[1], "a": attempt_id, "h": f"job-{context_ids[1]}"},
+        {"c": context_ids[1], "j": job_ids[1], "a": attempt_id, "h": f"job-{context_ids[1]}",
+         "ch": hashlib.sha256(b"[]").hexdigest()},
     ).scalar_one()
     conn.execute(
         sa.text("UPDATE semantic_jobs SET result_suggestion_id = :s WHERE id = :j"),

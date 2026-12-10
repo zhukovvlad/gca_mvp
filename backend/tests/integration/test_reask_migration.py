@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 from pathlib import Path
 
@@ -17,6 +18,9 @@ from sqlalchemy.orm import Session
 from tests.integration.test_work_variants_schema import _scratch_alembic, _uid
 
 pytestmark = pytest.mark.integration
+
+#: Отпечаток пустого снимка `[]`: миграция 0038 сверяет отпечатки подсказок со снимками.
+EMPTY_SNAPSHOT_HASH = hashlib.sha256(b"[]").hexdigest()
 
 REPO = Path(__file__).resolve().parents[3]
 BACKEND = REPO / "backend"
@@ -166,10 +170,11 @@ def _insert_suggestion(conn, context_id, family_id, decision, user_id) -> int:
             "INSERT INTO family_suggestions "
             "(context_id, job_id, attempt_id, request_hash, candidates_hash, candidates_snapshot, "
             " family_id, confidence, reason, is_published, decision, decided_by, decided_at) "
-            "VALUES (:c, :j, :a, 'h', 'c', CAST('{}' AS jsonb), :f, 0.9, 'r', true, :d, :u, now()) "
+            "VALUES (:c, :j, :a, 'h', :ch, CAST('[]' AS jsonb), :f, 0.9, 'r', true, :d, :u, now()) "
             "RETURNING id"
         ),
         {"c": context_id, "j": job_id, "a": attempt_id, "f": family_id, "d": decision,
+         "ch": EMPTY_SNAPSHOT_HASH,
          "u": user_id if decision else None},
     ).scalar_one()
 

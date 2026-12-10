@@ -45,6 +45,7 @@ from services.semantic_privacy import build_privacy_dictionary, find_privacy_mat
 from services.semantic_request import load_request_material, render_context_request
 from services.work_families import activate_family, assign_family, create_family
 from tests.factories import seed_category_id
+from tests.snapshot_helpers import put_snapshot
 
 pytestmark = pytest.mark.integration
 
@@ -233,13 +234,13 @@ def _published(
         request_hash=f"прежний-{uuid.uuid4().hex}" if superseded else None,
     )
     attempt = _make_attempt(db, job.id)
+    put_snapshot(db, job.candidates_hash)
     suggestion = FamilySuggestion(
         context_id=context_id,
         job_id=job.id,
         attempt_id=attempt.id,
         request_hash=job.request_hash,
         candidates_hash=job.candidates_hash,
-        candidates_snapshot=[],
         family_id=family_id,
         new_family_name=(new_family_name or "Новая семья") if family_id is None else None,
         confidence=Decimal(confidence),

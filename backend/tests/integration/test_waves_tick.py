@@ -37,7 +37,7 @@ from services.family_change import (
     answer_state,
     unapplied_suggestion_ids,
 )
-from services.family_waves import TickReport, finish_waves, tick_waves
+from services.family_waves import TickReport, finish_waves, load_snapshots, tick_waves
 from services.semantic_decisions import retry_job
 from services.semantic_reconcile import revive_answered_suggestion_job
 from services.semantic_request import load_request_material
@@ -100,8 +100,8 @@ def _running_wave(db, unit_id, *, deferred=(), planned=1) -> FamilyWave:
         unit_id=unit_id, status="running", kind="auto", policy_version=1, edit_event_ids=[],
         due_at=_now() - dt.timedelta(hours=1), started_at=_now(),
         planned_count=planned, asked_count=planned, attached_count=0, pinned_count=0,
-        skipped_answered=0, skipped_error=0, skipped_declined=0,
-        deferred_context_ids=list(deferred),
+        skipped_answered=0, skipped_error=0, skipped_declined=0, scope="full",
+        scope_reason="policy1", deferred_context_ids=list(deferred),
     )
     db.add(wave)
     db.flush()
@@ -610,7 +610,8 @@ class TestPinnedContextAfterAStaleRenderedList:
         assert answer.is_published is False, "ответ на старый список не публикуется"
         assert answer.answered_family_id == scene.family.id
         assert answer.context_family_id == scene.family.id
-        assert [e["definition"] for e in answer.candidates_snapshot] == [
+        snapshot = load_snapshots(committing_db, [answer.candidates_hash])[answer.candidates_hash]
+        assert [e["definition"] for e in snapshot] == [
             "Определение семьи"
         ], "снимок хранит список, который видела модель"
         waiting = committing_db.execute(

@@ -8,7 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -91,6 +91,15 @@ class Settings(BaseSettings):
     # отметки копятся.
     SEMANTIC_WAVE_QUIET_S: int = Field(300, ge=0)
     SEMANTIC_WAVE_TICK_S: int = Field(30, ge=0)
+    # Охват волны по смыслу правки (спека `2026-12-10-wave-scope-design.md` §2.4): доля контроля от
+    # остатка и её границы по числу строк, отсечка частых основ поиска, доля, выше которой волна
+    # сразу полная, и уверенность ответа контроля, с которой расширение срабатывает.
+    SEMANTIC_WAVE_CONTROL_SHARE: float = Field(0.05, ge=0, le=1)
+    SEMANTIC_WAVE_CONTROL_MIN: int = Field(30, ge=0)
+    SEMANTIC_WAVE_CONTROL_MAX: int = Field(100, ge=0)
+    SEMANTIC_WAVE_FREQUENT_STEM_SHARE: float = Field(0.02, ge=0, le=1)
+    SEMANTIC_WAVE_FULL_SHARE: float = Field(0.6, ge=0, le=1)
+    SEMANTIC_WAVE_EXPAND_CONFIDENCE: float = Field(0.6, ge=0, le=1)
     SEMANTIC_MAX_ATTEMPTS: int = Field(3, ge=1)
     SEMANTIC_PRICE_INPUT_PER_M: Decimal = Field(Decimal("2"), ge=0)
     SEMANTIC_PRICE_CACHE_WRITE_PER_M: Decimal = Field(Decimal("2.5"), ge=0)
@@ -177,6 +186,14 @@ class Settings(BaseSettings):
         if isinstance(value, str) and value.strip() == "":
             return None
         return value
+
+    @model_validator(mode="after")
+    def _wave_control_bounds_are_ordered(self):
+        if self.SEMANTIC_WAVE_CONTROL_MIN > self.SEMANTIC_WAVE_CONTROL_MAX:
+            raise ValueError(
+                "SEMANTIC_WAVE_CONTROL_MIN не может быть больше SEMANTIC_WAVE_CONTROL_MAX"
+            )
+        return self
 
 
 settings = Settings()

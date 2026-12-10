@@ -252,7 +252,7 @@ class TestRevisionPreviewAndConfirm:
             unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
             due_at=dt.datetime.now(dt.UTC), started_at=dt.datetime.now(dt.UTC), planned_count=0,
             asked_count=0, attached_count=0, pinned_count=0, skipped_answered=0, skipped_error=0,
-            skipped_declined=0, deferred_context_ids=[1],
+            skipped_declined=0, deferred_context_ids=[1], scope="full", scope_reason="policy1",
         )
         db_session.add(running)
         db_session.flush()
@@ -265,6 +265,7 @@ class TestRevisionPreviewAndConfirm:
         running.status, running.deferred_context_ids = "done", []
         running.finished_at = now
         waiting.status, waiting.started_at, waiting.finished_at = "done", now, now
+        waiting.scope, waiting.scope_reason = "full", "policy1"
         waiting.planned_count = waiting.asked_count = waiting.attached_count = 0
         waiting.pinned_count = waiting.skipped_answered = waiting.skipped_error = 0
         waiting.skipped_declined = 0

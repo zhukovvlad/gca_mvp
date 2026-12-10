@@ -60,6 +60,11 @@ def _wave(session, **overrides) -> FamilyWave:
         due_at=_now() + dt.timedelta(minutes=5), policy_version=1,
     )
     values.update(overrides)
+    if values.get("started_at") is not None:
+        # начатая волна несёт охват (0038, `ck_family_waves_scope`); нарушение времени и плана
+        # проверяют свои ограничения, а не это
+        values.setdefault("scope", "full")
+        values.setdefault("scope_reason", "policy1")
     wave = FamilyWave(**values)
     session.add(wave)
     session.flush()

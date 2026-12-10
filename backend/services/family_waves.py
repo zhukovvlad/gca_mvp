@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -24,6 +24,7 @@ from models import (
     CatalogContext,
     CatalogPosition,
     ContextBucket,
+    FamilyCandidateSnapshot,
     FamilySuggestion,
     FamilyWave,
     SemanticCancelReason,
@@ -120,21 +121,25 @@ def _same_record(candidate, snapshot: Mapping) -> bool:
 
 
 def pinned_touched(
-    material: ContextRequestMaterial, last: FamilySuggestion | None, current_family_id: int
+    material: ContextRequestMaterial,
+    last: LastAnswer | None,
+    current_family_id: int,
+    snapshot: Sequence[Mapping] | None,
 ) -> bool:
     """Задет ли закреплённый контекст (§6.3) — по снимку кандидатов последнего ответа, а не по
-    времени. Идентификаторы — из неизменяемых столбцов `context_family_id` и
+    времени. `snapshot` — снимок из `family_candidate_snapshots` по `last.candidates_hash`
+    (`load_snapshots`). Идентификаторы — из неизменяемых столбцов `context_family_id` и
     `answered_family_id`, а не из `family_id`, который слияние переписывает."""
     if last is None:
         return True
     current = {candidate.id: candidate for candidate in material.candidates}
-    snapshot = {entry["id"]: entry for entry in (last.candidates_snapshot or [])}
+    seen = {entry["id"]: entry for entry in (snapshot or [])}
 
     def seen_unchanged(family_id: int) -> bool:
         return (
             family_id in current
-            and family_id in snapshot
-            and _same_record(current[family_id], snapshot[family_id])
+            and family_id in seen
+            and _same_record(current[family_id], seen[family_id])
         )
 
     if last.context_family_id is None or last.context_family_id != current_family_id:
@@ -143,17 +148,56 @@ def pinned_touched(
         return True
     if last.answered_family_id is None:
         # «Нужна новая семья»: задет, если в списке появилась семья, которой модель не видела.
-        return any(family_id not in snapshot for family_id in current)
+        return any(family_id not in seen for family_id in current)
     return not seen_unchanged(last.answered_family_id)
 
 
-def _last_answers(db: Session, context_ids: list[int]) -> dict[int, FamilySuggestion]:
+@dataclass(frozen=True)
+class LastAnswer:
+    """Последний ответ контекста без снимка кандидатов (снимок — по `candidates_hash`, см.
+    `load_snapshots`). `covering` — задание `done`, а подсказка опубликована или решена (спека охвата
+    §3.3, шаг 1)."""
+
+    suggestion_id: int
+    request_hash: str
+    candidates_hash: str
+    context_family_id: int | None
+    answered_family_id: int | None
+    job_status: str
+    covering: bool
+
+
+def load_snapshots(db: Session, hashes: Iterable[str]) -> dict[str, list[dict]]:
+    """Снимки кандидатов по отпечаткам одним запросом: `{candidates_hash: снимок}`. Неизвестные
+    отпечатки в ответ не попадают."""
+    wanted = sorted(set(hashes))
+    if not wanted:
+        return {}
+    rows = db.execute(
+        sa.select(FamilyCandidateSnapshot.candidates_hash, FamilyCandidateSnapshot.snapshot).where(
+            FamilyCandidateSnapshot.candidates_hash.in_(wanted)
+        )
+    ).all()
+    return {row.candidates_hash: row.snapshot for row in rows}
+
+
+def _last_answers(db: Session, context_ids: list[int]) -> dict[int, LastAnswer]:
     """Последний ответ контекста — предложение с наибольшим `id`, чьё задание не `cancelled`
-    (отклонённое тоже считается)."""
+    (отклонённое тоже считается). Снимок не читается: его берут `load_snapshots` по отпечатку."""
     if not context_ids:
         return {}
     rows = db.execute(
-        sa.select(FamilySuggestion)
+        sa.select(
+            FamilySuggestion.context_id,
+            FamilySuggestion.id,
+            FamilySuggestion.request_hash,
+            FamilySuggestion.candidates_hash,
+            FamilySuggestion.context_family_id,
+            FamilySuggestion.answered_family_id,
+            FamilySuggestion.is_published,
+            FamilySuggestion.decision,
+            SemanticJob.status.label("job_status"),
+        )
         .join(SemanticJob, SemanticJob.id == FamilySuggestion.job_id)
         .where(
             FamilySuggestion.context_id.in_(context_ids),
@@ -161,8 +205,22 @@ def _last_answers(db: Session, context_ids: list[int]) -> dict[int, FamilySugges
         )
         .distinct(FamilySuggestion.context_id)
         .order_by(FamilySuggestion.context_id, FamilySuggestion.id.desc())
-    ).scalars()
-    return {row.context_id: row for row in rows}
+    ).all()
+    return {
+        row.context_id: LastAnswer(
+            suggestion_id=row.id,
+            request_hash=row.request_hash,
+            candidates_hash=row.candidates_hash,
+            context_family_id=row.context_family_id,
+            answered_family_id=row.answered_family_id,
+            job_status=row.job_status,
+            covering=(
+                row.job_status == SemanticJobStatus.done.value
+                and (row.is_published or row.decision is not None)
+            ),
+        )
+        for row in rows
+    }
 
 
 def plan_wave(db: Session, wave: FamilyWave) -> WavePlan:
@@ -190,13 +248,17 @@ def plan_wave(db: Session, wave: FamilyWave) -> WavePlan:
         row.id for row in applicable if row.pinned and material[row.id].work_family_id is not None
     ]
     answers = _last_answers(db, maybe_pinned)
+    snapshots = load_snapshots(db, (answer.candidates_hash for answer in answers.values()))
     pinned_ids: set[int] = set()
     chosen: list[int] = []
     for row in applicable:
         family_id = material[row.id].work_family_id
         if family_id is None or not row.pinned:
             chosen.append(row.id)
-        elif pinned_touched(material[row.id], answers.get(row.id), family_id):
+        elif pinned_touched(
+            material[row.id], answers.get(row.id), family_id,
+            snapshots.get(answers[row.id].candidates_hash) if row.id in answers else None,
+        ):
             chosen.append(row.id)
             pinned_ids.add(row.id)
     return WavePlan(tuple(chosen), frozenset(pinned_ids))
@@ -227,6 +289,11 @@ def _begin_wave(db: Session, wave: FamilyWave, plan: WavePlan) -> None:
         setattr(wave, column, value)
     wave.pinned_count = len(plan.pinned_ids)
     wave.deferred_context_ids = list(plan.context_ids)
+    # План пока прежний (правило охвата по ролям — задача 2): ревизия и авто-волна полные. Миграции
+    # 0038 они уже записаны так же, `ck_family_waves_scope` требует охвата у начатой волны.
+    wave.scope = "full"
+    wave.scope_reason = "revision" if wave.kind == "revision" else "policy1"
+    wave.released_count = 0
     db.flush()
 
 

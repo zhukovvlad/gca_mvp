@@ -96,6 +96,7 @@ def make_wave(
             "started_at": _now() - dt.timedelta(days=finished_days_ago, hours=1),
             "planned_count": 0, "asked_count": 0, "attached_count": 0, "pinned_count": 0,
             "skipped_answered": 0, "skipped_error": 0, "skipped_declined": 0,
+            "scope": "full", "scope_reason": "revision" if kind == "revision" else "policy1",
         }
     if status == "done":
         plan["finished_at"] = _now() - dt.timedelta(days=finished_days_ago)
