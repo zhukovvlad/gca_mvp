@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal, TypedDict
@@ -27,6 +27,7 @@ from models import (
     FamilyCandidateSnapshot,
     FamilySuggestion,
     FamilyWave,
+    FamilyWaveMember,
     SemanticCancelReason,
     SemanticEvent,
     SemanticJob,
@@ -38,13 +39,28 @@ from models import (
     WorkFamily,
 )
 from services.semantic_reconcile import NO_CAP, reconcile_semantic_jobs
-from services.semantic_request import ContextRequestMaterial, is_applicable, load_request_material
+from services.semantic_request import (
+    CandidateFamily,
+    ContextRequestMaterial,
+    RequestHasher,
+    is_applicable,
+    load_request_material,
+)
 from services.status_cache import status_cache
+from services.wave_scope import (
+    ListDiff,
+    Role,
+    control_sample,
+    frequent_stems,
+    is_search,
+    list_diff,
+    touched,
+)
 
 logger = logging.getLogger(__name__)
 
-#: Версия правил §4 спеки на момент запуска волны.
-WAVE_POLICY_VERSION = 1
+#: Версия правил волны на момент запуска: 2 — охват по смыслу правки (спека охвата §2.3).
+WAVE_POLICY_VERSION = 2
 
 
 def mark_unit_edited(db: Session, unit_id: int | None, event_id: int, *, settings: Settings) -> int:
@@ -91,10 +107,20 @@ def mark_unit_edited(db: Session, unit_id: int | None, event_id: int, *, setting
 
 @dataclass(frozen=True)
 class WavePlan:
-    """Контексты, которые волна спросит. `pinned_ids` — закреплённые задетые из них."""
+    """План волны (спека охвата §3.5). `context_ids` — спрашиваемые, по возрастанию; `pinned_ids` —
+    закреплённые задетые из них; `scope` и `scope_reason` (у `full`: revision | share |
+    unit_change | forced) пишутся в волну; `roles` — все рассмотренные контексты, кроме `kept`;
+    `kept` — оставленные с прошлым ответом (контекст -> нынешний `request_hash`); `control_edits` —
+    у контроля правленые семьи, ответ в которые даёт расширение. План, собранный вручную (тесты,
+    без `roles`), — полный: `_begin_wave` назначит спрашиваемым роль `full`."""
 
     context_ids: tuple[int, ...]
     pinned_ids: frozenset[int]
+    scope: Literal["narrow", "full"] = "full"
+    scope_reason: str | None = None
+    roles: Mapping[int, Role] = field(default_factory=dict)
+    kept: Mapping[int, str] = field(default_factory=dict)
+    control_edits: Mapping[int, frozenset[int]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -112,14 +138,6 @@ class LaunchOutcome:
     asked_pairs: frozenset[tuple[int, str]] = field(default=frozenset(), compare=False)
 
 
-def _same_record(candidate, snapshot: Mapping) -> bool:
-    return (
-        candidate.title == snapshot.get("title")
-        and candidate.unit_code == snapshot.get("unit_code")
-        and candidate.definition == snapshot.get("definition")
-    )
-
-
 def pinned_touched(
     material: ContextRequestMaterial,
     last: LastAnswer | None,
@@ -128,28 +146,19 @@ def pinned_touched(
 ) -> bool:
     """Задет ли закреплённый контекст (§6.3) — по снимку кандидатов последнего ответа, а не по
     времени. `snapshot` — снимок из `family_candidate_snapshots` по `last.candidates_hash`
-    (`load_snapshots`). Идентификаторы — из неизменяемых столбцов `context_family_id` и
-    `answered_family_id`, а не из `family_id`, который слияние переписывает."""
+    (`load_snapshots`). Правило одно с `wave_scope.touched` (спека охвата §3.3.1): здесь оно
+    считает разницу списков по паре «снимок — список». Идентификаторы — из неизменяемых столбцов
+    `context_family_id` и `answered_family_id`, а не из `family_id`, который слияние переписывает."""
     if last is None:
         return True
-    current = {candidate.id: candidate for candidate in material.candidates}
-    seen = {entry["id"]: entry for entry in (snapshot or [])}
-
-    def seen_unchanged(family_id: int) -> bool:
-        return (
-            family_id in current
-            and family_id in seen
-            and _same_record(current[family_id], seen[family_id])
-        )
-
-    if last.context_family_id is None or last.context_family_id != current_family_id:
-        return True
-    if not seen_unchanged(last.context_family_id):
-        return True
-    if last.answered_family_id is None:
-        # «Нужна новая семья»: задет, если в списке появилась семья, которой модель не видела.
-        return any(family_id not in seen for family_id in current)
-    return not seen_unchanged(last.answered_family_id)
+    snapshot = snapshot or ()
+    return touched(
+        last,
+        current_family_id,
+        list_diff(snapshot, material.candidates),
+        frozenset(candidate.id for candidate in material.candidates),
+        frozenset(int(entry["id"]) for entry in snapshot),
+    )
 
 
 @dataclass(frozen=True)
@@ -223,9 +232,85 @@ def _last_answers(db: Session, context_ids: list[int]) -> dict[int, LastAnswer]:
     }
 
 
-def plan_wave(db: Session, wave: FamilyWave) -> WavePlan:
-    """Применимые неархивные контексты единицы волны, прошедшие охват: без семьи и незакреплённые
-    — всегда, закреплённые — только задетые. `kind = revision` берёт все применимые."""
+#: Состояние задания нынешнего отпечатка строки (спека охвата §3.1, §3.3 шаг 1): `covered` — есть
+#: задание `done` с нынешним `request_hash`, и его подсказка опубликована, решена или её нет (часть
+#: `answered` предиката `_covers_context`); `open` — покрывающего нет, но есть задание или
+#: подсказка нынешнего отпечатка (pending, running, privacy_hold, error, cancelled по отказу
+#: приватности, done со снятой с публикации нерешённой подсказкой). Нет ключа — заданий нет;
+#: задания `cancelled` по другим причинам не учитываются.
+CurrentJob = Literal["covered", "open"]
+
+
+@dataclass(frozen=True)
+class PlanInputs:
+    """Всё, что нужно плану (спека §3.1): читается `load_plan_inputs`, решается `plan_roles` без базы.
+    `materials` — применимые неархивные контексты единицы; `snapshots` — по `candidates_hash`
+    прошлых ответов; `current_hashes` — нынешний `request_hash` каждого применимого контекста."""
+
+    kind: Literal["auto", "revision"]
+    force_full: bool
+    unit_change: bool
+    merge_targets: frozenset[int]
+    materials: Mapping[int, ContextRequestMaterial]
+    pinned: frozenset[int]
+    last: Mapping[int, LastAnswer]
+    snapshots: Mapping[str, tuple[Mapping, ...]]
+    current_hashes: Mapping[int, str]
+    current_jobs: Mapping[int, CurrentJob]
+
+
+def current_job_states(db: Session, hashes: Mapping[int, str]) -> dict[int, CurrentJob]:
+    """Задания нынешнего отпечатка по парам `(context_id, request_hash)` одним запросом (спека §3.1).
+    `covered` перебивает `open`: контекст с покрывающим заданием в состав не входит."""
+    if not hashes:
+        return {}
+    rows = db.execute(
+        sa.select(
+            SemanticJob.context_id,
+            SemanticJob.status,
+            SemanticJob.cancel_reason,
+            SemanticJob.result_suggestion_id,
+            FamilySuggestion.is_published,
+            FamilySuggestion.decision,
+        )
+        .outerjoin(FamilySuggestion, FamilySuggestion.id == SemanticJob.result_suggestion_id)
+        .where(
+            SemanticJob.kind == SemanticJobKind.family_suggestion.value,
+            sa.tuple_(SemanticJob.context_id, SemanticJob.request_hash).in_(list(hashes.items())),
+        )
+    ).all()
+    working = (
+        SemanticJobStatus.pending.value,
+        SemanticJobStatus.running.value,
+        SemanticJobStatus.privacy_hold.value,
+        SemanticJobStatus.error.value,
+    )
+    states: dict[int, CurrentJob] = {}
+    for row in rows:
+        if row.status == SemanticJobStatus.done.value:
+            answered = (
+                row.result_suggestion_id is None or row.is_published or row.decision is not None
+            )
+            state: CurrentJob | None = "covered" if answered else "open"
+        elif row.status in working or (
+            row.status == SemanticJobStatus.cancelled.value
+            and row.cancel_reason == SemanticCancelReason.privacy_declined.value
+        ):
+            state = "open"
+        else:
+            state = None
+        if state is not None and states.get(row.context_id) != "covered":
+            states[row.context_id] = state
+    return states
+
+
+def load_plan_inputs(
+    db: Session, wave: FamilyWave, *, settings: Settings = app_settings
+) -> PlanInputs:
+    """Входы плана волны: применимые неархивные контексты единицы с их материалом; для авто-волны —
+    ещё последние ответы, снимки их кандидатов, нынешние отпечатки запроса, задания этих
+    отпечатков и события правок волны (спека §3.1). Число запросов от числа строк и различных
+    снимков не зависит: по одному на вид данных."""
     unit_filter = (
         CatalogPosition.unit_id.is_(None)
         if wave.unit_id is None
@@ -238,30 +323,227 @@ def plan_wave(db: Session, wave: FamilyWave) -> WavePlan:
         .where(CatalogContext.archived_at.is_(None), unit_filter)
         .order_by(CatalogContext.id)
     ).all()
-    if not rows:
-        return WavePlan((), frozenset())
-    material = load_request_material(db, [row.id for row in rows])
-    applicable = [row for row in rows if row.id in material and is_applicable(material[row.id])]
-    if wave.kind == "revision":
-        return WavePlan(tuple(row.id for row in applicable), frozenset())
-    maybe_pinned = [
-        row.id for row in applicable if row.pinned and material[row.id].work_family_id is not None
-    ]
-    answers = _last_answers(db, maybe_pinned)
-    snapshots = load_snapshots(db, (answer.candidates_hash for answer in answers.values()))
-    pinned_ids: set[int] = set()
+    material = load_request_material(db, [row.id for row in rows]) if rows else {}
+    materials = {
+        row.id: material[row.id]
+        for row in rows
+        if row.id in material and is_applicable(material[row.id])
+    }
+    kind = "revision" if wave.kind == "revision" else "auto"
+    if kind == "revision" or not materials:
+        return PlanInputs(
+            kind=kind, force_full=bool(wave.force_full), unit_change=False,
+            merge_targets=frozenset(), materials=materials, pinned=frozenset(), last={},
+            snapshots={}, current_hashes={}, current_jobs={},
+        )
+    last = _last_answers(db, list(materials))
+    snapshots = load_snapshots(db, (answer.candidates_hash for answer in last.values()))
+    hasher = RequestHasher(next(iter(materials.values())), settings=settings)
+    current_hashes = {cid: hasher.request_hash(m) for cid, m in materials.items()}
+    unit_change, merge_targets = _edit_facts(db, wave)
+    return PlanInputs(
+        kind=kind,
+        force_full=bool(wave.force_full),
+        unit_change=unit_change,
+        merge_targets=merge_targets,
+        materials=materials,
+        pinned=frozenset(row.id for row in rows if row.pinned and row.id in materials),
+        last=last,
+        snapshots={key: tuple(value) for key, value in snapshots.items()},
+        current_hashes=current_hashes,
+        current_jobs=current_job_states(db, current_hashes),
+    )
+
+
+def _edit_facts(db: Session, wave: FamilyWave) -> tuple[bool, frozenset[int]]:
+    """Из событий правок волны: была ли смена единицы семьи (`family_updated` с полем `unit_id`) и
+    в какие семьи слиты прочие (`into_family_id` событий `family_merged`)."""
+    event_ids = list(wave.edit_event_ids or [])
+    if not event_ids:
+        return False, frozenset()
+    unit_change = False
+    targets: set[int] = set()
+    for event_type, payload in db.execute(
+        sa.select(SemanticEvent.event_type, SemanticEvent.payload).where(
+            SemanticEvent.id.in_(event_ids),
+            SemanticEvent.event_type.in_(("family_updated", "family_merged")),
+        )
+    ):
+        if event_type == "family_updated":
+            unit_change = unit_change or any(
+                item.get("field") == "unit_id" for item in payload.get("changed", [])
+            )
+        elif payload.get("into_family_id") is not None:
+            targets.add(int(payload["into_family_id"]))
+    return unit_change, frozenset(targets)
+
+
+class _Scope:
+    """Разбор входов плана, общий для суженного и полного плана: разница списков и отпечатки
+    «снимок — вид запроса» считаются один раз на снимок (спека §3.2, §3.3 шаг 4)."""
+
+    def __init__(self, inputs: PlanInputs, settings: Settings) -> None:
+        self.inputs = inputs
+        self._settings = settings
+        self._diffs: dict[str, ListDiff] = {}
+        self._hashers: dict[str, RequestHasher] = {}
+
+    def snapshot(self, context_id: int) -> tuple[Mapping, ...] | None:
+        return self.inputs.snapshots.get(self.inputs.last[context_id].candidates_hash)
+
+    def diff(self, context_id: int) -> ListDiff:
+        key = self.inputs.last[context_id].candidates_hash
+        if key not in self._diffs:
+            self._diffs[key] = list_diff(
+                self.inputs.snapshots.get(key, ()), self.inputs.materials[context_id].candidates
+            )
+        return self._diffs[key]
+
+    def touched(self, context_id: int) -> bool:
+        """Задетость по §3.3.1; без снимка — задета (снимка нет — сравнить не с чем)."""
+        material = self.inputs.materials[context_id]
+        snapshot = self.snapshot(context_id)
+        if snapshot is None:
+            return True
+        return touched(
+            self.inputs.last[context_id],
+            material.work_family_id,
+            self.diff(context_id),
+            frozenset(candidate.id for candidate in material.candidates),
+            frozenset(int(entry["id"]) for entry in snapshot),
+        )
+
+    def stale_beyond_list(self, context_id: int) -> bool:
+        """Шаг 4 §3.3: запрос строки, построенный по нынешнему материалу со списком из снимка
+        прошлого ответа, не равен `request_hash` ответа — вход, вид, модель, промпт или параметры
+        изменились не только вместе со списком."""
+        last = self.inputs.last[context_id]
+        snapshot = self.snapshot(context_id)
+        if snapshot is None:
+            return True
+        material = self.inputs.materials[context_id]
+        hasher = self._hashers.get(last.candidates_hash)
+        if hasher is None:
+            seen = tuple(
+                CandidateFamily(
+                    id=int(entry["id"]), title=entry["title"], unit_code=entry.get("unit_code"),
+                    definition=entry["definition"],
+                )
+                for entry in snapshot
+            )
+            hasher = RequestHasher(replace(material, candidates=seen), settings=self._settings)
+            self._hashers[last.candidates_hash] = hasher
+        return hasher.request_hash(material) != last.request_hash
+
+
+def full_plan(inputs: PlanInputs, settings: Settings = app_settings) -> tuple[tuple[int, ...], frozenset[int]]:
+    """Полный план (спека §3.5, правило П6.3): без семьи и незакреплённые — всегда, закреплённые —
+    только задетые. Возвращает спрашиваемые по возрастанию и закреплённые задетые из них. Зовут
+    `plan_roles` для `scope = 'full'` и расширение волны (задача 3 охвата) — правило одно."""
+    scope = _Scope(inputs, settings)
     chosen: list[int] = []
-    for row in applicable:
-        family_id = material[row.id].work_family_id
-        if family_id is None or not row.pinned:
-            chosen.append(row.id)
-        elif pinned_touched(
-            material[row.id], answers.get(row.id), family_id,
-            snapshots.get(answers[row.id].candidates_hash) if row.id in answers else None,
-        ):
-            chosen.append(row.id)
-            pinned_ids.add(row.id)
-    return WavePlan(tuple(chosen), frozenset(pinned_ids))
+    pinned_ids: set[int] = set()
+    for context_id in sorted(inputs.materials):
+        family_id = inputs.materials[context_id].work_family_id
+        if family_id is None or context_id not in inputs.pinned:
+            chosen.append(context_id)
+        elif context_id not in inputs.last or scope.touched(context_id):
+            chosen.append(context_id)
+            pinned_ids.add(context_id)
+    return tuple(chosen), frozenset(pinned_ids)
+
+
+def _full_wave_plan(inputs: PlanInputs, reason: str, settings: Settings) -> WavePlan:
+    context_ids, pinned_ids = full_plan(inputs, settings)
+    return WavePlan(
+        context_ids, pinned_ids, "full", reason, {context_id: "full" for context_id in context_ids}
+    )
+
+
+def plan_roles(inputs: PlanInputs, *, wave_id: int, settings: Settings) -> WavePlan:
+    """Роли строк волны по входам, без базы (спека §3.3, §3.5). Ревизия — все применимые, `full`,
+    `revision`. Авто-волна: `force_full` — `forced`, смена единицы семьи — `unit_change`, иначе
+    суженный план — задетые, кандидаты поиска и контроль, остальные строки `kept`; если они больше
+    `SEMANTIC_WAVE_FULL_SHARE` применимых — полный план с причиной `share`."""
+    if inputs.kind == "revision":
+        context_ids = tuple(sorted(inputs.materials))
+        return WavePlan(
+            context_ids, frozenset(), "full", "revision",
+            {context_id: "full" for context_id in context_ids},
+        )
+    if inputs.force_full:
+        return _full_wave_plan(inputs, "forced", settings)
+    if inputs.unit_change:
+        return _full_wave_plan(inputs, "unit_change", settings)
+
+    scope = _Scope(inputs, settings)
+    frequent = frequent_stems(
+        (material.title for material in inputs.materials.values()),
+        settings.SEMANTIC_WAVE_FREQUENT_STEM_SHARE,
+    )
+    roles: dict[int, Role] = {}
+    rest: list[int] = []
+    for context_id in sorted(inputs.materials):
+        material = inputs.materials[context_id]
+        job = inputs.current_jobs.get(context_id)
+        if job == "covered":
+            continue  # шаг 1: ответ на нынешний запрос покрывает строку
+        if job == "open":
+            roles[context_id] = "touched"
+            continue
+        if material.work_family_id is None or context_id not in inputs.last:
+            roles[context_id] = "touched"  # шаг 2
+            continue
+        if context_id in inputs.pinned:  # шаг 3: закреплённая — только задетая
+            if scope.touched(context_id):
+                roles[context_id] = "touched"
+            continue
+        if scope.stale_beyond_list(context_id) or scope.touched(context_id):  # шаги 4, 5
+            roles[context_id] = "touched"
+        elif is_search(material.title, scope.diff(context_id), frequent):  # шаг 6
+            roles[context_id] = "search"
+        else:
+            rest.append(context_id)  # шаг 7: остаток
+    control = control_sample(
+        rest, wave_id,
+        share=settings.SEMANTIC_WAVE_CONTROL_SHARE,
+        low=settings.SEMANTIC_WAVE_CONTROL_MIN,
+        high=settings.SEMANTIC_WAVE_CONTROL_MAX,
+    )
+    control_edits = {
+        context_id: scope.diff(context_id).edited | inputs.merge_targets for context_id in control
+    }
+    for context_id in control:
+        roles[context_id] = "control"
+    sampled = set(control)
+    kept = {
+        context_id: inputs.current_hashes[context_id]
+        for context_id in rest
+        if context_id not in sampled
+    }
+    # Доля сравнивается с запасом на плавающую запятую: ровно 60 % остаётся суженной волной.
+    if len(roles) > round(settings.SEMANTIC_WAVE_FULL_SHARE * len(inputs.materials), 9):
+        return _full_wave_plan(inputs, "share", settings)
+    context_ids = tuple(sorted(roles))
+    return WavePlan(
+        context_ids,
+        frozenset(
+            context_id
+            for context_id in context_ids
+            if context_id in inputs.pinned and inputs.materials[context_id].work_family_id is not None
+        ),
+        "narrow", None, roles, kept, control_edits,
+    )
+
+
+def plan_wave(db: Session, wave: FamilyWave, *, settings: Settings = app_settings) -> WavePlan:
+    """План волны: роли применимых неархивных контекстов единицы (спека охвата §3). Ревизия берёт
+    все применимые."""
+    return plan_roles(
+        load_plan_inputs(db, wave, settings=settings),
+        wave_id=wave.id if wave.id is not None else 0,
+        settings=settings,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -289,12 +571,45 @@ def _begin_wave(db: Session, wave: FamilyWave, plan: WavePlan) -> None:
         setattr(wave, column, value)
     wave.pinned_count = len(plan.pinned_ids)
     wave.deferred_context_ids = list(plan.context_ids)
-    # План пока прежний (правило охвата по ролям — задача 2): ревизия и авто-волна полные. Миграции
-    # 0038 они уже записаны так же, `ck_family_waves_scope` требует охвата у начатой волны.
-    wave.scope = "full"
-    wave.scope_reason = "revision" if wave.kind == "revision" else "policy1"
+    wave.scope = plan.scope
+    wave.scope_reason = (
+        (plan.scope_reason or ("revision" if wave.kind == "revision" else "forced"))
+        if plan.scope == "full"
+        else None
+    )
     wave.released_count = 0
     db.flush()
+    _write_members(db, wave, plan)
+
+
+def _write_members(db: Session, wave: FamilyWave, plan: WavePlan) -> None:
+    """Состав волны той же транзакцией (спека §2.2, §3.5): роль каждого рассмотренного контекста,
+    у `kept` — нынешний отпечаток запроса, у `control` — правленые семьи. Замков контекстов не
+    берёт: у `family_wave_members.context_id` нет внешнего ключа (сцена 31)."""
+    roles = dict(plan.roles)
+    if not roles and plan.scope == "full":
+        roles = {context_id: "full" for context_id in plan.context_ids}
+    rows = [
+        {
+            "wave_id": wave.id,
+            "context_id": context_id,
+            "role": role,
+            "request_hash": None,
+            "edited_family_ids": (
+                sorted(plan.control_edits.get(context_id, ())) if role == "control" else None
+            ),
+        }
+        for context_id, role in roles.items()
+    ]
+    rows.extend(
+        {
+            "wave_id": wave.id, "context_id": context_id, "role": "kept",
+            "request_hash": request_hash, "edited_family_ids": None,
+        }
+        for context_id, request_hash in plan.kept.items()
+    )
+    if rows:
+        db.execute(sa.insert(FamilyWaveMember), rows)
 
 
 def _attach_jobs(db: Session, wave: FamilyWave, jobs: list[SemanticJob]) -> None:

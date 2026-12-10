@@ -95,7 +95,7 @@ class TestMarkUnitEdited:
         wave = _waiting(db_session, unit)
         assert wave.id == wave_id
         assert (wave.kind, wave.status, wave.edit_event_ids) == ("auto", "waiting", [41])
-        assert wave.policy_version == WAVE_POLICY_VERSION == 1
+        assert wave.policy_version == WAVE_POLICY_VERSION == 2
         assert wave.started_at is None and wave.finished_at is None
         assert (wave.due_at - wave.last_edit_at).total_seconds() == 300
 

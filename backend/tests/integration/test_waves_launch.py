@@ -443,7 +443,7 @@ class TestLaunchOutcomes:
         _launch(db_session, scene, wave, pinned={scene.context_ids[0]})
 
         wave = _reload(db_session, FamilyWave, wave.id)
-        assert (wave.status, wave.policy_version) == ("running", 1)
+        assert (wave.status, wave.policy_version) == ("running", 2)
         assert wave.started_at is not None and wave.finished_at is None
         assert (
             wave.planned_count, wave.asked_count, wave.attached_count, wave.pinned_count,

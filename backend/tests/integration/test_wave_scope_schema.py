@@ -269,11 +269,14 @@ def test_the_domain_cleanup_lists_the_new_tables():
 # ---------------------------------------------------------------------------
 
 class TestBeginWaveWritesTheScope:
-    def test_an_auto_wave_is_full_by_policy_one(self, db_session):
+    def test_a_hand_made_plan_of_an_auto_wave_is_full_and_forced(self, db_session):
+        """План без охвата (собранный вручную) — полный; причина `policy1` осталась только у волн,
+        которым её записала миграция."""
         wave = _waiting_wave(db_session, None, kind="auto")
         family_waves._begin_wave(db_session, wave, WavePlan((), frozenset()))
         db_session.refresh(wave)
-        assert (wave.scope, wave.scope_reason, wave.released_count) == ("full", "policy1", 0)
+        assert (wave.scope, wave.scope_reason, wave.released_count) == ("full", "forced", 0)
+        assert wave.policy_version == 2
 
     def test_a_revision_is_full_by_revision(self, db_session):
         wave = _waiting_wave(db_session, None, kind="revision")
