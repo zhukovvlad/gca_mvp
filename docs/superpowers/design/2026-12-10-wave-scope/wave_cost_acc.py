@@ -1,5 +1,5 @@
 """Цена охвата с НАКОПЛЕНИЕМ правок (п. 13в, повторное ревью Codex №3). Только чтение gca_dev.
-Из backend/: PYTHONPATH=. python ../tasks/wave-scope/wave_cost_acc.py -> wave_cost_acc.json, сводка.
+Из backend/: PYTHONPATH=. python ../tasks/wave-scope/wave_cost_acc.py -> wave_cost_acc.json, сводка. С ключом --phrase — и правило снятых из «Входит» основ (спека 3.2).
 
 Отличие от wave_cost.py: волны 102 -> 168 прогоняются подряд по правилу дизайна. Строка, которую волна не
 спросила (не задета, не кандидат, не в контроле), копит слова и правленые семьи этой волны; следующая волна ищет
@@ -69,6 +69,22 @@ frequent = {s for s, c in df.items() if c / N > 0.02}
 
 import random
 
+PHRASE = "--phrase" in sys.argv
+
+def phrases_of(evs):
+    """Снятые из «Входит» основы: кандидаты — строки, делящие с нынешним «Входит» семьи >= 2 основ."""
+    out = []
+    for e in evs:
+        if e.event_type == "family_updated":
+            for ch in e.payload.get("changed", []):
+                if ch.get("field") == "definition":
+                    i0, i1 = parts(ch["from"])[0], parts(ch["to"])[0]
+                    if stems(i0) - stems(i1):
+                        rest = stems(i1) - frequent
+                        if rest:
+                            out.append(frozenset(rest))
+    return out
+
 def words_of(evs):
     words = set()
     for e in evs:
@@ -102,7 +118,7 @@ for path, ans in answers:
             pa = prev.get(c, {}).get("family_id", "нет")
             if (r is not None and r.fam in edited) or pa in edited or (pa is None and new_family):
                 touched.add(c)
-        waves.append((w, set(by_ctx), touched, words_of(events[w]), edited, len(fresh)))
+        waves.append((w, set(by_ctx), touched, words_of(events[w]), edited, len(fresh), phrases_of(events[w]) if PHRASE else []))
     prev.update(by_ctx)
 
 RUNS = 200
@@ -111,7 +127,7 @@ for seed in range(RUNS):
     rnd = random.Random(seed)
     acc_w: dict[int, set] = {}
     acc_f: dict[int, set] = {}
-    for w, ctxs, fresh, words, edited, nfresh in waves:
+    for w, ctxs, fresh, words, edited, nfresh, phrases in waves:
         pool = set()
         for c in ctxs:
             r = byid.get(c)
@@ -121,6 +137,8 @@ for seed in range(RUNS):
             if r.fam in fams:
                 continue
             if st[c] & (words | acc_w.get(c, set())):
+                pool.add(c)
+            elif any(len(st[c] & ph) >= min(2, len(ph)) for ph in phrases):
                 pool.add(c)
         total = len(ctxs)
         scope = fresh | pool
@@ -151,7 +169,7 @@ for w, s in stats.items():
                 "asked_mean": round(sum(x["asked"] for x in s) / RUNS),
                 "share_mean": round(sum(sh) / RUNS, 2), "share_range": [round(min(sh), 2), round(max(sh), 2)],
                 "full_runs": sum(x["full"] for x in s)})
-(HERE / "wave_cost_acc.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), "utf-8")
+(HERE / ("wave_cost_phrase.json" if PHRASE else "wave_cost_acc.json")).write_text(json.dumps(out, ensure_ascii=False, indent=1), "utf-8")
 for x in out:
     print(json.dumps(x, ensure_ascii=False))
 print("среднее по волнам:", round(sum(x["share_mean"] for x in out) / len(out), 3))
