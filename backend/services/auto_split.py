@@ -351,12 +351,18 @@ def _lineage_locked(db: Session, lineage: Lineage) -> bool:
     return bool(split_locks(db, [(row.id, row.created_at, part_ids(row.payload)) for row in rows]))
 
 
-def _applicable_scope(db: Session, lineage: Lineage) -> _Scope | None:
+def _applicable_scope(
+    db: Session, lineage: Lineage, *, assume_hint: bool = False
+) -> _Scope | None:
     """Применимость задания (спека §5.2) по нынешним данным; `None` — предмет неприменим:
     корень архивирован, без семьи или она ожидается; у какого-либо контекста родословной стоит
     пометка «автоделение не трогает»; ни у одного нет подсказки «к делению»; у какого-либо
     есть член, перенесённый вручную; заперта хоть одна запись родословной; цепочка разделов
-    зациклена. Схемы и плана здесь нет — их читает `prepare_auto_split`."""
+    зациклена. Схемы и плана здесь нет — их читает `prepare_auto_split`.
+
+    `assume_hint` — считать, что подсказка «к делению» есть (разовый разбор печатает план
+    склейки до того, как подсказка поставлена); причина запуска тогда — подозрение, если
+    настоящего `path_conflict` нет."""
     rows = db.execute(
         sa.select(
             CatalogContext.id, CatalogContext.archived_at, CatalogContext.variant_split_hint,
@@ -375,7 +381,7 @@ def _applicable_scope(db: Session, lineage: Lineage) -> _Scope | None:
         or root.work_family_id is None
         or root.pending_family_id is not None
         or any(row.auto_split_blocked_at is not None for row in rows)
-        or not any(row.variant_split_hint in SPLIT_HINTS for row in rows)
+        or not (assume_hint or any(row.variant_split_hint in SPLIT_HINTS for row in rows))
     ):
         return None
     manual = db.execute(
@@ -445,14 +451,16 @@ def _aggregate(requests: Sequence[RenderedRequest], key: str) -> RenderedRequest
 
 
 def prepare_auto_split(
-    db: Session, context_id: int, *, level: int | None, settings: Settings
+    db: Session, context_id: int, *, level: int | None, settings: Settings,
+    assume_hint: bool = False,
 ) -> _Prepared | None:
     """Что нужно заданию: родословная, план, запросы групп и сводный запрос. Без уровня
     `context_id` переводится в корень своей родословной; с уровнем («Поправить») предмет — сам
     этот контекст без записей (`Lineage.single`). `None` — предмет неприменим (спека §5.2):
-    см. `_applicable_scope`; нет схемы у семьи корня; делить нечего. Читает без блокировок."""
+    см. `_applicable_scope`; нет схемы у семьи корня; делить нечего. Читает без блокировок.
+    `assume_hint` — см. `_applicable_scope`."""
     lineage = lineage_of(db, context_id) if level is None else Lineage.single(context_id)
-    scope = _applicable_scope(db, lineage)
+    scope = _applicable_scope(db, lineage, assume_hint=assume_hint)
     if scope is None:
         return None
     plan = plan_groups(scope.paths, level=level, basis="root" if level is not None else "nearest")
@@ -1484,6 +1492,44 @@ def _choose_rules(
     return rules
 
 
+def plan_rule_kinds(db: Session, prepared: _Prepared) -> tuple[str | None, ...]:
+    """Вид правила маршрутизации каждой группы плана — таким, каким его выбрала бы запись
+    (`choose_rule` против всех остальных групп; правила самой родословной, которые запись
+    снимает, в «ранних» не учитываются); `None` — правила нет. Группы здесь не сливаются по
+    ответам модели, которых ещё нет: это оценка «до вызова» для печати разового разбора. Только
+    читает."""
+    plan = prepared.plan
+    bucket_id = db.execute(
+        sa.select(CatalogContext.bucket_id).where(CatalogContext.id == prepared.lineage.root_id)
+    ).scalar_one()
+    own_rule_ids = {
+        rule_id
+        for record in _lineage_records(db, prepared.lineage)
+        for rule_id in record.payload.get("rule_ids", [])
+    }
+    earlier = list(
+        db.execute(
+            sa.select(ContextRoutingRule.predicate)
+            .where(
+                ContextRoutingRule.bucket_id == bucket_id,
+                ContextRoutingRule.id.not_in(list(own_rule_ids) or [-1]),
+            )
+            .order_by(ContextRoutingRule.ordinal)
+        ).scalars()
+    )
+    chains = {
+        member_id: chapter_context(db, member_id)
+        for group in plan.groups
+        for member_id in group.member_ids
+    }
+    kinds: list[str | None] = []
+    for group in plan.groups:
+        others = [other for other in plan.groups if other is not group]
+        rule = choose_rule(group, others, chains, earlier, basis=plan.basis, level=plan.level)
+        kinds.append(rule["kind"] if rule is not None else None)
+    return tuple(kinds)
+
+
 # ---------------------------------------------------------------------------
 #  Ветка воркера
 # ---------------------------------------------------------------------------
@@ -1536,8 +1582,8 @@ def close_auto_split_job(
 ) -> AutoSplitOutcome:
     """Закрывает своё задание отменой без записи в домен; чужое (`lost_claim`) не трогает.
     Отмена `input_changed` ставит новое задание, если контекст всё ещё применим
-    (`_requeue_after_input_changed`); замки для этого берутся до строки задания, в порядке
-    записи деления."""
+    (`_requeue_after_input_changed`, с уровнем отменённого задания); замки для этого берутся до
+    строки задания, в порядке записи деления."""
     requeue = reason == SemanticCancelReason.input_changed
     if requeue:
         bucket_id = db.execute(
@@ -1552,8 +1598,10 @@ def close_auto_split_job(
     _close_job(job, SemanticJobStatus.cancelled, reason)
     db.flush()
     if requeue:
+        # Задание «Поправить» (есть уровень) ставится заново на тот же контекст с тем же уровнем.
         _requeue_after_input_changed(
-            db, job.context_id, settings if settings is not None else app_settings
+            db, job.context_id, settings if settings is not None else app_settings,
+            job.split_level,
         )
     return AutoSplitOutcome("input_changed", None, reason.value)
 

@@ -1061,10 +1061,16 @@ class TestWorkerBranch:
         scene = _scene(db_session, factories)
         _rename_chapter(db_session, scene, "Колонны")
 
-        assert worker.claim_next(db_session, settings=S, now=NOW) is None
+        # Спека разбиения по разделам §6: работа не теряется — корню поставлено задание нынешнего
+        # ключа, и тот же цикл захвата берёт его (срок наступил).
+        claim = worker.claim_next(db_session, settings=S, now=NOW)
 
-        job = _job(db_session, scene)
-        assert (job.status, job.cancel_reason) == ("cancelled", "input_changed")
+        old, new = _jobs(db_session, "auto_split", context_id=scene.ctx)
+        assert (old.status, old.cancel_reason) == ("cancelled", "input_changed")
+        assert claim is not None and claim.job_id == new.id and new.status == "running"
+        assert new.request_hash == prepare_auto_split(
+            db_session, scene.ctx, level=None, settings=S
+        ).rendered.request_hash != old.request_hash
 
     def test_the_run_asks_every_group_once_and_splits(self, db_session, factories):
         scene = _scene(db_session, factories)

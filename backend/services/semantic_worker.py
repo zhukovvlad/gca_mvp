@@ -55,6 +55,7 @@ from models import (
 from services.auto_split import (
     close_auto_split_job,
     close_same_partition,
+    enqueue_auto_split,
     prepare_auto_split,
     run_auto_split_job,
 )
@@ -505,6 +506,15 @@ def claim_next(
         assert rendered is not None  # причины отмены нет — запрос отрендерен
         if rendered.request_hash != job.request_hash:
             _cancel(db, job, SemanticCancelReason.input_changed)
+            if job.kind == SemanticJobKind.auto_split.value:
+                # Для автоделения работа не теряется (спека разбиения по разделам §6): в той же
+                # транзакции предмет получает задание нынешнего ключа. Без замков домена —
+                # цикл захвата держит строки заданий; вставка идемпотентна по уникальному
+                # индексу, а новое задание проверит свой захват. Задание «Поправить» (есть
+                # уровень) ставится на тот же контекст с тем же уровнем, прочие — корню.
+                enqueue_auto_split(
+                    db, context_id=job.context_id, settings=settings, level=job.split_level
+                )
             _note_closed(closed_units, job)
             _note_values_closed(db, closed_values_families, job)
             continue
