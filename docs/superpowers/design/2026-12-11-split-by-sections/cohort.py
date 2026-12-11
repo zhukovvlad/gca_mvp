@@ -37,6 +37,32 @@ where cpv.source='path' and cpv.schema_id=s.id
 order by 1""")).mappings().all()
 
 mat = load_values_material(db, [r["context_id"] for r in rows])
+summary_v = Counter()
+
+
+def nearest_named(path, parts):
+    """Части, которые называет путь: ближайший к строке раздел, назвавший хоть одну часть."""
+    for heading in reversed([x.strip() for x in path.split(" / ")]):
+        h = norm(heading) or ""
+        found = frozenset(v for v in parts if (norm(v) or "") and (norm(v) or "") in h)
+        if found:
+            return found
+    return frozenset()
+
+
+def rule_disjoint_nearest(paths, parts):
+    """Правило В: есть два пути, чьи наборы непусты и не пересекаются."""
+    sets = [s for s in (nearest_named(p, parts) for p in paths) if s]
+    return any(not (x & y) for i, x in enumerate(sets) for y in sets[i + 1:])
+
+
+# Отрицательный пример ревью: оба пути называют АПТ и ВПВ, буквально один - обе части, другой - одну.
+_apt = ["автоматическое пожаротушение", "внутренний противопожарный водопровод"]
+assert not rule_disjoint_nearest(
+    ["Автоматическое пожаротушение / АПТ и внутренний противопожарный водопровод",
+     "АПТ и внутренний противопожарный водопровод"], _apt)
+assert rule_disjoint_nearest(["Лобби / Стены", "Лобби / Потолок"], ["стены", "потолок"])
+assert rule_disjoint_nearest(["Пол / Финишная отделка", "Стены / Финишная отделка"], ["пол", "стены"])
 summary = Counter()
 detail = []
 for r in rows:
@@ -51,15 +77,27 @@ for r in rows:
         p = norm(path) or ""
         return frozenset(v for v in r["parts"] if (norm(v) or "") and (norm(v) or "") in p)
     per_path = [named(p) for p in m.paths]
-    partitioned = len({s for s in per_path if s}) > 1
+    partitioned = len({s for s in per_path if s}) > 1  # правило Б (редакция 1)
+    rule_v = rule_disjoint_nearest(m.paths, r["parts"])  # правило В (редакция 3)
+    if rule_v:
+        try:
+            mp = load_member_paths(db, r["context_id"])
+            rule_v = plan_groups({k: tuple(reversed(v)) for k, v in mp.items()}) is not None
+        except Exception:
+            rule_v = False
+    summary_v[(r["unit"], r["ck"], "В ловит" if rule_v else "В не ловит",
+               "Б ловит" if partitioned else "Б не ловит")] += 1
     key = (r["unit"], r["ck"], "ближ>1" if len(nearest) > 1 else "ближ=1",
            "делят" if partitioned else "не делят", "путей>1" if len(m.paths) > 1 else "путь=1")
     summary[key] += 1
     detail.append({"ctx": r["context_id"], "unit": r["unit"], "ck": r["ck"], "param": r["pname"],
                    "parts": list(r["parts"]), "title": r["title"], "paths": list(m.paths),
-                   "nearest_n": len(nearest), "partitioned": partitioned,
+                   "nearest_n": len(nearest), "partitioned": partitioned, "rule_v": rule_v,
                    "per_path": [sorted(s) for s in per_path]})
 
+print("== правила В и Б (единица, вид, В, Б)")
+for k, v in sorted(summary_v.items(), key=lambda kv: tuple(map(str, kv[0]))):
+    print(k, v)
 print("== когорта: составное из путей (единица, вид, ближайших, делят ли пути значения, путей)")
 for k, v in sorted(summary.items(), key=lambda kv: tuple(map(str, kv[0]))):
     print(k, v)
