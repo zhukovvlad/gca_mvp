@@ -68,6 +68,7 @@ from services.ai_journal import record_action
 from services.context_operations import merge_contexts, split_context
 from services.context_routing import (
     PREDICATE_CHAPTER_CHAIN_CONTAINS,
+    PREDICATE_CHAPTER_LEVEL_EQUALS,
     PREDICATE_NEAREST_CHAPTER_EQUALS,
     ChapterContext,
     RoutingError,
@@ -140,13 +141,19 @@ class SplitGroup:
     member_ids: tuple[int, ...]
 
 
+#: Откуда считается уровень плана: от ближайшего раздела члена или от корня (спека §4).
+SplitBasis = Literal["nearest", "root"]
+
+
 @dataclass(frozen=True)
 class SplitPlan:
-    """`level` — индекс звена цепочки от корня (с нуля). Первая группа остаётся в исходном
-    контексте: «прочее», если оно есть, иначе группа с наименьшим id члена."""
+    """`level` — индекс звена цепочки с нуля: при `basis="nearest"` от ближайшего раздела
+    члена, при `basis="root"` от корня. Первая группа остаётся в исходном контексте:
+    «прочее», если оно есть, иначе группа с наименьшим id члена."""
 
     level: int
     groups: tuple[SplitGroup, ...]
+    basis: SplitBasis
 
 
 def _norm(title: str) -> str:
@@ -161,19 +168,25 @@ def _heading(normalized: Sequence[str], level: int) -> str | None:
 
 
 def plan_groups(
-    paths: Mapping[int, Sequence[str]], *, level: int | None = None
+    paths: Mapping[int, Sequence[str]], *, level: int | None = None,
+    basis: SplitBasis = "nearest",
 ) -> SplitPlan | None:
     """Группы членов по заголовку на уровне расхождения; `None` — делить нечего.
 
     `paths` — путь каждого члена от корня до его раздела. Уровень расхождения — первый
-    индекс от корня, на котором различаются нормализованные заголовки тех членов, чья цепочка
-    до него доходит; `level` задаёт его явно («поправить»). Члены с цепочкой короче уровня —
-    группа «прочее». Деления нет, если групп меньше двух, а также если «прочее» стоит рядом с
-    единственным заголовком.
+    индекс, на котором различаются нормализованные заголовки тех членов, чья цепочка до него
+    доходит; `level` задаёт его явно («поправить»). При `basis="nearest"` индекс считается от
+    ближайшего раздела члена (0 — он), при `basis="root"` — от корня (спека §4). Члены с цепочкой
+    короче уровня — группа «прочее». Деления нет, если групп меньше двух, а также если «прочее»
+    стоит рядом с единственным заголовком.
     """
     if len(paths) < 2:
         return None
-    normalized = {member_id: tuple(_norm(title) for title in path) for member_id, path in paths.items()}
+    ordered = {
+        member_id: tuple(reversed(path)) if basis == "nearest" else tuple(path)
+        for member_id, path in paths.items()
+    }
+    normalized = {member_id: tuple(_norm(title) for title in path) for member_id, path in ordered.items()}
     if level is None:
         depth = max(len(chain) for chain in normalized.values())
         level = next(
@@ -198,12 +211,12 @@ def plan_groups(
     if len(by_heading) < 2:
         return None
     groups = [
-        SplitGroup(title=paths[ids[0]][level], member_ids=tuple(ids))
+        SplitGroup(title=ordered[ids[0]][level], member_ids=tuple(ids))
         for ids in by_heading.values()
     ]
     if rest:
         groups.insert(0, SplitGroup(title="", member_ids=tuple(rest)))
-    return SplitPlan(level=level, groups=tuple(groups))
+    return SplitPlan(level=level, groups=tuple(groups), basis=basis)
 
 
 def choose_rule(
@@ -211,27 +224,40 @@ def choose_rule(
     others: Sequence[SplitGroup],
     chains: Mapping[int, ChapterContext],
     earlier_rules: Sequence[RulePredicate],
+    *,
+    basis: SplitBasis,
+    level: int,
 ) -> RulePredicate | None:
     """Правило маршрутизации, которое ведёт в часть ровно члены `group`; `None` — такого нет.
 
-    Заголовок группы — ближайший раздел каждого её члена → `nearest_chapter_equals`, иначе
-    `chapter_chain_contains`. Уровень от корня здесь не годится: `chapter_level_equals`
-    считает от ближайшего раздела, и у цепочек разной глубины один уровень от корня — разные
-    уровни от ближайшего. Правило принято, только если настоящий `evaluate_predicate` покрывает
-    всех членов группы (раньше правил корзины, `earlier_rules`, их никто не перехватывает) и не
-    срабатывает ни на одном члене `others`: иначе перемаршрутизация перетащила бы чужие строки.
+    `basis` и `level` — `SplitPlan.basis` и `SplitPlan.level`. От ближайшего раздела (спека §4):
+    уровень 0 — `nearest_chapter_equals`, выше — `chapter_level_equals` с уровнем плана
+    (`ChapterContext.chain` тоже идёт от ближайшего). От корня — прежний выбор: заголовок
+    группы ближайший раздел каждого её члена → `nearest_chapter_equals`, иначе
+    `chapter_chain_contains`; уровень от корня здесь не годится, у цепочек разной глубины он
+    означает разные уровни от ближайшего. Правило принято, только если настоящий
+    `evaluate_predicate` покрывает всех членов группы (раньше правил корзины, `earlier_rules`, их
+    никто не перехватывает) и не срабатывает ни на одном члене `others`: иначе перемаршрутизация
+    перетащила бы чужие строки.
     """
     title = _norm(group.title)
     if not title:
         return None
-    nearest = all(
-        chains[member_id].nearest is not None and _norm(chains[member_id].nearest) == title
-        for member_id in group.member_ids
-    )
-    rule: RulePredicate = {
-        "kind": PREDICATE_NEAREST_CHAPTER_EQUALS if nearest else PREDICATE_CHAPTER_CHAIN_CONTAINS,
-        "value": group.title,
-    }
+    rule: RulePredicate
+    if basis == "nearest":
+        if level == 0:
+            rule = {"kind": PREDICATE_NEAREST_CHAPTER_EQUALS, "value": group.title}
+        else:
+            rule = {"kind": PREDICATE_CHAPTER_LEVEL_EQUALS, "value": group.title, "level": level}
+    else:
+        nearest = all(
+            chains[member_id].nearest is not None and _norm(chains[member_id].nearest) == title
+            for member_id in group.member_ids
+        )
+        rule = {
+            "kind": PREDICATE_NEAREST_CHAPTER_EQUALS if nearest else PREDICATE_CHAPTER_CHAIN_CONTAINS,
+            "value": group.title,
+        }
     for member_id in group.member_ids:
         chapters = chains[member_id]
         if any(evaluate_predicate(earlier, chapters) for earlier in earlier_rules):
@@ -270,7 +296,10 @@ def plan_for_context(
     db: Session, context_id: int, *, level: int | None = None
 ) -> SplitPlan | None:
     """План деления по нынешним членам контекста."""
-    return plan_groups(load_member_paths(db, context_id), level=level)
+    return plan_groups(
+        load_member_paths(db, context_id), level=level,
+        basis="root" if level is not None else "nearest",
+    )
 
 
 def group_requests(
@@ -451,7 +480,7 @@ def prepare_auto_split(
         paths = load_member_paths(db, context_id)
     except RoutingError:
         return None
-    plan = plan_groups(paths, level=level)
+    plan = plan_groups(paths, level=level, basis="root" if level is not None else "nearest")
     if plan is None:
         return None
     material = load_values_material(db, [context_id]).get(context_id)
@@ -1049,7 +1078,9 @@ def _choose_rules(
     for cluster in merged[1:]:
         others = [plan.groups[i] for other in merged if other is not cluster for i in other]
         for index in cluster:
-            rule = choose_rule(plan.groups[index], others, chains, earlier)
+            rule = choose_rule(
+                plan.groups[index], others, chains, earlier, basis=plan.basis, level=plan.level,
+            )
             if rule is None:
                 return None
             rules[index] = rule
@@ -1276,7 +1307,7 @@ def resplit_has_groups(db: Session, action_id: int, level: int) -> bool:
     paths: dict[int, tuple[str, ...]] = {}
     for part_id in _part_ids(row.payload):
         paths.update(load_member_paths(db, part_id))
-    return plan_groups(paths, level=level) is not None
+    return plan_groups(paths, level=level, basis="root") is not None
 
 
 # ---------------------------------------------------------------------------

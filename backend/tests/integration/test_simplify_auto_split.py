@@ -42,6 +42,7 @@ from services.auto_split import (
     auto_split_context,
     auto_split_fingerprint,
     current_fingerprint,
+    load_member_paths,
     plan_for_context,
     prepare_auto_split,
     run_auto_split_job,
@@ -228,8 +229,14 @@ def _job(db, scene, **where):
 def _prepared(db, scene, table=_TABLE, level=None):
     """Захват задания, план и ответы модели: то, что есть у писателя к моменту записи."""
     job = _jobs(db, "auto_split", context_id=scene.ctx)[-1]
-    guard = _claim(db, job)
     plan = plan_for_context(db, scene.ctx, level=level)
+    if level is not None:
+        # Явный уровень — «Поправить»: он считается от корня, лежит в задании, а отпечаток
+        # задания — отпечаток входа этого плана.
+        job.split_level = level
+        job.request_hash = current_fingerprint(db, scene.ctx, plan, settings=S)
+        db.flush()
+    guard = _claim(db, job)
     ask = _ask(table)
     answers = {index: ask(scene.ctx, group) for index, group in enumerate(plan.groups)}
     return guard, plan, answers
@@ -252,9 +259,9 @@ def _refused(call) -> DomainError:
     return raised.value
 
 
-def _split_scene(db, factories, specs=_TWO_HEADINGS, table=_TABLE):
+def _split_scene(db, factories, specs=_TWO_HEADINGS, table=_TABLE, level=None):
     scene = _scene(db, factories, specs)
-    outcome = _split(db, scene, table)
+    outcome = _split(db, scene, table, level)
     assert outcome.status == "split", outcome
     [entry] = _journal_rows(db)
     scene.entry = entry
@@ -460,7 +467,7 @@ class TestSplit:
         assert (entry.kind, entry.family_id, entry.context_id) == (
             "split", scene.family.id, scene.ctx,
         )
-        assert entry.payload["level"] == 2
+        assert entry.payload["level"] == 0
         assert entry.payload["rule_ids"] == [rule.id]
         assert entry.payload["groups"] == [
             {
@@ -542,7 +549,9 @@ class TestRestGroup:
         scene = _scene(db_session, factories, _WITH_REST)
         before = _members(db_session, scene.ctx)
 
-        outcome = _split(db_session, scene, {"": "балки", "Стены": "стены", "Колонны": "колонны"})
+        outcome = _split(
+            db_session, scene, {"": "балки", "Стены": "стены", "Колонны": "колонны"}, level=2,
+        )
 
         assert outcome.status == "split"
         assert _members(db_session, scene.ctx) == {"Корпус 2": before["Корпус 2"]}
@@ -563,6 +572,42 @@ class TestRestGroup:
         )
 
         assert (rest_ctx, walls_ctx) == (scene.ctx, part["Стены"])
+
+    def test_from_the_nearest_a_chain_shorter_than_the_level_is_the_rest_group(
+        self, db_session, factories
+    ):
+        # Основной путь (без уровня, от ближайшего раздела): уровень расхождения 1, член с
+        # цепочкой из одного раздела — «прочее», остаётся в исходном контексте; у групп —
+        # правила уровня 1, его будущие строки приходят в исходный.
+        specs = [
+            (("Смета", "Корпус 1", "Стены"), 1),
+            (("Смета", "Корпус 2", "Стены"), 1),
+            (("Стены",), 1),
+        ]
+        scene = _scene(db_session, factories, specs)
+        [rest_id] = [m for m, path in load_member_paths(db_session, scene.ctx).items() if len(path) == 1]
+
+        outcome = _split(
+            db_session, scene, {"": "балки", "Корпус 1": "стены", "Корпус 2": "колонны"},
+        )
+
+        assert outcome.status == "split", outcome
+        assert _member_ids(db_session, scene.ctx) == [rest_id]
+        assert _values(db_session, scene.ctx) == [("балки", "path")]
+        rules = _rules(db_session, scene)
+        assert sorted((r.predicate["value"], r.predicate["kind"], r.predicate["level"]) for r in rules) == [
+            ("Корпус 1", "chapter_level_equals", 1),
+            ("Корпус 2", "chapter_level_equals", 1),
+        ]
+        part = {r.predicate["value"]: r.context_id for r in rules}
+        assert scene.ctx not in part.values()
+
+        rest_ctx, _ = _new_estimate_row(db_session, factories, scene, ("Стены",))
+        first_ctx, _ = _new_estimate_row(
+            db_session, factories, scene, ("Смета", "Корпус 1", "Стены")
+        )
+
+        assert (rest_ctx, first_ctx) == (scene.ctx, part["Корпус 1"])
 
 
 class TestResolved:
@@ -586,7 +631,7 @@ class TestResolved:
 
 
 class TestNotSplit:
-    def test_a_heading_found_in_the_chain_of_another_group_leaves_the_context_as_it_is(
+    def test_a_heading_found_in_the_chain_of_another_group_splits_by_the_level_rule(
         self, db_session, factories
     ):
         specs = [
@@ -594,8 +639,34 @@ class TestNotSplit:
             (("Смета", "Корпус", "Колонны"), 2),
         ]
         scene = _scene(db_session, factories, specs)
-        table = {"Надземная часть": "стены", "Колонны": "колонны"}
-        prepared = _prepared(db_session, scene, table)
+        before = _members(db_session, scene.ctx)
+
+        outcome = _split(db_session, scene, {"Надземная часть": "стены", "Корпус": "колонны"})
+
+        assert outcome.status == "split", outcome
+        [rule] = _rules(db_session, scene)
+        assert rule.predicate == {
+            "kind": "chapter_level_equals", "value": "Корпус", "level": 1,
+        }
+        assert len(_member_ids(db_session, rule.context_id)) == 2
+        assert sorted(_member_ids(db_session, rule.context_id) + _member_ids(db_session, scene.ctx)) == (
+            sorted(i for ids in before.values() for i in ids)
+        )
+
+    def test_at_an_explicit_level_a_heading_in_the_chain_of_another_group_leaves_the_context(
+        self, db_session, factories
+    ):
+        # «Поправить» (уровень от корня) выбирает правило по-прежнему: «Колонны» — ближайший
+        # раздел и у членов другой группы, правила нет, контекст остаётся как был.
+        specs = [
+            (("Смета", "Корпус", "Надземная часть", "Колонны"), 2),
+            (("Смета", "Корпус", "Колонны"), 2),
+        ]
+        scene = _scene(db_session, factories, specs)
+        prepared = _prepared(
+            db_session, scene, {"Надземная часть": "стены", "Колонны": "колонны"}, level=2,
+        )
+        assert prepared[1].basis == "root"
         before = _state(db_session)
 
         outcome = _write(db_session, scene, prepared)
@@ -605,7 +676,7 @@ class TestNotSplit:
         assert _context(db_session, scene.ctx).variant_split_hint == "path_conflict"
         assert _job(db_session, scene).status == "done"
 
-    def test_chains_of_different_depth_split_by_the_chain_rule(self, db_session, factories):
+    def test_chains_of_different_depth_split_by_the_level_rule(self, db_session, factories):
         specs = [
             (("Смета", "Корпус", "Колонны"), 2),
             (("Смета", "Корпус", "Надземная часть", "Колонны"), 2),
@@ -613,11 +684,13 @@ class TestNotSplit:
         scene = _scene(db_session, factories, specs)
         before = _members(db_session, scene.ctx)
 
-        outcome = _split(db_session, scene, {"Колонны": "колонны", "Надземная часть": "стены"})
+        outcome = _split(db_session, scene, {"Корпус": "колонны", "Надземная часть": "стены"})
 
         assert outcome.status == "split"
         [rule] = _rules(db_session, scene)
-        assert rule.predicate == {"kind": "chapter_chain_contains", "value": "Надземная часть"}
+        assert rule.predicate == {
+            "kind": "chapter_level_equals", "value": "Надземная часть", "level": 1,
+        }
         new_ctx = rule.context_id
         assert len(_member_ids(db_session, new_ctx)) == 2
         assert len(_member_ids(db_session, scene.ctx)) == 2
@@ -1475,7 +1548,7 @@ _DEEP_FIRST = {"Бетон": "стены", "Кирпич": "колонны", "С
 
 class TestResplit:
     def _scene(self, db, factories):
-        scene = _split_scene(db, factories, _DEEP, _DEEP_FIRST)
+        scene = _split_scene(db, factories, _DEEP, _DEEP_FIRST, level=2)
         return scene
 
     def test_the_resplit_undoes_without_the_mark_and_queues_a_job_with_the_level(
@@ -1493,7 +1566,7 @@ class TestResplit:
         job = _jobs(db_session, "auto_split", context_id=scene.ctx)[-1]
         assert (job.status, job.split_level) == ("pending", 3)
         assert [j.split_level for j in _jobs(db_session, "auto_split", context_id=scene.ctx)] == [
-            None, 3,
+            2, 3,
         ]
 
     def test_the_new_job_splits_at_the_given_level_and_writes_a_new_record(
@@ -1800,7 +1873,9 @@ class TestMergedGroupTitle:
     ):
         scene = _scene(db_session, factories, _WITH_REST)
 
-        assert _split(db_session, scene, {"": "балки", "Стены": "балки", "Колонны": "колонны"}).status == "split"
+        assert _split(
+            db_session, scene, {"": "балки", "Стены": "балки", "Колонны": "колонны"}, level=2,
+        ).status == "split"
 
         [entry] = _journal_rows(db_session)
         assert [g["title"] for g in entry.payload["groups"]] == ["Стены", "Колонны"]
@@ -1808,7 +1883,9 @@ class TestMergedGroupTitle:
     def test_the_rest_group_alone_keeps_the_empty_title(self, db_session, factories):
         scene = _scene(db_session, factories, _WITH_REST)
 
-        assert _split(db_session, scene, {"": "балки", "Стены": "стены", "Колонны": "колонны"}).status == "split"
+        assert _split(
+            db_session, scene, {"": "балки", "Стены": "стены", "Колонны": "колонны"}, level=2,
+        ).status == "split"
 
         [entry] = _journal_rows(db_session)
         assert entry.payload["groups"][0]["title"] == ""
@@ -2080,6 +2157,14 @@ _DEEPER_COLUMNS = [
     (("Смета", "Корпус 2", "Колонны", "Блок Б"), 1),
 ]
 _COLUMNS_FIRST = [_DEEPER_COLUMNS[1], _DEEPER_COLUMNS[2], _DEEPER_COLUMNS[0]]
+#: От ближайшего раздела: «Колонны» под разными блоками — одна группа, а внутри неё
+#: остаётся различие на уровне 1 (часть сама «к делению»).
+_NEAREST_COLUMNS = [
+    (("Смета", "Корпус 2", "Стены"), 2),
+    (("Смета", "Блок А", "Колонны"), 1),
+    (("Смета", "Блок Б", "Колонны"), 1),
+]
+_NEAREST_COLUMNS_FIRST = [_NEAREST_COLUMNS[1], _NEAREST_COLUMNS[2], _NEAREST_COLUMNS[0]]
 
 
 def _answers_with_conflict(plan, conflicting_titles):
@@ -2124,7 +2209,7 @@ class TestConflictPersists:
         self, db_session, factories, specs
     ):
         scene = _scene(db_session, factories, specs)
-        guard, plan, _ = _prepared(db_session, scene)
+        guard, plan, _ = _prepared(db_session, scene, level=2)
         answers = _answers_with_conflict(plan, {"Колонны"})
 
         outcome = _write(db_session, scene, (guard, plan, answers))
@@ -2135,6 +2220,35 @@ class TestConflictPersists:
         columns = next(c for c in parts if "Блок А" in _members(db_session, c))
         walls = next(c for c in parts if c != columns)
         assert _members(db_session, walls).keys() == {"Стены"}
+        assert _values(db_session, walls) == [("стены", "path")]
+        assert _context(db_session, walls).variant_split_hint is None
+        assert _values(db_session, columns) == [(None, "path_conflict")]
+        assert _context(db_session, columns).variant_split_hint == "path_conflict"
+        assert [job.status for job in _jobs(db_session, "auto_split", context_id=walls)] == (
+            ["done"] if walls == scene.ctx else []
+        )
+        assert [job.status for job in _jobs(db_session, "auto_split", context_id=columns)] == (
+            ["done"] if columns == scene.ctx else []
+        )
+
+    @pytest.mark.parametrize("specs", [_NEAREST_COLUMNS, _NEAREST_COLUMNS_FIRST])
+    def test_from_the_nearest_a_part_that_stays_in_conflict_keeps_the_hint_and_queues_nothing(
+        self, db_session, factories, specs
+    ):
+        scene = _scene(db_session, factories, specs)
+        guard, plan, _ = _prepared(db_session, scene)
+        assert (plan.basis, plan.level) == ("nearest", 0)
+        answers = _answers_with_conflict(plan, {"Колонны"})
+
+        outcome = _write(db_session, scene, (guard, plan, answers))
+
+        assert (outcome.status, outcome.reason) == ("split", None)
+        parts = _all_contexts(db_session, scene)
+        assert len(parts) == 2
+        columns = next(c for c in parts if "Колонны" in _members(db_session, c))
+        walls = next(c for c in parts if c != columns)
+        assert _members(db_session, walls).keys() == {"Стены"}
+        assert len(_member_ids(db_session, columns)) == 2
         assert _values(db_session, walls) == [("стены", "path")]
         assert _context(db_session, walls).variant_split_hint is None
         assert _values(db_session, columns) == [(None, "path_conflict")]
