@@ -42,7 +42,10 @@ from services.work_variants import (
     merge_parameter_values,
     rebuild_schema,
 )
+from tests.integration.test_simplify_auto_split import _prepared
 from tests.integration.test_simplify_composite import _journal, _scene
+from tests.integration.test_split_lineage import _BY_SECTION, _arm, _corpus_scene, _run_job
+from tests.integration.test_split_lineage_outcomes import _ANY, _two_parts, _v, _write_answers
 from tests.integration.test_work_variants_core import _parameter_in, _schema_answer
 from tests.integration.test_work_variants_material import _settings
 from tests.integration.test_work_variants_schema_life import (
@@ -459,6 +462,7 @@ class TestItem:
         assert item["undo"] == {"available": False, "locked_by": None}
         assert item["undone"] == {
             "at": _fresh(db_session, entry).undone_at.isoformat(), "by_email": admin.email,
+            "by": "user", "action_id": None,
         }
 
     def test_a_missing_record_is_not_found(self, db_session):
@@ -1117,3 +1121,198 @@ class TestRoutes:
         response = getattr(member_client, method)(f"{BASE}{suffix}")
 
         assert response.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+#  Отмена автоматикой, слияние в корень, основание уровня (спека разбиения по разделам §10)
+# ---------------------------------------------------------------------------
+
+def _resplit_scene(db, factories):
+    """Деление A по корпусам переделано автоматикой по разделам: A отменена, новая запись B."""
+    scene = _corpus_scene(db, factories)
+    _arm(db, scene)
+    outcome = _run_job(db, scene.ctx, _BY_SECTION)
+    assert (outcome.status, outcome.reason) == ("split", None)
+    scene.new = outcome.action_id
+    return scene
+
+
+def _merge_scene(db, factories):
+    """Деление A по корпусам слито обратно в корень: A отменена, новая запись — `merge_back`."""
+    scene = _two_parts(db, factories)
+    run = _prepared(db, scene, _ANY)
+    outcome = _write_answers(
+        db, scene, run, {"Стены": _v("стены"), "Колонны": _v("стены"), "Балки": _v("стены")}
+    )
+    assert (outcome.status, outcome.reason) == ("resolved", None)
+    scene.merged = outcome.action_id
+    return scene
+
+
+class TestAutomationRecords:
+    def test_a_split_replaced_by_the_automation_names_the_new_record(self, db_session, factories):
+        scene = _resplit_scene(db_session, factories)
+
+        item = journal.get_journal_item(db_session, scene.a)
+
+        assert item["state"] == "undone"
+        assert item["undo"] == {"available": False, "locked_by": None}
+        assert item["undone"] == {
+            "at": _fresh(db_session, db_session.get(CatalogAutoAction, scene.a)).undone_at.isoformat(),
+            "by_email": None, "by": "auto_resplit", "action_id": scene.new,
+        }
+
+    def test_the_list_carries_the_same_marker_as_the_item(self, db_session, factories):
+        scene = _resplit_scene(db_session, factories)
+
+        page = _list(db_session, state="undone")
+
+        [old] = [item for item in page["items"] if item["id"] == scene.a]
+        assert (old["undone"]["by"], old["undone"]["action_id"]) == ("auto_resplit", scene.new)
+        assert old["undone"]["by_email"] is None
+
+    def test_a_split_undone_by_a_person_has_no_new_record(self, db_session, factories):
+        scene = _corpus_scene(db_session, factories)
+        admin = factories.UserFactory.create()
+
+        item = journal.undo_action(db_session, scene.a, user_id=admin.id)
+
+        assert item["undone"]["by"] == "user"
+        assert item["undone"]["action_id"] is None
+        assert item["undone"]["by_email"] == admin.email
+
+    def test_a_split_undone_by_the_merge_into_the_root_points_at_the_merge_back_record(
+        self, db_session, factories
+    ):
+        scene = _merge_scene(db_session, factories)
+
+        item = journal.get_journal_item(db_session, scene.a)
+
+        assert (item["undone"]["by"], item["undone"]["action_id"]) == ("auto_resplit", scene.merged)
+        assert item["undone"]["by_email"] is None
+
+    def test_the_actions_on_a_record_the_automation_undone_are_refused(
+        self, db_session, factories
+    ):
+        scene = _resplit_scene(db_session, factories)
+        admin = factories.UserFactory.create()
+        before = _fresh(db_session, db_session.get(CatalogAutoAction, scene.a)).payload
+
+        undo = _refused(lambda: journal.undo_action(db_session, scene.a, user_id=admin.id))
+        resplit = _refused(
+            lambda: journal.resplit_action(db_session, scene.a, user_id=admin.id, level=1)
+        )
+        restore = _refused(lambda: journal.restore_auto(db_session, scene.a, user_id=admin.id))
+
+        assert undo == (409, journal.REFUSE_JOURNAL_UNDONE)
+        assert resplit == (409, journal.REFUSE_JOURNAL_UNDONE)
+        assert restore == (409, journal.REFUSE_JOURNAL_UNDO_NOT_APPLICABLE)
+        row = _fresh(db_session, db_session.get(CatalogAutoAction, scene.a))
+        assert row.restored_at is None and row.payload == before
+
+    def test_a_merge_back_record_is_in_the_feed_and_the_counts_with_its_details(
+        self, db_session, factories
+    ):
+        scene = _merge_scene(db_session, factories)
+        wall = db_session.execute(
+            sa.select(FamilyParameterValue.id).where(
+                FamilyParameterValue.parameter_id == scene.parameter_id,
+                FamilyParameterValue.value == "стены",
+            )
+        ).scalar_one()
+
+        page = _list(db_session, kind="merge_back")
+        item = journal.get_journal_item(db_session, scene.merged)
+
+        assert _ids(page) == [scene.merged]
+        assert _list(db_session)["counts"]["merge_back"] == 1
+        assert item["kind"] == "merge_back"
+        assert item["state"] == "active" and item["undone"] is None
+        assert item["undo"] == {"available": False, "locked_by": None}
+        assert item["context"]["id"] == scene.ctx
+        assert item["summary_values"] == ["стены"]
+        assert item["details"] == {"replaces": [scene.a], "value_ids": [wall], "members_count": 3}
+
+    def test_a_merge_back_record_has_no_undo_resplit_or_restore(self, db_session, factories):
+        scene = _merge_scene(db_session, factories)
+        admin = factories.UserFactory.create()
+
+        undo = _refused(lambda: journal.undo_action(db_session, scene.merged, user_id=admin.id))
+        resplit = _refused(
+            lambda: journal.resplit_action(db_session, scene.merged, user_id=admin.id, level=1)
+        )
+        restore = _refused(lambda: journal.restore_auto(db_session, scene.merged, user_id=admin.id))
+
+        assert undo == (409, journal.REFUSE_JOURNAL_UNDO_NOT_APPLICABLE)
+        assert resplit == (409, journal.REFUSE_JOURNAL_UNDO_NOT_APPLICABLE)
+        assert restore == (409, journal.REFUSE_JOURNAL_NOT_UNDONE)
+
+    def test_a_record_written_by_the_nearest_section_split_says_so(self, db_session, factories):
+        scene = _resplit_scene(db_session, factories)
+
+        item = journal.get_journal_item(db_session, scene.new)
+
+        assert item["details"]["level_basis"] == "nearest"
+        assert item["details"]["level"] == _fresh(
+            db_session, db_session.get(CatalogAutoAction, scene.new)
+        ).payload["level"]
+        assert [part["title"] for part in item["details"]["parts"]] == ["Стены", "Колонны"]
+
+    def test_a_record_without_the_basis_field_is_counted_from_the_root(self, db_session, factories):
+        scene = _scene(db_session, factories, ("плиты", "балки"))
+        action_id = _record(
+            db_session, scene, "split",
+            {"level": 1, "rule_ids": [], "groups": [
+                {"context_id": 1, "title": "Колонны", "value_ids": [], "members": 2},
+            ]},
+        )
+
+        item = journal.get_journal_item(db_session, action_id)
+
+        assert item["details"]["level_basis"] == "root"
+        assert item["details"]["level"] == 1
+
+
+class TestAutomationRoutes:
+    def test_the_kind_filter_accepts_merge_back(self, admin_client, db_session, factories):
+        scene = _merge_scene(db_session, factories)
+        db_session.commit()
+
+        response = admin_client.get(BASE, params={"kind": "merge_back"})
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert [item["id"] for item in body["items"]] == [scene.merged]
+        assert body["counts"]["merge_back"] == 1 and body["counts"]["split"] == 1
+
+    def test_the_item_route_answers_the_marker_and_the_merge_back_details(
+        self, admin_client, db_session, factories
+    ):
+        scene = _merge_scene(db_session, factories)
+        db_session.commit()
+
+        old = admin_client.get(f"{BASE}/{scene.a}")
+        merged = admin_client.get(f"{BASE}/{scene.merged}")
+
+        assert old.status_code == 200 and merged.status_code == 200
+        undone = old.json()["undone"]
+        assert (undone["by"], undone["action_id"], undone["by_email"]) == (
+            "auto_resplit", scene.merged, None,
+        )
+        assert merged.json()["details"]["members_count"] == 3
+
+    def test_restore_on_a_record_the_automation_undone_is_409_with_its_code(
+        self, admin_client, db_session, factories
+    ):
+        scene = _resplit_scene(db_session, factories)
+        db_session.commit()
+
+        restore = admin_client.post(f"{BASE}/{scene.a}/restore-auto")
+        resplit = admin_client.post(f"{BASE}/{scene.a}/resplit", json={"level": 1})
+
+        assert (restore.status_code, restore.json()["detail"]["code"]) == (
+            409, "journal_undo_not_applicable",
+        )
+        assert (resplit.status_code, resplit.json()["detail"]["code"]) == (
+            409, "journal_already_undone",
+        )

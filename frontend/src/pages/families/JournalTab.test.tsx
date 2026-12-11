@@ -18,10 +18,16 @@ import {
   JOURNAL_FAMILY_LOCKED_STATE_ID,
   JOURNAL_FAMILY_UNDONE_ID,
   JOURNAL_LOCKED_SPLIT_ID,
+  JOURNAL_MERGED_NESTED_ID,
+  JOURNAL_MERGED_OLD_ID,
+  JOURNAL_MERGE_BACK_ID,
+  JOURNAL_RESPLIT_NEW_ID,
+  JOURNAL_RESPLIT_OLD_ID,
   JOURNAL_RESTORED_EQUATED_ID,
   JOURNAL_SPLIT_ID,
   JOURNAL_UNDONE_COMPOSITE_ID,
   JOURNAL_VALUE_ADDED_ID,
+  automationJournalItems,
   familyJournalItems,
 } from "@/test/journalFixtures";
 import { createTestQueryClient, renderWithProviders, waitForDialogFocus } from "@/test/utils";
@@ -866,5 +872,156 @@ describe("JournalTab — волна в журнале", () => {
     expect(
       handlerState.journalDoubtRequests.every((query) => !new URLSearchParams(query).has("unit_id"))
     ).toBe(true);
+  });
+});
+
+describe("JournalTab — отмена автоматикой, слияние в корень, уровень от ближайшего раздела", () => {
+  const AUTO_RESPLIT = "отменено автоматикой: поделено заново";
+  const AUTO_MERGED = "отменено автоматикой: разделы ответили одинаково, части слиты";
+
+  function withAutomationEntries() {
+    handlerState.journal.push(...automationJournalItems());
+  }
+
+  function noActions(card: HTMLElement) {
+    expect(within(card).queryByRole("button", { name: "Отменить — вернуть как было" })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Поправить" })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Вернуть автоматику" })).not.toBeInTheDocument();
+  }
+
+  it("в ленте отменённое автоматикой зачёркнуто и подписано «отменено автоматикой», запись слияния имеет свой вид", async () => {
+    withAutomationEntries();
+    renderTab();
+    await listed();
+
+    const old = rowOf(JOURNAL_RESPLIT_OLD_ID);
+    expect(old.querySelector(".line-through")).not.toBeNull();
+    expect(within(old).getByText("отменено автоматикой")).toBeInTheDocument();
+    expect(within(old).queryByText("отменено")).not.toBeInTheDocument();
+    expect(within(rowOf(JOURNAL_MERGE_BACK_ID)).getByText("Части слиты")).toBeInTheDocument();
+    expect(rowOf(JOURNAL_MERGE_BACK_ID)).toHaveTextContent("Устройство подвесного потолка");
+    expect(rowOf(JOURNAL_MERGE_BACK_ID)).toHaveTextContent("подвесной");
+    expect(rowOf(JOURNAL_MERGE_BACK_ID).querySelector(".line-through")).toBeNull();
+  });
+
+  it("слияния — отдельная кнопка отбора с числом из ответа; «Все» считает их тоже", async () => {
+    const user = userEvent.setup();
+    withAutomationEntries();
+    renderTab();
+    await listed();
+
+    expect(screen.getByRole("button", { name: "Все 13" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Слияния 1" }));
+
+    await waitFor(() => expect(lastRequest().get("kind")).toBe("merge_back"), LATER);
+    await waitFor(() => expect(rowIds()).toEqual([JOURNAL_MERGE_BACK_ID]), LATER);
+  });
+
+  it("деление, поделённое заново автоматикой: подпись со ссылкой на новую запись, действий нет, e-mail нет", async () => {
+    withAutomationEntries();
+    const user = userEvent.setup();
+    renderTab();
+    const card = await open(user, JOURNAL_RESPLIT_OLD_ID);
+
+    const note = await within(card).findByText(AUTO_RESPLIT, { exact: false }, LATER);
+    expect(note).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: new RegExp(`запись ${JOURNAL_RESPLIT_NEW_ID}`) })).toHaveAttribute(
+      "href",
+      `/families?tab=journal&entry=${JOURNAL_RESPLIT_NEW_ID}`
+    );
+    expect(card).not.toHaveTextContent("@");
+    expect(card).not.toHaveTextContent("Автоматически система его больше не делит");
+    noActions(card);
+  });
+
+  it("ссылка открывает новую запись деления: карточка и выбранная строка меняются", async () => {
+    withAutomationEntries();
+    const user = userEvent.setup();
+    renderTab();
+    const card = await open(user, JOURNAL_RESPLIT_OLD_ID);
+
+    await user.click(await within(card).findByRole("link", { name: new RegExp(`запись ${JOURNAL_RESPLIT_NEW_ID}`) }, LATER));
+
+    await waitFor(() => expect(rowOf(JOURNAL_RESPLIT_NEW_ID)).toHaveAttribute("aria-selected", "true"), LATER);
+    expect(rowOf(JOURNAL_RESPLIT_OLD_ID)).toHaveAttribute("aria-selected", "false");
+    expect(await screen.findByRole("heading", { name: "Контекст «Устройство стен» разделён" }, LATER)).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Запись журнала" })).getByText("запись 302", { exact: false })).toBeInTheDocument();
+  });
+
+  it("деление, слитое в корень: подпись про одинаковые ответы разделов со ссылкой на запись слияния", async () => {
+    withAutomationEntries();
+    const user = userEvent.setup();
+    renderTab();
+    const card = await open(user, JOURNAL_MERGED_OLD_ID);
+
+    expect(await within(card).findByText(AUTO_MERGED, { exact: false }, LATER)).toBeInTheDocument();
+    expect(within(card).queryByText(AUTO_RESPLIT, { exact: false })).not.toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: new RegExp(`запись ${JOURNAL_MERGE_BACK_ID}`) })).toHaveAttribute(
+      "href",
+      `/families?tab=journal&entry=${JOURNAL_MERGE_BACK_ID}`
+    );
+    noActions(card);
+
+    await user.click(within(card).getByRole("link", { name: new RegExp(`запись ${JOURNAL_MERGE_BACK_ID}`) }));
+    expect(
+      await screen.findByRole("heading", { name: "Части слиты обратно: разделы ответили одинаково" }, LATER)
+    ).toBeInTheDocument();
+  });
+
+  it("запись слияния: позиция, значение, число строк, заменённые деления ссылками; действий нет", async () => {
+    withAutomationEntries();
+    const user = userEvent.setup();
+    renderTab();
+    const card = await open(user, JOURNAL_MERGE_BACK_ID);
+
+    expect(
+      await within(card).findByRole("heading", { name: "Части слиты обратно: разделы ответили одинаково" }, LATER)
+    ).toBeInTheDocument();
+    expect(card).toHaveTextContent("Устройство подвесного потолка");
+    expect(card).toHaveTextContent("подвесной");
+    expect(card).toHaveTextContent("3 строки");
+    for (const id of [JOURNAL_MERGED_OLD_ID, JOURNAL_MERGED_NESTED_ID]) {
+      expect(within(card).getByRole("link", { name: new RegExp(`запись ${id}`) })).toHaveAttribute(
+        "href",
+        `/families?tab=journal&entry=${id}`
+      );
+    }
+    noActions(card);
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+    expect(handlerState.journalActions).toEqual([]);
+  });
+
+  it("уровень от ближайшего раздела подписан «N-й от ближайшего раздела»; «Поправить» даёт уровни от корня без «(сейчас)»", async () => {
+    withAutomationEntries();
+    const user = userEvent.setup();
+    renderTab();
+    const card = await open(user, JOURNAL_RESPLIT_NEW_ID);
+
+    expect(await within(card).findByText("1-й от ближайшего раздела", {}, LATER)).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "Поправить" }));
+    await user.click(within(card).getByRole("combobox", { name: "Уровень разделов" }));
+
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "1-й уровень от корня",
+      "2-й уровень от корня",
+      "3-й уровень от корня",
+      "4-й уровень от корня",
+      "5-й уровень от корня",
+    ]);
+    expect(document.body).not.toHaveTextContent("(сейчас)");
+  });
+
+  it("у записи от корня уровень подписан от корня и в «Поправить» помечен «(сейчас)»", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    const card = await open(user, JOURNAL_SPLIT_ID);
+
+    expect(await within(card).findByText("3-й уровень от корня", {}, LATER)).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "Поправить" }));
+    await user.click(within(card).getByRole("combobox", { name: "Уровень разделов" }));
+
+    expect(await screen.findByRole("option", { name: "3-й уровень от корня (сейчас)" })).toBeInTheDocument();
+    expect(screen.getAllByRole("option").filter((option) => option.textContent?.includes("(сейчас)"))).toHaveLength(1);
   });
 });

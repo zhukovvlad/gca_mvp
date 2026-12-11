@@ -313,6 +313,7 @@ export const JOURNAL_KIND_LABEL: Record<JournalKind, string> = {
   equated: "Приравнено",
   family_assigned: "Семья назначена",
   family_changed: "Семья сменена",
+  merge_back: "Части слиты",
 };
 
 /** Те же виды во множественном числе: подписи переключателя отбора, где рядом стоит число записей. */
@@ -324,10 +325,11 @@ export const JOURNAL_KIND_FILTER_LABEL: Record<JournalKind, string> = {
   // Оба семейных вида стоят одной кнопкой «Семья» (спека пересмотра семей §8).
   family_assigned: "Семья",
   family_changed: "Семья",
+  merge_back: "Слияния",
 };
 
 /** Виды вкладки по порядку кнопок отбора, без «Семьи»: она объединяет два вида и стоит первой. */
-export const JOURNAL_KIND_ORDER: JournalKind[] = ["split", "composite", "value_added", "equated"];
+export const JOURNAL_KIND_ORDER: JournalKind[] = ["split", "composite", "value_added", "equated", "merge_back"];
 
 /** Семейные виды: отбор «Семья» шлёт оба повторяющимся `kind=`. */
 export const JOURNAL_FAMILY_KINDS: JournalKind[] = ["family_assigned", "family_changed"];
@@ -350,6 +352,7 @@ export const JOURNAL_KIND_TINT: Record<JournalKind, string> = {
   equated: "bg-source-classifier-soft text-source-classifier-text",
   family_assigned: "bg-info-soft text-info-text",
   family_changed: "bg-info-soft text-info-text",
+  merge_back: "bg-accent-soft text-accent-text",
 };
 
 /** Что сделал человек после деления (`semantic_events.event_type` из замка отмены). */

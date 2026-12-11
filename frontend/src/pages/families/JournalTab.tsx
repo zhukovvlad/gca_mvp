@@ -63,7 +63,7 @@ function timeLabel(iso: string): string {
   return new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
 }
 
-/** Что произошло, одной строкой: части деления, склейка, добавленное значение, приравнивание. */
+/** Что произошло, одной строкой: части деления, слияние частей, склейка, добавленное значение, приравнивание. */
 function lineOf(item: JournalItem): string {
   const quoted = (text: string) => `«${text}»`;
   if (item.kind === "split") {
@@ -73,6 +73,10 @@ function lineOf(item: JournalItem): string {
     const to = item.change?.to_family.title ?? item.family.title;
     const from = item.change?.from_family?.title;
     return `${quoted(item.context?.title ?? "")} — ${from ? `${quoted(from)} → ` : ""}${quoted(to)}`;
+  }
+  if (item.kind === "merge_back") {
+    const values = item.summary_values.length > 0 ? `, значение ${item.summary_values.map(quoted).join(", ")}` : "";
+    return `Части слиты обратно${item.context ? ` в ${quoted(item.context.title)}` : ""}${values}`;
   }
   if (item.kind === "composite") {
     return `${quoted(item.text ?? "")} → ${item.summary_values.map(quoted).join(", ")}`;
@@ -88,6 +92,7 @@ function stateChip(item: JournalItem): string | null {
     if (item.change.undo_decision.pinned_family_id !== undefined) return "отменено, закреплено";
     if (item.change.undo_decision.ban_family_id !== undefined) return "отменено, запрет";
   }
+  if (item.state === "undone" && item.undone?.by === "auto_resplit") return "отменено автоматикой";
   if (item.state === "undone") return item.restored_at !== null ? "автоматика возвращена" : "отменено";
   if (item.state === "locked") return "правили вручную";
   return null;

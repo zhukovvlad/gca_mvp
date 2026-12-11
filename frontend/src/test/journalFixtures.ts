@@ -102,6 +102,7 @@ export function initialJournal(): JournalItemDetail[] {
       restored_at: null,
       details: {
         level: 1,
+        level_basis: "root",
         parts: [
           { context_id: 731, title: "Санузлы", members_now: 3, members_after: 7 },
           { context_id: 732, title: "Коридоры", members_now: 4, members_after: 0 },
@@ -131,6 +132,7 @@ export function initialJournal(): JournalItemDetail[] {
       restored_at: null,
       details: {
         level: 2,
+        level_basis: "root",
         parts: [
           { context_id: 721, title: "Марши", members_now: 6, members_after: 11 },
           { context_id: 722, title: "Площадки", members_now: 5, members_after: 0 },
@@ -153,6 +155,7 @@ export function initialJournal(): JournalItemDetail[] {
       restored_at: null,
       details: {
         level: 2,
+        level_basis: "root",
         parts: [
           { context_id: 701, title: "Скатная кровля", members_now: 14, members_after: 23 },
           { context_id: 702, title: "Плоская кровля", members_now: 9, members_after: 0 },
@@ -171,7 +174,7 @@ export function initialJournal(): JournalItemDetail[] {
       summary_values: ["битум", "рубероид"],
       state: "undone",
       undo: { available: false, locked_by: null },
-      undone: { at: "2026-09-10T15:42:00+00:00", by_email: JOURNAL_ADMIN_EMAIL },
+      undone: { at: "2026-09-10T15:42:00+00:00", by_email: JOURNAL_ADMIN_EMAIL, by: "user", action_id: null },
       restored_at: null,
       details: {
         contexts: [{ id: 631, title: "Устройство гидроизоляции", parameter_value: "битум, рубероид" }],
@@ -191,7 +194,7 @@ export function initialJournal(): JournalItemDetail[] {
       summary_values: ["металлочерепица Монтеррей", "металлочерепица"],
       state: "undone",
       undo: { available: false, locked_by: null },
-      undone: { at: "2026-09-10T15:50:00+00:00", by_email: JOURNAL_ADMIN_EMAIL },
+      undone: { at: "2026-09-10T15:50:00+00:00", by_email: JOURNAL_ADMIN_EMAIL, by: "user", action_id: null },
       restored_at: "2026-09-10T16:00:00+00:00",
       details: {
         contexts: [{ id: 641, title: "Монтаж металлочерепицы", parameter_value: "металлочерепица Монтеррей" }],
@@ -289,7 +292,7 @@ export function familyJournalItems(): JournalItemDetail[] {
       {
         state: "undone",
         undo: { available: false, locked_by: null },
-        undone: { at: "2026-12-04T15:02:00+00:00", by_email: JOURNAL_ADMIN_EMAIL },
+        undone: { at: "2026-12-04T15:02:00+00:00", by_email: JOURNAL_ADMIN_EMAIL, by: "user", action_id: null },
         undoDecision: { pinned_family_id: FAMILY_FENCES.id },
       }
     ),
@@ -305,6 +308,138 @@ export function familyJournalItems(): JournalItemDetail[] {
       state: "locked",
       undo: locked("state_changed"),
     }),
+  ];
+}
+
+/**
+ * Записи автоделения по разделам (спека разбиения по разделам §10): в общую ленту `initialJournal`
+ * не входят, тест добавляет их сам. Деление по корпусам отменено автоматикой и заменено новым
+ * делением от ближайшего раздела; деление потолков отменено слиянием в корень.
+ */
+export const JOURNAL_RESPLIT_OLD_ID = 301;
+export const JOURNAL_RESPLIT_NEW_ID = 302;
+export const JOURNAL_MERGED_OLD_ID = 303;
+export const JOURNAL_MERGE_BACK_ID = 304;
+/** Вложенное деление, отменённое тем же слиянием (у `merge_back` заменённых делений два). */
+export const JOURNAL_MERGED_NESTED_ID = 305;
+
+const FAMILY_WALLS = { id: 44, title: "Устройство стен" };
+const FAMILY_CEILINGS = { id: 45, title: "Отделка потолков" };
+
+function undoneByAutomation(at: string, actionId: number): NonNullable<JournalItemDetail["undone"]> {
+  return { at, by_email: null, by: "auto_resplit", action_id: actionId };
+}
+
+export function automationJournalItems(): JournalItemDetail[] {
+  return [
+    {
+      id: JOURNAL_MERGE_BACK_ID,
+      kind: "merge_back",
+      created_at: "2026-12-11T12:30:00+00:00",
+      family: FAMILY_CEILINGS,
+      context: { id: 811, title: "Устройство подвесного потолка" },
+      parameter: null,
+      value: null,
+      text: null,
+      summary_values: ["подвесной"],
+      state: "active",
+      undo: { available: false, locked_by: null },
+      undone: null,
+      restored_at: null,
+      details: { replaces: [JOURNAL_MERGED_OLD_ID, JOURNAL_MERGED_NESTED_ID], value_ids: [2001], members_count: 3 },
+    },
+    {
+      id: JOURNAL_RESPLIT_NEW_ID,
+      kind: "split",
+      created_at: "2026-12-11T12:20:00+00:00",
+      family: FAMILY_WALLS,
+      context: { id: 801, title: "Устройство стен" },
+      parameter: null,
+      value: null,
+      text: null,
+      summary_values: ["Стены", "Колонны"],
+      state: "active",
+      undo: { available: true, locked_by: null },
+      undone: null,
+      restored_at: null,
+      details: {
+        level: 0,
+        level_basis: "nearest",
+        parts: [
+          { context_id: 801, title: "Стены", members_now: 2, members_after: 4 },
+          { context_id: 802, title: "Колонны", members_now: 2, members_after: 0 },
+        ],
+      },
+    },
+    {
+      id: JOURNAL_MERGED_NESTED_ID,
+      kind: "split",
+      created_at: "2026-12-10T12:12:00+00:00",
+      family: FAMILY_CEILINGS,
+      context: { id: 812, title: "Устройство подвесного потолка, лобби" },
+      parameter: null,
+      value: null,
+      text: null,
+      summary_values: ["Лобби", "Коридор"],
+      state: "undone",
+      undo: { available: false, locked_by: null },
+      undone: undoneByAutomation("2026-12-11T12:30:00+00:00", JOURNAL_MERGE_BACK_ID),
+      restored_at: null,
+      details: {
+        level: 0,
+        level_basis: "root",
+        parts: [
+          { context_id: 812, title: "Лобби", members_now: 1, members_after: 2 },
+          { context_id: 813, title: "Коридор", members_now: 1, members_after: 0 },
+        ],
+      },
+    },
+    {
+      id: JOURNAL_MERGED_OLD_ID,
+      kind: "split",
+      created_at: "2026-12-10T12:10:00+00:00",
+      family: FAMILY_CEILINGS,
+      context: { id: 811, title: "Устройство подвесного потолка" },
+      parameter: null,
+      value: null,
+      text: null,
+      summary_values: ["1 Этап", "2 Этап"],
+      state: "undone",
+      undo: { available: false, locked_by: null },
+      undone: undoneByAutomation("2026-12-11T12:30:00+00:00", JOURNAL_MERGE_BACK_ID),
+      restored_at: null,
+      details: {
+        level: 1,
+        level_basis: "root",
+        parts: [
+          { context_id: 811, title: "1 Этап", members_now: 2, members_after: 3 },
+          { context_id: 812, title: "2 Этап", members_now: 1, members_after: 0 },
+        ],
+      },
+    },
+    {
+      id: JOURNAL_RESPLIT_OLD_ID,
+      kind: "split",
+      created_at: "2026-12-10T12:00:00+00:00",
+      family: FAMILY_WALLS,
+      context: { id: 801, title: "Устройство стен" },
+      parameter: null,
+      value: null,
+      text: null,
+      summary_values: ["Корпус 1", "Корпус 2"],
+      state: "undone",
+      undo: { available: false, locked_by: null },
+      undone: undoneByAutomation("2026-12-11T12:20:00+00:00", JOURNAL_RESPLIT_NEW_ID),
+      restored_at: null,
+      details: {
+        level: 1,
+        level_basis: "root",
+        parts: [
+          { context_id: 801, title: "Корпус 1", members_now: 2, members_after: 4 },
+          { context_id: 803, title: "Корпус 2", members_now: 2, members_after: 0 },
+        ],
+      },
+    },
   ];
 }
 
