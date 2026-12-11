@@ -1650,19 +1650,33 @@ def estimate_enqueue(
 #  Мутации — по одному UPDATE/INSERT на вид перехода, не по строке
 # ---------------------------------------------------------------------------
 
-def _lock_jobs(db: Session, job_ids: Collection[int]) -> None:
+class JobsBusy(Exception):
+    """Часть заданий набора замков сверки держит другая транзакция (режим без ожидания).
+    `context_ids` — контексты этих заданий; поднимается до первой записи сверки."""
+
+    def __init__(self, context_ids: Collection[int]):
+        super().__init__(f"задания заняты другой транзакцией: контексты {sorted(context_ids)}")
+        self.context_ids: frozenset[int] = frozenset(context_ids)
+
+
+def _lock_jobs(
+    db: Session, job_ids: Collection[int], *, skip_locked: bool = False
+) -> set[int]:
     """Замки на задания, которые сверка собирается менять, — все сразу и в
     порядке `id`. Две параллельные сверки пересекающихся наборов (общие строки
     каталога у разных импортов) иначе берут замки в порядке скана своих
-    `UPDATE`, и пара сверок замыкается в цикл; общий порядок цикла не допускает."""
+    `UPDATE`, и пара сверок замыкается в цикл; общий порядок цикла не допускает.
+    `skip_locked=True` — без ожидания: занятые другой транзакцией задания не берутся;
+    возвращает `id` взятых заданий."""
     if not job_ids:
-        return
-    db.execute(
+        return set()
+    query = (
         sa.select(SemanticJob.id)
         .where(SemanticJob.id.in_(sorted(set(job_ids))))
         .order_by(SemanticJob.id)
-        .with_for_update()
-    ).all()
+        .with_for_update(skip_locked=skip_locked)
+    )
+    return {row.id for row in db.execute(query)}
 
 
 def _cancel_where_status(
@@ -2004,6 +2018,7 @@ def _execute_plan(
     source: str,
     import_job_id: int | None,
     lock_current_suggestions: bool = False,
+    skip_locked_jobs: bool = False,
 ) -> ReconcileReport:
     """Записи сверки: отмены, снятие и повтор публикации выполняются ПРИ ЛЮБОМ
     потолке — денег не стоят; множество постановки `E` всех видов вместе
@@ -2017,7 +2032,19 @@ def _execute_plan(
         # подсказок входят в тот же единственный набор замков, а не в отдельный
         # предварительный: два набора, каждый отсортированный, дали бы цикл с обычной сверкой.
         locked += full.live_current_suggestion_ids
-    _lock_jobs(db, locked)
+    if skip_locked_jobs:
+        wanted = set(locked)
+        taken = _lock_jobs(db, wanted, skip_locked=True)
+        if taken != wanted:
+            busy_contexts = db.execute(
+                sa.select(SemanticJob.context_id).where(
+                    SemanticJob.id.in_(sorted(wanted - taken)),
+                    SemanticJob.context_id.is_not(None),
+                )
+            ).scalars()
+            raise JobsBusy(frozenset(busy_contexts))
+    else:
+        _lock_jobs(db, locked)
 
     cancelled_count = 0
     for plan in full.plans():
@@ -2126,6 +2153,7 @@ def reconcile_semantic_jobs(
     values_barrier: bool = False,
     kinds: frozenset[SemanticJobKind] = ALL_RECONCILE_KINDS,
     lock_current_suggestions: bool = False,
+    skip_locked_jobs: bool = False,
 ) -> ReconcileReport:
     """Сверка очереди с текущим состоянием набора контекстов для видов `kinds` (по
     умолчанию трёх) (спека §2.7, инвариант). Одна транзакция ВЫЗЫВАЮЩЕГО — `commit` эта
@@ -2143,12 +2171,14 @@ def reconcile_semantic_jobs(
 
     `kinds` — волна пересмотра семей планирует только подсказки. `lock_current_suggestions` —
     живые задания подсказок текущего отпечатка входят в тот же `_lock_jobs`, что отмены и
-    оживления: по ним волна затем читает исход."""
+    оживления: по ним волна затем читает исход. Волна: замки без ожидания, занятые — `JobsBusy`
+    до записей (`skip_locked_jobs`)."""
     _check_arguments(cap, source)
     full = _plan_all(db, context_ids, values_barrier=values_barrier, kinds=kinds)
     return _execute_plan(
         db, full, cap=cap, source=source, import_job_id=import_job_id,
         lock_current_suggestions=lock_current_suggestions,
+        skip_locked_jobs=skip_locked_jobs,
     )
 
 

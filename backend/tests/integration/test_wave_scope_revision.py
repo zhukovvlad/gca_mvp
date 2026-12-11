@@ -139,8 +139,8 @@ def _before_reconcile(monkeypatch, action):
 
 def _busy_row_of_the_handler(factory, db, scene, monkeypatch=None):
     """Строка занята обработчиком: живое задание текущего отпечатка, его строку держит чужая
-    транзакция, а штатное подтверждение (замок сверки не подменён) её пропускает пробным замком
-    без ожидания; `lock_timeout` превращает ожидание в ошибку."""
+    транзакция, а штатное подтверждение (замок сверки не подменён) её пропускает: набор замков
+    сверки берётся без ожидания; `lock_timeout` превращает ожидание в ошибку."""
     job = _make_job(db, scene.context, status="pending", unit_id=scene.unit_id)
     db.commit()
     holder = factory()
@@ -242,6 +242,59 @@ class TestConfirmationWithABusyRow:
         job = _reload(committing_db, SemanticJob, job_id)
         assert (wave.attached_count, wave.released_count, wave.deferred_context_ids) == (1, 0, [])
         assert (job.wave_id, job.status) == (wave.id, "pending")
+        assert _work(committing_db) == (1, 0)
+
+    def test_a_job_created_and_held_after_the_input_read_keeps_the_row_deferred_and_its_approval(
+        self, committing_session_factory, committing_db, committing_factories, monkeypatch
+    ):
+        """Окно, найденное ревью: строка ревизии отложена, задания не было; перед чтением входа
+        сверки другая сессия создала живое задание с текущим отпечатком и держит его. Сверка видит
+        его в плане, замки берёт без ожидания: строка отложена, разрешение на месте, работы
+        не прибавилось; после отпускания тик присоединяет задание к ревизии."""
+        scene = _scene(committing_db, committing_factories)
+        report = _confirm_with_a_busy_context(committing_session_factory, committing_db, scene)
+        wave_id = report.wave_id
+        approved = _reload(committing_db, FamilyWave, wave_id).approved_hashes
+        holders: list = []
+        created: list[int] = []
+
+        def create_and_hold():
+            other = committing_session_factory()
+            holders.append(other)
+            job = _make_job(other, scene.context, status="pending", unit_id=scene.unit_id)
+            other.commit()
+            created.append(job.id)
+            other.execute(
+                sa.select(SemanticJob.id).where(SemanticJob.id == job.id).with_for_update()
+            ).all()
+
+        _before_reconcile(monkeypatch, create_and_hold)
+        try:
+            with committing_session_factory() as session:
+                session.execute(sa.text("SET LOCAL lock_timeout = '3s'"))
+                locked = session.execute(
+                    sa.select(FamilyWave).where(FamilyWave.id == wave_id)
+                    .with_for_update(key_share=True)
+                ).scalar_one()
+                family_waves.launch_deferred(session, locked, source="wave")
+                session.commit()
+
+            wave = _reload(committing_db, FamilyWave, wave_id)
+            assert wave.deferred_context_ids == [scene.context]
+            assert wave.approved_hashes == approved
+            assert (wave.asked_count, wave.attached_count, wave.released_count) == (0, 0, 0)
+            assert _work(committing_db) == (1, 0)  # только созданное задание, попыток нет
+        finally:
+            for holder in holders:
+                holder.rollback()
+                holder.close()
+
+        _tick(committing_session_factory)
+
+        wave = _reload(committing_db, FamilyWave, wave_id)
+        job = _reload(committing_db, SemanticJob, created[0])
+        assert (wave.attached_count, wave.asked_count, wave.deferred_context_ids) == (1, 0, [])
+        assert (job.wave_id, job.status) == (wave_id, "pending")
         assert _work(committing_db) == (1, 0)
 
     @pytest.mark.parametrize("job_status", ["pending", "done"])

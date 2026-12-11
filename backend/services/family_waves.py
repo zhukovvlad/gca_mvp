@@ -38,7 +38,7 @@ from models import (
     UnitOfMeasure,
     WorkFamily,
 )
-from services.semantic_reconcile import NO_CAP, reconcile_semantic_jobs
+from services.semantic_reconcile import NO_CAP, JobsBusy, reconcile_semantic_jobs
 from services.semantic_request import (
     CandidateFamily,
     ContextRequestMaterial,
@@ -941,8 +941,8 @@ def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> L
     (`released_count`), после сверки (в том же SAVEPOINT) снимаются строки с расхождением отпечатка
     сверки при любом исходе и с постановкой без `paid`, а вся сверка откатывается к точке.
 
-    Пробный замок `SKIP LOCKED` берётся в каждом круге до сверки: строка, чьё задание держит другая
-    транзакция, ждёт следующего прохода и в сверку не идёт, замок живого задания не ожидается.
+    Сверка берёт свои замки без ожидания: занятое задание прерывает круг до записей, его строки
+    ждут следующего прохода, замок живого задания не ожидается.
 
     Строки, отданные новой волне, но не переданные (принявшая завершилась или занята, спека охвата
     §4.3), и строки, занятые другой транзакцией, остаются в `deferred_context_ids` (`held`), в сверку
@@ -979,22 +979,25 @@ def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> L
         # задания, но и отмены старых и повторную публикацию готовой подсказки текущего запроса,
         # поэтому при любом нарушении откатывается ВСЯ сверка, не одна строка.
         savepoint = db.begin_nested()
-        # Пробный замок SKIP LOCKED до сверки: строки, чьё задание держит другая транзакция, в сверку
-        # не идут (её замок `_lock_jobs` блокирующий) и ждут следующего прохода; взятые замки держатся
-        # до конца круга, поэтому `_lock_jobs` берёт заново только свои строки, без ожидания.
-        busy = _busy_contexts(db, pending)
-        if busy:
-            pending = [cid for cid in pending if cid not in busy]
-            held |= busy
+        # Сверка берёт свои замки без ожидания: занятое другой транзакцией задание прерывает круг
+        # до записей (`JobsBusy`), его строки ждут следующего прохода.
+        try:
+            report = reconcile_semantic_jobs(
+                db, pending, cap=NO_CAP, source=source,
+                kinds=frozenset({SemanticJobKind.family_suggestion}),
+                lock_current_suggestions=True,
+                skip_locked_jobs=True,
+            )
+        except JobsBusy as busy:
+            savepoint.rollback()
+            busy_here = busy.context_ids & set(pending)
+            if not busy_here:
+                raise  # занятое задание не из наших строк: иначе цикл не сужался бы
+            pending = [cid for cid in pending if cid not in busy_here]
+            held |= busy_here
+            outcome = LaunchOutcome(pinned=wave.pinned_count or 0)
             wave.deferred_context_ids = sorted(set(pending) | held)
-            if not pending:
-                savepoint.commit()
-                break
-        report = reconcile_semantic_jobs(
-            db, pending, cap=NO_CAP, source=source,
-            kinds=frozenset({SemanticJobKind.family_suggestion}),
-            lock_current_suggestions=True,
-        )
+            continue
         outcome, remaining = _classify(db, wave, pending, report)
         dropped = (
             _revision_violations(wave, pending, report, outcome)
@@ -1027,39 +1030,6 @@ def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> L
         wave.finished_at = sa.func.now()
     db.flush()
     return outcome
-
-
-def _busy_contexts(db: Session, context_ids: list[int]) -> set[int]:
-    """Контексты, чьё задание подсказки семьи держит другая транзакция. Задания всех статусов, которые
-    сверка может запереть (живые отменяет или присоединяет, `cancelled` оживляет), и `error`, исход
-    которого читает `_classify`, берутся замком `FOR UPDATE SKIP LOCKED` в порядке `id`; замки
-    остаются у транзакции до конца круга. Проба шире замков сверки: отпечаток не смотрит (долг 84).
-    Контекст с заданием, не вернувшимся под замок, занят."""
-    statuses = [
-        SemanticJobStatus.pending.value,
-        SemanticJobStatus.running.value,
-        SemanticJobStatus.privacy_hold.value,
-        SemanticJobStatus.cancelled.value,
-        SemanticJobStatus.error.value,
-    ]
-    conditions = (
-        SemanticJob.kind == SemanticJobKind.family_suggestion.value,
-        SemanticJob.schema_id.is_(None),
-        SemanticJob.context_id.in_(context_ids),
-        SemanticJob.status.in_(statuses),
-    )
-    locked = {
-        row.id
-        for row in db.execute(
-            sa.select(SemanticJob.id).where(*conditions).order_by(SemanticJob.id)
-            .with_for_update(skip_locked=True)
-        )
-    }
-    return {
-        row.context_id
-        for row in db.execute(sa.select(SemanticJob.id, SemanticJob.context_id).where(*conditions))
-        if row.id not in locked
-    }
 
 
 def _classify(db: Session, wave: FamilyWave, context_ids: list[int], report):

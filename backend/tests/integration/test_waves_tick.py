@@ -720,7 +720,7 @@ class TestFinishWaves:
     def test_a_deferred_row_whose_live_job_is_held_by_another_transaction_is_not_waited_for(
         self, committing_session_factory, committing_db, committing_factories
     ):
-        """Пробный замок SKIP LOCKED: строка с живым заданием, которое держит другая транзакция,
+        """Набор замков сверки без ожидания: строка с живым заданием, которое держит другая транзакция,
         остаётся в отложенных без ожидания (при ожидании `lock_timeout` дал бы ошибку); после
         отпускания замка тик присоединяет задание."""
         from services.family_waves import launch_deferred
@@ -811,12 +811,70 @@ class TestFinishWaves:
         (same,) = _jobs_of(committing_db, cid)
         assert (same.id, same.wave_id) == (job.id, wave.id)
 
-    def test_the_probe_locks_are_held_until_the_reconcile(
+    def test_a_job_created_and_held_between_the_input_read_and_the_reconcile_is_not_waited_for(
         self, committing_session_factory, committing_db, committing_factories, monkeypatch
     ):
-        """Пробные замки держатся до сверки: на входе в неё задание строки уже под замком волны,
-        чужая транзакция его не возьмёт (иначе в окне между пробой и замком сверки она заняла бы
-        строку, и блокирующий замок сверки снова ждал бы)."""
+        """Окно, найденное ревью: задания строки не было при входе в сверку, перед её чтением его
+        создала и держит другая транзакция. Сверка видит его в плане, берёт замки без ожидания и
+        прерывает круг до записей: строка остаётся в отложенных (`lock_timeout` дал бы ошибку при
+        ожидании); после отпускания тик присоединяет задание."""
+        from services.family_waves import launch_deferred
+
+        scene = _two_families(committing_db, committing_factories)
+        (cid,) = scene.context_ids
+        wave = _running_wave(committing_db, scene.unit_id, planned=0, deferred=(cid,))
+        committing_db.commit()
+        real = waves_module.reconcile_semantic_jobs
+        holders: list = []
+        created: list[int] = []
+
+        def racing(db, *args, **kwargs):
+            if not holders:
+                creator = committing_session_factory()
+                holders.append(creator)
+                job = _job_in(creator, cid, "pending", unit_id=scene.unit_id)
+                creator.commit()
+                created.append(job.id)
+                creator.execute(
+                    sa.select(SemanticJob.id).where(SemanticJob.id == job.id).with_for_update()
+                ).all()
+            return real(db, *args, **kwargs)
+
+        monkeypatch.setattr(waves_module, "reconcile_semantic_jobs", racing)
+        try:
+            with committing_session_factory() as session:
+                session.execute(sa.text("SET LOCAL lock_timeout = '3s'"))
+                locked = session.execute(
+                    sa.select(FamilyWave).where(FamilyWave.id == wave.id)
+                    .with_for_update(key_share=True)
+                ).scalar_one()
+                launch_deferred(session, locked, source="wave")
+                session.commit()
+
+            row = _wave_row(committing_db, wave.id)
+            assert (row.status, row.deferred_context_ids) == ("running", [cid])
+            assert (row.asked_count, row.attached_count) == (0, 0)
+            (only,) = _jobs_of(committing_db, cid)
+            assert (only.id, only.wave_id) == (created[0], None)
+        finally:
+            for holder in holders:
+                holder.rollback()
+                holder.close()
+        monkeypatch.setattr(waves_module, "reconcile_semantic_jobs", real)
+
+        tick_waves(committing_session_factory, settings=_settings(), now=_now())
+
+        row = _wave_row(committing_db, wave.id)
+        assert (row.deferred_context_ids, row.attached_count, row.asked_count) == ([], 1, 0)
+        (same,) = _jobs_of(committing_db, cid)
+        assert (same.id, same.wave_id) == (created[0], wave.id)
+
+    def test_a_job_taken_between_the_plan_and_the_lock_set_aborts_the_round_before_any_write(
+        self, committing_session_factory, committing_db, committing_factories, monkeypatch
+    ):
+        """Занятость возникла после построения плана, перед набором замков сверки: круг прерывается
+        без ожидания и без записей (ничего не присоединено и не создано), строка ждёт прохода."""
+        import services.semantic_reconcile as reconcile_module
         from services.family_waves import launch_deferred
 
         scene = _two_families(committing_db, committing_factories)
@@ -824,34 +882,123 @@ class TestFinishWaves:
         wave = _running_wave(committing_db, scene.unit_id, planned=0, deferred=(cid,))
         job = _job_in(committing_db, cid, "pending", unit_id=scene.unit_id)
         committing_db.commit()
-        seen: list[str] = []
-        real = waves_module.reconcile_semantic_jobs
+        real = reconcile_module._lock_jobs
+        holders: list = []
 
-        def probing(db, *args, **kwargs):
-            with committing_session_factory() as rival:
-                try:
-                    rival.execute(
-                        sa.select(SemanticJob.id).where(SemanticJob.id == job.id)
-                        .with_for_update(nowait=True)
-                    ).all()
-                    seen.append("free")
-                except sa.exc.OperationalError:
-                    seen.append("locked")
-                rival.rollback()
-            return real(db, *args, **kwargs)
+        def late(db, job_ids, **kwargs):
+            if not holders:
+                rival = committing_session_factory()
+                holders.append(rival)
+                rival.execute(
+                    sa.select(SemanticJob.id).where(SemanticJob.id == job.id).with_for_update()
+                ).all()
+            return real(db, job_ids, **kwargs)
 
-        monkeypatch.setattr(waves_module, "reconcile_semantic_jobs", probing)
+        monkeypatch.setattr(reconcile_module, "_lock_jobs", late)
+        try:
+            with committing_session_factory() as session:
+                session.execute(sa.text("SET LOCAL lock_timeout = '3s'"))
+                locked = session.execute(
+                    sa.select(FamilyWave).where(FamilyWave.id == wave.id)
+                    .with_for_update(key_share=True)
+                ).scalar_one()
+                launch_deferred(session, locked, source="wave")
+                session.commit()
+
+            row = _wave_row(committing_db, wave.id)
+            assert (row.deferred_context_ids, row.asked_count, row.attached_count) == ([cid], 0, 0)
+            (same,) = _jobs_of(committing_db, cid)
+            assert (same.id, same.status, same.wave_id) == (job.id, "pending", None)
+        finally:
+            for holder in holders:
+                holder.rollback()
+                holder.close()
+
+    def test_a_busy_job_outside_the_pending_rows_is_raised_not_looped(
+        self, committing_session_factory, committing_db, committing_factories, monkeypatch
+    ):
+        """Защита от бесконечного цикла: `JobsBusy` с контекстом не из наших строк поднимается."""
+        from services.family_waves import launch_deferred
+        from services.semantic_reconcile import JobsBusy
+
+        scene = _two_families(committing_db, committing_factories)
+        (cid,) = scene.context_ids
+        wave = _running_wave(committing_db, scene.unit_id, planned=0, deferred=(cid,))
+        committing_db.commit()
+
+        calls: list[int] = []
+
+        def foreign(*args, **kwargs):
+            calls.append(1)
+            if len(calls) > 3:  # зацикливание: тест падает сразу, а не виснет
+                raise AssertionError("круг повторяется без сужения")
+            raise JobsBusy(frozenset({cid + 1_000_000}))
+
+        monkeypatch.setattr(waves_module, "reconcile_semantic_jobs", foreign)
         with committing_session_factory() as session:
             locked = session.execute(
                 sa.select(FamilyWave).where(FamilyWave.id == wave.id)
                 .with_for_update(key_share=True)
             ).scalar_one()
-            launch_deferred(session, locked, source="wave")
-            session.commit()
+            with pytest.raises(JobsBusy):
+                launch_deferred(session, locked, source="wave")
+            session.rollback()
+        assert len(calls) == 1
 
-        assert seen == ["locked"]
+    def test_a_busy_cancel_target_defers_its_row_and_the_other_row_is_done_in_the_same_call(
+        self, committing_session_factory, committing_db, committing_factories
+    ):
+        """Две строки круга: у первой задание старого отпечатка (сверка его отменяет) держит другая
+        транзакция, у второй живое задание текущего отпечатка свободно. `JobsBusy` — до первой
+        записи (отмена занятого задания ждала бы замка, `lock_timeout` дал бы ошибку); круг
+        повторяется без занятой строки, и вторая присоединяется в этом же вызове. После отпускания
+        тик отменяет старое задание первой строки и ставит новое."""
+        from services.family_waves import launch_deferred
+
+        scene = _two_families(committing_db, committing_factories, titles=("Один", "Два"))
+        busy_cid, free_cid = scene.context_ids
+        wave = _running_wave(
+            committing_db, scene.unit_id, planned=0, deferred=(busy_cid, free_cid)
+        )
+        stale = _job_in(
+            committing_db, busy_cid, "pending", request_hash="old-hash-1", unit_id=scene.unit_id
+        )
+        live = _job_in(committing_db, free_cid, "pending", unit_id=scene.unit_id)
+        committing_db.commit()
+        holder = committing_session_factory()
+        try:
+            holder.execute(
+                sa.select(SemanticJob.id).where(SemanticJob.id == stale.id).with_for_update()
+            ).all()
+
+            with committing_session_factory() as session:
+                session.execute(sa.text("SET LOCAL lock_timeout = '3s'"))
+                locked = session.execute(
+                    sa.select(FamilyWave).where(FamilyWave.id == wave.id)
+                    .with_for_update(key_share=True)
+                ).scalar_one()
+                outcome = launch_deferred(session, locked, source="wave")
+                session.commit()
+
+            assert (outcome.attached, outcome.asked) == (1, 0)
+            row = _wave_row(committing_db, wave.id)
+            assert (row.status, row.deferred_context_ids) == ("running", [busy_cid])
+            assert (row.asked_count, row.attached_count) == (0, 1)
+            (untouched,) = _jobs_of(committing_db, busy_cid)
+            assert (untouched.id, untouched.status, untouched.wave_id) == (stale.id, "pending", None)
+            (joined,) = _jobs_of(committing_db, free_cid)
+            assert (joined.id, joined.wave_id) == (live.id, wave.id)
+        finally:
+            holder.rollback()
+            holder.close()
+
+        tick_waves(committing_session_factory, settings=_settings(), now=_now())
+
         row = _wave_row(committing_db, wave.id)
-        assert (row.deferred_context_ids, row.attached_count) == ([], 1)
+        assert (row.deferred_context_ids, row.asked_count, row.attached_count) == ([], 1, 1)
+        old, new = _jobs_of(committing_db, busy_cid)
+        assert (old.id, old.status, old.cancel_reason) == (stale.id, "cancelled", "input_changed")
+        assert (new.status, new.wave_id) == ("pending", wave.id)
 
     def test_the_wave_row_is_locked_in_a_mode_compatible_with_an_attempt_insert(
         self, committing_session_factory, committing_db, committing_factories
