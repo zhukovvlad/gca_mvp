@@ -6,6 +6,12 @@
 **Дизайн:** [`docs/superpowers/design/2026-12-11-split-by-sections.md`](../design/2026-12-11-split-by-sections.md), редакция 5
 **Ветка:** `fix/split-by-sections` от `main` (`ad8de0b`), черновой PR #134
 
+**Редакция 2** — по ревью Codex редакции 1: воркер читает план один раз и подписывает ответы хэшем
+отправленного запроса; единый порядок замков «каталог → корзина → записи журнала» у ручной отмены и
+переделения; уровень плана передаётся в выбор правила; «Поправить» сохраняет прежнюю область;
+«уже разделено так же» закрывается до приватности и резерва. Разбор — в разделе «Ревью Codex» в
+конце.
+
 **Goal:** склейку частей из разных разделов модель отдаёт конфликтом, уже лежащие склейки помечаются
 «к делению», автоделение считает уровень от ближайшего раздела и переделивает позицию целиком — от
 исходной позиции, одной транзакцией, без повторной оплаты того же входа.
@@ -79,8 +85,10 @@ shadcn/ui, MSW, Vitest.
 4. Запись родословной заперта (у части ручной член, архивная часть или событие человека после
    деления): переделение всей родословной неприменимо, задание не ставится, а поставленное раньше
    ничего не пишет — задача 4.
-5. «Поправить» на вложенной записи родословной: задание ставится корню, уровень считается от корня по
-   членам всей родословной, отменяются все записи родословной, а не только поправляемая — задача 4.
+5. Ручная отмена записи деления и запись переделения той же родословной идут одновременно: обе
+   транзакции завершаются без взаимной блокировки, выигрывает одна, вторая получает отказ или
+   неприменимость — задача 4 (конкурентный тест; снятие нового порядка замков у ручной отмены →
+   тест падает).
 
 ## Замеры для плана
 
@@ -118,7 +126,8 @@ shadcn/ui, MSW, Vitest.
   `backend/tests/unit/test_work_variants_request.py`,
   `backend/tests/integration/test_split_suspect_hint.py` (новый).
 - Задача 4 (родословная, ключ, переделение): `backend/services/split_lineage.py` (новый),
-  `backend/services/auto_split.py`, `backend/crud/ai_journal.py` (`resplit_action` — корень); тесты
+  `backend/services/auto_split.py`, `backend/services/semantic_worker.py` (одно чтение плана, «без модели»),
+  `backend/crud/ai_journal.py` (`undo_action`, `resplit_action` — порядок замков); тесты
   `backend/tests/integration/test_split_lineage.py` (новый), правка
   `backend/tests/integration/test_simplify_auto_split.py` (отпечаток уходит).
 - Задача 5 (исходы ответов): `backend/services/auto_split.py`; тест
@@ -146,10 +155,14 @@ shadcn/ui, MSW, Vitest.
 2. **Модуль `services/split_lineage.py`** — родословная и ключ, без импорта `services/auto_split.py`
    (тот импортирует его): `Lineage`, `lineage_of`, `part_ids`, `auto_split_key`. `_part_ids` в
    `auto_split.py` становится повторным именем `part_ids`; вызовы в `crud/ai_journal.py` остаются.
-3. **Ответы по `request_hash`.** `run_auto_split_job` спрашивает группы через прежний
-   `AskGroupValues` (`ask(context_id, group)`; ретранслятор `tasks/catalog-relay/` не меняется) и
-   передаёт ответы словарём `{request_hash группы: {ordinal: ValueItem}}`. `auto_split_context`
-   больше не принимает план: строит его под замками сам (спека §5.4).
+3. **Ответы по `request_hash` отправленного запроса, план читается один раз.** Сегодня воркер
+   (`_run_auto_split_claim`) и `run_auto_split_job` читают план дважды и связывают ответ с группой по
+   набору id членов. Теперь `_run_auto_split_claim` передаёт свой `_Prepared` (тот, чей ключ сверен
+   с захватом) в `run_auto_split_job`, а `ask` получает сам `RenderedRequest` группы и отвечает на
+   него; ответ кладётся под `request_hash` этого запроса. Повторного чтения плана до записи нет;
+   `auto_split_context` строит план под замками сам и берёт ответы по хэшам (спека §5.4).
+   Ретранслятор `tasks/catalog-relay/` подменяет клиента модели, а не `ask`, — не меняется
+   (`run_auto_split_job` вызывается только из `semantic_worker.py:1917`, проверено `grep`).
 4. **Отпечаток состояния удаляется**: `auto_split_fingerprint` и `current_fingerprint` уходят вместе
    с тестами, которые проверяли его состав; тесты «устаревший ответ ничего не пишет» в
    `test_simplify_auto_split.py` переписываются на смену ключа (путь в первых десяти) и на смену
@@ -162,12 +175,30 @@ shadcn/ui, MSW, Vitest.
    `merge_contexts` отказывает при разных корзинах — `services/context_operations.py:528`): замок
    строки каталога и корзины покрывает родословную, отдельных замков контекстов сверх
    `_acquire_domain_locks` корня не нужно.
+13. **Единый порядок замков: строка каталога → корзина → домен → записи журнала.** Сегодня
+    `undo_action` и `resplit_action` берут запись журнала (`_locked_row`, `FOR NO KEY UPDATE`) раньше,
+    чем `undo_split` берёт каталог и корзину; переделение берёт каталог и корзину, затем обновляет
+    прежние записи — встречный порядок. Для записей `split` обе точки входа сначала читают
+    `context_id` записи без замка, берут строку каталога и корзину (`lock_split_scope`), затем
+    `_locked_row` и перепроверяют `undone_at`. Переделение после замков домена берёт записи своей
+    родословной `FOR NO KEY UPDATE` по возрастанию `id` и перечитывает их `undone_at` до любой записи.
+    «Вернуть автоматику» каталог не берёт (ставит задание без замков домена) — цикла с ней нет.
+14. **«Поправить» сохраняет прежнюю область** (спека §1). Задание с явным уровнем ставится на
+    `context_id` поправляемой записи, а не на корень, и его родословная — только вниз от этого
+    контекста (`lineage_of(..., upward=False)`): после отмены поправляемой записи человеком это сам
+    контекст и записи, ещё висящие на нём. Записи выше и соседние части не трогаются; доступные
+    уровни диалога (`resplit_has_groups` по частям записи) совпадают с членами, которые задание
+    делит. Задания без уровня — на корень, родословная вверх и вниз.
 7. **Правило (2) подсказки выключается параметром** `apply_values(..., split_suspect: bool = True)`;
    `_apply_group_values` и `undo_split` передают `False` (спека §3.2). Параметр отдельный от
    `queue_auto_split`, хотя сегодня их выключают одни и те же вызовы, — у них разный смысл.
-8. **Защита до вызова — в `run_auto_split_job`**, после `prepare_auto_split`: при совпадении
-   разбиения задание закрывается `done`, `ask` не вызывается ни разу; захват (приватность и резерв)
-   уже прошёл — это допустимо: денег без вызова модели нет.
+8. **Защита до вызова — на захвате, веткой «без модели».** `render_job_request` для `auto_split`
+   отдаёт `without_model=True`, если `prepare_auto_split` нашёл совпадение разбиения; захват тогда
+   идёт синтетическим (`synthesized`), как у заданий значений без вопросов: без проверки приватности,
+   без резерва и попытки. `complete_without_model` для `auto_split` вызывает
+   `close_same_partition`: под замками записи перепроверяет совпадение и закрывает задание `done`,
+   исход `not_split / same_partition`; совпадения уже нет — `input_changed` и задание нынешнего
+   ключа.
 9. **Захват при несовпадении ключа ставит новое задание без замков домена**: цикл захвата держит
    строки заданий, и взятие строки каталога после них нарушило бы порядок замков. Вставка
    идемпотентна по уникальному индексу, а новое задание проверяется своим захватом. То же — в
@@ -241,7 +272,8 @@ class CatalogContext:
 **Files**
 - Create: `backend/services/split_suspect.py`, `backend/tests/unit/test_split_suspect.py`
 - Edit: `backend/services/auto_split.py` (`SplitPlan` `:144`, `plan_groups` `:163`, `choose_rule`
-  `:209`, вызовы `plan_groups` в `plan_for_context`, `prepare_auto_split`, `resplit_has_groups`),
+  `:209`, `_choose_rules` `:1031`, вызовы `plan_groups` в `plan_for_context`, `prepare_auto_split`,
+  `resplit_has_groups`),
   `backend/tests/unit/test_simplify_split_plan.py`
 
 **Interfaces**
@@ -260,7 +292,8 @@ class SplitPlan:
 
 def plan_groups(paths: Mapping[int, Sequence[str]], *, level: int | None = None,
                 basis: SplitBasis = "nearest") -> SplitPlan | None
-def choose_rule(group, others, chains, earlier_rules, *, basis: SplitBasis) -> RulePredicate | None
+def choose_rule(group, others, chains, earlier_rules, *, basis: SplitBasis, level: int) -> RulePredicate | None
+    # level — SplitPlan.level; _choose_rules передаёт plan.basis и plan.level
 
 # services/split_suspect.py
 def named_parts(path: str, parts: Sequence[str]) -> frozenset[str]
@@ -281,6 +314,9 @@ def is_suspect(paths: Sequence[str], parts: Sequence[str]) -> bool
 - Критерий 6: у обеих групп прошлого случая `choose_rule(..., basis="nearest")` даёт
   `chapter_level_equals {value, level: 1}` при обоих порядках членов в плане; правило не срабатывает
   на члене другой группы.
+- Заголовок группы повторяется в цепочке члена на двух уровнях от ближайшего («Стены / Отделка /
+  Стены»): правило несёт `level` плана, а не первое вхождение заголовка, и на члене другой группы не
+  срабатывает.
 - Уровень 0 от ближайшего → `nearest_chapter_equals`; при `basis="root"` выбор прежний
   (`nearest_chapter_equals` / `chapter_chain_contains`).
 - Прежние тесты `plan_groups` с явным уровнем идут с `basis="root"` и не меняют ожиданий.
@@ -297,7 +333,7 @@ def is_suspect(paths: Sequence[str], parts: Sequence[str]) -> bool
 **Имена**
 - Заводятся этой задачей: `SplitBasis`, `SplitPlan.basis`, `named_parts`, `is_suspect`.
 - Существуют, проверено `grep` 11.12.2026: `plan_groups` — `services/auto_split.py:163`;
-  `choose_rule` — `:209`; `PREDICATE_CHAPTER_LEVEL_EQUALS` — `services/context_routing.py:91`;
+  `choose_rule` — `:209`; `_choose_rules` — `:1031`; `PREDICATE_CHAPTER_LEVEL_EQUALS` — `services/context_routing.py:91`;
   `ChapterContext` — `:114`.
 
 **Проверка**
@@ -378,8 +414,10 @@ def apply_values(..., split_suspect: bool = True) -> ApplyValuesOutcome
 - Edit: `backend/services/auto_split.py` (`_Prepared` `:386`, `_aggregate` `:394`,
   `prepare_auto_split` `:415`, `enqueue_auto_split` `:525`, `split_job_to_queue` `:581`,
   `schedule_auto_split` `:605`, `AutoSplitOutcome` `:624`, `auto_split_context` `:796`,
-  `run_auto_split_job` `:1063`; удаляются `auto_split_fingerprint` `:310`, `current_fingerprint`
-  `:373`), `backend/crud/ai_journal.py` (`resplit_action` `:827`, `restore_auto`),
+  `run_auto_split_job` `:1063`, `undo_split` `:1298`; удаляются `auto_split_fingerprint` `:310`,
+  `current_fingerprint` `:373`), `backend/services/semantic_worker.py` (`render_job_request` —
+  ветка `auto_split` `:424`; `complete_without_model` `:1210`; `_run_auto_split_claim` `:1839`),
+  `backend/crud/ai_journal.py` (`undo_action` `:770`, `resplit_action` `:827` — порядок замков),
   `backend/tests/integration/test_simplify_auto_split.py`
 
 **Interfaces**
@@ -396,7 +434,8 @@ class Lineage:
     action_ids: tuple[int, ...]    # не отменённые записи split, по возрастанию
 
 def part_ids(payload: Mapping) -> list[int]
-def lineage_of(db: Session, context_id: int) -> Lineage
+def lineage_of(db: Session, context_id: int, *, upward: bool = True) -> Lineage
+    # upward=False — только вниз от context_id (задание «Поправить», решение плана 14)
 def auto_split_key(trigger: Literal["conflict", "suspect"], group_request_hashes: Sequence[str]) -> str
 
 # services/auto_split.py
@@ -412,15 +451,24 @@ class _Prepared:
     same_partition: bool
 
 def prepare_auto_split(db, context_id: int, *, level: int | None, settings) -> _Prepared | None
-    # context_id переводится в корень; None — родословная неприменима (§5.2)
+    # без уровня context_id переводится в корень; с уровнем — сам context_id, родословная вниз;
+    # None — родословная неприменима (§5.2)
+AskGroupValues = Callable[[RenderedRequest], Mapping[int, ValueAnswer]]
+def run_auto_split_job(db, *, claim, prepared: _Prepared | None, ask: AskGroupValues,
+                       settings=None, finish=None) -> AutoSplitOutcome
+def close_same_partition(db, guard: JobGuard, *, settings) -> AutoSplitOutcome
+def lock_split_scope(db, action_id: int) -> None   # строка каталога и корзина записи split
 def enqueue_auto_split(db, *, context_id: int, settings, level: int | None = None,
                        revive: bool = False) -> int | None
 def auto_split_context(db, *, root_id: int, answers: Mapping[str, Mapping[int, ValueAnswer]],
                        level: int | None, guard: JobGuard, settings=None) -> AutoSplitOutcome
 ```
 
-- Задание ставится на корень (`semantic_jobs.context_id = root_id`); `AutoSplitOutcome.reason`
-  получает `same_partition`.
+- Задание без уровня ставится на корень (`semantic_jobs.context_id = root_id`), с уровнем — на
+  контекст записи; `AutoSplitOutcome.reason` получает `same_partition`.
+- `render_job_request` для `auto_split`: `JobRender(rendered, without_model=prepared.same_partition)`;
+  `complete_without_model` для `auto_split` → `close_same_partition` (решение плана 8).
+- Порядок замков — решение плана 13.
 - Запись (спека §5.5 шаги 1, 3, 7, 8 и сборка ответов по §5.4): под замками — применимость,
   родословная, план и ключ заново; ключ другой → `input_changed` и задание нового ключа; правила
   будущих частей до любой записи; затем части записей родословной сливаются по убыванию `id`
@@ -455,30 +503,46 @@ def auto_split_context(db, *, root_id: int, answers: Mapping[str, Mapping[int, V
   редким путём вне первых `MAX_PATHS` путей группы → ключ тот же, ответ применён и к ней; новый путь,
   вошедший в первые десять, → `input_changed`, задание нового ключа `pending`; ключ, вернувшийся к
   прежнему, оживляет отменённое задание (`pending`, `retry_generation + 1`), а не молчит.
-- Критерий 10: план совпал с нынешними частями родословной → задание `done`, исход `not_split /
-  same_partition`, `ask` не вызван ни разу.
+- Критерий 10: план совпал с нынешними частями родословной, а тело задания совпадает со словарём
+  приватности → `claim_next` закрывает его синтетическим захватом: задание `done`, исход `not_split /
+  same_partition`, в `privacy_hold` не уходит, попытки и резерва нет, клиент модели не вызван.
+- Ответ подписан отправленным запросом (реальный путь воркера `_run_auto_split_claim` с подставным
+  клиентом): барьер после вызовов модели, тела двух групп поменялись местами при прежнем ключе → ответ
+  каждого тела записан в ту группу, чей запрос его получил; второго чтения плана до записи нет
+  (`prepare_auto_split` вызван воркером один раз до записи). Снятие подписи хэшем (ответы по порядку
+  групп) → тест падает.
 - Критерий 12 (сц. 9): после записи разбиения задание корню с тем же входом модели не ставится
   (`enqueue_auto_split` → `None`, выполненное не оживлено); после смены текста промпта или ревизии
   схемы — ставится.
 - `revive=True` оживляет выполненное задание того же ключа; без него выполненное не оживляется, а
   отменённое с причиной из `_REVIVABLE_CANCEL_REASONS` оживляется.
-- Review Focus 5: «Поправить» на записи B → задание корню R с `split_level` от корня, `basis =
-  "root"`; при записи отменены A и B, новая запись — `level_basis = "root"`.
+- «Поправить» на вложенной записи B (решение плана 14): B отменена человеком, как сейчас; задание —
+  на контекст C записи B с `split_level`, `basis = "root"`; при записи делится только C, запись A, её
+  правила и часть R не изменились; новая запись — `level_basis = "root"`, `replaces` пуст.
+- Review Focus 5: человек вызывает отмену записи A, пока переделение держит строку каталога и ещё не
+  обновило записи → обе транзакции завершаются без `DeadlockDetected`: переделение записано, человек
+  получает `409 journal_already_undone`; встречная очередность (человек взял каталог первым) →
+  отмена записана, переделение ничего не пишет (пометка «автоделение не трогает»). Снятие нового
+  порядка у `undo_action` → тест падает.
 - Ключ — функция только тел групп и причины: перестановка групп ключ не меняет, смена `trigger` —
   меняет.
 
 **Имена**
 - Заводятся этой задачей: `Lineage`, `lineage_of`, `part_ids`, `auto_split_key`,
-  `_Prepared.lineage`, `_Prepared.trigger`, `_Prepared.same_partition`, причина `same_partition`.
+  `_Prepared.lineage`, `_Prepared.trigger`, `_Prepared.same_partition`, причина `same_partition`,
+  `close_same_partition`, `lock_split_scope`, новая форма `AskGroupValues`.
 - Существуют, проверено `grep` 11.12.2026: `prepare_auto_split` — `services/auto_split.py:415`;
   `enqueue_auto_split` — `:525`; `auto_split_context` — `:796`; `run_auto_split_job` — `:1063`;
   `split_locks` — `:1140`; `_part_ids` — `:1136`; `_aggregate` — `:394`; `merge_contexts` —
   `services/context_operations.py:485`; `split_context` — `:272`; `_REVIVABLE_CANCEL_REASONS` —
-  `services/semantic_reconcile.py:125`; `resplit_action` — `crud/ai_journal.py:827`.
+  `services/semantic_reconcile.py:125`; `resplit_action` — `crud/ai_journal.py:827`; `undo_action` —
+  `:770`; `_locked_row` — `:605`; `render_job_request` (ветка `auto_split`) —
+  `services/semantic_worker.py:424`; `complete_without_model` — `:1210`; `_run_auto_split_claim` —
+  `:1839`.
 
 **Проверка**
 - `cd backend && TEST_DATABASE_URL=… uv run pytest -n 0 tests/integration/test_split_lineage.py tests/integration/test_simplify_auto_split.py tests/integration/test_simplify_journal.py tests/integration/test_semantic_queue_hooks_auto_split.py`.
-  ДО: файла нет + 132 + 69 + 1. ПОСЛЕ: новый — не меньше 16; прочие — число после правки тестов
+  ДО: файла нет + 132 + 69 + 1. ПОСЛЕ: новый — не меньше 20; прочие — число после правки тестов
   отпечатка (отчёт задачи называет удалённые и заменённые), все зелёные.
 - `uv run ruff check .`
 
@@ -697,3 +761,18 @@ undone: { at: string; by_email: string | null; by: "user" | "auto_resplit"; acti
 - `docs/reference/screens.md` — подписи «Журнала ИИ» (спека §10);
 - `docs/TECH_DEBT.md` — №85: «ЗАКРЫТО 2026-12 фичей „делить по разделам“» над записью;
 - `docs/devlog/2026-12-11-split-by-sections.md` — сделанное, замеры репетиции, отступления от плана.
+
+## Ревью Codex
+
+**Редакция 1 (14:10, 11.12.2026)** — пять замечаний, все приняты после сверки с кодом:
+
+- [P1] Ответ должен быть подписан запросом, который отправил воркер: `_run_auto_split_claim` и
+  `run_auto_split_job` читают план дважды (`semantic_worker.py:1860`, `auto_split.py:1081`) —
+  решение плана 3, тест в задаче 4.
+- [P1] Порядок замков ручной отмены (`_locked_row` раньше каталога, `crud/ai_journal.py:782`) встречен
+  порядку переделения — решение плана 13, Review Focus 5, тест в задаче 4.
+- [P2] `chapter_level_equals` нужен уровень плана: `choose_rule` получает `level`, `_choose_rules` —
+  в задаче 2.
+- [P2] «Поправить» расширялся до всей родословной вопреки спеке §1 — решение плана 14.
+- [P2] «Уже разделено так же» срабатывало после приватности и резерва — веткой «без модели»
+  (`semantic_worker.py:510`), решение плана 8, критерий 10 через `claim_next`.
