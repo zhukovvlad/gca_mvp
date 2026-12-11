@@ -326,11 +326,11 @@ class TestList:
         assert everything["total"] == 1
         assert everything["counts"] == {
             "split": 0, "value_added": 2, "composite": 1, "equated": 1,
-            "family_assigned": 0, "family_changed": 0,
+            "family_assigned": 0, "family_changed": 0, "merge_back": 0,
         }
         assert active["counts"] == {
             "split": 0, "value_added": 2, "composite": 0, "equated": 1,
-            "family_assigned": 0, "family_changed": 0,
+            "family_assigned": 0, "family_changed": 0, "merge_back": 0,
         }
 
 
@@ -1011,7 +1011,7 @@ class TestRoutes:
         assert body["total"] == 1
         assert body["counts"] == {
             "split": 0, "value_added": 0, "composite": 1, "equated": 0,
-            "family_assigned": 0, "family_changed": 0,
+            "family_assigned": 0, "family_changed": 0, "merge_back": 0,
         }
 
     @pytest.mark.parametrize(
