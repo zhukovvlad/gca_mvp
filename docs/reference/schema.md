@@ -1053,3 +1053,34 @@ family_waves                         -- + охват (все столбцы NULL
 **Отметка «оставлена волной».** Последняя строка контекста в `family_wave_members` по порядку начала волны `(family_waves.started_at, family_waves.id)` с `role = 'kept'` и `request_hash`, равным нынешнему отпечатку запроса строки. Любая следующая волна, спросившая строку, пишет другую роль и снимает отметку; смена запроса делает её недействительной без записи. Волны `waiting` строк состава не имеют, волны до `0038` — тоже.
 
 **Миграция.** Перед любым DDL проверяет: на один отпечаток не больше одного снимка и пересчитанный отпечаток равен хранимому, иначе `RuntimeError` с числом расхождений, схема не тронута. Снимки переносятся `DISTINCT ON (candidates_hash)`. Начатые до `0038` волны получают `scope = 'full'`, `scope_reason = 'revision'` у ревизий и `'policy1'` у авто-волн, `released_count = 0`. `downgrade` возвращает `candidates_snapshot` соединением со снимками, удаляет таблицы состава и снимков и новые столбцы волн; место на томе не возвращает (на стенде после миграции `VACUUM FULL family_suggestions`).
+
+## 20. Делить по разделам
+
+Миграция `0039` ([спека «Строка в разных разделах — делить, а не склеивать»](../superpowers/specs/2026-12-11-split-by-sections-design.md) §3.3, §3.4, разд. 11). Литералы CHECK продублированы из `models.py`, паритет — `test_split_sections_schema.py`.
+
+```
+catalog_contexts                     -- вторая подсказка и отметка сверки
+  variant_split_hint ('path_conflict|path_suspect') NULL   -- ck_catalog_contexts_variant_split_hint пересоздан
+  # path_conflict — группы ответили разными значениями; path_suspect — составное значение «из путей»
+  #   похоже на склейку разделов (спека §3.1), ждёт сверки автоделением
+  split_suspect_dismissed text NULL  # sha256 путей контекста и id подозрительных значений:
+  #   сверка не подтвердила склейку; пока отпечаток тот же, подозрение не ставится снова (§3.2)
+
+catalog_auto_actions                 -- вид и отмена автоматикой
+  kind (+ 'merge_back')              -- ck_catalog_auto_actions_kind пересоздан: слияние частей в корень
+  # CHECK ck_catalog_auto_actions_undone_pair (замена прежнего (undone_at IS NULL) = (undone_by IS NULL)):
+  #   undone_at IS NULL AND undone_by IS NULL
+  #   OR undone_at IS NOT NULL AND (undone_by IS NOT NULL
+  #        OR payload->'undo_decision'->>'by' IS NOT DISTINCT FROM 'auto_resplit')
+  #   — отменяет либо человек (время и автор), либо переделение (без автора, с маркером в payload)
+```
+
+**Payload записей.**
+
+- `split`: `level`, `groups` (`context_id`, `title`, `value_ids`, `members`), `rule_ids`; новые поля `level_basis` (`nearest` — уровень от ближайшего раздела, `root` — от корня; у записей до 0039 поля нет, API читает его как `root`) и `replaces` (id записей родословной, которые эта запись отменила).
+- `merge_back`: `replaces`, `value_ids` (значения корня после слияния), `members` (все строки родословной).
+- Отменённая автоматикой запись: `undone_at` задан, `undone_by` пуст, `payload.undo_decision = {"by": "auto_resplit", "action_id": <новая split или merge_back>}`; «Вернуть автоматику» и «Поправить» на ней недоступны.
+
+**Задание автоделения.** Ключ `semantic_jobs.request_hash` у `auto_split` — sha256 от причины запуска и отсортированных хэшей запросов групп (`services/split_lineage.auto_split_key`, версия 2); предмет — корень родословной, у задания «Поправить» (`split_level`) — контекст записи. Схема очереди не менялась.
+
+**Миграция.** Данных не трогает. `downgrade` до любого DDL отказывает с числом записей, которые прежняя схема не выражает (`merge_back` и отменённые автоматикой); без них подсказка `path_suspect` становится `NULL`, возвращаются прежние CHECK, столбец удаляется. Репетиция вверх-вниз-вверх на копии рабочей базы — devlog фичи.
