@@ -1,14 +1,31 @@
 """Проверка подозрения «строка в разных разделах» (спека разбиения по разделам §3.1).
 
 Чистые функции без базы: какие части составного значения называют заголовки пути и когда два
-пути называют разные части, так что деление по разделу осмысленно.
+пути называют разные части, так что деление по разделу осмысленно. Над ними — чтение базы:
+`suspect_due` (какие главные параметры контекста требуют подсказки подозрения, спека §3.2) и
+отметка «сверка не подтвердила» `dismissal_hash` (§3.3).
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Sequence
 from functools import lru_cache
 
+import sqlalchemy as sa
+from sqlalchemy.orm import Session, aliased
+
+from models import (
+    CatalogContext,
+    ContextParameterValue,
+    FamilyParameter,
+    FamilyParameterValue,
+    FamilyValuePart,
+    ParameterRole,
+    ValueSource,
+)
 from parser.sanitize_text import normalize_job_title_with_lemmatization
+from services.variant_request import load_values_material, paths_hash_of
 
 #: Разделитель звеньев пути (как у запроса значений).
 _PATH_SEPARATOR = " / "
@@ -71,3 +88,63 @@ def is_suspect(paths: Sequence[str], parts: Sequence[str]) -> bool:
         return False
     members = {index: tuple(path.split(_PATH_SEPARATOR)) for index, path in enumerate(distinct)}
     return plan_groups(members, basis="nearest") is not None
+
+
+def dismissal_hash(paths_hash: str, value_ids: Sequence[int]) -> str:
+    """Отметка «сверка не подтвердила» (спека §3.3): sha256 от хэша нынешних путей контекста и
+    id значений подозрительных главных параметров (порядок id не важен). Новые пути или другое
+    значение — другой хэш, и подозрение снова в силе."""
+    payload = json.dumps(
+        {"paths_hash": paths_hash, "value_ids": sorted(set(value_ids))},
+        sort_keys=True, separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def suspect_due(db: Session, context_id: int) -> frozenset[int]:
+    """Номера главных параметров контекста, по которым подсказка подозрения положена сейчас
+    (спека §3.2, правило 2): строка — составное значение с `source = path`, `is_suspect` по
+    путям контекста и частям этого значения истинно, а отметка §3.3 не совпадает с нынешним
+    хэшем. Пусто — подсказки нет."""
+    composite = db.execute(
+        sa.select(
+            FamilyParameter.ordinal, FamilyParameter.schema_id, ContextParameterValue.value_id,
+        )
+        .join(FamilyParameter, FamilyParameter.id == ContextParameterValue.parameter_id)
+        .join(FamilyParameterValue, FamilyParameterValue.id == ContextParameterValue.value_id)
+        .where(
+            ContextParameterValue.context_id == context_id,
+            ContextParameterValue.source == ValueSource.path.value,
+            FamilyParameter.role == ParameterRole.main.value,
+            FamilyParameter.archived_at.is_(None),
+            FamilyParameterValue.composite_kind.is_not(None),
+        )
+    ).all()
+    if not composite:
+        return frozenset()
+    material = load_values_material(db, [context_id]).get(context_id)
+    if material is None or len(set(material.paths)) < 2:
+        return frozenset()
+
+    part = aliased(FamilyParameterValue)
+    due: dict[int, int] = {}
+    for row in composite:
+        if row.schema_id != material.schema_id:
+            continue
+        parts = db.execute(
+            sa.select(part.value)
+            .join(FamilyValuePart, FamilyValuePart.part_value_id == part.id)
+            .where(FamilyValuePart.value_id == row.value_id)
+            .order_by(part.id)
+        ).scalars().all()
+        if is_suspect(material.paths, parts):
+            due[row.ordinal] = row.value_id
+    if not due:
+        return frozenset()
+
+    dismissed = db.execute(
+        sa.select(CatalogContext.split_suspect_dismissed).where(CatalogContext.id == context_id)
+    ).scalar_one()
+    if dismissed == dismissal_hash(paths_hash_of(material.paths), list(due.values())):
+        return frozenset()
+    return frozenset(due)

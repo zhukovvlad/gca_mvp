@@ -1,8 +1,10 @@
 """Автоделение контекстов «к делению» по разделам сметы, его отмена и «поправить»
 (спека упрощения каталога §2.5, §2.7).
 
-Вход — контекст с подсказкой `variant_split_hint = 'path_conflict'`: по путям его членов модель
-не смогла назвать одно значение главных параметров. Делит он по первому уровню цепочки
+Вход — контекст с подсказкой «к делению» (`variant_split_hint` из `SPLIT_HINTS`):
+`'path_conflict'` — по путям его членов модель не смогла назвать одно значение главных
+параметров, `'path_suspect'` — она склеила в одно значение части из разных разделов (спека
+разбиения по разделам §3). Делит он по первому уровню цепочки
 разделов, на котором члены расходятся (`plan_groups`): для каждой группы модель спрашивается
 отдельно по её путям, группы с одинаковыми значениями сливаются, остальные получают свои
 контексты и правило маршрутизации по заголовку (`choose_rule`).
@@ -109,6 +111,10 @@ from services.work_variants import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: Подсказки «к делению», при которых ставится задание автоделения: расхождение путей и
+#: подозрение на склейку разделов (спека разбиения по разделам §3.2).
+SPLIT_HINTS = ("path_conflict", "path_suspect")
 
 #: Ответ модели по одному параметру группы.
 ValueAnswer = ValueItem
@@ -460,7 +466,7 @@ def prepare_auto_split(
     if (
         context is None
         or context.archived_at is not None
-        or context.variant_split_hint != "path_conflict"
+        or context.variant_split_hint not in SPLIT_HINTS
         or context.auto_split_blocked_at is not None
         or context.work_family_id is None
         or context.pending_family_id is not None
@@ -639,7 +645,7 @@ def schedule_auto_split(db: Session, *, context_id: int, settings: Settings) -> 
         sa.select(CatalogContext.variant_split_hint, CatalogContext.auto_split_blocked_at)
         .where(CatalogContext.id == context_id)
     ).one()
-    if context.variant_split_hint == "path_conflict" and context.auto_split_blocked_at is None:
+    if context.variant_split_hint in SPLIT_HINTS and context.auto_split_blocked_at is None:
         enqueue_auto_split(db, context_id=context_id, settings=settings)
     else:
         cancel_live_auto_split_jobs(db, context_id)
@@ -792,6 +798,7 @@ def _apply_group_values(
     outcome = apply_values(
         db, context_id=context_id, schema_id=schema_id, answer=answer,
         paths_hash=paths_hash_of(paths), guard=None, settings=settings, queue_auto_split=False,
+        split_suspect=False,
     )
     if not outcome.applied:
         raise ValueError(
@@ -1399,7 +1406,7 @@ def undo_split(
         db, context_id=original_id, schema_id=schema_id,
         answer=ValuesAnswer(items=tuple(ValueItem(o, "conflict", None, None) for o in main)),
         requested_ordinals=tuple(main), paths_hash=paths_hash_of(paths), guard=None,
-        settings=settings, queue_auto_split=False,
+        settings=settings, queue_auto_split=False, split_suspect=False,
     )
     if not outcome.applied:
         raise SplitUndoNotApplicable(

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import hashlib
 import itertools
 import json
 
@@ -57,6 +58,12 @@ from services.variant_request import (
 
 def _settings(**overrides) -> Settings:
     return Settings(_env_file=None, SECRET_KEY="x" * 32, **overrides)
+
+
+def _prompt_line(prefix: str) -> str:
+    """Единственная строка `VALUES_PROMPT`, начинающаяся с `prefix`."""
+    [line] = [line for line in VALUES_PROMPT.splitlines() if line.startswith(prefix)]
+    return line
 
 
 def _schema_material(**overrides) -> SchemaRequestMaterial:
@@ -225,7 +232,32 @@ def test_values_response_format_is_the_documented_literal():
 class TestPrompts:
     def test_prompt_versions(self):
         assert SCHEMA_PROMPT_VERSION == 4
-        assert VALUES_PROMPT_VERSION == 2
+        assert VALUES_PROMPT_VERSION == 3
+
+    def test_values_prompt_sends_different_value_sets_to_conflict(self):
+        # Спека разбиения по разделам §2: `conflict` — и для разных наборов значений.
+        conflict = _prompt_line('- "conflict"')
+        assert "РАЗНЫЕ значения" in conflict
+        assert "РАЗНЫЕ НАБОРЫ значений" in conflict
+        assert "один из разделов сам называет несколько" in conflict
+
+    def test_values_prompt_allows_several_from_paths_only_for_one_and_the_same_set(self):
+        rule = _prompt_line('- "several" из путей')
+        assert "каждый путь называет один и тот же набор" in rule
+        assert "из наименования" in rule
+
+    def test_values_prompt_has_both_examples_of_the_section_rule(self):
+        # Общие названия разделов, без объектов и этапов заказчика.
+        text = _prompt_line("- пример")
+        assert "Стены" in text and "Колонны, пилоны" in text
+        assert "АПТ и ВПВ" in text
+        assert text.count('"conflict"') == 1 and text.count('"several"') == 1
+
+    def test_values_response_format_is_unchanged(self):
+        digest = hashlib.sha256(
+            json.dumps(VALUES_RESPONSE_FORMAT, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+        assert digest == "258bd8e0a1b0bd83ebfec00e21eb1141f9bcc9733c868df37637b87e9056b372"
 
     def test_schema_prompt_states_thirty_value_limit(self):
         assert "от 1 до 30" in SCHEMA_PROMPT

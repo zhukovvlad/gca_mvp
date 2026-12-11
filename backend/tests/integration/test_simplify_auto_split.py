@@ -2259,3 +2259,26 @@ class TestConflictPersists:
         assert [job.status for job in _jobs(db_session, "auto_split", context_id=columns)] == (
             ["done"] if columns == scene.ctx else []
         )
+
+
+def test_the_split_and_its_undo_write_values_without_the_suspect_rule(
+    db_session, factories, monkeypatch
+):
+    # Спека разбиения по разделам §3.2: внутри автоделения и отмены деления подсказки ставит
+    # само автоделение, правило подозрения в `apply_values` выключено.
+    import services.auto_split as auto_split
+
+    real, calls = auto_split.apply_values, []
+
+    def spy(*args, **kwargs):
+        calls.append(kwargs.get("split_suspect", True))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(auto_split, "apply_values", spy)
+
+    scene = _split_scene(db_session, factories)
+    assert calls and set(calls) == {False}
+
+    calls.clear()
+    _undo(db_session, scene)
+    assert calls and set(calls) == {False}
