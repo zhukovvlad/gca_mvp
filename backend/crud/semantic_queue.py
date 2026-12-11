@@ -37,6 +37,7 @@ from models import (
     FamilySource,
     FamilyStatus,
     FamilySuggestion,
+    FamilyWave,
     Lot,
     Offer,
     PositionItem,
@@ -70,7 +71,7 @@ from services.family_change import (
 )
 from services.family_discovery import discovery_scope, render_discovery_request
 from services.family_pins import banned_families
-from services.family_waves import WaveInfo, wave_infos
+from services.family_waves import WaveInfo, kept_marks, wave_infos
 from services.releasable import current_proposals
 from services.semantic_answer import is_system_name
 from services.semantic_cost import spent_last_24h
@@ -207,7 +208,11 @@ class RevisionUnitInfo(TypedDict):
 
     unit_id: int | None
     unit_code: str | None
-    unanswered: int
+    unanswered: int  # без ответа текущего отпечатка и без действующей отметки «оставлена»
+    kept: int  # с действующей отметкой «оставлена волной» (спека охвата §2.2)
+    no_model_answer: int  # покрыты текущим заданием без ответа модели (ошибка, приватность)
+    last_full_pass_at: str | None  # последний полный проход единицы (§6.2)
+    wave_open: bool  # у единицы есть ждущая или идущая волна
 
 
 class ConfigStaleInfo(TypedDict):
@@ -1239,13 +1244,59 @@ def _covers_context():
     return sa.or_(working, answered, declined)
 
 
+_NO_ANSWER_STATUSES = frozenset(
+    {
+        SemanticJobStatus.error.value,
+        SemanticJobStatus.privacy_hold.value,
+        SemanticJobStatus.cancelled.value,  # покрывает только отказ по приватности (`_covers_context`)
+    }
+)
+
+
+def _unit_key(unit_id: int | None) -> int:
+    return -1 if unit_id is None else unit_id
+
+
+def _full_pass_dates(db: Session) -> dict[int, str]:
+    """Дата полного прохода по ключу единицы (спека охвата §6.2): наибольший `finished_at` волн
+    `done` со `scope IN ('full', 'expanded')` и `released_count = 0`. Одно чтение."""
+    unit_key = sa.func.coalesce(FamilyWave.unit_id, sa.literal_column("-1"))
+    return {
+        key: finished.isoformat()
+        for key, finished in db.execute(
+            sa.select(unit_key, sa.func.max(FamilyWave.finished_at))
+            .where(
+                FamilyWave.status == "done",
+                FamilyWave.scope.in_(("full", "expanded")),
+                FamilyWave.released_count == 0,
+            )
+            .group_by(unit_key)
+        )
+    }
+
+
+def _open_wave_units(db: Session) -> set[int]:
+    """Ключи единиц с ждущей или идущей волной (`wave_open`). Одно чтение."""
+    unit_key = sa.func.coalesce(FamilyWave.unit_id, sa.literal_column("-1"))
+    return set(
+        db.execute(
+            sa.select(unit_key).where(FamilyWave.status.in_(("waiting", "running"))).distinct()
+        ).scalars()
+    )
+
+
 def _coverage_scan(db: Session) -> tuple[list[RevisionUnitInfo], ConfigStaleInfo | None]:
-    """Единицы для ревизии и устаревшая конфигурация по применимым контекстам (спека §3, §6.6).
+    """Единицы для ревизии и устаревшая конфигурация по применимым контекстам (спека §3, §6.6;
+    охвата §6.1-§6.2).
 
     Контекст «без ответа текущего отпечатка»: у него нет ПОКРЫВАЮЩЕГО задания с текущим
     `request_hash` (пробельная правка списка семей тело запроса не меняет, поэтому сравнивается
-    именно `request_hash`). Число таких контекстов по единице — ровно то, что спросит ревизия
-    единицы (`unanswered`); единица без них в список не входит.
+    именно `request_hash`). Такой контекст с действующей отметкой «оставлена волной»
+    (`kept_marks`: последняя по `(started_at, id)` строка состава - `kept` с нынешним отпечатком)
+    идёт в `kept`, остальные - в `unanswered` (число, которое спросит ревизия единицы вместе с
+    `kept`). Контекст, покрытый текущим заданием в `error` / `privacy_hold` / отказом по
+    приватности, при том что ни одно покрывающее текущее задание не `done`, - `no_model_answer`.
+    Единица входит в список, если сумма трёх чисел положительна.
 
     Конфигурация изменена у контекста без ответа текущего отпечатка, если покрывающее задание
     есть с текущими `input_hash` и `candidates_hash` и тем же видом запроса (метка `system:` в
@@ -1253,7 +1304,8 @@ def _coverage_scan(db: Session) -> tuple[list[RevisionUnitInfo], ConfigStaleInfo
     входе. Смена списка семей (её берёт волна) и смена входа без нового задания сюда не попадают.
 
     Покрывает задание, которое ещё работает или чей ответ жив (`_covers_context`). Список семей
-    рендерится один раз на единицу (`UnitHashes`): число запросов к базе от числа контекстов не
+    рендерится один раз на единицу (`UnitHashes`); состав волн, даты полного прохода и открытые
+    волны - по одному чтению на весь набор: число запросов к базе от числа контекстов не
     зависит."""
     context_ids = list(
         db.execute(
@@ -1265,32 +1317,47 @@ def _coverage_scan(db: Session) -> tuple[list[RevisionUnitInfo], ConfigStaleInfo
     if not applicable:
         return [], None
 
-    covering: dict[int, list[tuple[str, str, str, str]]] = {}
-    for context_id, request_hash, candidates_hash, input_hash, prompt_version in db.execute(
+    covering: dict[int, list[tuple[str, str, str, str, str]]] = {}
+    for context_id, request_hash, candidates_hash, input_hash, prompt_version, status in db.execute(
         sa.select(
             SemanticJob.context_id,
             SemanticJob.request_hash,
             SemanticJob.candidates_hash,
             SemanticJob.input_hash,
             SemanticJob.prompt_version,
+            SemanticJob.status,
         )
         .outerjoin(FamilySuggestion, FamilySuggestion.id == SemanticJob.result_suggestion_id)
         .where(SemanticJob.context_id.in_(list(applicable)), _covers_context())
     ):
         covering.setdefault(context_id, []).append(
-            (request_hash, candidates_hash, input_hash, prompt_version or "")
+            (request_hash, candidates_hash, input_hash, prompt_version or "", status)
         )
 
     fingerprints = UnitHashes(db, settings=settings)
-    unanswered_by_unit: dict[int | None, list] = {}
+    uncovered: dict[int, str] = {}  # контекст без ответа текущего отпечатка -> нынешний отпечаток
+    counts: dict[int | None, dict] = {}
+
+    def entry(material) -> dict:
+        return counts.setdefault(
+            material.unit_id,
+            {"code": material.unit_code, "unanswered": 0, "kept": 0, "no_model_answer": 0},
+        )
+
     config_stale = 0
     for context_id, material in applicable.items():
         jobs = covering.get(context_id, [])
         current_request_hash = fingerprints.request_hash(material)
-        if any(job[0] == current_request_hash for job in jobs):
+        current_jobs = [job for job in jobs if job[0] == current_request_hash]
+        if current_jobs:
+            statuses = {job[4] for job in current_jobs}
+            if (
+                SemanticJobStatus.done.value not in statuses
+                and statuses & _NO_ANSWER_STATUSES
+            ):
+                entry(material)["no_model_answer"] += 1
             continue
-        entry = unanswered_by_unit.setdefault(material.unit_id, [material.unit_code, 0])
-        entry[1] += 1
+        uncovered[context_id] = current_request_hash
         current_candidates = fingerprints.candidates_hash(material)
         current_input = fingerprints.input_hash(material)
         is_system = material.semantic_kind == SemanticKind.SYSTEM.value
@@ -1302,9 +1369,24 @@ def _coverage_scan(db: Session) -> tuple[list[RevisionUnitInfo], ConfigStaleInfo
         ):
             config_stale += 1
 
+    kept = kept_marks(db, uncovered)
+    for context_id in uncovered:
+        entry(applicable[context_id])["kept" if context_id in kept else "unanswered"] += 1
+
+    full_pass = _full_pass_dates(db)
+    open_units = _open_wave_units(db)
     revision_units = [
-        RevisionUnitInfo(unit_id=unit_id, unit_code=code, unanswered=count)
-        for unit_id, (code, count) in unanswered_by_unit.items()
+        RevisionUnitInfo(
+            unit_id=unit_id,
+            unit_code=found["code"],
+            unanswered=found["unanswered"],
+            kept=found["kept"],
+            no_model_answer=found["no_model_answer"],
+            last_full_pass_at=full_pass.get(_unit_key(unit_id)),
+            wave_open=_unit_key(unit_id) in open_units,
+        )
+        for unit_id, found in counts.items()
+        if found["unanswered"] + found["kept"] + found["no_model_answer"] > 0
     ]
     revision_units.sort(key=lambda u: (u["unit_code"] is None, u["unit_code"] or "", u["unit_id"] or 0))
     return revision_units, (

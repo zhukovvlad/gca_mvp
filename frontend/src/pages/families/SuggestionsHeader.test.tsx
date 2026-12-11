@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { handlerState } from "@/test/handlers";
 import { renderWithProviders } from "@/test/utils";
-import { waveInfoFixture, waveSummaryFixture } from "@/test/fixtures";
+import { revisionUnitFixture, waveInfoFixture, waveSummaryFixture } from "@/test/fixtures";
 import type { HeldBatchInfo, QueueStatus } from "@/types/domain";
 
 import { SuggestionsHeader } from "./SuggestionsHeader";
@@ -208,7 +208,7 @@ describe("SuggestionsHeader — «Пересмотр семей» вместо �
       <SuggestionsHeader
         status={status({
           waves: [waveInfoFixture(), waveInfoFixture({ wave_id: 12, unit_id: 5, unit_code: "M2", state: "done" })],
-          revision_units: [{ unit_id: 5, unit_code: "M2", unanswered: 82 }],
+          revision_units: [revisionUnitFixture()],
           config_stale: { stale_count: 12, prompt_version_current: 4 },
         })}
         onPreview={vi.fn()}

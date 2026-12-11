@@ -221,3 +221,86 @@ describe("WavesBlock — «Готово»", () => {
     expect(screen.getByTestId("wave-row")).toHaveTextContent(`02.12, ${hhmm(finished)}`);
   });
 });
+
+describe("WavesBlock — охват волны (спека охвата волны §7.3)", () => {
+  const COMPOSITION = { touched: 12, search: 5, control: 3, full: 0, expanded: 0, kept: 40 };
+  const NARROW_LINE = "по правке 12 · найдено поиском 5 · контроль 3 · оставлено с прошлым ответом 40";
+
+  function scopeLine(): HTMLElement | null {
+    return screen.queryByTestId("wave-scope");
+  }
+
+  it("narrow идёт: строка охвата из состава волны", () => {
+    renderBlock([waveInfoFixture({ scope: "narrow", composition: COMPOSITION })]);
+
+    expect(scopeLine()).toHaveTextContent(NARROW_LINE);
+    expect(scopeLine()).not.toHaveTextContent("расхождений");
+  });
+
+  it("narrow готова: с хвостом «(расхождений из-за правки нет)»", () => {
+    renderBlock([
+      waveInfoFixture({
+        state: "done",
+        finished_at: "2026-12-04T11:20:00+00:00",
+        scope: "narrow",
+        composition: COMPOSITION,
+      }),
+    ]);
+
+    expect(scopeLine()).toHaveTextContent(`${NARROW_LINE} (расхождений из-за правки нет)`);
+  });
+
+  it("expanded по контролю: «волна расширена до полной» в строке волны и причина с названием семьи ниже", () => {
+    renderBlock([
+      waveInfoFixture({
+        scope: "expanded",
+        expansion: {
+          reason: "control",
+          at: "2026-12-04T11:10:00+00:00",
+          family_id: 811,
+          family_title: "Монтаж водосточных желобов",
+          source_wave_id: null,
+        },
+      }),
+    ]);
+
+    expect(screen.getByTestId("wave-row")).toHaveTextContent("волна расширена до полной");
+    expect(scopeLine()).toHaveTextContent(
+      "контроль: ответ ушёл в правленую семью «Монтаж водосточных желобов» — спрашиваем всю единицу"
+    );
+  });
+
+  it("expanded по остатку: «принят остаток расширенной волны»", () => {
+    renderBlock([
+      waveInfoFixture({
+        scope: "expanded",
+        expansion: { reason: "inherited", at: "2026-12-04T11:10:00+00:00", family_id: null, family_title: null, source_wave_id: 9 },
+      }),
+    ]);
+
+    expect(screen.getByTestId("wave-row")).toHaveTextContent("волна расширена до полной");
+    expect(scopeLine()).toHaveTextContent("принят остаток расширенной волны");
+    expect(scopeLine()).not.toHaveTextContent("контроль:");
+  });
+
+  it.each([
+    ["share", "сразу полная: сужение не экономит"],
+    ["unit_change", "сразу полная: семья сменила единицу"],
+    ["forced", "сразу полная: принят остаток расширенной волны"],
+  ] as const)("full, причина %s: «%s»", (reason, text) => {
+    renderBlock([waveInfoFixture({ scope: "full", scope_reason: reason })]);
+
+    expect(scopeLine()).toHaveTextContent(text);
+    expect(screen.getByTestId("wave-row")).not.toHaveTextContent("волна расширена");
+  });
+
+  it.each(["revision", "policy1"] as const)("full, причина %s, и ждущая волна — строки охвата нет", (reason) => {
+    renderBlock([waveInfoFixture({ scope: "full", scope_reason: reason })]);
+    expect(scopeLine()).not.toBeInTheDocument();
+  });
+
+  it("ждущая волна (scope null) — строки охвата нет", () => {
+    renderBlock([waveInfoFixture({ ...WAITING, scope: null, composition: null })]);
+    expect(scopeLine()).not.toBeInTheDocument();
+  });
+});

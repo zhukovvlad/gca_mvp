@@ -95,7 +95,7 @@ class TestMarkUnitEdited:
         wave = _waiting(db_session, unit)
         assert wave.id == wave_id
         assert (wave.kind, wave.status, wave.edit_event_ids) == ("auto", "waiting", [41])
-        assert wave.policy_version == WAVE_POLICY_VERSION == 1
+        assert wave.policy_version == WAVE_POLICY_VERSION == 2
         assert wave.started_at is None and wave.finished_at is None
         assert (wave.due_at - wave.last_edit_at).total_seconds() == 300
 
@@ -154,8 +154,10 @@ class TestMarkUnitEdited:
             sa.text(
                 "INSERT INTO family_waves (unit_id, status, kind, last_edit_at, due_at, "
                 " started_at, policy_version, edit_event_ids, planned_count, asked_count, "
-                " attached_count, pinned_count, skipped_answered, skipped_error, skipped_declined) "
-                "VALUES (:u, 'running', 'auto', now(), now(), now(), 1, '{5}', 0, 0, 0, 0, 0, 0, 0)"
+                " attached_count, pinned_count, skipped_answered, skipped_error, skipped_declined, "
+                " scope, scope_reason) "
+                "VALUES (:u, 'running', 'auto', now(), now(), now(), 1, '{5}', 0, 0, 0, 0, 0, 0, 0, "
+                " 'full', 'policy1')"
             ),
             {"u": unit},
         )
@@ -304,6 +306,7 @@ class TestCommittedMarks:
             tick.execute(
                 sa.text(
                     "UPDATE family_waves SET status = 'running', started_at = now(), "
+                    "scope = 'full', scope_reason = 'policy1', "
                     "planned_count = 0, asked_count = 0, attached_count = 0, pinned_count = 0, "
                     "skipped_answered = 0, skipped_error = 0, skipped_declined = 0 "
                     "WHERE id = :i"

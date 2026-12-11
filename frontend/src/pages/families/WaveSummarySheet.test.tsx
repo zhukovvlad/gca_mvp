@@ -353,3 +353,58 @@ describe("WaveSummarySheet — откат", () => {
     await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
   });
 });
+
+describe("WaveSummarySheet — охват волны (спека охвата волны §7.3)", () => {
+  it("narrow: строка охвата из состава волны, без ссылки на расширение", async () => {
+    renderSheet(
+      waveSummaryFixture({
+        scope: "narrow",
+        composition: { touched: 12, search: 5, control: 3, full: 0, expanded: 0, kept: 40 },
+      })
+    );
+    const dialog = await panel();
+
+    expect(within(dialog).getByTestId("wave-scope")).toHaveTextContent(
+      "по правке 12 · найдено поиском 5 · контроль 3 · оставлено с прошлым ответом 40 (расхождений из-за правки нет)"
+    );
+    expect(within(within(dialog).getByTestId("wave-scope")).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("expanded: «волна расширена до полной», причина и ссылка «в журнал» по волне", async () => {
+    renderSheet(
+      waveSummaryFixture({
+        scope: "expanded",
+        expansion: {
+          reason: "control",
+          at: "2026-12-04T11:10:00+00:00",
+          family_id: 811,
+          family_title: "Монтаж водосточных желобов",
+          source_wave_id: null,
+        },
+      })
+    );
+    const dialog = await panel();
+
+    const line = within(dialog).getByTestId("wave-scope");
+    expect(line).toHaveTextContent("волна расширена до полной");
+    expect(line).toHaveTextContent(
+      "контроль: ответ ушёл в правленую семью «Монтаж водосточных желобов» — спрашиваем всю единицу"
+    );
+    expect(within(line).getByRole("link", { name: "в журнал" })).toHaveAttribute(
+      "href",
+      `/families?tab=journal&wave=${WAVE_ID}`
+    );
+  });
+
+  it("full по причине «share»: «сразу полная: сужение не экономит»; при policy1 строки нет", async () => {
+    renderSheet(waveSummaryFixture({ scope: "full", scope_reason: "share" }));
+    const dialog = await panel();
+    expect(within(dialog).getByTestId("wave-scope")).toHaveTextContent("сразу полная: сужение не экономит");
+  });
+
+  it("full по причине «policy1» — строки охвата нет", async () => {
+    renderSheet(waveSummaryFixture({ scope: "full", scope_reason: "policy1" }));
+    const dialog = await panel();
+    expect(within(dialog).queryByTestId("wave-scope")).not.toBeInTheDocument();
+  });
+});

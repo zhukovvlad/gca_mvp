@@ -29,12 +29,14 @@ from decimal import Decimal
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, aliased
 
 from config import Settings
 from config import settings as default_settings
 from models import (
     CatalogContext,
+    FamilyCandidateSnapshot,
     FamilyParameterSchema,
     FamilyStatus,
     FamilySuggestion,
@@ -112,6 +114,7 @@ from services.semantic_reconcile import (
 from services.semantic_request import (
     CandidateFamily,
     RenderedRequest,
+    _sha256_hex,
     is_applicable,
     load_request_material,
     render_context_request,
@@ -698,6 +701,23 @@ def _candidates_snapshot(candidates: Sequence[CandidateFamily]) -> list[dict]:
     ]
 
 
+def store_snapshot(db: Session, candidates_hash: str, snapshot: list[dict]) -> None:
+    """Снимок кандидатов один раз на отпечаток (спека охвата волны §8): `INSERT ... ON CONFLICT
+    (candidates_hash) DO NOTHING` в транзакции вызывающего. Отпечаток снимка обязан быть равен
+    `candidates_hash` задания: рассогласование рендера и снимка — дефект, не данные, поэтому
+    `ValueError`, и подсказка не записывается."""
+    if _sha256_hex(snapshot) != candidates_hash:
+        raise ValueError(
+            "отпечаток снимка кандидатов не равен candidates_hash задания: "
+            f"{_sha256_hex(snapshot)} != {candidates_hash}"
+        )
+    db.execute(
+        pg_insert(FamilyCandidateSnapshot)
+        .values(candidates_hash=candidates_hash, snapshot=snapshot)
+        .on_conflict_do_nothing(index_elements=[FamilyCandidateSnapshot.candidates_hash])
+    )
+
+
 def _publication_verdict(
     db: Session, job: SemanticJob, claim: Claim, settings: Settings
 ) -> SuggestionUnpublishedReason | None:
@@ -801,13 +821,13 @@ def record_result(
                     unpublished_reason=SuggestionUnpublishedReason.stale_fingerprint.value,
                 )
             )
+        store_snapshot(db, claim.rendered.candidates_hash, _candidates_snapshot(claim.candidates))
         suggestion = FamilySuggestion(
             context_id=job.context_id,
             job_id=job.id,
             attempt_id=attempt.id,
             request_hash=claim.rendered.request_hash,
             candidates_hash=claim.rendered.candidates_hash,
-            candidates_snapshot=_candidates_snapshot(claim.candidates),
             family_id=answer.family_id,
             answered_family_id=answer.family_id,
             context_family_id=claim.context_family_id,

@@ -6,6 +6,7 @@ import { useStartWaveNow, useUnits } from "@/services/queries";
 import type { BudgetPause, WaveInfo } from "@/types/domain";
 
 import { dayClock, resumeAt } from "./clock";
+import { EXPANDED_LABEL, scopeLineOf } from "./waveScope";
 
 const MINUTE_MS = 60_000;
 
@@ -60,6 +61,7 @@ function WaveRow({
   onStartNow: (waveId: number) => void;
 }) {
   const { counts } = wave;
+  const scopeLine = scopeLineOf(wave);
   const remaining = wave.planned === null ? null : Math.max(0, wave.planned - wave.answered);
   const percent =
     wave.planned === null || wave.planned === 0 ? 0 : Math.min(100, Math.round((wave.answered / wave.planned) * 100));
@@ -80,6 +82,8 @@ function WaveRow({
             <span className="text-fg-tertiary">{dayClock(wave.finished_at)}</span>
           )}
         </span>
+
+        {wave.scope === "expanded" && <span className="text-fg-secondary">{EXPANDED_LABEL}</span>}
 
         {wave.state === "waiting" && (
           <span className="text-fg-secondary">
@@ -143,6 +147,12 @@ function WaveRow({
           </Button>
         )}
       </div>
+
+      {scopeLine !== null && (
+        <p data-testid="wave-scope" className="col-span-full text-[12.5px] text-fg-secondary">
+          {scopeLine}
+        </p>
+      )}
     </div>
   );
 }

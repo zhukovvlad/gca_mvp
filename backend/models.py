@@ -2851,6 +2851,24 @@ class SemanticJobAttempt(Base):
     )
 
 
+class FamilyCandidateSnapshot(Base):
+    """Список кандидатов-семей, который видела модель, — один раз на отпечаток (миграция 0038,
+    спека охвата волны §2.1, §8). `candidates_hash = _sha256_hex(snapshot)`; снимок содержит ровно
+    поля `family_line`: `[{id, title, unit_code, definition}, ...]` по возрастанию `id`. Строку
+    пишет обработчик в той же транзакции, что подсказка (`store_snapshot`); подсказка ссылается на
+    неё `ON DELETE RESTRICT`."""
+    __tablename__ = "family_candidate_snapshots"
+
+    candidates_hash = Column(Text, nullable=False)
+    # none_as_null=True: без него ORM `None` ложится JSON-литералом `null`, и NOT NULL не срабатывает.
+    snapshot = Column(JSONB(none_as_null=True), nullable=False)
+    created_at = _created_at()
+
+    __table_args__ = (
+        PrimaryKeyConstraint("candidates_hash", name="pk_family_candidate_snapshots"),
+    )
+
+
 class FamilySuggestion(Base):
     """Одна строка на каждый схемно-валидный ответ модели (спека §2.4).
 
@@ -2870,10 +2888,16 @@ class FamilySuggestion(Base):
         BigInteger, ForeignKey("semantic_job_attempts.id", ondelete="RESTRICT"), nullable=False
     )
     request_hash = Column(Text, nullable=False)
-    candidates_hash = Column(Text, nullable=False)
-    # none_as_null=True: без него ORM `None` ложится JSON-литералом `null`, и
-    # NOT NULL спеки §2.4 не срабатывает.
-    candidates_snapshot = Column(JSONB(none_as_null=True), nullable=False)
+    # Снимок кандидатов — в `family_candidate_snapshots` один раз на отпечаток (миграция 0038,
+    # спека охвата волны §2.1): подсказка хранит только отпечаток со ссылкой.
+    candidates_hash = Column(
+        Text,
+        ForeignKey(
+            "family_candidate_snapshots.candidates_hash", ondelete="RESTRICT",
+            name="fk_family_suggestions_snapshot",
+        ),
+        nullable=False,
+    )
     family_id = Column(BigInteger, ForeignKey("work_families.id", ondelete="SET NULL"), nullable=True)
     new_family_name = Column(Text, nullable=True)
     confidence = Column(Numeric, nullable=False)
@@ -4013,6 +4037,32 @@ CK_FAMILY_WAVE_PLAN = (
     "AND planned_count = asked_count + attached_count)"
 )
 
+#: Равносильности охвата волны (миграция 0038) — продублированы в миграции; паритет —
+#: `test_wave_scope_schema.py`. `IS NOT DISTINCT FROM` — чтобы `NULL`-охват (ждущая волна) не
+#: превращал проверку в `NULL`, которую CHECK пропускает.
+FAMILY_WAVE_SCOPES = ("narrow", "full", "expanded")
+FAMILY_WAVE_SCOPE_REASONS = ("revision", "share", "unit_change", "forced", "policy1")
+FAMILY_WAVE_EXPANSION_REASONS = ("control", "inherited")
+FAMILY_WAVE_MEMBER_ROLES = ("touched", "search", "control", "full", "expanded", "kept")
+CK_FAMILY_WAVE_SCOPE = (
+    "(scope IS NULL OR scope IN ('narrow', 'full', 'expanded')) "
+    "AND ((scope IS NULL) = (started_at IS NULL))"
+)
+CK_FAMILY_WAVE_SCOPE_REASON = (
+    "(scope_reason IS NULL OR scope_reason IN "
+    "('revision', 'share', 'unit_change', 'forced', 'policy1')) "
+    "AND ((scope_reason IS NOT NULL) = (scope IS NOT DISTINCT FROM 'full'))"
+)
+CK_FAMILY_WAVE_EXPANSION = (
+    "(expansion_reason IS NULL OR expansion_reason IN ('control', 'inherited')) "
+    "AND ((expanded_at IS NOT NULL) = (scope IS NOT DISTINCT FROM 'expanded')) "
+    "AND ((expansion_reason IS NOT NULL) = (scope IS NOT DISTINCT FROM 'expanded'))"
+)
+CK_FAMILY_WAVE_APPROVED = "approved_hashes IS NULL OR kind = 'revision'"
+CK_FAMILY_WAVE_MEMBER_ROLE = "role IN ('touched', 'search', 'control', 'full', 'expanded', 'kept')"
+CK_FAMILY_WAVE_MEMBER_KEPT = "(role = 'kept') = (request_hash IS NOT NULL)"
+CK_FAMILY_WAVE_MEMBER_CONTROL = "(role = 'control') = (edited_family_ids IS NOT NULL)"
+
 
 class FamilyWave(Base):
     """Волна пересмотра семей единицы (миграция 0037, спека пересмотра §2.3): правка справочника
@@ -4046,17 +4096,69 @@ class FamilyWave(Base):
     deferred_context_ids = Column(
         ARRAY(BigInteger), nullable=False, server_default=sa_text("'{}'::bigint[]")
     )
+    # Охват волны (миграция 0038, спека охвата §2.3): `scope` — narrow | full | expanded, у ждущей
+    # волны `NULL`; `scope_reason` — у `full`; `force_full` — ждущая волна приняла остаток
+    # расширенной; `released_count` — строки, отданные другой волне или снятые ревизией;
+    # `approved_hashes` — у ревизии, отложенные строки `{context_id: {"hash", "paid"}}`.
+    scope = Column(Text, nullable=True)
+    scope_reason = Column(Text, nullable=True)
+    force_full = Column(Boolean, nullable=False, server_default=sa_text("false"))
+    expanded_at = Column(DateTime(timezone=True), nullable=True)
+    expansion_reason = Column(Text, nullable=True)
+    expansion_suggestion_id = Column(BigInteger, nullable=True)
+    expansion_source_wave_id = Column(BigInteger, nullable=True)
+    released_count = Column(Integer, nullable=False, server_default=sa_text("0"))
+    approved_hashes = Column(JSONB(none_as_null=True), nullable=True)
 
     __table_args__ = (
         ForeignKeyConstraint(
             ["unit_id"], ["units_of_measure.id"], ondelete="RESTRICT", name="fk_family_waves_unit"
         ),
+        ForeignKeyConstraint(
+            ["expansion_suggestion_id"], ["family_suggestions.id"], ondelete="SET NULL",
+            name="fk_family_waves_expansion_suggestion",
+            # family_waves -> family_suggestions -> semantic_jobs -> family_waves: цикл метаданных
+            use_alter=True,
+        ),
+        ForeignKeyConstraint(
+            ["expansion_source_wave_id"], ["family_waves.id"], ondelete="SET NULL",
+            name="fk_family_waves_expansion_source",
+        ),
         CheckConstraint(CK_FAMILY_WAVE_STATUS, name="ck_family_waves_status"),
         CheckConstraint(CK_FAMILY_WAVE_KIND, name="ck_family_waves_kind"),
         CheckConstraint(CK_FAMILY_WAVE_TIMES, name="ck_family_waves_times"),
         CheckConstraint(CK_FAMILY_WAVE_PLAN, name="ck_family_waves_plan"),
+        CheckConstraint(CK_FAMILY_WAVE_SCOPE, name="ck_family_waves_scope"),
+        CheckConstraint(CK_FAMILY_WAVE_SCOPE_REASON, name="ck_family_waves_scope_reason"),
+        CheckConstraint(CK_FAMILY_WAVE_EXPANSION, name="ck_family_waves_expansion"),
+        CheckConstraint(CK_FAMILY_WAVE_APPROVED, name="ck_family_waves_approved"),
         # UNIQUE (COALESCE(unit_id, -1)) WHERE status = 'waiting' — raw SQL в миграции 0037
         # (RAW_SQL_INDEXES: uq_family_waves_unit_waiting).
+    )
+
+
+class FamilyWaveMember(Base):
+    """Состав волны: одна строка на контекст, который волна рассмотрела при планировании и при
+    расширении (миграция 0038, спека охвата §2.2). `context_id` — БЕЗ внешнего ключа: вставка со
+    ссылкой на контекст берёт на нём `KEY SHARE` и замкнула бы цикл ожиданий фазы A со слиянием
+    семей. Внешний ключ на `family_waves` остаётся (`ON DELETE CASCADE`)."""
+    __tablename__ = "family_wave_members"
+
+    wave_id = Column(BigInteger, nullable=False)
+    context_id = Column(BigInteger, nullable=False)
+    role = Column(Text, nullable=False)
+    request_hash = Column(Text, nullable=True)
+    edited_family_ids = Column(ARRAY(BigInteger), nullable=True)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("wave_id", "context_id", name="pk_family_wave_members"),
+        ForeignKeyConstraint(
+            ["wave_id"], ["family_waves.id"], ondelete="CASCADE", name="fk_family_wave_members_wave"
+        ),
+        CheckConstraint(CK_FAMILY_WAVE_MEMBER_ROLE, name="ck_family_wave_members_role"),
+        CheckConstraint(CK_FAMILY_WAVE_MEMBER_KEPT, name="ck_family_wave_members_kept"),
+        CheckConstraint(CK_FAMILY_WAVE_MEMBER_CONTROL, name="ck_family_wave_members_control"),
+        Index("ix_family_wave_members_context", "context_id", sa_text("wave_id DESC")),
     )
 
 

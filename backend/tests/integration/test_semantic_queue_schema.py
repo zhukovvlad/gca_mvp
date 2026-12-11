@@ -36,6 +36,7 @@ from models import (
     CatalogContext,
     ContextBucket,
     DecisionSource,
+    FamilyCandidateSnapshot,
     FamilySuggestion,
     NameRole,
     ReconcileBatchSource,
@@ -53,6 +54,7 @@ from models import (
     SuggestionUnpublishedReason,
 )
 from tests.integration.test_schema_constraints import rejected
+from tests.snapshot_helpers import put_snapshot
 
 pytestmark = pytest.mark.integration
 
@@ -138,7 +140,11 @@ def _attempt(session, factories, job=None, **overrides) -> SemanticJobAttempt:
     return attempt
 
 
-def _suggestion(session, factories, context=None, job=None, attempt=None, **overrides) -> FamilySuggestion:
+def _suggestion(
+    session, factories, context=None, job=None, attempt=None, with_snapshot=True, **overrides
+) -> FamilySuggestion:
+    """`with_snapshot=False` — подсказка со ссылкой на несуществующий снимок (для теста внешнего ключа);
+    иначе строка снимка под её отпечаток заводится заранее (внешний ключ 0038)."""
     context = context or _context(session, factories)
     job = job or _job(session, factories, context=context)
     attempt = attempt or _attempt(session, factories, job=job)
@@ -148,7 +154,6 @@ def _suggestion(session, factories, context=None, job=None, attempt=None, **over
         attempt_id=attempt.id,
         request_hash=job.request_hash,
         candidates_hash=f"cand-{_uid()}",
-        candidates_snapshot={"candidates": []},
         family_id=None,
         new_family_name=f"Новая семья {_uid()}",
         confidence=Decimal("0.9"),
@@ -156,6 +161,8 @@ def _suggestion(session, factories, context=None, job=None, attempt=None, **over
         is_published=False,
     )
     defaults.update(overrides)
+    if with_snapshot:
+        put_snapshot(session, defaults["candidates_hash"], {"candidates": []})
     suggestion = FamilySuggestion(**defaults)
     session.add(suggestion)
     session.flush()
@@ -410,14 +417,15 @@ class TestFamilySuggestionsEquivalences:
                 sa.text("DELETE FROM catalog_contexts WHERE id = :id"), {"id": suggestion_ctx.id}
             )
 
-    def test_candidates_snapshot_orm_none_rejected(self, db_session, factories):
-        """Без `JSONB(none_as_null=True)` явный ORM `None` ложится
-        JSON-литералом `null`, и NOT NULL спеки §2.4 не срабатывает вовсе
-        (вставка проходит, `jsonb_typeof = 'null'`) — тот же класс дефекта, что
-        у `SemanticJob.privacy_matches`. Снятие `none_as_null=True` красит этот
-        тест в DID NOT RAISE."""
-        with rejected(db_session, contains='"candidates_snapshot"'):
-            _suggestion(db_session, factories, candidates_snapshot=None)
+    def test_candidates_snapshot_orm_none_rejected(self, db_session):
+        """Снимок живёт в `family_candidate_snapshots.snapshot` (0038). Без
+        `JSONB(none_as_null=True)` явный ORM `None` ложится JSON-литералом `null`, и
+        NOT NULL не срабатывает вовсе (вставка проходит, `jsonb_typeof = 'null'`) — тот же
+        класс дефекта, что у `SemanticJob.privacy_matches`. Снятие `none_as_null=True`
+        красит этот тест в DID NOT RAISE."""
+        with rejected(db_session, contains='"snapshot"'):
+            db_session.add(FamilyCandidateSnapshot(candidates_hash=f"orm-none-{_uid()}", snapshot=None))
+            db_session.flush()
 
     def test_second_published_suggestion_same_context_rejected(self, db_session, factories):
         ctx = _context(db_session, factories)
@@ -439,7 +447,7 @@ class TestFamilySuggestionsEquivalences:
 class TestReconcileBatchesEquivalences:
     def test_held_fingerprints_orm_none_rejected(self, db_session, factories):
         """Тот же дефект, что у
-        `FamilySuggestion.candidates_snapshot`: без `JSONB(none_as_null=True)`
+        `FamilyCandidateSnapshot.snapshot`: без `JSONB(none_as_null=True)`
         ORM `None` ложится JSON `null`, и NOT NULL не срабатывает."""
         with rejected(db_session, contains='"held_fingerprints"'):
             _batch(db_session, factories, held_fingerprints=None)

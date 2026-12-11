@@ -66,6 +66,7 @@ from services.semantic_reconcile import (
 from services.semantic_request import load_request_material, render_context_request
 from services.work_families import activate_family, assign_family, create_family
 from tests.factories import seed_category_id
+from tests.snapshot_helpers import put_snapshot
 
 pytestmark = pytest.mark.integration
 
@@ -194,13 +195,13 @@ def _make_suggestion(
     decided_by=None,
 ) -> FamilySuggestion:
     decided_at = dt.datetime.now(dt.UTC) if decision is not None else None
+    put_snapshot(db, "candidates-hash")
     suggestion = FamilySuggestion(
         context_id=context_id,
         job_id=job_id,
         attempt_id=attempt_id,
         request_hash=request_hash,
         candidates_hash="candidates-hash",
-        candidates_snapshot=[],
         family_id=None,
         new_family_name="Новая семья",
         confidence=Decimal("0.9"),

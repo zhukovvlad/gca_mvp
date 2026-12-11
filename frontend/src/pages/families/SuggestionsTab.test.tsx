@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { revisionUnitFixture } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { handlerState } from "@/test/handlers";
 import { createTestQueryClient, renderWithProviders } from "@/test/utils";
@@ -443,5 +444,43 @@ describe("SuggestionsTab — счётчики вкладок", () => {
     for (const name of TABS) {
       await waitFor(() => expect(counterOf(name)).toBe("0"), { timeout: 8000 });
     }
+  });
+});
+
+describe("SuggestionsTab — число на «Ревизия единицы…» (охват волны, спека §6.3)", () => {
+  async function revisionButton() {
+    return screen.findByRole("button", { name: /Ревизия единицы…/ });
+  }
+
+  it("считает только единицы с unanswered > 0 и без открытой волны; тон «предупреждение»", async () => {
+    handlerState.queueStatus.revision_units = [
+      revisionUnitFixture({ unit_id: 5, unit_code: "M2", unanswered: 82 }),
+      revisionUnitFixture({ unit_id: 3, unit_code: "M3", unanswered: 4, wave_open: true }),
+      revisionUnitFixture({ unit_id: 7, unit_code: "PCS", unanswered: 0, kept: 9 }),
+    ];
+    await renderTab();
+
+    const button = await revisionButton();
+    await waitFor(() => expect(button).toHaveAttribute("data-tone", "warning"));
+    expect(button.textContent).toBe("Ревизия единицы…1");
+  });
+
+  it("единица только с kept: числа нет, кнопка доступна, тон не «предупреждение»", async () => {
+    handlerState.queueStatus.revision_units = [revisionUnitFixture({ unanswered: 0, kept: 9 })];
+    await renderTab();
+
+    const button = await revisionButton();
+    await waitFor(() => expect(button).toHaveAttribute("data-tone", "ok"));
+    expect(button.textContent).toBe("Ревизия единицы…");
+    expect(button).toBeEnabled();
+  });
+
+  it("единица занята волной и без ответа: числа нет, тон не «предупреждение»", async () => {
+    handlerState.queueStatus.revision_units = [revisionUnitFixture({ wave_open: true })];
+    await renderTab();
+
+    const button = await revisionButton();
+    await waitFor(() => expect(button).toHaveAttribute("data-tone", "ok"));
+    expect(button.textContent).toBe("Ревизия единицы…");
   });
 });

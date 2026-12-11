@@ -31,6 +31,16 @@ from tests.integration.test_work_variants_core import _drop_family, _world
 
 pytestmark = pytest.mark.integration
 
+
+def _asked_units(units):
+    """Единицы, где есть что спросить (`unanswered > 0`), в прежнем виде: счётчики охвата
+    (`kept`, `no_model_answer`, дата, `wave_open`) проверяет `test_wave_scope_coverage.py`."""
+    return [
+        {key: unit[key] for key in ("unit_id", "unit_code", "unanswered")}
+        for unit in units
+        if unit["unanswered"] > 0
+    ]
+
 #: Позже любого `now()` базы: задание, созданное в тесте, уже «созрело».
 NOW = dt.datetime(2099, 1, 1, 12, 0, tzinfo=dt.UTC)
 
@@ -193,7 +203,7 @@ class TestCoverageScanOfSystems:
 
         status = queue_status(db_session)
 
-        assert status["revision_units"] == [
+        assert _asked_units(status["revision_units"]) == [
             {"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 1}
         ]
 
@@ -208,7 +218,7 @@ class TestCoverageScanOfSystems:
 
         status = queue_status(db_session)
 
-        assert (status["revision_units"], status["config_stale"]) == ([], None)
+        assert (_asked_units(status["revision_units"]), status["config_stale"]) == ([], None)
 
 
 class TestSystemFromSuggestionToPromotion:

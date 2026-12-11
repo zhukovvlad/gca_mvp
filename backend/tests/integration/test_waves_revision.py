@@ -57,7 +57,9 @@ from tests.integration.test_semantic_queue_decisions import (
     _make_job,
     _make_stale,
     _published,
+    _rendered,
 )
+from tests.integration.test_semantic_queue_decisions import _scene as _unit_scene
 from tests.integration.test_semantic_queue_worker import S as WORKER_S
 from tests.integration.test_semantic_queue_worker import (
     _answer,
@@ -66,6 +68,7 @@ from tests.integration.test_semantic_queue_worker import (
 )
 from tests.integration.test_simplify_auto_split import _all_contexts, _context, _prepared
 from tests.integration.test_simplify_auto_split import _scene as split_scene
+from tests.integration.test_wave_scope_expand import _member, _record_answer, _wave_row_of
 from tests.integration.test_waves_launch import _reload
 from tests.integration.test_waves_mark import _backend_waits_for_a_lock
 from tests.integration.test_waves_race import _T, _Thread
@@ -82,6 +85,16 @@ pytestmark = pytest.mark.integration
 _KEY = "k" * 32
 _SUGGESTIONS = frozenset({SemanticJobKind.family_suggestion})
 _THRESHOLD = Decimal("0.85")
+
+
+def _asked_units(units):
+    """Единицы, где есть что спросить (`unanswered > 0`), в прежнем виде: счётчики охвата
+    (`kept`, `no_model_answer`, дата, `wave_open`) проверяет `test_wave_scope_coverage.py`."""
+    return [
+        {key: unit[key] for key in ("unit_id", "unit_code", "unanswered")}
+        for unit in units
+        if unit["unanswered"] > 0
+    ]
 
 
 def _settings(**over) -> Settings:
@@ -252,7 +265,7 @@ class TestRevisionPreviewAndConfirm:
             unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
             due_at=dt.datetime.now(dt.UTC), started_at=dt.datetime.now(dt.UTC), planned_count=0,
             asked_count=0, attached_count=0, pinned_count=0, skipped_answered=0, skipped_error=0,
-            skipped_declined=0, deferred_context_ids=[1],
+            skipped_declined=0, deferred_context_ids=[1], scope="full", scope_reason="policy1",
         )
         db_session.add(running)
         db_session.flush()
@@ -265,6 +278,7 @@ class TestRevisionPreviewAndConfirm:
         running.status, running.deferred_context_ids = "done", []
         running.finished_at = now
         waiting.status, waiting.started_at, waiting.finished_at = "done", now, now
+        waiting.scope, waiting.scope_reason = "full", "policy1"
         waiting.planned_count = waiting.asked_count = waiting.attached_count = 0
         waiting.pinned_count = waiting.skipped_answered = waiting.skipped_error = 0
         waiting.skipped_declined = 0
@@ -419,7 +433,7 @@ class TestConfirmReconcilesWhatWasExecuted:
 
 
 class TestRevisionWithABusyContext:
-    def test_a_held_context_is_409_then_only_the_auto_wave_asks_and_a_new_confirmation_passes(
+    def test_a_held_context_is_deferred_then_the_edit_releases_it_and_only_the_auto_wave_asks(
         self, committing_session_factory, committing_db, committing_factories
     ):
         factory = committing_session_factory
@@ -431,18 +445,17 @@ class TestRevisionWithABusyContext:
         try:
             acquire_family_locks(holder, [(context, None)], release_on_failure=False)
 
-            with pytest.raises(DecisionConflict) as raised:
-                confirm_unit_reask(
-                    committing_db, unit_id=scene.unit_id, preview_hash=preview.preview_hash,
-                    actor_id=scene.user.id,
-                )
-            committing_db.rollback()
+            report = confirm_unit_reask(
+                committing_db, unit_id=scene.unit_id, preview_hash=preview.preview_hash,
+                actor_id=scene.user.id,
+            )
+            committing_db.commit()
         finally:
             holder.rollback()
             holder.close()
 
-        assert raised.value.code == "preview_changed"
-        assert not _revision_waves(committing_db)
+        (revision,) = _revision_waves(committing_db)
+        assert report.wave_id == revision.id and revision.deferred_context_ids == [context]
         assert not _jobs_of(committing_db, context)
 
         update_family(
@@ -452,9 +465,11 @@ class TestRevisionWithABusyContext:
         committing_db.commit()
         tick_waves(factory, settings=_settings(), now=_later())
 
+        (revision,) = _revision_waves(committing_db)
+        assert revision.released_count == 1 and revision.deferred_context_ids == []
         jobs = _jobs_of(committing_db, context)
         assert len(jobs) == 1 and jobs[0].wave_id is not None
-        assert not _revision_waves(committing_db)
+        assert jobs[0].wave_id != revision.id
         assert _reload(committing_db, FamilyWave, jobs[0].wave_id).kind == "auto"
 
         report = _confirm(committing_db, scene)
@@ -475,7 +490,7 @@ class TestCoverageScan:
 
         units, config = _coverage_scan(db_session)
 
-        assert units == [{"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 2}]
+        assert _asked_units(units) == [{"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 2}]
         assert config is None
 
     def test_after_the_revision_the_unit_is_not_listed(self, db_session, factories):
@@ -537,7 +552,7 @@ class TestCoverageScan:
         status = admin_client.get("/api/v1/semantic/status").json()
 
         assert "stale_units" not in status
-        assert status["revision_units"] == [
+        assert _asked_units(status["revision_units"]) == [
             {"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 2}
         ]
 
@@ -551,32 +566,63 @@ class TestTransitionToWaves:
     def test_a_stale_unit_without_edits_gets_no_wave_and_no_jobs_until_the_human_asks(
         self, committing_session_factory, committing_db, committing_factories
     ):
-        """Review Focus 5: миграция и выкатка волн не заводят волну для уже устаревшей единицы."""
+        """Review Focus 5 и спека охвата §10: миграция и выкатка волн не заводят волну для уже
+        устаревшей единицы B; в единице A идущая суженная волна расширяется по сигналу своего
+        контроля, и тот же тик остаток единицы B не трогает."""
         factory = committing_session_factory
         scene = _two_families(committing_db, committing_factories, titles=("Один", "Два", "Три"))
         old, answered, open_ = scene.context_ids
+        scene_a = _unit_scene(
+            committing_db, committing_factories, titles=("Контроль", "Остаток 1", "Остаток 2"),
+            unit="M3",
+        )
+        family_b = _active_family(
+            committing_db, title="Правленая семья", unit_name="M3", actor_id=scene_a.user.id
+        )
+        control, *rest = scene_a.context_ids
+        for context_id in scene_a.context_ids:
+            _bind_source(committing_db, scene_a, context_id, scene_a.family)
         committing_db.execute(sa.delete(FamilyWave))
         _make_job(committing_db, old, status="done", request_hash="прежний-запрос")
         _published(committing_db, answered, family_id=scene.family.id)
+        wave_a = _wave_row_of(committing_db, scene_a.unit_id, scope="narrow")
+        _member(committing_db, wave_a, control, "control", edited_family_ids=[family_b.id])
+        for context_id in rest:
+            _member(
+                committing_db, wave_a, context_id, "kept",
+                request_hash=_rendered(committing_db, context_id).request_hash,
+            )
+        _record_answer(
+            committing_db, wave_a, control, answered=family_b, context_family=scene_a.family
+        )
         committing_db.commit()
-        def suggestion_jobs():
+
+        def suggestion_jobs(context_ids):
             return committing_db.execute(
                 sa.select(sa.func.count()).select_from(SemanticJob).where(
-                    SemanticJob.kind == "family_suggestion"
+                    SemanticJob.kind == "family_suggestion", SemanticJob.context_id.in_(context_ids)
                 )
             ).scalar_one()
 
-        jobs_before = suggestion_jobs()
+        jobs_before = suggestion_jobs(scene.context_ids)
 
         report = tick_waves(factory, settings=_settings(), now=_later())
 
         assert report.started == 0
-        assert not committing_db.execute(sa.select(FamilyWave)).scalars().all()
-        assert suggestion_jobs() == jobs_before
+        waves = committing_db.execute(sa.select(FamilyWave)).scalars().all()
+        assert [w.id for w in waves] == [wave_a.id], "у единицы B волны нет"
+        committing_db.refresh(wave_a)
+        assert (wave_a.scope, wave_a.expansion_reason) == ("expanded", "control")
+        assert wave_a.asked_count == 2 + len(rest) and wave_a.deferred_context_ids == []
+        for context_id in rest:  # остаток единицы A поставлен
+            assert [j.wave_id for j in _jobs_of(committing_db, context_id)] == [wave_a.id]
+        assert suggestion_jobs(scene.context_ids) == jobs_before
         units = heavy_status_parts(committing_db)["revision_units"]
-        assert units == [{"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 2}]
+        assert _asked_units([u for u in units if u["unit_id"] == scene.unit_id]) == [
+            {"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 2}
+        ]
         preview = preview_unit_reask(committing_db, unit_id=scene.unit_id)
-        assert suggestion_jobs() == jobs_before
+        assert suggestion_jobs(scene.context_ids) == jobs_before
         assert preview.context_count == 2
 
         confirm_unit_reask(

@@ -1376,12 +1376,15 @@ def _shown(matches: list[PrivacyMatchIn]) -> list[dict]:
 
 
 def _serialize_preview(preview: semantic_decisions.Preview) -> dict:
-    return {
+    result = {
         "context_count": preview.context_count,
         "reserve_usd": crud_semantic_queue.money_str(preview.reserve_usd),
         "expected_cached_usd": crud_semantic_queue.money_str(preview.expected_cached_usd),
         "preview_hash": preview.preview_hash,
     }
+    if preview.kept is not None:  # только оценка «Ревизия единицы»
+        result["kept"] = preview.kept
+    return result
 
 
 def _serialize_reconcile(report) -> dict:

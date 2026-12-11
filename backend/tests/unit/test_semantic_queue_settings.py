@@ -101,3 +101,42 @@ def test_semantic_queue_settings_wave_defaults(monkeypatch):
     settings = _load()
     assert settings.SEMANTIC_WAVE_QUIET_S == 300
     assert settings.SEMANTIC_WAVE_TICK_S == 30
+
+
+_WAVE_SCOPE_DEFAULTS = {
+    "SEMANTIC_WAVE_CONTROL_SHARE": 0.05,
+    "SEMANTIC_WAVE_CONTROL_MIN": 30,
+    "SEMANTIC_WAVE_CONTROL_MAX": 100,
+    "SEMANTIC_WAVE_FREQUENT_STEM_SHARE": 0.02,
+    "SEMANTIC_WAVE_FULL_SHARE": 0.6,
+    "SEMANTIC_WAVE_EXPAND_CONFIDENCE": 0.6,
+}
+
+
+def test_wave_scope_settings_defaults():
+    settings = _load()
+    for name, expected in _WAVE_SCOPE_DEFAULTS.items():
+        assert getattr(settings, name) == expected, name
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "SEMANTIC_WAVE_CONTROL_SHARE", "SEMANTIC_WAVE_FREQUENT_STEM_SHARE",
+        "SEMANTIC_WAVE_FULL_SHARE", "SEMANTIC_WAVE_EXPAND_CONFIDENCE",
+    ],
+)
+def test_wave_scope_negative_share_rejected(name):
+    with pytest.raises(ValidationError) as exc:
+        _load(**{name: -0.01})
+    _assert_rejected_only(name, exc)
+
+
+def test_wave_scope_control_min_above_max_rejected():
+    with pytest.raises(ValidationError, match="SEMANTIC_WAVE_CONTROL_MIN"):
+        _load(SEMANTIC_WAVE_CONTROL_MIN=101, SEMANTIC_WAVE_CONTROL_MAX=100)
+
+
+def test_wave_scope_control_min_equal_to_max_accepted():
+    settings = _load(SEMANTIC_WAVE_CONTROL_MIN=50, SEMANTIC_WAVE_CONTROL_MAX=50)
+    assert (settings.SEMANTIC_WAVE_CONTROL_MIN, settings.SEMANTIC_WAVE_CONTROL_MAX) == (50, 50)

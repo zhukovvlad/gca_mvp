@@ -159,19 +159,34 @@ def _launch_body(wave_id, context_ids):
     return body
 
 
-def _launch_body_holding_the_job(wave_id, context_ids, job_id):
+def _launch_body_holding_the_job(wave_id, context_ids, job_id, *, held, written):
     """Запуск в сессии, которая уже держит объект задания (как шаг тика, прочитавший задания
-    волны): исход обязан читаться по строке под замком, а не по объекту из карты сессии."""
+    волны): сначала читает объект (`running`) и сообщает `held`, потом ждёт `written` (запись
+    закоммитила) и только затем запускает волну в той же сессии. Исход обязан читаться по строке
+    под замком, а не по объекту из карты сессии."""
 
     def body(db):
-        held = db.get(SemanticJob, job_id)
-        assert held.status == "running"
+        job = db.get(SemanticJob, job_id)
+        assert job.status == "running"
+        held.set()
+        assert written.wait(_T), "запись не закоммитила"
         wave = db.execute(
             sa.select(FamilyWave).where(FamilyWave.id == wave_id).with_for_update()
         ).scalar_one()
         return launch_wave(db, wave, WavePlan(tuple(context_ids), frozenset()), source="wave")
 
     return body
+
+
+def _next_pass(factory, wave_id):
+    """Следующий проход доисполнения: волна под замком в новой сессии."""
+    with factory() as db:
+        wave = db.execute(
+            sa.select(FamilyWave).where(FamilyWave.id == wave_id).with_for_update()
+        ).scalar_one()
+        outcome = launch_deferred(db, wave)
+        db.commit()
+    return outcome
 
 
 def _record_body(claim, family_id):
@@ -193,6 +208,8 @@ class TestJoinRunningRaceWithRecordResult:
     def test_the_answer_written_first_makes_an_answered_skip_not_an_attachment(
         self, committing_session_factory, committing_factories, committing_db
     ):
+        """Запись ответа держит замок задания: запуск его не ждёт (пробный замок), строка остаётся в
+        отложенных; после коммита записи следующий проход даёт пропуск «отвечено», не присоединение."""
         factory = committing_session_factory
         scene, claim = _claimed_scene(committing_db, committing_factories)
         wave_id = _wave(committing_db, scene.unit_id).id
@@ -202,14 +219,22 @@ class TestJoinRunningRaceWithRecordResult:
         writer.start()
         assert writer.gate.reached.wait(_T), "запись не взяла замок задания"
         launcher = _Thread(factory, _launch_body(wave_id, scene.context_ids)).start()
-        waited = _backend_waits_for_a_lock(factory, launcher.pid)
+        launcher.thread.join(_T)
+        launcher_finished = not launcher.thread.is_alive()  # до отпускания записи
         writer.gate.release.set()
         writer.join()
         launcher.join()
 
-        assert waited, "запуск не встал на замок задания"
+        assert launcher_finished, "запуск ждал замка задания"
         assert writer.error is None and launcher.error is None, (writer.error, launcher.error)
-        assert launcher.result == LaunchOutcome(skipped_answered=1)
+        assert launcher.result == LaunchOutcome()
+        with factory() as db:
+            wave = db.get(FamilyWave, wave_id)
+            assert wave.status == "running"
+            assert wave.deferred_context_ids == sorted(scene.context_ids)
+            assert (wave.attached_count, wave.skipped_answered) == (0, 0)
+
+        assert _next_pass(factory, wave_id) == LaunchOutcome(skipped_answered=1)
         with factory() as db:
             job = db.get(SemanticJob, scene.jobs[0].id)
             attempt = db.execute(
@@ -223,26 +248,32 @@ class TestJoinRunningRaceWithRecordResult:
     def test_the_answer_written_first_is_read_under_the_lock_even_if_the_session_holds_the_job(
         self, committing_session_factory, committing_factories, committing_db
     ):
-        """Сессия запуска уже держит объект задания в статусе `running` (ревью задачи 2: без
-        `populate_existing` классификация взяла бы его из карты сессии и присоединила бы
-        отвеченное задание)."""
+        """Сессия запуска сначала читает объект задания (`running`), пока запись держит замок; запись
+        коммитит, и только потом та же сессия запускает волну (ревью задачи 2: без `populate_existing`
+        классификация взяла бы объект из карты сессии и присоединила бы отвеченное задание)."""
         factory = committing_session_factory
         scene, claim = _claimed_scene(committing_db, committing_factories)
         wave_id = _wave(committing_db, scene.unit_id).id
         committing_db.commit()
 
+        held, written = threading.Event(), threading.Event()
         writer = _Thread(factory, _record_body(claim, scene.family.id), gate_match=_locks_jobs)
         writer.start()
         assert writer.gate.reached.wait(_T), "запись не взяла замок задания"
         launcher = _Thread(
-            factory, _launch_body_holding_the_job(wave_id, scene.context_ids, scene.jobs[0].id)
+            factory,
+            _launch_body_holding_the_job(
+                wave_id, scene.context_ids, scene.jobs[0].id, held=held, written=written
+            ),
         ).start()
-        waited = _backend_waits_for_a_lock(factory, launcher.pid)
-        writer.gate.release.set()
-        writer.join()
+        try:
+            assert held.wait(_T), "сессия запуска не прочла задание"
+            writer.gate.release.set()
+            writer.join()
+        finally:
+            written.set()  # запись закоммитила (или тест упал: поток не виснет)
         launcher.join()
 
-        assert waited, "запуск не встал на замок задания"
         assert writer.error is None and launcher.error is None, (writer.error, launcher.error)
         assert launcher.result == LaunchOutcome(skipped_answered=1)
         with factory() as db:
@@ -344,10 +375,10 @@ class TestEditRaceWithTwoStepStart:
     def test_a_registry_edit_holding_job_locks_and_a_wave_start_finish_without_deadlock(
         self, committing_session_factory, committing_factories, committing_db, monkeypatch, caplog
     ):
-        """R2: правка справочника держит замки контекстов и заданий, запуск ждёт их в доисполнении,
-        а правка в конце отмечает единицу. Если бы запуск держал строку ждущей волны, пока ждёт
-        замки заданий, это был бы цикл; в две транзакции строка ждущей волны уже `running`, и
-        отметка заводит новую ждущую волну."""
+        """R2: правка справочника держит замки контекстов и заданий и стоит на отметке единицы.
+        Запуск не ждёт замков заданий (пробный замок): он завершается, пока правка стоит, и откладывает
+        занятые строки; цикла нет и в две транзакции строка ждущей волны уже `running`, отметка
+        заводит новую ждущую волну."""
         factory = committing_session_factory
         scene = _two_families(committing_db, committing_factories, titles=("Пол один", "Пол два"))
         first, second = scene.context_ids
@@ -407,15 +438,30 @@ class TestEditRaceWithTwoStepStart:
         editor.start()
         assert marking.wait(_T), "правка не дошла до отметки"
         starter.start()
-        waited = _some_other_backend_waits_for_a_lock(factory, exclude={outcome["editor_pid"]})
-        go.set()
-        editor.join(_T)
         starter.join(_T)
-
-        assert waited, "запуск не встал на замок, держимый правкой"
-        assert not editor.is_alive() and not starter.is_alive()
-        assert outcome["editor"] == "ok" and outcome["start"] == "ok", outcome
-        assert outcome["started"] == 1
+        starter_finished = not starter.is_alive()  # правка ещё стоит на отметке
+        try:
+            assert starter_finished, "запуск ждал замков, держимых правкой"
+            assert outcome["start"] == "ok" and outcome["started"] == 1, outcome
+            _no_wave_errors(caplog)
+            with factory() as db:
+                running = db.execute(
+                    sa.select(FamilyWave).where(
+                        FamilyWave.unit_id == scene.unit_id, FamilyWave.status == "running"
+                    )
+                ).scalar_one()
+                assert running.deferred_context_ids == sorted(scene.context_ids)
+                jobs = db.execute(
+                    sa.select(SemanticJob.id).where(SemanticJob.context_id.in_(scene.context_ids))
+                ).scalars().all()
+                assert sorted(jobs) == sorted(job_ids)  # заданий по свежему отпечатку нет
+        finally:
+            go.set()
+            editor.join(_T)
+        assert not editor.is_alive()
+        assert outcome["editor"] == "ok", outcome
+        # тик: волна видит новую ждущую волну и отдаёт ей занятые строки
+        finish_waves(factory, settings=_settings())
         _no_wave_errors(caplog)
         with factory() as db:
             edited = db.execute(
@@ -430,10 +476,10 @@ class TestEditRaceWithTwoStepStart:
                 )
             ).scalar_one()
             assert edited in waiting.edit_event_ids
-            # Запущенная волна: её первая проверка передачи прошла до коммита правки (правка ждала
-            # отметки), сверка ждала замков правки и прочла уже свежий вход, а повторная проверка
-            # увидела новую ждущую волну и откатила сверку: контексты ушли к ней, запущенная волна
-            # без заданий - `done` (§6.2, шаг 5). Ни одного задания по свежему отпечатку нет.
+            # Запущенная волна: запуск отложил занятые строки (правка держала их задания и стояла на
+            # отметке); после коммита правки тик увидел новую ждущую волну и отдал контексты ей:
+            # запущенная волна без заданий - `done` (§6.2, шаг 5). Ни одного задания по свежему
+            # отпечатку нет.
             started = db.execute(
                 sa.select(FamilyWave).where(
                     FamilyWave.unit_id == scene.unit_id, FamilyWave.status.in_(("running", "done"))
@@ -569,8 +615,8 @@ class TestDeferredListAgainstClaimOfTheWaveJob:
         self, committing_session_factory, committing_factories, committing_db, caplog
     ):
         """Вставка попытки в `claim_next` (`wave_id` -> внешний ключ) берёт `KEY SHARE` на строке
-        волны. Фаза B держит волну и ждёт замок задания, захват держит задание и ждёт строку
-        волны: при `FOR UPDATE` на волне это цикл, `FOR NO KEY UPDATE` с `KEY SHARE` совместим."""
+        волны. Цикла нет, потому что фаза B не ждёт замка задания вовсе (пробный замок): она
+        завершается, пока захват держит задание, а строка остаётся в списке до следующего прохода."""
         import services.family_waves as family_waves
 
         factory = committing_session_factory
@@ -589,7 +635,8 @@ class TestDeferredListAgainstClaimOfTheWaveJob:
             sa.text(
                 "UPDATE family_waves SET status = 'running', started_at = now(), planned_count = 0, "
                 "asked_count = 0, attached_count = 0, pinned_count = 0, skipped_answered = 0, "
-                "skipped_error = 0, skipped_declined = 0, deferred_context_ids = ARRAY[:c]::bigint[] "
+                "skipped_error = 0, skipped_declined = 0, scope = 'full', scope_reason = 'policy1', "
+                "deferred_context_ids = ARRAY[:c]::bigint[] "
                 "WHERE id = :w"
             ),
             {"c": context, "w": wave_id},
@@ -617,13 +664,19 @@ class TestDeferredListAgainstClaimOfTheWaveJob:
         with caplog.at_level(logging.ERROR, logger="services.family_waves"):
             b_thread = threading.Thread(target=phase_b, daemon=True)
             b_thread.start()
-            waited = _some_other_backend_waits_for_a_lock(factory, exclude={claimer.pid})
-            claimer.gate.release.set()
-            claimer.join()
             b_thread.join(_T)
+            b_finished = not b_thread.is_alive()  # захват ещё стоит в воротах
+            try:
+                assert b_finished, "фаза B ждала замка задания"
+                assert outcome["b"] == "ok", outcome
+                with factory() as db:
+                    wave = db.get(FamilyWave, wave_id)
+                    assert wave.status == "running"
+                    assert wave.deferred_context_ids == [context]
+            finally:
+                claimer.gate.release.set()
+            claimer.join()
 
-        assert waited, "фаза B не встала на замок задания"
-        assert not b_thread.is_alive() and outcome["b"] == "ok", outcome
         assert claimer.error is None, repr(claimer.error)
         _no_wave_errors(caplog)
         with factory() as db:
@@ -632,6 +685,13 @@ class TestDeferredListAgainstClaimOfTheWaveJob:
                 .order_by(SemanticJobAttempt.id.desc())
             ).scalars().first()
             assert attempt.wave_id == wave_id
+
+        with caplog.at_level(logging.ERROR, logger="services.family_waves"):
+            finish_waves(factory, settings=_settings())
+        _no_wave_errors(caplog)
+        with factory() as db:
+            wave = db.get(FamilyWave, wave_id)
+            assert (wave.attached_count, wave.deferred_context_ids) == (1, [])
 
 
 class TestOlderWaveDoesNotTakeTheJobOfANewerOne:
@@ -749,6 +809,7 @@ class TestOlderWaveDoesNotTakeTheJobOfANewerOne:
         plan = dict(
             planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
             skipped_answered=0, skipped_error=0, skipped_declined=0,
+            scope="full", scope_reason="policy1",
         )
         w1 = FamilyWave(
             unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
@@ -802,6 +863,7 @@ class TestOlderWaveDoesNotTakeTheJobOfANewerOne:
         plan = dict(
             planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
             skipped_answered=0, skipped_error=0, skipped_declined=0,
+            scope="full", scope_reason="policy1",
         )
         w1 = FamilyWave(
             unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
@@ -857,6 +919,7 @@ class TestOlderWaveDoesNotTakeTheJobOfANewerOne:
         plan = dict(
             planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
             skipped_answered=0, skipped_error=0, skipped_declined=0,
+            scope="full", scope_reason="policy1",
         )
         w1 = FamilyWave(
             unit_id=scene.unit_id, status="running", kind="auto", policy_version=1,
@@ -867,7 +930,7 @@ class TestOlderWaveDoesNotTakeTheJobOfANewerOne:
         earlier = now - datetime.timedelta(seconds=5)
         revision = FamilyWave(
             unit_id=scene.unit_id, status="running", kind="revision", policy_version=1,
-            edit_event_ids=[], due_at=earlier, started_at=earlier, **plan,
+            edit_event_ids=[], due_at=earlier, started_at=earlier, **{**plan, "scope_reason": "revision"},
         )
         committing_db.add(revision)
         committing_db.flush()
@@ -956,6 +1019,7 @@ class TestOlderWaveDoesNotTakeTheJobOfANewerOne:
         plan = dict(
             planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
             skipped_answered=0, skipped_error=0, skipped_declined=0,
+            scope="full", scope_reason="policy1",
         )
 
         def done_wave():
@@ -1028,7 +1092,7 @@ class TestHandOverMatchesTheUnitOfTheContext:
             unit_id=None, status="running", kind="auto", policy_version=1, edit_event_ids=[],
             due_at=now, started_at=now, deferred_context_ids=[context], planned_count=0,
             asked_count=0, attached_count=0, pinned_count=0, skipped_answered=0,
-            skipped_error=0, skipped_declined=0,
+            skipped_error=0, skipped_declined=0, scope="full", scope_reason="policy1",
         )
         db_session.add(w1)
         db_session.flush()
@@ -1155,6 +1219,7 @@ class TestEditBetweenTheHandOverCheckAndTheCommit:
             edit_event_ids=[], due_at=now, started_at=now, deferred_context_ids=[context],
             planned_count=0, asked_count=0, attached_count=0, pinned_count=0,
             skipped_answered=0, skipped_error=0, skipped_declined=0,
+            scope="full", scope_reason="policy1",
         )
         committing_db.add(w1)
         committing_db.flush()

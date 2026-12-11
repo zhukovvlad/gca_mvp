@@ -45,10 +45,21 @@ from services.semantic_privacy import build_privacy_dictionary, find_privacy_mat
 from services.semantic_request import load_request_material, render_context_request
 from services.work_families import activate_family, assign_family, create_family
 from tests.factories import seed_category_id
+from tests.snapshot_helpers import put_snapshot
 
 pytestmark = pytest.mark.integration
 
 BASE = "/api/v1/semantic"
+
+
+def _asked_units(units):
+    """Единицы, где есть что спросить (`unanswered > 0`), в прежнем виде: счётчики охвата
+    (`kept`, `no_model_answer`, дата, `wave_open`) проверяет `test_wave_scope_coverage.py`."""
+    return [
+        {key: unit[key] for key in ("unit_id", "unit_code", "unanswered")}
+        for unit in units
+        if unit["unanswered"] > 0
+    ]
 
 #: Маршруты экрана «Предложения» с подставленными id — НЕЗАВИСИМО от `app.routes`
 #: (тот же приём, что `TWENTY_ONE_ROUTES` в `test_semantic_api.py`): забытый
@@ -233,13 +244,13 @@ def _published(
         request_hash=f"прежний-{uuid.uuid4().hex}" if superseded else None,
     )
     attempt = _make_attempt(db, job.id)
+    put_snapshot(db, job.candidates_hash)
     suggestion = FamilySuggestion(
         context_id=context_id,
         job_id=job.id,
         attempt_id=attempt.id,
         request_hash=job.request_hash,
         candidates_hash=job.candidates_hash,
-        candidates_snapshot=[],
         family_id=family_id,
         new_family_name=(new_family_name or "Новая семья") if family_id is None else None,
         confidence=Decimal(confidence),
@@ -1501,7 +1512,7 @@ class TestStatus:
 
         payload = admin_client.get(f"{BASE}/status").json()
 
-        assert (payload["revision_units"], payload["config_stale"]) == ([], None)
+        assert (_asked_units(payload["revision_units"]), payload["config_stale"]) == ([], None)
 
     def test_bound_context_with_its_own_current_jobs_is_not_stale(
         self, admin_client, db_session, factories
@@ -1526,7 +1537,7 @@ class TestStatus:
 
         payload = admin_client.get(f"{BASE}/status").json()
 
-        assert (payload["revision_units"], payload["config_stale"]) == ([], None)
+        assert (_asked_units(payload["revision_units"]), payload["config_stale"]) == ([], None)
 
     def test_changed_family_list_marks_the_unit_stale(self, admin_client, db_session, factories):
         scene = _scene(db_session, factories, admin_client.user, titles=("Один", "Два"))
@@ -1538,7 +1549,7 @@ class TestStatus:
 
         payload = admin_client.get(f"{BASE}/status").json()
 
-        assert payload["revision_units"] == [
+        assert _asked_units(payload["revision_units"]) == [
             {"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 2}
         ]
         assert payload["config_stale"] is None
@@ -1552,7 +1563,7 @@ class TestStatus:
         payload = admin_client.get(f"{BASE}/status").json()
 
         # Контекст без ответа текущего отпечатка попадает и в ревизию, и в «конфигурацию».
-        assert payload["revision_units"] == [
+        assert _asked_units(payload["revision_units"]) == [
             {"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 1}
         ]
         assert payload["config_stale"] == {"stale_count": 1, "prompt_version_current": 1}
@@ -1573,7 +1584,7 @@ class TestStatus:
 
         payload = admin_client.get(f"{BASE}/status").json()
 
-        assert (payload["revision_units"], payload["config_stale"]) == ([], None)
+        assert (_asked_units(payload["revision_units"]), payload["config_stale"]) == ([], None)
 
     def test_meaning_family_edit_marks_the_unit_stale(self, admin_client, db_session, factories):
         scene = _scene(db_session, factories, admin_client.user)
@@ -1583,7 +1594,7 @@ class TestStatus:
 
         payload = admin_client.get(f"{BASE}/status").json()
 
-        assert payload["revision_units"] == [
+        assert _asked_units(payload["revision_units"]) == [
             {"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 1}
         ]
 
@@ -1648,7 +1659,7 @@ class TestStatus:
         payload = admin_client.get(f"{BASE}/status").json()
 
         expected = [] if covers else [{"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 1}]
-        assert payload["revision_units"] == expected
+        assert _asked_units(payload["revision_units"]) == expected
         assert payload["config_stale"] is None
 
     @pytest.mark.parametrize(("current_state", "covers"), _BACK_TO_A_STATES)
@@ -1660,7 +1671,7 @@ class TestStatus:
         Платный вопрос ревизия задаёт только отменённому заданию (оживление); снятый без решения
         ответ она переопубликует бесплатно, живой — присоединит или пропустит."""
         scene = self._back_to_a(db_session, factories, admin_client.user, current_state)
-        listed = admin_client.get(f"{BASE}/status").json()["revision_units"] != []
+        listed = _asked_units(admin_client.get(f"{BASE}/status").json()["revision_units"]) != []
 
         preview = decisions.preview_unit_reask(db_session, unit_id=scene.unit_id)
         report = decisions.confirm_unit_reask(
@@ -1675,7 +1686,9 @@ class TestStatus:
         asked = wave.asked_count if wave is not None else 0
         assert (asked > 0) is (current_state == "cancelled_input_changed")
         assert report.created == asked
-        assert admin_client.get(f"{BASE}/status").json()["revision_units"] == []
+        # Строка без ответа модели (ошибка, приватность) в списке остаётся как «без ответа модели»,
+        # но спрашивать в ней больше нечего.
+        assert _asked_units(admin_client.get(f"{BASE}/status").json()["revision_units"]) == []
 
     def test_configuration_returning_to_an_earlier_state_is_stale_when_the_old_answer_is_gone(
         self, admin_client, db_session, factories
@@ -1689,7 +1702,7 @@ class TestStatus:
 
         payload = admin_client.get(f"{BASE}/status").json()
 
-        assert payload["revision_units"] == [
+        assert _asked_units(payload["revision_units"]) == [
             {"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 1}
         ]
         assert payload["config_stale"] == {"stale_count": 1, "prompt_version_current": 1}
@@ -1704,7 +1717,7 @@ class TestStatus:
 
         payload = admin_client.get(f"{BASE}/status").json()
 
-        assert (payload["revision_units"], payload["config_stale"]) == ([], None)
+        assert (_asked_units(payload["revision_units"]), payload["config_stale"]) == ([], None)
 
     def test_every_unit_without_a_current_answer_is_listed_and_the_config_change_counts_apart(
         self, admin_client, db_session, factories
@@ -1732,7 +1745,7 @@ class TestStatus:
 
         payload = admin_client.get(f"{BASE}/status").json()
 
-        assert payload["revision_units"] == [
+        assert _asked_units(payload["revision_units"]) == [
             {"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 1},
             {"unit_id": pcs_unit, "unit_code": "PCS", "unanswered": 3},
         ]
@@ -1756,7 +1769,7 @@ class TestStatus:
 
         payload = admin_client.get(f"{BASE}/status").json()
 
-        assert (payload["revision_units"], payload["config_stale"]) == ([], None)
+        assert (_asked_units(payload["revision_units"]), payload["config_stale"]) == ([], None)
 
     @pytest.mark.parametrize("contexts", [3, 12])
     def test_status_answer_does_not_depend_on_how_many_contexts_share_the_unit(
@@ -1779,7 +1792,7 @@ class TestStatus:
 
         payload = admin_client.get(f"{BASE}/status").json()
 
-        assert payload["revision_units"] == [
+        assert _asked_units(payload["revision_units"]) == [
             {"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": contexts}
         ]
 
@@ -1823,7 +1836,10 @@ class TestStatus:
             r_large = admin_client.get(f"{BASE}/status")
         renders_large = len(renders)
 
-        assert (r_small.json()["revision_units"], r_large.json()["revision_units"]) == (
+        assert (
+            _asked_units(r_small.json()["revision_units"]),
+            _asked_units(r_large.json()["revision_units"]),
+        ) == (
             [{"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 1}],
             [{"unit_id": scene.unit_id, "unit_code": "M2", "unanswered": 1}],
         )
@@ -2202,6 +2218,7 @@ class TestReaskAndBatches:
             "reserve_usd": str(expected.reserve_usd),
             "expected_cached_usd": str(expected.expected_cached_usd),
             "preview_hash": expected.preview_hash,
+            "kept": 0,  # оценка ревизии единицы; у прочих оценок поля нет
         }
 
     def test_unit_reask_preview_with_null_unit_counts_contexts_without_unit(

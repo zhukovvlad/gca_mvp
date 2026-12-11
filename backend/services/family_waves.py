@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal, TypedDict
@@ -14,7 +14,7 @@ from typing import Literal, TypedDict
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import INTERVAL
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from config import Settings
 from config import settings as app_settings
@@ -24,8 +24,10 @@ from models import (
     CatalogContext,
     CatalogPosition,
     ContextBucket,
+    FamilyCandidateSnapshot,
     FamilySuggestion,
     FamilyWave,
+    FamilyWaveMember,
     SemanticCancelReason,
     SemanticEvent,
     SemanticJob,
@@ -36,14 +38,29 @@ from models import (
     UnitOfMeasure,
     WorkFamily,
 )
-from services.semantic_reconcile import NO_CAP, reconcile_semantic_jobs
-from services.semantic_request import ContextRequestMaterial, is_applicable, load_request_material
+from services.semantic_reconcile import NO_CAP, JobsBusy, reconcile_semantic_jobs
+from services.semantic_request import (
+    CandidateFamily,
+    ContextRequestMaterial,
+    RequestHasher,
+    is_applicable,
+    load_request_material,
+)
 from services.status_cache import status_cache
+from services.wave_scope import (
+    ListDiff,
+    Role,
+    control_sample,
+    frequent_stems,
+    is_search,
+    list_diff,
+    touched,
+)
 
 logger = logging.getLogger(__name__)
 
-#: Версия правил §4 спеки на момент запуска волны.
-WAVE_POLICY_VERSION = 1
+#: Версия правил волны на момент запуска: 2 — охват по смыслу правки (спека охвата §2.3).
+WAVE_POLICY_VERSION = 2
 
 
 def mark_unit_edited(db: Session, unit_id: int | None, event_id: int, *, settings: Settings) -> int:
@@ -90,10 +107,20 @@ def mark_unit_edited(db: Session, unit_id: int | None, event_id: int, *, setting
 
 @dataclass(frozen=True)
 class WavePlan:
-    """Контексты, которые волна спросит. `pinned_ids` — закреплённые задетые из них."""
+    """План волны (спека охвата §3.5). `context_ids` — спрашиваемые, по возрастанию; `pinned_ids` —
+    закреплённые задетые из них; `scope` и `scope_reason` (у `full`: revision | share |
+    unit_change | forced) пишутся в волну; `roles` — все рассмотренные контексты, кроме `kept`;
+    `kept` — оставленные с прошлым ответом (контекст -> нынешний `request_hash`); `control_edits` —
+    у контроля правленые семьи, ответ в которые даёт расширение. План, собранный вручную (тесты,
+    без `roles`), — полный: `_begin_wave` назначит спрашиваемым роль `full`."""
 
     context_ids: tuple[int, ...]
     pinned_ids: frozenset[int]
+    scope: Literal["narrow", "full"] = "full"
+    scope_reason: str | None = None
+    roles: Mapping[int, Role] = field(default_factory=dict)
+    kept: Mapping[int, str] = field(default_factory=dict)
+    control_edits: Mapping[int, frozenset[int]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -109,51 +136,90 @@ class LaunchOutcome:
     # Отпечатки поставленных (созданных или оживлённых) этим запуском заданий: пары
     # `(context_id, request_hash)`. Ревизия сверяет их с отпечатками предпросмотра (§6.6).
     asked_pairs: frozenset[tuple[int, str]] = field(default=frozenset(), compare=False)
+    # Контексты, пропущенные веткой «задание держит более новая волна», у которых задание живое
+    # (`pending` / `running`): передача живого задания считается снятием строки (`released_count`).
+    handed_live: frozenset[int] = field(default=frozenset(), compare=False)
 
 
-def _same_record(candidate, snapshot: Mapping) -> bool:
-    return (
-        candidate.title == snapshot.get("title")
-        and candidate.unit_code == snapshot.get("unit_code")
-        and candidate.definition == snapshot.get("definition")
-    )
+class ApprovedEntry(TypedDict):
+    """Разрешения ревизии по отложенной строке (`family_waves.approved_hashes[str(context_id)]`,
+    спека охвата §5): `hash` — отпечаток запроса, посчитанный подтверждением; к живому заданию с
+    ним можно присоединиться. `paid` — пара `(контекст, hash)` входит в пары оценки: по этому
+    отпечатку можно поставить новое платное задание."""
+
+    hash: str
+    paid: bool
 
 
 def pinned_touched(
-    material: ContextRequestMaterial, last: FamilySuggestion | None, current_family_id: int
+    material: ContextRequestMaterial,
+    last: LastAnswer | None,
+    current_family_id: int,
+    snapshot: Sequence[Mapping] | None,
 ) -> bool:
     """Задет ли закреплённый контекст (§6.3) — по снимку кандидатов последнего ответа, а не по
-    времени. Идентификаторы — из неизменяемых столбцов `context_family_id` и
-    `answered_family_id`, а не из `family_id`, который слияние переписывает."""
+    времени. `snapshot` — снимок из `family_candidate_snapshots` по `last.candidates_hash`
+    (`load_snapshots`). Правило одно с `wave_scope.touched` (спека охвата §3.3.1): здесь оно
+    считает разницу списков по паре «снимок — список». Идентификаторы — из неизменяемых столбцов
+    `context_family_id` и `answered_family_id`, а не из `family_id`, который слияние переписывает."""
     if last is None:
         return True
-    current = {candidate.id: candidate for candidate in material.candidates}
-    snapshot = {entry["id"]: entry for entry in (last.candidates_snapshot or [])}
+    snapshot = snapshot or ()
+    return touched(
+        last,
+        current_family_id,
+        list_diff(snapshot, material.candidates),
+        frozenset(candidate.id for candidate in material.candidates),
+        frozenset(int(entry["id"]) for entry in snapshot),
+    )
 
-    def seen_unchanged(family_id: int) -> bool:
-        return (
-            family_id in current
-            and family_id in snapshot
-            and _same_record(current[family_id], snapshot[family_id])
+
+@dataclass(frozen=True)
+class LastAnswer:
+    """Последний ответ контекста без снимка кандидатов (снимок — по `candidates_hash`, см.
+    `load_snapshots`). `covering` — задание `done`, а подсказка опубликована или решена (спека охвата
+    §3.3, шаг 1)."""
+
+    suggestion_id: int
+    request_hash: str
+    candidates_hash: str
+    context_family_id: int | None
+    answered_family_id: int | None
+    job_status: str
+    covering: bool
+
+
+def load_snapshots(db: Session, hashes: Iterable[str]) -> dict[str, list[dict]]:
+    """Снимки кандидатов по отпечаткам одним запросом: `{candidates_hash: снимок}`. Неизвестные
+    отпечатки в ответ не попадают."""
+    wanted = sorted(set(hashes))
+    if not wanted:
+        return {}
+    rows = db.execute(
+        sa.select(FamilyCandidateSnapshot.candidates_hash, FamilyCandidateSnapshot.snapshot).where(
+            FamilyCandidateSnapshot.candidates_hash.in_(wanted)
         )
-
-    if last.context_family_id is None or last.context_family_id != current_family_id:
-        return True
-    if not seen_unchanged(last.context_family_id):
-        return True
-    if last.answered_family_id is None:
-        # «Нужна новая семья»: задет, если в списке появилась семья, которой модель не видела.
-        return any(family_id not in snapshot for family_id in current)
-    return not seen_unchanged(last.answered_family_id)
+    ).all()
+    return {row.candidates_hash: row.snapshot for row in rows}
 
 
-def _last_answers(db: Session, context_ids: list[int]) -> dict[int, FamilySuggestion]:
+def _last_answers(db: Session, context_ids: list[int]) -> dict[int, LastAnswer]:
     """Последний ответ контекста — предложение с наибольшим `id`, чьё задание не `cancelled`
-    (отклонённое тоже считается)."""
+    (отклонённое тоже считается). Снимок не читается: его берут `load_snapshots` по отпечатку."""
     if not context_ids:
         return {}
     rows = db.execute(
-        sa.select(FamilySuggestion)
+        sa.select(
+            FamilySuggestion.context_id,
+            FamilySuggestion.id,
+            FamilySuggestion.request_hash,
+            FamilySuggestion.candidates_hash,
+            FamilySuggestion.context_family_id,
+            FamilySuggestion.answered_family_id,
+            FamilySuggestion.is_published,
+            FamilySuggestion.decision,
+            SemanticJob.status.label("job_status"),
+        )
         .join(SemanticJob, SemanticJob.id == FamilySuggestion.job_id)
         .where(
             FamilySuggestion.context_id.in_(context_ids),
@@ -161,13 +227,103 @@ def _last_answers(db: Session, context_ids: list[int]) -> dict[int, FamilySugges
         )
         .distinct(FamilySuggestion.context_id)
         .order_by(FamilySuggestion.context_id, FamilySuggestion.id.desc())
-    ).scalars()
-    return {row.context_id: row for row in rows}
+    ).all()
+    return {
+        row.context_id: LastAnswer(
+            suggestion_id=row.id,
+            request_hash=row.request_hash,
+            candidates_hash=row.candidates_hash,
+            context_family_id=row.context_family_id,
+            answered_family_id=row.answered_family_id,
+            job_status=row.job_status,
+            covering=(
+                row.job_status == SemanticJobStatus.done.value
+                and (row.is_published or row.decision is not None)
+            ),
+        )
+        for row in rows
+    }
 
 
-def plan_wave(db: Session, wave: FamilyWave) -> WavePlan:
-    """Применимые неархивные контексты единицы волны, прошедшие охват: без семьи и незакреплённые
-    — всегда, закреплённые — только задетые. `kind = revision` берёт все применимые."""
+#: Состояние задания нынешнего отпечатка строки (спека охвата §3.1, §3.3 шаг 1): `covered` — есть
+#: задание `done` с нынешним `request_hash`, и его подсказка опубликована, решена или её нет (часть
+#: `answered` предиката `_covers_context`); `open` — покрывающего нет, но есть задание или
+#: подсказка нынешнего отпечатка (pending, running, privacy_hold, error, cancelled по отказу
+#: приватности, done со снятой с публикации нерешённой подсказкой). Нет ключа — заданий нет;
+#: задания `cancelled` по другим причинам не учитываются.
+CurrentJob = Literal["covered", "open"]
+
+
+@dataclass(frozen=True)
+class PlanInputs:
+    """Всё, что нужно плану (спека §3.1): читается `load_plan_inputs`, решается `plan_roles` без базы.
+    `materials` — применимые неархивные контексты единицы; `snapshots` — по `candidates_hash`
+    прошлых ответов; `current_hashes` — нынешний `request_hash` каждого применимого контекста."""
+
+    kind: Literal["auto", "revision"]
+    force_full: bool
+    unit_change: bool
+    merge_targets: frozenset[int]
+    materials: Mapping[int, ContextRequestMaterial]
+    pinned: frozenset[int]
+    last: Mapping[int, LastAnswer]
+    snapshots: Mapping[str, tuple[Mapping, ...]]
+    current_hashes: Mapping[int, str]
+    current_jobs: Mapping[int, CurrentJob]
+
+
+def current_job_states(db: Session, hashes: Mapping[int, str]) -> dict[int, CurrentJob]:
+    """Задания нынешнего отпечатка по парам `(context_id, request_hash)` одним запросом (спека §3.1).
+    `covered` перебивает `open`: контекст с покрывающим заданием в состав не входит."""
+    if not hashes:
+        return {}
+    rows = db.execute(
+        sa.select(
+            SemanticJob.context_id,
+            SemanticJob.status,
+            SemanticJob.cancel_reason,
+            SemanticJob.result_suggestion_id,
+            FamilySuggestion.is_published,
+            FamilySuggestion.decision,
+        )
+        .outerjoin(FamilySuggestion, FamilySuggestion.id == SemanticJob.result_suggestion_id)
+        .where(
+            SemanticJob.kind == SemanticJobKind.family_suggestion.value,
+            sa.tuple_(SemanticJob.context_id, SemanticJob.request_hash).in_(list(hashes.items())),
+        )
+    ).all()
+    working = (
+        SemanticJobStatus.pending.value,
+        SemanticJobStatus.running.value,
+        SemanticJobStatus.privacy_hold.value,
+        SemanticJobStatus.error.value,
+    )
+    states: dict[int, CurrentJob] = {}
+    for row in rows:
+        if row.status == SemanticJobStatus.done.value:
+            answered = (
+                row.result_suggestion_id is None or row.is_published or row.decision is not None
+            )
+            state: CurrentJob | None = "covered" if answered else "open"
+        elif row.status in working or (
+            row.status == SemanticJobStatus.cancelled.value
+            and row.cancel_reason == SemanticCancelReason.privacy_declined.value
+        ):
+            state = "open"
+        else:
+            state = None
+        if state is not None and states.get(row.context_id) != "covered":
+            states[row.context_id] = state
+    return states
+
+
+def load_plan_inputs(
+    db: Session, wave: FamilyWave, *, settings: Settings = app_settings
+) -> PlanInputs:
+    """Входы плана волны: применимые неархивные контексты единицы с их материалом; для авто-волны —
+    ещё последние ответы, снимки их кандидатов, нынешние отпечатки запроса, задания этих
+    отпечатков и события правок волны (спека §3.1). Число запросов от числа строк и различных
+    снимков не зависит: по одному на вид данных."""
     unit_filter = (
         CatalogPosition.unit_id.is_(None)
         if wave.unit_id is None
@@ -180,26 +336,316 @@ def plan_wave(db: Session, wave: FamilyWave) -> WavePlan:
         .where(CatalogContext.archived_at.is_(None), unit_filter)
         .order_by(CatalogContext.id)
     ).all()
-    if not rows:
-        return WavePlan((), frozenset())
-    material = load_request_material(db, [row.id for row in rows])
-    applicable = [row for row in rows if row.id in material and is_applicable(material[row.id])]
-    if wave.kind == "revision":
-        return WavePlan(tuple(row.id for row in applicable), frozenset())
-    maybe_pinned = [
-        row.id for row in applicable if row.pinned and material[row.id].work_family_id is not None
-    ]
-    answers = _last_answers(db, maybe_pinned)
-    pinned_ids: set[int] = set()
+    material = load_request_material(db, [row.id for row in rows]) if rows else {}
+    materials = {
+        row.id: material[row.id]
+        for row in rows
+        if row.id in material and is_applicable(material[row.id])
+    }
+    kind = "revision" if wave.kind == "revision" else "auto"
+    if kind == "revision" or not materials:
+        return PlanInputs(
+            kind=kind, force_full=bool(wave.force_full), unit_change=False,
+            merge_targets=frozenset(), materials=materials, pinned=frozenset(), last={},
+            snapshots={}, current_hashes={}, current_jobs={},
+        )
+    last = _last_answers(db, list(materials))
+    snapshots = load_snapshots(db, (answer.candidates_hash for answer in last.values()))
+    hasher = RequestHasher(next(iter(materials.values())), settings=settings)
+    current_hashes = {cid: hasher.request_hash(m) for cid, m in materials.items()}
+    unit_change, merge_targets = _edit_facts(db, wave)
+    return PlanInputs(
+        kind=kind,
+        force_full=bool(wave.force_full),
+        unit_change=unit_change,
+        merge_targets=merge_targets,
+        materials=materials,
+        pinned=frozenset(row.id for row in rows if row.pinned and row.id in materials),
+        last=last,
+        snapshots={key: tuple(value) for key, value in snapshots.items()},
+        current_hashes=current_hashes,
+        current_jobs=current_job_states(db, current_hashes),
+    )
+
+
+def _edit_facts(db: Session, wave: FamilyWave) -> tuple[bool, frozenset[int]]:
+    """Из событий правок волны: была ли смена единицы семьи (`family_updated` с полем `unit_id`) и
+    в какие семьи слиты прочие (`into_family_id` событий `family_merged`)."""
+    event_ids = list(wave.edit_event_ids or [])
+    if not event_ids:
+        return False, frozenset()
+    unit_change = False
+    targets: set[int] = set()
+    for event_type, payload in db.execute(
+        sa.select(SemanticEvent.event_type, SemanticEvent.payload).where(
+            SemanticEvent.id.in_(event_ids),
+            SemanticEvent.event_type.in_(("family_updated", "family_merged")),
+        )
+    ):
+        if event_type == "family_updated":
+            unit_change = unit_change or any(
+                item.get("field") == "unit_id" for item in payload.get("changed", [])
+            )
+        elif payload.get("into_family_id") is not None:
+            targets.add(int(payload["into_family_id"]))
+    return unit_change, frozenset(targets)
+
+
+class _Scope:
+    """Разбор входов плана, общий для суженного и полного плана: разница списков и отпечатки
+    «снимок — вид запроса» считаются один раз на снимок (спека §3.2, §3.3 шаг 4)."""
+
+    def __init__(self, inputs: PlanInputs, settings: Settings) -> None:
+        self.inputs = inputs
+        self._settings = settings
+        self._diffs: dict[str, ListDiff] = {}
+        self._hashers: dict[str, RequestHasher] = {}
+
+    def snapshot(self, context_id: int) -> tuple[Mapping, ...] | None:
+        return self.inputs.snapshots.get(self.inputs.last[context_id].candidates_hash)
+
+    def diff(self, context_id: int) -> ListDiff:
+        key = self.inputs.last[context_id].candidates_hash
+        if key not in self._diffs:
+            self._diffs[key] = list_diff(
+                self.inputs.snapshots.get(key, ()), self.inputs.materials[context_id].candidates
+            )
+        return self._diffs[key]
+
+    def touched(self, context_id: int) -> bool:
+        """Задетость по §3.3.1; без снимка — задета (снимка нет — сравнить не с чем)."""
+        material = self.inputs.materials[context_id]
+        snapshot = self.snapshot(context_id)
+        if snapshot is None:
+            return True
+        return touched(
+            self.inputs.last[context_id],
+            material.work_family_id,
+            self.diff(context_id),
+            frozenset(candidate.id for candidate in material.candidates),
+            frozenset(int(entry["id"]) for entry in snapshot),
+        )
+
+    def stale_beyond_list(self, context_id: int) -> bool:
+        """Шаг 4 §3.3: запрос строки, построенный по нынешнему материалу со списком из снимка
+        прошлого ответа, не равен `request_hash` ответа — вход, вид, модель, промпт или параметры
+        изменились не только вместе со списком."""
+        last = self.inputs.last[context_id]
+        snapshot = self.snapshot(context_id)
+        if snapshot is None:
+            return True
+        material = self.inputs.materials[context_id]
+        hasher = self._hashers.get(last.candidates_hash)
+        if hasher is None:
+            seen = tuple(
+                CandidateFamily(
+                    id=int(entry["id"]), title=entry["title"], unit_code=entry.get("unit_code"),
+                    definition=entry["definition"],
+                )
+                for entry in snapshot
+            )
+            hasher = RequestHasher(replace(material, candidates=seen), settings=self._settings)
+            self._hashers[last.candidates_hash] = hasher
+        return hasher.request_hash(material) != last.request_hash
+
+
+def full_plan(inputs: PlanInputs, settings: Settings = app_settings) -> tuple[tuple[int, ...], frozenset[int]]:
+    """Полный план (спека §3.5, правило П6.3): без семьи и незакреплённые — всегда, закреплённые —
+    только задетые. Возвращает спрашиваемые по возрастанию и закреплённые задетые из них. Зовут
+    `plan_roles` для `scope = 'full'` и расширение волны (задача 3 охвата) — правило одно."""
+    scope = _Scope(inputs, settings)
     chosen: list[int] = []
-    for row in applicable:
-        family_id = material[row.id].work_family_id
-        if family_id is None or not row.pinned:
-            chosen.append(row.id)
-        elif pinned_touched(material[row.id], answers.get(row.id), family_id):
-            chosen.append(row.id)
-            pinned_ids.add(row.id)
-    return WavePlan(tuple(chosen), frozenset(pinned_ids))
+    pinned_ids: set[int] = set()
+    for context_id in sorted(inputs.materials):
+        family_id = inputs.materials[context_id].work_family_id
+        if family_id is None or context_id not in inputs.pinned:
+            chosen.append(context_id)
+        elif context_id not in inputs.last or scope.touched(context_id):
+            chosen.append(context_id)
+            pinned_ids.add(context_id)
+    return tuple(chosen), frozenset(pinned_ids)
+
+
+def _full_wave_plan(inputs: PlanInputs, reason: str, settings: Settings) -> WavePlan:
+    context_ids, pinned_ids = full_plan(inputs, settings)
+    return WavePlan(
+        context_ids, pinned_ids, "full", reason, {context_id: "full" for context_id in context_ids}
+    )
+
+
+def plan_roles(inputs: PlanInputs, *, wave_id: int, settings: Settings) -> WavePlan:
+    """Роли строк волны по входам, без базы (спека §3.3, §3.5). Ревизия — все применимые, `full`,
+    `revision`. Авто-волна: `force_full` — `forced`, смена единицы семьи — `unit_change`, иначе
+    суженный план — задетые, кандидаты поиска и контроль, остальные строки `kept`; если они больше
+    `SEMANTIC_WAVE_FULL_SHARE` применимых — полный план с причиной `share`."""
+    if inputs.kind == "revision":
+        context_ids = tuple(sorted(inputs.materials))
+        return WavePlan(
+            context_ids, frozenset(), "full", "revision",
+            {context_id: "full" for context_id in context_ids},
+        )
+    if inputs.force_full:
+        return _full_wave_plan(inputs, "forced", settings)
+    if inputs.unit_change:
+        return _full_wave_plan(inputs, "unit_change", settings)
+
+    scope = _Scope(inputs, settings)
+    frequent = frequent_stems(
+        (material.title for material in inputs.materials.values()),
+        settings.SEMANTIC_WAVE_FREQUENT_STEM_SHARE,
+    )
+    roles: dict[int, Role] = {}
+    rest: list[int] = []
+    for context_id in sorted(inputs.materials):
+        material = inputs.materials[context_id]
+        job = inputs.current_jobs.get(context_id)
+        if job == "covered":
+            continue  # шаг 1: ответ на нынешний запрос покрывает строку
+        if job == "open":
+            roles[context_id] = "touched"
+            continue
+        if material.work_family_id is None or context_id not in inputs.last:
+            roles[context_id] = "touched"  # шаг 2
+            continue
+        if context_id in inputs.pinned:  # шаг 3: закреплённая — только задетая
+            if scope.touched(context_id):
+                roles[context_id] = "touched"
+            continue
+        if scope.stale_beyond_list(context_id) or scope.touched(context_id):  # шаги 4, 5
+            roles[context_id] = "touched"
+        elif is_search(material.title, scope.diff(context_id), frequent):  # шаг 6
+            roles[context_id] = "search"
+        else:
+            rest.append(context_id)  # шаг 7: остаток
+    control = control_sample(
+        rest, wave_id,
+        share=settings.SEMANTIC_WAVE_CONTROL_SHARE,
+        low=settings.SEMANTIC_WAVE_CONTROL_MIN,
+        high=settings.SEMANTIC_WAVE_CONTROL_MAX,
+    )
+    control_edits = {
+        context_id: scope.diff(context_id).edited | inputs.merge_targets for context_id in control
+    }
+    for context_id in control:
+        roles[context_id] = "control"
+    sampled = set(control)
+    kept = {
+        context_id: inputs.current_hashes[context_id]
+        for context_id in rest
+        if context_id not in sampled
+    }
+    # Доля сравнивается с запасом на плавающую запятую: ровно 60 % остаётся суженной волной.
+    if len(roles) > round(settings.SEMANTIC_WAVE_FULL_SHARE * len(inputs.materials), 9):
+        return _full_wave_plan(inputs, "share", settings)
+    context_ids = tuple(sorted(roles))
+    return WavePlan(
+        context_ids,
+        frozenset(
+            context_id
+            for context_id in context_ids
+            if context_id in inputs.pinned and inputs.materials[context_id].work_family_id is not None
+        ),
+        "narrow", None, roles, kept, control_edits,
+    )
+
+
+def plan_wave(db: Session, wave: FamilyWave, *, settings: Settings = app_settings) -> WavePlan:
+    """План волны: роли применимых неархивных контекстов единицы (спека охвата §3). Ревизия берёт
+    все применимые."""
+    return plan_roles(
+        load_plan_inputs(db, wave, settings=settings),
+        wave_id=wave.id if wave.id is not None else 0,
+        settings=settings,
+    )
+
+
+# ---------------------------------------------------------------------------
+#  Расширение суженной волны (спека охвата §4.1-§4.2)
+# ---------------------------------------------------------------------------
+
+def expansion_signal(db: Session, wave: FamilyWave, *, confidence: Decimal) -> int | None:
+    """Первая по `id` подсказка-сигнал волны (спека охвата §4.1) или `None`: подсказка, чья попытка
+    несёт `wave_id` волны, по контексту с ролью `control`, у которой `answered_family_id` входит в
+    `edited_family_ids` строки, не равен `context_family_id` и уверенность не ниже `confidence`.
+    Сравнивается `answered_family_id` (неизменяемый ответ модели), а не `family_id`, который слияние
+    семей переписывает. Публикация и решение не важны. Один запрос, замков не берёт."""
+    return db.execute(
+        sa.select(FamilySuggestion.id)
+        .join(SemanticJobAttempt, SemanticJobAttempt.id == FamilySuggestion.attempt_id)
+        .join(
+            FamilyWaveMember,
+            sa.and_(
+                FamilyWaveMember.wave_id == wave.id,
+                FamilyWaveMember.context_id == FamilySuggestion.context_id,
+                FamilyWaveMember.role == "control",
+            ),
+        )
+        .where(
+            SemanticJobAttempt.wave_id == wave.id,
+            FamilySuggestion.answered_family_id == sa.any_(FamilyWaveMember.edited_family_ids),
+            FamilySuggestion.answered_family_id.is_distinct_from(FamilySuggestion.context_family_id),
+            FamilySuggestion.confidence >= confidence,
+        )
+        .order_by(FamilySuggestion.id)
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def expand_wave(
+    db: Session,
+    wave: FamilyWave,
+    *,
+    reason: Literal["control", "inherited"],
+    suggestion_id: int | None,
+    source_wave_id: int | None,
+    settings: Settings = app_settings,
+) -> int:
+    """Расширяет суженную волну до полного плана единицы (спека охвата §4.2); волна под замком
+    вызывающего, транзакция его. Полный план — тот же `full_plan`, что у полной волны (правило
+    П6.3 не дублируется). Строки без роли в составе волны получают роль `expanded` (вставка); её же
+    получают ВСЕ бывшие `kept` (обновление с обнулением `request_hash`): у расширенной волны отметок
+    `kept` нет. Строки с любой другой ролью остаются как были. В `deferred_context_ids` идут строки без
+    роли из полного плана и бывшие `kept`, попавшие в него; бывшая `kept`, выпавшая из полного плана
+    (закреплена и не задета после плана), роль получает, но не спрашивается. Закреплённые задетые
+    прибавляются к `pinned_count`. Возвращает число строк, получивших `expanded`."""
+    inputs = load_plan_inputs(db, wave, settings=settings)
+    planned, pinned = full_plan(inputs, settings)
+    roles = dict(
+        db.execute(
+            sa.select(FamilyWaveMember.context_id, FamilyWaveMember.role).where(
+                FamilyWaveMember.wave_id == wave.id
+            )
+        ).all()
+    )
+    fresh = [cid for cid in planned if cid not in roles]
+    revived = [cid for cid, role in roles.items() if role == "kept"]
+    if revived:
+        db.execute(
+            sa.update(FamilyWaveMember)
+            .where(FamilyWaveMember.wave_id == wave.id, FamilyWaveMember.context_id.in_(revived))
+            .values(role="expanded", request_hash=None)
+        )
+    if fresh:
+        db.execute(
+            sa.insert(FamilyWaveMember),
+            [
+                {
+                    "wave_id": wave.id, "context_id": cid, "role": "expanded",
+                    "request_hash": None, "edited_family_ids": None,
+                }
+                for cid in fresh
+            ],
+        )
+    asked = sorted(set(fresh) | (set(revived) & set(planned)))
+    wave.deferred_context_ids = sorted(set(wave.deferred_context_ids or []) | set(asked))
+    wave.pinned_count = (wave.pinned_count or 0) + len(pinned & set(asked))
+    wave.scope = "expanded"
+    wave.expanded_at = sa.func.now()
+    wave.expansion_reason = reason
+    wave.expansion_suggestion_id = suggestion_id
+    wave.expansion_source_wave_id = source_wave_id
+    db.flush()
+    return len(fresh) + len(revived)
 
 
 # ---------------------------------------------------------------------------
@@ -227,7 +673,45 @@ def _begin_wave(db: Session, wave: FamilyWave, plan: WavePlan) -> None:
         setattr(wave, column, value)
     wave.pinned_count = len(plan.pinned_ids)
     wave.deferred_context_ids = list(plan.context_ids)
+    wave.scope = plan.scope
+    wave.scope_reason = (
+        (plan.scope_reason or ("revision" if wave.kind == "revision" else "forced"))
+        if plan.scope == "full"
+        else None
+    )
+    wave.released_count = 0
     db.flush()
+    _write_members(db, wave, plan)
+
+
+def _write_members(db: Session, wave: FamilyWave, plan: WavePlan) -> None:
+    """Состав волны той же транзакцией (спека §2.2, §3.5): роль каждого рассмотренного контекста,
+    у `kept` — нынешний отпечаток запроса, у `control` — правленые семьи. Замков контекстов не
+    берёт: у `family_wave_members.context_id` нет внешнего ключа (сцена 31)."""
+    roles = dict(plan.roles)
+    if not roles and plan.scope == "full":
+        roles = {context_id: "full" for context_id in plan.context_ids}
+    rows = [
+        {
+            "wave_id": wave.id,
+            "context_id": context_id,
+            "role": role,
+            "request_hash": None,
+            "edited_family_ids": (
+                sorted(plan.control_edits.get(context_id, ())) if role == "control" else None
+            ),
+        }
+        for context_id, role in roles.items()
+    ]
+    rows.extend(
+        {
+            "wave_id": wave.id, "context_id": context_id, "role": "kept",
+            "request_hash": request_hash, "edited_family_ids": None,
+        }
+        for context_id, request_hash in plan.kept.items()
+    )
+    if rows:
+        db.execute(sa.insert(FamilyWaveMember), rows)
 
 
 def _attach_jobs(db: Session, wave: FamilyWave, jobs: list[SemanticJob]) -> None:
@@ -307,23 +791,182 @@ def _newer_owner_ids(db: Session, wave: FamilyWave, owner_ids: set[int]) -> set[
     }
 
 
+def _receiving_waves(db: Session, wave: FamilyWave, context_ids: set[int]) -> dict[int, int]:
+    """Соответствие «контекст -> принявшая волна» (спека охвата §4.3): по единице контекста - самая
+    новая волна по паре `(started_at, id)`, ждущая новее любой идущей (порядок `_handed_over`).
+    Контекст, у единицы которого принявшей нет, в соответствие не попадает."""
+    unit_of = dict(
+        db.execute(
+            sa.select(CatalogContext.id, CatalogPosition.unit_id)
+            .join(ContextBucket, ContextBucket.id == CatalogContext.bucket_id)
+            .join(CatalogPosition, CatalogPosition.id == ContextBucket.catalog_position_id)
+            .where(CatalogContext.id.in_(context_ids))
+        ).all()
+    )
+    receiver_of_unit: dict[int | None, int] = {}
+    for unit_id in set(unit_of.values()):
+        rows = db.execute(
+            sa.select(FamilyWave.id, FamilyWave.status, FamilyWave.started_at).where(
+                FamilyWave.unit_id.is_not_distinct_from(unit_id),
+                sa.or_(
+                    FamilyWave.status == "waiting",
+                    sa.and_(
+                        FamilyWave.status == "running",
+                        sa.tuple_(FamilyWave.started_at, FamilyWave.id)
+                        > sa.tuple_(sa.literal(wave.started_at), sa.literal(wave.id)),
+                    ),
+                ),
+            )
+        ).all()
+        waiting = [row.id for row in rows if row.status == "waiting"]
+        if waiting:
+            receiver_of_unit[unit_id] = max(waiting)
+        elif rows:
+            receiver_of_unit[unit_id] = max(rows, key=lambda row: (row.started_at, row.id)).id
+    return {
+        context_id: receiver_of_unit[unit_id]
+        for context_id, unit_id in unit_of.items()
+        if unit_id in receiver_of_unit
+    }
+
+
+def _release_handed(db: Session, wave: FamilyWave, handed: set[int]) -> set[int]:
+    """Отданные строки; возвращает те, чья передача СОСТОЯЛАСЬ, - только они считаются в
+    `released_count`. Отдающая не расширенная и без `force_full` отдаёт все без замков. Расширенная
+    или принудительно полная переносит полноту принявшей (спека охвата §4.3): принявшие берутся
+    замком `SKIP LOCKED` (замков заданий уже нет: до сверки или после отката точки сохранения) по
+    возрастанию `id`, статус читается заново: ждущая получает `force_full`, идущая суженная
+    расширяется как `inherited`, полная и расширенная остаются. Принявшая завершилась (`done`),
+    занята чужим замком или не найдена - передача не состоялась, строки остаются у отдающей
+    (`launch_deferred` держит их в списке и доисполнит на следующем тике)."""
+    if not handed:
+        return set()
+    if wave.scope != "expanded" and not wave.force_full:
+        released = set(handed)
+    else:
+        receiver_of = _receiving_waves(db, wave, handed)
+        accepted: set[int] = set()
+        if receiver_of:
+            receivers = db.execute(
+                sa.select(FamilyWave)
+                .where(FamilyWave.id.in_(set(receiver_of.values())))
+                .order_by(FamilyWave.id)
+                .with_for_update(key_share=True, skip_locked=True)
+                .execution_options(populate_existing=True)
+            ).scalars()
+            for receiver in receivers:
+                if receiver.status == "waiting":
+                    receiver.force_full = True
+                elif receiver.status == "running":
+                    if receiver.scope == "narrow":
+                        expand_wave(
+                            db, receiver, reason="inherited", suggestion_id=None,
+                            source_wave_id=wave.id,
+                        )
+                else:
+                    continue
+                accepted.add(receiver.id)
+        released = {cid for cid, rid in receiver_of.items() if rid in accepted}
+    wave.released_count = (wave.released_count or 0) + len(released)
+    db.flush()
+    return released
+
+
+def _release_rows(wave: FamilyWave, context_ids: Iterable[int]) -> None:
+    """Строки ревизии, снятые сверкой отпечатков, считаются в `released_count` (спека охвата §5)."""
+    wave.released_count = (wave.released_count or 0) + len(set(context_ids))
+
+
+def _changed_since_approval(db: Session, wave: FamilyWave, context_ids: list[int]) -> set[int]:
+    """Строки ревизии до сверки: нынешний отпечаток запроса (`UnitHashes`, без рендера списка семей
+    на каждую строку) не равен записанному `hash` или записи нет. Неприменимый контекст отпечатка не
+    имеет и остаётся сверке (она уберёт его из списка без исхода). Ничего не пишет."""
+    from services.family_change import UnitHashes  # цикл импорта через work_families
+
+    approved = wave.approved_hashes or {}
+    materials = load_request_material(db, context_ids)
+    hashes = UnitHashes(db, settings=app_settings)
+    changed: set[int] = set()
+    for context_id in context_ids:
+        material = materials.get(context_id)
+        if material is None or not is_applicable(material):
+            continue
+        entry = approved.get(str(context_id))
+        if entry is None or entry["hash"] != hashes.request_hash(material):
+            changed.add(context_id)
+    return changed
+
+
+def _revision_violations(
+    wave: FamilyWave, context_ids: list[int], report, outcome: LaunchOutcome
+) -> set[int]:
+    """Строки ревизии, нарушившие разрешения, по итогам сверки (спека охвата §5). Отпечаток, который
+    посчитала сама сверка, сверяется с `hash` строки ДО любого исхода: поставлено, присоединено,
+    задание держит более новая волна, «отвечено», ошибка, отказ — расхождение или отсутствие записи
+    снимает строку при каком угодно исходе. При совпадении отпечатка поставленное (созданное или
+    оживлённое) допустимо только при `paid`; присоединение — по `hash`; прочие исходы денег не стоят."""
+    approved = wave.approved_hashes or {}
+    asked = {context_id for context_id, _hash in outcome.asked_pairs}
+    violations: set[int] = set()
+    for context_id in context_ids:
+        current = report.suggestion_request_hashes.get(context_id)
+        if current is None:
+            continue  # неприменим, архивен или исчез: исхода нет
+        entry = approved.get(str(context_id))
+        if entry is None or entry["hash"] != current or (context_id in asked and not entry["paid"]):
+            violations.add(context_id)
+    return violations
+
+
+def _prune_approved(wave: FamilyWave) -> None:
+    """Разрешения хранятся только за строками, оставшимися в отложенных."""
+    if wave.approved_hashes is None:
+        return
+    keep = {str(context_id) for context_id in wave.deferred_context_ids or ()}
+    wave.approved_hashes = {
+        key: entry for key, entry in wave.approved_hashes.items() if key in keep
+    }
+
+
 def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> LaunchOutcome:
     """Доисполняет `deferred_context_ids` волны (волна `running` под `FOR NO KEY UPDATE` у вызывающего):
     сверка только подсказок с замком живых заданий текущего отпечатка, исход по заданию,
     взятому под замок (§6.2, шаг 3). Найденное задание — `attached`, созданное или оживлённое —
     `asked`, `done`/`error`/`declined` — пропуски; неприменимый или архивный контекст уходит из
     списка без исхода, занятый другой транзакцией остаётся. Исходы прибавляются к сохранённым;
-    при `planned = 0` и пустом списке волна — `done`."""
+    при `planned = 0` и пустом списке волна — `done`.
+
+    Ревизия (`kind = 'revision'`, спека охвата §5) сверяет отпечатки вместо передачи новой волне:
+    до сверки строка, чей нынешний отпечаток не равен `approved_hashes[..].hash`, снимается
+    (`released_count`), после сверки (в том же SAVEPOINT) снимаются строки с расхождением отпечатка
+    сверки при любом исходе и с постановкой без `paid`, а вся сверка откатывается к точке.
+
+    Сверка берёт свои замки без ожидания: занятое задание прерывает круг до записей, его строки
+    ждут следующего прохода, замок живого задания не ожидается.
+
+    Строки, отданные новой волне, но не переданные (принявшая завершилась или занята, спека охвата
+    §4.3), и строки, занятые другой транзакцией, остаются в `deferred_context_ids` (`held`), в сверку
+    этого вызова не идут и не дают волне стать `done`. Задание строки, которое держит более новая
+    волна и живо, считается снятием строки."""
     pending = sorted(set(wave.deferred_context_ids))
+    held: set[int] = set()
     outcome = LaunchOutcome(pinned=wave.pinned_count or 0)
-    if pending:
+    revision = wave.kind == "revision"
+    if pending and revision:
+        changed = _changed_since_approval(db, wave, pending)
+        if changed:
+            pending = [cid for cid in pending if cid not in changed]
+            wave.deferred_context_ids = pending
+            _release_rows(wave, changed)
+    elif pending:
         # Передача новой волне (§6.2, шаг 5; ревизии не касается): контекст, чья нынешняя единица
         # имеет более новую волну (ждущую или начатую позже), уходит из списка без исхода, иначе
         # сверка поставила бы задание по свежему отпечатку раньше тихого окна новой волны.
-        handed = _handed_over(db, wave, pending) if wave.kind != "revision" else set()
+        handed = _handed_over(db, wave, pending)
         if handed:
             pending = [cid for cid in pending if cid not in handed]
-            wave.deferred_context_ids = pending
+            held |= handed - _release_handed(db, wave, handed)
+            wave.deferred_context_ids = sorted(set(pending) | held)
     while pending:
         # Сверка и разбор - в SAVEPOINT: правка справочника коммитит изменение списка семей и
         # ждущую волну одной транзакцией, поэтому если повторная проверка передачи (следующий
@@ -332,23 +975,50 @@ def launch_deferred(db: Session, wave: FamilyWave, *, source: str = "wave") -> L
         # этой волны; если видит - записи сверки по контексту откатываются до коммита, и захват
         # их не увидит. Каждый круг строго сужает список, цикл конечен. Откат к SAVEPOINT
         # снимает и замки, взятые внутри (строчные и advisory); следующий круг берёт их заново
-        # в том же порядке.
+        # в том же порядке. У ревизии то же самое по отпечаткам: сверка пишет не только новые
+        # задания, но и отмены старых и повторную публикацию готовой подсказки текущего запроса,
+        # поэтому при любом нарушении откатывается ВСЯ сверка, не одна строка.
         savepoint = db.begin_nested()
-        report = reconcile_semantic_jobs(
-            db, pending, cap=NO_CAP, source=source,
-            kinds=frozenset({SemanticJobKind.family_suggestion}),
-            lock_current_suggestions=True,
-        )
+        # Сверка берёт свои замки без ожидания: занятое другой транзакцией задание прерывает круг
+        # до записей (`JobsBusy`), его строки ждут следующего прохода.
+        try:
+            report = reconcile_semantic_jobs(
+                db, pending, cap=NO_CAP, source=source,
+                kinds=frozenset({SemanticJobKind.family_suggestion}),
+                lock_current_suggestions=True,
+                skip_locked_jobs=True,
+            )
+        except JobsBusy as busy:
+            savepoint.rollback()
+            busy_here = busy.context_ids & set(pending)
+            if not busy_here:
+                raise  # занятое задание не из наших строк: иначе цикл не сужался бы
+            pending = [cid for cid in pending if cid not in busy_here]
+            held |= busy_here
+            outcome = LaunchOutcome(pinned=wave.pinned_count or 0)
+            wave.deferred_context_ids = sorted(set(pending) | held)
+            continue
         outcome, remaining = _classify(db, wave, pending, report)
-        handed = _handed_over(db, wave, pending) if wave.kind != "revision" else set()
-        if not handed:
+        dropped = (
+            _revision_violations(wave, pending, report, outcome)
+            if revision
+            else _handed_over(db, wave, pending)
+        )
+        if not dropped:
             savepoint.commit()
-            wave.deferred_context_ids = remaining
+            wave.deferred_context_ids = sorted(set(remaining) | held)
+            wave.released_count = (wave.released_count or 0) + len(outcome.handed_live)
             break
         savepoint.rollback()  # сессия сбрасывает состояние объектов; `wave` перечитается
-        pending = [cid for cid in pending if cid not in handed]
+        pending = [cid for cid in pending if cid not in dropped]
         outcome = LaunchOutcome(pinned=wave.pinned_count or 0)
-        wave.deferred_context_ids = pending
+        if revision:
+            _release_rows(wave, dropped)
+        else:
+            held |= dropped - _release_handed(db, wave, dropped)
+        wave.deferred_context_ids = sorted(set(pending) | held)
+    if revision:
+        _prune_approved(wave)
     wave.asked_count += outcome.asked
     wave.attached_count += outcome.attached
     wave.skipped_answered += outcome.skipped_answered
@@ -386,6 +1056,7 @@ def _classify(db: Session, wave: FamilyWave, context_ids: list[int], report):
     attached: list[SemanticJob] = []
     answered = errors = declined = 0
     remaining: list[int] = []
+    handed_live: set[int] = set()
     for context_id in context_ids:
         if context_id not in hashes:
             continue  # неприменим, архивен или исчез: исхода нет
@@ -397,7 +1068,11 @@ def _classify(db: Session, wave: FamilyWave, context_ids: list[int], report):
             and job.wave_id in newer_owners
             and job.wave_generation == job.retry_generation
         ):
-            continue  # задание держит более новая волна: владелец и попытки остаются за ней
+            # задание держит более новая волна: владелец и попытки остаются за ней; живое
+            # задание считается снятием строки (иначе ревизия потеряла бы её без следа)
+            if job.status in (SemanticJobStatus.pending.value, SemanticJobStatus.running.value):
+                handed_live.add(context_id)
+            continue
         elif job.id in report.suggestion_enqueued_ids:
             asked.append(job)
         elif job.status in (
@@ -423,6 +1098,7 @@ def _classify(db: Session, wave: FamilyWave, context_ids: list[int], report):
             asked=len(asked), attached=len(attached), pinned=wave.pinned_count or 0,
             skipped_answered=answered, skipped_error=errors, skipped_declined=declined,
             asked_pairs=frozenset((job.context_id, job.request_hash) for job in asked),
+            handed_live=frozenset(handed_live),
         ),
         remaining,
     )
@@ -537,14 +1213,60 @@ def _running_wave_ids(session_factory: Callable[[], Session]) -> list[int]:
         return ids
 
 
-def _finish_one(session_factory: Callable[[], Session], wave_id: int, thresholds) -> bool:
-    """Одна волна `running` в своей транзакции: доисполняет непустой `deferred_context_ids`
-    (`launch_deferred`), затем `done`, если список пуст, у волны нет заданий её поколения в
-    `pending` / `running` и нет её недоприменённых ответов. `privacy_hold` и `error` не держат.
-    Замок строки - `FOR NO KEY UPDATE SKIP LOCKED`: вставка попытки волны берёт `KEY SHARE`, и с
-    `FOR UPDATE` захват задания и завершение ждали бы друг друга."""
+def _wave_is_held(db: Session, wave: FamilyWave, thresholds) -> bool:
+    """Шаг (2) тика (спека охвата §4.1): держит ли что-то волну - непустой список, задание её
+    поколения в `pending` / `running` или её недоприменённый ответ. `privacy_hold` и `error` не
+    держат. Отдельная функция: между сигналом и этой проверкой последний ответ контроля может
+    закоммититься (сцена 26), и тест вставляет барьер именно сюда."""
     from services.family_change import unapplied_suggestion_ids  # цикл импорта через work_families
 
+    return bool(
+        wave.deferred_context_ids
+        or db.execute(
+            sa.select(SemanticJob.id)
+            .where(
+                SemanticJob.wave_id == wave.id,
+                SemanticJob.retry_generation == SemanticJob.wave_generation,
+                SemanticJob.status.in_(
+                    (SemanticJobStatus.pending.value, SemanticJobStatus.running.value)
+                ),
+            )
+            .limit(1)
+        ).first()
+        is not None
+        or unapplied_suggestion_ids(db, thresholds, wave_id=wave.id)
+    )
+
+
+def _expand_on_signal(db: Session, wave: FamilyWave, settings: Settings) -> bool:
+    """Суженная волна с сигналом контроля расширяется и доисполняет остаток (спека охвата §4.1-§4.2);
+    повторно и у `full` / `expanded` сигнал не проверяется. Возвращает `True`, если расширилась."""
+    if wave.scope != "narrow":
+        return False
+    suggestion_id = expansion_signal(
+        db, wave, confidence=Decimal(str(settings.SEMANTIC_WAVE_EXPAND_CONFIDENCE))
+    )
+    if suggestion_id is None:
+        return False
+    expand_wave(
+        db, wave, reason="control", suggestion_id=suggestion_id, source_wave_id=None,
+        settings=settings,
+    )
+    launch_deferred(db, wave, source="wave")
+    return True
+
+
+def _finish_one(
+    session_factory: Callable[[], Session], wave_id: int, thresholds,
+    settings: Settings = app_settings,
+) -> bool:
+    """Одна волна `running` в своей транзакции: доисполняет непустой `deferred_context_ids`
+    (`launch_deferred`), затем (спека охвата §4.1): (1) сигнал контроля - есть, суженная волна
+    расширяется и доисполняется; (2) «держит ли что-то волну»; (3) если не держит - сигнал ещё раз
+    (последний ответ контроля мог закоммититься между (1) и (2)), и только без него - `done`.
+    `privacy_hold` и `error` не держат. Замок строки - `FOR NO KEY UPDATE SKIP LOCKED`: вставка
+    попытки волны берёт `KEY SHARE`, и с `FOR UPDATE` захват задания и завершение ждали бы друг
+    друга."""
     with session_factory() as db:
         wave = db.execute(
             sa.select(FamilyWave)
@@ -558,26 +1280,15 @@ def _finish_one(session_factory: Callable[[], Session], wave_id: int, thresholds
         if wave.deferred_context_ids:
             launch_deferred(db, wave, source="wave")
         if wave.status != "done":
-            held = (
-                wave.deferred_context_ids
-                or db.execute(
-                    sa.select(SemanticJob.id)
-                    .where(
-                        SemanticJob.wave_id == wave.id,
-                        SemanticJob.retry_generation == SemanticJob.wave_generation,
-                        SemanticJob.status.in_(
-                            (SemanticJobStatus.pending.value, SemanticJobStatus.running.value)
-                        ),
-                    )
-                    .limit(1)
-                ).first()
-                is not None
-                or unapplied_suggestion_ids(db, thresholds, wave_id=wave.id)
-            )
-            if held:
+            changed = _expand_on_signal(db, wave, settings) or changed  # шаг (1)
+            if _wave_is_held(db, wave, thresholds):  # шаг (2)
                 db.commit()
                 if changed:
                     status_cache.invalidate()
+                return False
+            if _expand_on_signal(db, wave, settings):  # шаг (3)
+                db.commit()
+                status_cache.invalidate()
                 return False
             wave.status = "done"
             wave.finished_at = sa.func.now()
@@ -595,7 +1306,7 @@ def finish_waves(session_factory: Callable[[], Session], *, settings: Settings) 
     finished = 0
     for wave_id in _running_wave_ids(session_factory):
         try:
-            if _finish_one(session_factory, wave_id, thresholds):
+            if _finish_one(session_factory, wave_id, thresholds, settings):
                 finished += 1
         except Exception:
             logger.exception("завершение волны %s не удалось", wave_id)
@@ -673,6 +1384,23 @@ class WaveCounts(TypedDict):
     held: int
 
 
+class WaveComposition(TypedDict):
+    touched: int
+    search: int
+    control: int
+    full: int
+    expanded: int
+    kept: int
+
+
+class WaveExpansion(TypedDict):
+    reason: Literal["control", "inherited"]
+    at: str
+    family_id: int | None
+    family_title: str | None
+    source_wave_id: int | None
+
+
 class WaveInfo(TypedDict):
     wave_id: int
     unit_id: int | None
@@ -686,6 +1414,11 @@ class WaveInfo(TypedDict):
     planned: int | None
     answered: int
     counts: WaveCounts
+    scope: Literal["narrow", "full", "expanded"] | None
+    scope_reason: Literal["revision", "share", "unit_change", "forced", "policy1"] | None
+    composition: WaveComposition | None
+    expansion: WaveExpansion | None
+    released: int
 
 
 class WaveEdit(TypedDict):
@@ -792,7 +1525,7 @@ def wave_counts(
 
 def _count_answers(db: Session, wave_ids: list[int], result: dict[int, WaveCounts]) -> None:
     from crud.semantic_queue import _verdicts  # цикл импорта: статус очереди зовёт сводку волн
-    from services.family_change import UnitHashes, thresholds_from, unapplied_suggestion_ids
+    from services.family_change import UnitHashes, thresholds_from, unapplied_by_wave
 
     rows = db.execute(
         sa.select(
@@ -829,8 +1562,11 @@ def _count_answers(db: Session, wave_ids: list[int], result: dict[int, WaveCount
         materials = load_request_material(db, {row.context_id for row in open_rows})
         verdicts = _verdicts(db, open_rows, materials, UnitHashes(db, settings=app_settings))
         thresholds = thresholds_from(app_settings)
-        for wave_id in {row.wave_id for row in open_rows if row.family_id is not None}:
-            unapplied[wave_id] = set(unapplied_suggestion_ids(db, thresholds, wave_id=wave_id))
+        wanted = sorted({row.wave_id for row in open_rows if row.family_id is not None})
+        unapplied = {
+            wave_id: set(ids)
+            for wave_id, ids in unapplied_by_wave(db, thresholds, wave_ids=wanted).items()
+        }
     rule_decisions = ("auto_accepted", "auto_pending")
     for row in rows:
         counts = result[row.wave_id]
@@ -877,6 +1613,35 @@ def _budget_blocks(db: Session, now: datetime) -> bool:
     return spent_last_24h(db, now=now) >= app_settings.SEMANTIC_DAILY_BUDGET_USD
 
 
+def kept_marks(db: Session, current_hashes: Mapping[int, str]) -> set[int]:
+    """Контексты с действующей отметкой «оставлена волной» (спека охвата §2.2): последняя строка
+    контекста в `family_wave_members` по порядку начала волны `(started_at DESC, id DESC)` (не по
+    `wave_id`: ревизия с большим `id` может стартовать раньше ждущей волны) имеет роль `kept` и её
+    `request_hash` равен нынешнему отпечатку строки (`current_hashes`: контекст -> отпечаток). Одно
+    чтение на весь набор (`DISTINCT ON`); число запросов от числа контекстов не зависит."""
+    if not current_hashes:
+        return set()
+    rows = db.execute(
+        sa.select(
+            FamilyWaveMember.context_id, FamilyWaveMember.role, FamilyWaveMember.request_hash
+        )
+        .join(FamilyWave, FamilyWave.id == FamilyWaveMember.wave_id)
+        .where(
+            FamilyWaveMember.context_id.in_(list(current_hashes)),
+            FamilyWave.started_at.is_not(None),
+        )
+        .distinct(FamilyWaveMember.context_id)
+        .order_by(
+            FamilyWaveMember.context_id, FamilyWave.started_at.desc(), FamilyWave.id.desc()
+        )
+    )
+    return {
+        context_id
+        for context_id, role, request_hash in rows
+        if role == "kept" and request_hash == current_hashes[context_id]
+    }
+
+
 def _unit_codes(db: Session, waves: Sequence[FamilyWave]) -> dict[int, str]:
     unit_ids = {wave.unit_id for wave in waves if wave.unit_id is not None}
     if not unit_ids:
@@ -888,11 +1653,63 @@ def _unit_codes(db: Session, waves: Sequence[FamilyWave]) -> dict[int, str]:
     )
 
 
+def _compositions(db: Session, wave_ids: Sequence[int]) -> dict[int, WaveComposition]:
+    """Состав волн по ролям строк - один сгруппированный запрос на все показанные волны (§7.1)."""
+    result = {
+        wave_id: WaveComposition(touched=0, search=0, control=0, full=0, expanded=0, kept=0)
+        for wave_id in wave_ids
+    }
+    if not result:
+        return result
+    for wave_id, role, count in db.execute(
+        sa.select(FamilyWaveMember.wave_id, FamilyWaveMember.role, sa.func.count())
+        .where(FamilyWaveMember.wave_id.in_(list(result)))
+        .group_by(FamilyWaveMember.wave_id, FamilyWaveMember.role)
+    ):
+        result[wave_id][role] = count
+    return result
+
+
+def _expansions(db: Session, waves: Sequence[FamilyWave]) -> dict[int, WaveExpansion]:
+    """Расширение расширенных волн (§7.1): семья - `answered_family_id` подсказки-сигнала
+    (неизменяемый ответ модели; слитая семья читается по `id` как архивная), у `inherited` её нет.
+    Подсказка и название семьи - одним запросом на все волны."""
+    expanded = [wave for wave in waves if wave.scope == "expanded"]
+    if not expanded:
+        return {}
+    signal_ids = [w.expansion_suggestion_id for w in expanded if w.expansion_suggestion_id]
+    families: dict[int, tuple[int | None, str | None]] = {}
+    if signal_ids:
+        families = {
+            suggestion_id: (family_id, title)
+            for suggestion_id, family_id, title in db.execute(
+                sa.select(
+                    FamilySuggestion.id, FamilySuggestion.answered_family_id, WorkFamily.title
+                )
+                .outerjoin(WorkFamily, WorkFamily.id == FamilySuggestion.answered_family_id)
+                .where(FamilySuggestion.id.in_(signal_ids))
+            )
+        }
+    result: dict[int, WaveExpansion] = {}
+    for wave in expanded:
+        family_id, title = families.get(wave.expansion_suggestion_id, (None, None))
+        result[wave.id] = WaveExpansion(
+            reason=wave.expansion_reason,
+            at=wave.expanded_at.isoformat(),
+            family_id=family_id,
+            family_title=title,
+            source_wave_id=wave.expansion_source_wave_id,
+        )
+    return result
+
+
 def _infos(
     db: Session, waves: Sequence[FamilyWave], *, now: datetime
 ) -> list[WaveInfo]:
     counts = wave_counts(db, waves, now=now)
     codes = _unit_codes(db, waves)
+    compositions = _compositions(db, [wave.id for wave in waves if wave.scope is not None])
+    expansions = _expansions(db, waves)
     infos: list[WaveInfo] = []
     for wave in waves:
         state = wave.status
@@ -912,35 +1729,48 @@ def _infos(
                 planned=wave.planned_count,
                 answered=counts[wave.id]["checked"],
                 counts=counts[wave.id],
+                scope=wave.scope,
+                scope_reason=wave.scope_reason,
+                composition=compositions.get(wave.id),
+                expansion=expansions.get(wave.id),
+                released=wave.released_count or 0,
             )
         )
     return infos
 
 
 def wave_infos(db: Session, *, now: datetime) -> list[WaveInfo]:
-    """Волны для шапки (§6.4): по каждой единице (и по контекстам без единицы) все незавершённые
-    (`waiting`, `running`, в том числе `budget`); последняя `done` - только если незавершённых у
-    единицы нет и она завершилась за последние семь дней. Отменённые не показываются. Порядок:
-    по единице, внутри - идущая раньше ждущей. `budget` - `running` при действующей паузе по
-    времени или исчерпанном суточном бюджете и заданиях волны в `pending`."""
+    """Волны для шапки (§6.4, охвата §7.2): по каждой единице (и по контекстам без единицы) все
+    незавершённые (`waiting`, `running`, в том числе `budget`); последняя `done` - только если
+    незавершённых у единицы нет и она завершилась за последние `WAVE_VISIBLE_DAYS` дней. Отбор -
+    в SQL (две выборки: открытые и `DISTINCT ON` по ключу единицы), вся история в память не
+    читается. Отменённые не показываются. Порядок: по единице, внутри - идущая раньше ждущей.
+    `budget` - `running` при действующей паузе по времени или исчерпанном суточном бюджете и
+    заданиях волны в `pending`."""
     unit_key = sa.func.coalesce(FamilyWave.unit_id, sa.literal_column("-1"))
-    rows = db.execute(
+    open_status = ("waiting", "running")
+    open_waves = list(
+        db.execute(sa.select(FamilyWave).where(FamilyWave.status.in_(open_status))).scalars()
+    )
+    cutoff = now - timedelta(days=WAVE_VISIBLE_DAYS)
+    other = aliased(FamilyWave)  # без автокорреляции с внешней выборкой
+    open_units = sa.select(sa.func.coalesce(other.unit_id, sa.literal_column("-1"))).where(
+        other.status.in_(open_status)
+    )
+    last_done = db.execute(
         sa.select(FamilyWave)
-        .where(FamilyWave.status != "cancelled")
+        .where(
+            FamilyWave.status == "done",
+            FamilyWave.finished_at >= cutoff,
+            unit_key.not_in(open_units),
+        )
+        .distinct(unit_key)
         .order_by(unit_key, FamilyWave.id.desc())
     ).scalars().all()
-    cutoff = now - timedelta(days=WAVE_VISIBLE_DAYS)
-    by_unit: dict[int, list[FamilyWave]] = {}
-    for wave in rows:
-        by_unit.setdefault(-1 if wave.unit_id is None else wave.unit_id, []).append(wave)
-    shown: list[FamilyWave] = []
-    for key in sorted(by_unit):
-        waves = by_unit[key]
-        open_waves = [w for w in waves if w.status != "done"]
-        if open_waves:
-            shown.extend(sorted(open_waves, key=lambda w: (w.status != "running", w.id)))
-        elif waves[0].finished_at >= cutoff:
-            shown.append(waves[0])
+    shown = sorted(
+        [*open_waves, *last_done],
+        key=lambda w: (-1 if w.unit_id is None else w.unit_id, w.status != "running", w.id),
+    )
     return _infos(db, shown, now=now)
 
 

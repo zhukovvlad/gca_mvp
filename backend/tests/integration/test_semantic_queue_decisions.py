@@ -77,6 +77,7 @@ from services.semantic_request import load_request_material, render_context_requ
 from services.semantic_worker import claim_next
 from services.work_families import WorkFamilyError, activate_family, create_family
 from tests.factories import seed_category_id
+from tests.snapshot_helpers import put_snapshot
 
 pytestmark = pytest.mark.integration
 
@@ -199,13 +200,13 @@ def _published(
     """Предложение на ТЕКУЩИЙ отпечаток контекста (по умолчанию опубликованное)."""
     job = _make_job(db, context_id, status="done")
     attempt = _make_attempt(db, job.id)
+    put_snapshot(db, job.candidates_hash)
     suggestion = FamilySuggestion(
         context_id=context_id,
         job_id=job.id,
         attempt_id=attempt.id,
         request_hash=job.request_hash,
         candidates_hash=job.candidates_hash,
-        candidates_snapshot=[],
         family_id=family_id,
         new_family_name=None if family_id else "Новая семья",
         confidence=Decimal("0.9"),
@@ -2075,10 +2076,15 @@ class TestPreviewSnapshotRace:
                 actor_id=scene.user_id,
             )
         elif kind == "unit":
-            confirm_unit_reask(
-                committing_db, unit_id=scene.unit_id, preview_hash=preview.preview_hash,
-                actor_id=scene.user_id,
-            )
+            # Ревизия присоединяла бы задание нового отпечатка; с охватом по смыслу правки
+            # (спека §5) присоединённое с отпечатком не из проверки хэша — 409 и откат.
+            with pytest.raises(DecisionConflict) as raised:
+                confirm_unit_reask(
+                    committing_db, unit_id=scene.unit_id, preview_hash=preview.preview_hash,
+                    actor_id=scene.user_id,
+                )
+            assert raised.value.code == "preview_changed"
+            committing_db.rollback()
         else:
             confirm_config_reask(
                 committing_db, preview_hash=preview.preview_hash, actor_id=scene.user_id

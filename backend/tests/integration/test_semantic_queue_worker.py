@@ -41,6 +41,7 @@ from models import (
     SemanticWorkerState,
 )
 from services.context_routing import route_position
+from services.family_waves import load_snapshots
 from services.semantic_client import (
     ModelResponse,
     PermanentModelError,
@@ -58,6 +59,7 @@ from services.semantic_worker import (
 )
 from services.work_families import activate_family, assign_family, create_family
 from tests.factories import seed_category_id
+from tests.snapshot_helpers import put_snapshot, snapshot_rows
 
 pytestmark = pytest.mark.integration
 
@@ -280,9 +282,10 @@ def _old_published(db, context_id) -> FamilySuggestion:
     )
     db.add(attempt)
     db.flush()
+    put_snapshot(db, "c")
     suggestion = FamilySuggestion(
         context_id=context_id, job_id=old.id, attempt_id=attempt.id, request_hash="old-hash",
-        candidates_hash="c", candidates_snapshot=[], family_id=None, new_family_name="Старая",
+        candidates_hash="c", family_id=None, new_family_name="Старая",
         confidence=Decimal("0.5"), reason="старая", is_published=True,
     )
     db.add(suggestion)
@@ -981,14 +984,16 @@ class TestRecordResultPublication:
         assert suggestion.job_id == job.id and suggestion.attempt_id == claim.attempt_id
         assert suggestion.request_hash == claim.rendered.request_hash
         assert suggestion.candidates_hash == claim.rendered.candidates_hash
-        assert suggestion.candidates_snapshot == [
-            {
-                "id": scene.family.id,
-                "title": "Семья пола",
-                "unit_code": "M2",
-                "definition": "Определение семьи",
-            }
-        ]
+        assert load_snapshots(db_session, [suggestion.candidates_hash]) == {
+            suggestion.candidates_hash: [
+                {
+                    "id": scene.family.id,
+                    "title": "Семья пола",
+                    "unit_code": "M2",
+                    "definition": "Определение семьи",
+                }
+            ]
+        }
 
     def test_new_family_answer_stores_the_name_and_no_family(self, db_session, factories):
         scene = _scene(db_session, factories)
@@ -1003,6 +1008,39 @@ class TestRecordResultPublication:
         (suggestion,) = _suggestions(db_session, scene.context_ids[0])
         assert (suggestion.family_id, suggestion.new_family_name) == (None, "Новая семья")
         assert suggestion.is_published is True
+
+    def test_two_answers_on_one_list_share_one_snapshot_row(self, db_session, factories):
+        scene = _scene(db_session, factories, titles=("Первая", "Вторая"))
+        for _ in scene.context_ids:
+            record_result(
+                db_session, _claim_one(db_session), _response(_answer(scene.family.id)),
+                now=NOW, settings=S,
+            )
+
+        suggestions = [s for cid in scene.context_ids for s in _suggestions(db_session, cid)]
+        assert len(suggestions) == 2
+        assert suggestions[0].candidates_hash == suggestions[1].candidates_hash
+        assert snapshot_rows(db_session) == 1
+
+    def test_a_snapshot_with_a_foreign_hash_is_refused_and_no_suggestion_is_written(
+        self, db_session, factories
+    ):
+        import dataclasses
+
+        scene = _scene(db_session, factories)
+        claim = _claim_one(db_session)
+        broken = dataclasses.replace(
+            claim, rendered=dataclasses.replace(claim.rendered, candidates_hash="0" * 64)
+        )
+
+        with pytest.raises(ValueError):
+            record_result(
+                db_session, broken, _response(_answer(scene.family.id)), now=NOW, settings=S
+            )
+
+        db_session.rollback()
+        assert _suggestions(db_session, scene.context_ids[0]) == []
+        assert snapshot_rows(db_session) == 0
 
     def test_prior_published_suggestion_of_the_context_is_unpublished(self, db_session, factories):
         scene = _scene(db_session, factories)
