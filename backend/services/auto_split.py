@@ -56,6 +56,7 @@ from models import (
     ContextRoutingRule,
     FamilyParameter,
     FamilyParameterSchema,
+    ParameterValueKind,
     PositionItem,
     RoutedBy,
     SchemaStatus,
@@ -93,6 +94,8 @@ from services.semantic_reconcile import (
 )
 from services.semantic_request import RenderedRequest
 from services.split_lineage import Lineage, auto_split_key, lineage_of, part_ids
+from services.split_suspect import dismiss_suspect, suspect_values
+from services.value_filters import assembled_text, resolve_new_value, resolve_several
 from services.variant_answer import ValueItem, ValuesAnswer
 from services.variant_request import (
     VALUES_PROMPT_VERSION,
@@ -106,9 +109,12 @@ from services.work_variants import (
     JobGuard,
     _acquire_domain_locks,
     _is_applicable,
+    _listed_value_id,
     _lock_catalog_row_statement,
     _lock_job_statement,
     _owns,
+    _range_value_id,
+    _schema_error,
     active_main_ordinals,
     apply_values,
     normalize_value,
@@ -634,14 +640,18 @@ def schedule_auto_split(db: Session, *, context_id: int, settings: Settings) -> 
 @dataclass(frozen=True)
 class AutoSplitOutcome:
     """`split` — родословная поделена, `action_id` — запись журнала; `resolved` — после слияния
-    групп осталась одна, значения поставлены, делить не пришлось; `not_split` — ничего не
-    записано, исход назван причиной: `no_rule` (правила хоть одной группы нет),
-    `conflict_persists` (после слияния осталась одна группа, но ответ по ней — конфликт:
-    подсказка остаётся, новое задание не ставится), `same_partition` (разбиение уже такое);
-    `input_changed` — вход изменился после вызова модели (`reason = input_changed`, задание
-    закрыто, корню поставлено задание нынешнего ключа) либо предмет стал неприменим
-    (`reason = not_applicable`); `lost_claim` — задание уже не наше. Три последних ничего не
-    записали."""
+    групп осталась одна, значения поставлены, делить не пришлось (у родословной из нескольких
+    контекстов — слияние в корень, `action_id` — запись `merge_back`); `not_split` — ничего
+    не записано, исход назван причиной: `no_rule` (правила хоть одной группы нет),
+    `conflict_persists` (после слияния осталась одна группа, но ответ по ней — конфликт либо, у
+    родословной из нескольких контекстов, неопределённый: подсказка остаётся, новое задание не
+    ставится), `same_partition` (разбиение уже такое), `value_unresolved` (у родословной из
+    нескольких контекстов ответ группы без значения каталога: `none` или `off_list`),
+    `suspect_not_confirmed` (сверка не подтвердила склейку разделов: значения прежние, при
+    причине запуска `suspect` подсказка снята и записана отметка); `input_changed` — вход
+    изменился после вызова модели (`reason = input_changed`, задание закрыто, корню поставлено
+    задание нынешнего ключа) либо предмет стал неприменим (`reason = not_applicable`);
+    `lost_claim` — задание уже не наше. Три последних ничего не записали."""
 
     status: Literal["split", "resolved", "not_split", "input_changed", "lost_claim"]
     action_id: int | None
@@ -650,6 +660,146 @@ class AutoSplitOutcome:
 
 #: Ответ на запрос одной группы: `{ordinal: ValueItem}` по всем активным параметрам.
 AskGroupValues = Callable[[RenderedRequest], Mapping[int, ValueAnswer]]
+
+#: Вид результата пробы по одному главному параметру: `definite` — ответ разрешился в значение
+#: каталога; `off_list` (значение не из списка закрытого параметра), `none` и `conflict` —
+#: неопределённые (спека разбиения по разделам §5.5, шаг 2).
+ProbeKind = Literal["definite", "off_list", "none", "conflict"]
+
+
+def _probe_item(db: Session, parameter, item: ValueItem, context_id: int) -> ProbeKind:
+    """Вид результата одного ответа тем же путём, что у записи (`apply_values`, шаг 2):
+    `resolve_new_value` для `new`, `resolve_several` для `several`, список и диапазон параметра.
+    Те же ошибки схемы ответа, что у записи."""
+    if item.kind == "value":
+        _listed_value_id(db, parameter_id=parameter.id, text=item.value or "")
+        return "definite"
+    if item.kind == "conflict":
+        return "conflict"
+    if item.kind == "none":
+        return "none"
+    if item.kind == "new":
+        if not normalize_value(item.value or ""):
+            raise _schema_error(
+                "empty_value", f"ordinal {item.ordinal}: значение пусто после нормализации"
+            )
+        text = (item.value or "").strip()
+    else:
+        if not all(normalize_value(part) for part in item.values or ()):
+            raise _schema_error(
+                "empty_value", f"ordinal {item.ordinal}: значение пусто после нормализации"
+            )
+        text = assembled_text(item.combine or "all", item.values or ())
+    if parameter.value_kind == ParameterValueKind.range.value:
+        if item.kind == "new" and _range_value_id(db, parameter_id=parameter.id, text=text) is not None:
+            return "definite"
+        return "off_list"
+    if item.kind == "new":
+        resolved = resolve_new_value(db, parameter_id=parameter.id, text=text, context_id=context_id)
+    else:
+        resolved = resolve_several(
+            db, parameter_id=parameter.id, combine=item.combine or "all",
+            texts=item.values or (), context_id=context_id,
+        )
+    if resolved.action in ("none", "off_list"):
+        return resolved.action
+    return "definite"
+
+
+def _probe_answers(
+    db: Session, *, schema_id: int, context_id: int,
+    answers: Mapping[str, Mapping[int, ValueAnswer]], main: Sequence[int],
+) -> dict[str, dict[int, ProbeKind]]:
+    """Пробное разрешение ответов (спека §5.5, шаг 2): ответ каждой группы по главным
+    параметрам `main` разрешается тем же путём, что у записи, во вложенной точке сохранения,
+    которая откатывается ВСЕГДА, чем бы проба ни кончилась. Проба даёт только вид результата;
+    добавленные значения, записи журнала (`equated`, `composite`, `value_added`), события и
+    повышение версии схемы после отката не остаются. Шаг записи разрешает ответ заново, один раз,
+    с `context_id` итоговой части. `context_id` пробы — корень: он нужен лишь записям пробы.
+
+    Raises:
+        AnswerSchemaError: ответ не согласуется со схемой (значение не из списка, пустое после
+            нормализации) — те же ошибки, что у записи, но до любой записи."""
+    parameters = {
+        row.ordinal: row
+        for row in db.execute(
+            sa.select(FamilyParameter.id, FamilyParameter.ordinal, FamilyParameter.value_kind)
+            .where(FamilyParameter.schema_id == schema_id)
+        ).all()
+    }
+    kinds: dict[str, dict[int, ProbeKind]] = {}
+    savepoint = db.begin_nested()
+    try:
+        for key, given in answers.items():
+            kinds[key] = {
+                ordinal: _probe_item(db, parameters[ordinal], given[ordinal], context_id)
+                for ordinal in main
+            }
+    finally:
+        savepoint.rollback()
+    return kinds
+
+
+def _members_by_context(db: Session, lineage: Lineage) -> dict[int, frozenset[int]]:
+    """Члены каждого контекста родословной."""
+    members: dict[int, set[int]] = {context_id: set() for context_id in lineage.context_ids}
+    for context_id, member_id in db.execute(
+        sa.select(ContextMember.context_id, ContextMember.position_item_id).where(
+            ContextMember.context_id.in_(list(lineage.context_ids))
+        )
+    ):
+        members[context_id].add(member_id)
+    return {context_id: frozenset(ids) for context_id, ids in members.items()}
+
+
+def _protected_values(
+    db: Session, lineage: Lineage, schema_id: int
+) -> dict[int, frozenset[int]]:
+    """Защищённые значения родословной (спека §7): `{context_id: ordinal главных}` — главные
+    параметры, чья строка в контексте — составное значение «из путей», по которому `is_suspect`
+    по путям этого контекста истинно (принятый ответ модели, подозреваемый в склейке разделов).
+    Контексты без таких значений не входят. Отметка «сверка не подтвердила» защиту не снимает."""
+    main = set(active_main_ordinals(db, schema_id))
+    protected: dict[int, frozenset[int]] = {}
+    for context_id in lineage.context_ids:
+        ordinals = frozenset(suspect_values(db, context_id)) & main
+        if ordinals:
+            protected[context_id] = ordinals
+    return protected
+
+
+def _suspect_not_confirmed(
+    protected: Mapping[int, frozenset[int]], members: Mapping[int, frozenset[int]],
+    plan: SplitPlan, kinds: Sequence[Mapping[int, ProbeKind]],
+) -> bool:
+    """Сверка не подтвердила склейку (спека §7): хоть одна группа, в которой есть член контекста
+    с защищённым значением по параметру `p`, ответила по `p` неопределённо. `kinds[i]` — виды
+    результата пробы группы `i` плана."""
+    return any(
+        kinds[index][ordinal] != "definite"
+        for context_id, ordinals in protected.items()
+        for index, group in enumerate(plan.groups)
+        if not members[context_id].isdisjoint(group.member_ids)
+        for ordinal in ordinals
+    )
+
+
+def _dismiss_suspect_hints(db: Session, lineage: Lineage) -> None:
+    """Неподтверждённая сверка при причине запуска `suspect`: у контекстов родословной с
+    подсказкой `'path_suspect'` пишется отметка §3.3 и подсказка снимается. Значения, варианты,
+    контексты и правила не меняются."""
+    hinted = db.execute(
+        sa.select(CatalogContext.id)
+        .where(
+            CatalogContext.id.in_(list(lineage.context_ids)),
+            CatalogContext.variant_split_hint == "path_suspect",
+        )
+        .order_by(CatalogContext.id)
+    ).scalars().all()
+    for context_id in hinted:
+        dismiss_suspect(db, context_id)
+    if hinted:
+        _clear_hint(db, hinted)
 
 
 def _lock_catalog_then_bucket(db: Session, bucket_id: int) -> None:
@@ -945,6 +1095,13 @@ def close_same_partition(
     ).outcome  # type: ignore[return-value]
 
 
+def _finish(db: Session, job: SemanticJob, reason: str) -> AutoSplitOutcome:
+    """Ничего не записано: ключ задания обработан, задание выполнено, исход `not_split`."""
+    _close_job(job, SemanticJobStatus.done)
+    db.flush()
+    return AutoSplitOutcome("not_split", None, reason)
+
+
 def auto_split_context(
     db: Session, *, root_id: int, answers: Mapping[str, Mapping[int, ValueAnswer]],
     level: int | None, guard: JobGuard, settings: Settings | None = None,
@@ -985,21 +1142,47 @@ def auto_split_context(
             )
         by_group.append(given)
 
-    # Группы с одинаковыми значениями главных параметров сливаются (первая остаётся первой).
+    # Пробное разрешение ответов (шаг 2): вид результата каждой группы по главным параметрам;
+    # побочные записи пробы откатываются.
     main = sorted(active_main_ordinals(db, schema_id))
+    kinds = _probe_answers(
+        db, schema_id=schema_id, context_id=root_id,
+        answers={
+            request.request_hash: given for request, given in zip(prepared.requests, by_group, strict=True)
+        },
+        main=main,
+    )
+    group_kinds = [kinds[request.request_hash] for request in prepared.requests]
+
+    # Группы с одинаковыми значениями главных параметров сливаются (первая остаётся первой).
     clusters: dict[tuple, list[int]] = {}
     for index in range(len(plan.groups)):
         key = tuple(_item_key(by_group[index][ordinal]) for ordinal in main)
         clusters.setdefault(key, []).append(index)
     merged = list(clusters.values())
+    members = _members_by_context(db, lineage)
+    several_contexts = len(lineage.context_ids) > 1
+
+    # Защита принятых значений (спека §7), при любой причине запуска.
+    protected = _protected_values(db, lineage, schema_id)
+    if protected and _suspect_not_confirmed(protected, members, plan, group_kinds):
+        if prepared.trigger == "suspect":
+            _dismiss_suspect_hints(db, lineage)
+        return _finish(db, job, "suspect_not_confirmed")
 
     if len(merged) == 1:
-        if len(lineage.context_ids) > 1:
-            # Слияние родословной в корень и защита значений — исходы ответов родословной;
-            # пока одна итоговая группа у неё ничего не меняет.
+        if several_contexts:
+            if any(group_kinds[0][ordinal] != "definite" for ordinal in main):
+                return _finish(db, job, "conflict_persists")
+            records = _lineage_records(db, lineage)
+            action_id = _merge_back(
+                db, root_id=root_id, family_id=family_id, schema_id=schema_id, plan=plan,
+                records=records, answer=_answer_for(by_group[0], active), settings=settings,
+            )
+            job = db.execute(_lock_job_statement(guard.job_id)).scalar_one()
             _close_job(job, SemanticJobStatus.done)
             db.flush()
-            return AutoSplitOutcome("not_split", None, "conflict_persists")
+            return AutoSplitOutcome("resolved", action_id, None)
         _apply_group_values(
             db, context_id=root_id, schema_id=schema_id,
             answer=_answer_for(by_group[0], active), settings=settings,
@@ -1008,13 +1191,24 @@ def auto_split_context(
             # Одна группа с ответом «конфликт»: те же пути дали бы те же группы, повторное
             # задание было бы платным кругом.
             _set_hints(db, cleared=[], kept=[root_id])
-            _close_job(job, SemanticJobStatus.done)
-            db.flush()
-            return AutoSplitOutcome("not_split", None, "conflict_persists")
+            return _finish(db, job, "conflict_persists")
         _set_hints(db, cleared=[root_id], kept=[])
         _close_job(job, SemanticJobStatus.done)
         db.flush()
         return AutoSplitOutcome("resolved", None, None)
+
+    if several_contexts:
+        final = {
+            frozenset(member for index in cluster for member in plan.groups[index].member_ids)
+            for cluster in merged
+        }
+        if final == set(members.values()):
+            return _finish(db, job, "same_partition")
+        if any(
+            group_kinds[index][ordinal] in ("off_list", "none")
+            for cluster in merged for index in cluster for ordinal in main
+        ):
+            return _finish(db, job, "value_unresolved")
 
     records = _lineage_records(db, lineage)
     own_rule_ids = {rule_id for record in records for rule_id in record.payload.get("rule_ids", [])}
@@ -1023,9 +1217,7 @@ def auto_split_context(
     )
     if rules is None:
         logger.info("Родословная %s не делится: для группы нет правила маршрутизации", root_id)
-        _close_job(job, SemanticJobStatus.done)
-        db.flush()
-        return AutoSplitOutcome("not_split", None, "no_rule")
+        return _finish(db, job, "no_rule")
 
     # Очередь сверяется один раз, когда у каждой части уже есть семья и значения её группы:
     # сверка посреди деления увидела бы новую часть без семьи и поставила бы платное
@@ -1151,6 +1343,35 @@ def _mark_undone_by_system(db: Session, records: Sequence[_Record], new_action_i
             )
         )
     db.flush()
+
+
+def _merge_back(
+    db: Session, *, root_id: int, family_id: int, schema_id: int, plan: SplitPlan,
+    records: Sequence[_Record], answer: ValuesAnswer, settings: Settings,
+) -> int:
+    """Слияние родословной в корень (спека §5.5, шаги 4 и 8): деления нет, одна итоговая группа
+    с определённым ответом по всем главным параметрам. Записи родословной отменяются по
+    убыванию `id` (части сливаются в контексты записей, а значит, в корень), корню ставится
+    значение группы, пишется запись `merge_back` (`replaces`, `value_ids`, `members`), и на неё
+    ссылаются отменённые записи. Одна точка сохранения: исключение откатывает всё."""
+    with db.begin_nested(), deferred_reconcile(db):
+        merged_away = _unwind_records(db, records)
+        _apply_group_values(
+            db, context_id=root_id, schema_id=schema_id, answer=answer, settings=settings,
+        )
+        _set_hints(db, cleared=[root_id, *merged_away], kept=[])
+        action_id = record_action(
+            db, kind="merge_back", family_id=family_id, context_id=root_id,
+            payload={
+                "replaces": sorted(record.id for record in records),
+                "value_ids": _value_ids(db, root_id),
+                "members": sorted(
+                    member_id for group in plan.groups for member_id in group.member_ids
+                ),
+            },
+        )
+        _mark_undone_by_system(db, records, action_id)
+    return action_id
 
 
 def _cancel_part_suggestions(db: Session, context_ids: Sequence[int]) -> None:

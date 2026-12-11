@@ -397,12 +397,14 @@ class TestRebuild:
     def test_one_final_group_of_a_lineage_of_several_contexts_writes_nothing(
         self, db_session, factories
     ):
-        # Граница задачи 4: исходы одной итоговой группы у родословной больше одного контекста
-        # (слияние в корень, `merge_back`) — задача 5; до неё — `not_split / conflict_persists`,
-        # прежние части, правила, значения и записи не тронуты.
+        # Одна итоговая группа с неопределённым ответом у родословной больше одного контекста:
+        # `not_split / conflict_persists`, прежние части, правила, значения и записи не тронуты
+        # (определённый ответ - слияние в корень, `test_split_lineage_outcomes`).
         scene = _nested_scene(db_session, factories)
         _arm(db_session, scene)
         run = _prepared(db_session, scene, {"Стены": "стены", "Колонны": "стены"})
+        conflict = {1: auto_split.ValueAnswer(1, "conflict", None, None)}
+        run = (run[0], run[1], {request_hash: conflict for request_hash in run[2]})
         before = _state(db_session)
 
         outcome = _write(db_session, scene, run)

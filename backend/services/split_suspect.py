@@ -101,11 +101,12 @@ def dismissal_hash(paths_hash: str, value_ids: Sequence[int]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def suspect_due(db: Session, context_id: int) -> frozenset[int]:
-    """Номера главных параметров контекста, по которым подсказка подозрения положена сейчас
-    (спека §3.2, правило 2): строка — составное значение с `source = path`, `is_suspect` по
-    путям контекста и частям этого значения истинно, а отметка §3.3 не совпадает с нынешним
-    хэшем. Пусто — подсказки нет."""
+def _suspect_state(
+    db: Session, context_id: int
+) -> tuple[dict[int, int], tuple[str, ...]]:
+    """`({ordinal: value_id}, пути)` — главные параметры контекста, чья строка — составное
+    значение с `source = path` и `is_suspect` по путям контекста и частям этого значения
+    истинно; пути — те, что видит модель. Отметка §3.3 здесь не учитывается."""
     composite = db.execute(
         sa.select(
             FamilyParameter.ordinal, FamilyParameter.schema_id, ContextParameterValue.value_id,
@@ -121,13 +122,13 @@ def suspect_due(db: Session, context_id: int) -> frozenset[int]:
         )
     ).all()
     if not composite:
-        return frozenset()
+        return {}, ()
     material = load_values_material(db, [context_id]).get(context_id)
     if material is None or len(set(material.paths)) < 2:
-        return frozenset()
+        return {}, ()
 
     part = aliased(FamilyParameterValue)
-    due: dict[int, int] = {}
+    suspect: dict[int, int] = {}
     for row in composite:
         if row.schema_id != material.schema_id:
             continue
@@ -138,13 +139,44 @@ def suspect_due(db: Session, context_id: int) -> frozenset[int]:
             .order_by(part.id)
         ).scalars().all()
         if is_suspect(material.paths, parts):
-            due[row.ordinal] = row.value_id
+            suspect[row.ordinal] = row.value_id
+    return suspect, material.paths
+
+
+def suspect_values(db: Session, context_id: int) -> dict[int, int]:
+    """`{ordinal: value_id}` составных значений «из путей» главных параметров контекста, по
+    которым `is_suspect` по путям контекста истинно, — без учёта отметки §3.3. Это
+    «защищённые значения» автоделения (спека §7): принятый ответ модели, подозреваемый в склейке
+    разделов."""
+    return _suspect_state(db, context_id)[0]
+
+
+def suspect_due(db: Session, context_id: int) -> frozenset[int]:
+    """Номера главных параметров контекста, по которым подсказка подозрения положена сейчас
+    (спека §3.2, правило 2): строка — составное значение с `source = path`, `is_suspect` по
+    путям контекста и частям этого значения истинно, а отметка §3.3 не совпадает с нынешним
+    хэшем. Пусто — подсказки нет."""
+    due, paths = _suspect_state(db, context_id)
     if not due:
         return frozenset()
-
     dismissed = db.execute(
         sa.select(CatalogContext.split_suspect_dismissed).where(CatalogContext.id == context_id)
     ).scalar_one()
-    if dismissed == dismissal_hash(paths_hash_of(material.paths), list(due.values())):
+    if dismissed == dismissal_hash(paths_hash_of(paths), list(due.values())):
         return frozenset()
     return frozenset(due)
+
+
+def dismiss_suspect(db: Session, context_id: int) -> None:
+    """Пишет отметку «сверка не подтвердила» (спека §3.3) по нынешним путям и значениям
+    контекста: правило (2) §3.2 молчит, пока они те же. Подозрительных значений нет — ничего не
+    пишет. Подсказку не снимает: это делает вызывающий."""
+    due, paths = _suspect_state(db, context_id)
+    if not due:
+        return
+    db.execute(
+        sa.update(CatalogContext)
+        .where(CatalogContext.id == context_id)
+        .values(split_suspect_dismissed=dismissal_hash(paths_hash_of(paths), list(due.values())))
+    )
+    db.flush()
