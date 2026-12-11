@@ -23,7 +23,6 @@ import sqlalchemy as sa
 
 import services.family_waves as family_waves
 import services.semantic_decisions as decisions
-import services.semantic_reconcile as reconcile_module
 from crud.semantic_queue import _full_pass_dates
 from models import FamilySuggestion, FamilyWave, SemanticJob, SemanticJobAttempt, SemanticJobKind
 from services.family_change import acquire_family_locks
@@ -95,8 +94,11 @@ def _scene(committing_db, committing_factories):
     return scene
 
 
-def _confirm(db, scene):
+def _confirm(db, scene, *, lock_timeout: str | None = None):
     preview = preview_unit_reask(db, unit_id=scene.unit_id)
+    if lock_timeout:
+        # ожидание замка даёт красный тест, а не зависание (действует до коммита)
+        db.execute(sa.text(f"SET LOCAL lock_timeout = '{lock_timeout}'"))
     return confirm_unit_reask(
         db, unit_id=scene.unit_id, preview_hash=preview.preview_hash, actor_id=scene.user.id
     )
@@ -135,9 +137,10 @@ def _before_reconcile(monkeypatch, action):
     return fired
 
 
-def _busy_row_of_the_handler(factory, db, scene, monkeypatch):
+def _busy_row_of_the_handler(factory, db, scene, monkeypatch=None):
     """Строка занята обработчиком: живое задание текущего отпечатка, его строку держит чужая
-    транзакция, а подтверждение (при выключенном `_lock_jobs`) её пропускает."""
+    транзакция, а штатное подтверждение (замок сверки не подменён) её пропускает пробным замком
+    без ожидания; `lock_timeout` превращает ожидание в ошибку."""
     job = _make_job(db, scene.context, status="pending", unit_id=scene.unit_id)
     db.commit()
     holder = factory()
@@ -145,9 +148,7 @@ def _busy_row_of_the_handler(factory, db, scene, monkeypatch):
         holder.execute(
             sa.select(SemanticJob.id).where(SemanticJob.id == job.id).with_for_update()
         ).all()
-        with monkeypatch.context() as patch:
-            patch.setattr(reconcile_module, "_lock_jobs", lambda *args, **kwargs: None)
-            report = _confirm(db, scene)
+        report = _confirm(db, scene, lock_timeout="3s")
         db.commit()
     finally:
         holder.rollback()
@@ -217,6 +218,32 @@ class TestConfirmationWithABusyRow:
         assert (wave.attached_count, wave.asked_count, wave.released_count) == (1, 0, 0)
         assert wave.deferred_context_ids == []
 
+    def test_scene_18_the_normal_confirmation_does_not_wait_for_the_lock_of_a_live_job(
+        self, committing_session_factory, committing_db, committing_factories
+    ):
+        """Замок живого задания держит другая транзакция, замок сверки не подменён: подтверждение
+        не ждёт (при ожидании `lock_timeout` дал бы ошибку), строка остаётся в отложенных."""
+        scene = _scene(committing_db, committing_factories)
+        job_id, report = _busy_row_of_the_handler(
+            committing_session_factory, committing_db, scene
+        )
+
+        wave = _reload(committing_db, FamilyWave, report.wave_id)
+        job = _reload(committing_db, SemanticJob, job_id)
+        assert (wave.kind, wave.status) == ("revision", "running")
+        assert wave.deferred_context_ids == [scene.context]
+        assert wave.approved_hashes == {str(scene.context): {"hash": job.request_hash, "paid": False}}
+        assert (wave.asked_count, wave.attached_count, wave.released_count) == (0, 0, 0)
+        assert _work(committing_db) == (1, 0)  # ни нового задания, ни попытки
+
+        _tick(committing_session_factory)  # замок отпущен: тик присоединяет строку
+
+        wave = _reload(committing_db, FamilyWave, wave.id)
+        job = _reload(committing_db, SemanticJob, job_id)
+        assert (wave.attached_count, wave.released_count, wave.deferred_context_ids) == (1, 0, [])
+        assert (job.wave_id, job.status) == (wave.id, "pending")
+        assert _work(committing_db) == (1, 0)
+
     @pytest.mark.parametrize("job_status", ["pending", "done"])
     def test_scene_18_a_job_already_held_by_a_newer_auto_wave_counts_as_released_only_when_live(
         self, committing_session_factory, committing_db, committing_factories, monkeypatch,
@@ -273,9 +300,7 @@ class TestConfirmationWithABusyRow:
                 .where(SemanticJob.id.in_([job.id for job in jobs]))
                 .with_for_update()
             ).all()
-            with monkeypatch.context() as patch:
-                patch.setattr(reconcile_module, "_lock_jobs", lambda *args, **kwargs: None)
-                report = _confirm(db, scene)
+            report = _confirm(db, scene, lock_timeout="3s")
             db.commit()
         finally:
             holder.rollback()
