@@ -351,7 +351,9 @@ def catalog_split_sections(unit_code: str, apply_: bool) -> None:
     """Разовый разбор «делить по разделам» по единице (`services/split_backfill`, спека
     разбиения по разделам §9). Шаг 1: части прежних делений, оставшиеся «к делению», — задание
     корню родословной. Шаг 2: лежащие склейки в составных значениях — подсказка и задание корню,
-    без перезапроса значений. Задания выполняет обычная очередь: платные вызовы идут только
+    без перезапроса значений; если корню задание не ставится (предмет неприменим или задание этого
+    ключа уже есть), подсказка всё равно ставится, а контекст печатается отдельно (`hint_only`).
+    Задания выполняет обычная очередь: платные вызовы идут только
     после запуска опросчика.
 
     Печать — по каждому корню: позиция, семья, группы плана и вид правила каждой; без `--apply`
@@ -381,6 +383,12 @@ def catalog_split_sections(unit_code: str, apply_: bool) -> None:
                 )
                 for title, kind in root.groups:
                     click.echo(f"    group={title or '(rest)'!r} rule={kind}")
+        click.echo(f"step glued hint_only={len(report.hint_only)}")
+        for hint in report.hint_only:
+            click.echo(
+                f"  context={hint.context_id} root={hint.root_id} title={hint.title!r} "
+                f"family={hint.family_title!r} job=no reason={hint.reason}"
+            )
         click.echo(f"queued={report.queued}")
     finally:
         db.close()

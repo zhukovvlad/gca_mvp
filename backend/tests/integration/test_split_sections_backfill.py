@@ -23,6 +23,7 @@ from models import (
 )
 from services.auto_split import prepare_auto_split
 from services.split_backfill import (
+    SplitSectionsHint,
     SplitSectionsReport,
     SplitSectionsRoot,
     UnknownUnit,
@@ -54,6 +55,8 @@ from tests.integration.test_work_variants_worker import S
 pytestmark = pytest.mark.integration
 
 _RULE = "nearest_chapter_equals"
+#: Первая группа остаётся в корне и правила не получает: печать называет её остатком.
+_ROOT = "root"
 
 
 # ---------------------------------------------------------------------------
@@ -151,7 +154,7 @@ class TestPartsStep:
             roots=(
                 SplitSectionsRoot(
                     root_id=scene.ctx, title="Кладка стен", family_title="Кирпичная кладка",
-                    step="parts", groups=(("Стены", _RULE), ("Колонны", _RULE)),
+                    step="parts", groups=(("Стены", _ROOT), ("Колонны", _RULE)),
                 ),
             ),
             queued=1,
@@ -248,7 +251,7 @@ class TestGluedStep:
             roots=(
                 SplitSectionsRoot(
                     root_id=scene.ctx, title="Кладка стен", family_title="Кирпичная кладка",
-                    step="glued", groups=(("Стены", _RULE), ("Потолок", _RULE)),
+                    step="glued", groups=(("Стены", _ROOT), ("Потолок", _RULE)),
                 ),
             ),
             queued=1,
@@ -335,6 +338,83 @@ class TestGluedStep:
         assert _context(db_session, scene.ctx).variant_split_hint is None
         assert _writes(db_session) == before
 
+    def test_a_glue_whose_key_is_already_processed_gets_the_hint_but_no_new_job(
+        self, db_session, factories
+    ):
+        # Спека §9: подсказка ставится, как это делает `apply_values`, и когда корню задания не
+        # будет: выполненное задание нынешнего ключа вход прикрывает.
+        scene = _glue_scene(db_session, factories)
+        assert _run(db_session, apply=True).queued == 1
+        db_session.execute(
+            sa.update(SemanticJob)
+            .where(SemanticJob.kind == "auto_split", SemanticJob.status == "pending")
+            .values(status="done")
+        )
+        _hint(db_session, scene.ctx, None)
+        jobs_before = [job.id for job in _jobs(db_session, "auto_split")]
+        before = _writes(db_session)
+
+        dry = _run(db_session)
+
+        assert dry.roots == () and dry.queued == 0
+        assert dry.hint_only == (
+            SplitSectionsHint(
+                context_id=scene.ctx, root_id=scene.ctx, title="Кладка стен",
+                family_title="Кирпичная кладка", reason="job_exists",
+            ),
+        )
+        assert _writes(db_session) == before
+
+        applied = _run(db_session, apply=True)
+
+        assert applied == SplitSectionsReport(roots=(), queued=0, hint_only=dry.hint_only)
+        assert _context(db_session, scene.ctx).variant_split_hint == "path_suspect"
+        assert [job.id for job in _jobs(db_session, "auto_split")] == jobs_before
+        assert _pending(db_session) == []
+        # Повтор: подсказка уже стоит, склейка больше не лежит.
+        assert _run(db_session, apply=True) == SplitSectionsReport(roots=(), queued=0)
+
+    def test_a_glue_under_an_inapplicable_root_gets_the_hint_but_no_job(
+        self, db_session, factories
+    ):
+        scene = _glue_scene(db_session, factories)
+        context = _context(db_session, scene.ctx)
+        context.auto_split_blocked_at = sa.func.now()
+        context.auto_split_blocked_by = scene.actor
+        db_session.flush()
+        before = _writes(db_session)
+
+        dry = _run(db_session)
+
+        assert dry.roots == ()
+        assert [(h.context_id, h.reason) for h in dry.hint_only] == [(scene.ctx, "not_applicable")]
+        assert _writes(db_session) == before
+
+        applied = _run(db_session, apply=True)
+
+        assert applied.queued == 0 and applied.hint_only == dry.hint_only
+        assert _context(db_session, scene.ctx).variant_split_hint == "path_suspect"
+        assert _pending(db_session) == []
+
+    def test_the_cli_prints_the_glue_without_a_job(self, db_session, factories, monkeypatch):
+        scene = _glue_scene(db_session, factories)
+        context = _context(db_session, scene.ctx)
+        context.auto_split_blocked_at = sa.func.now()
+        context.auto_split_blocked_by = scene.actor
+        db_session.flush()
+
+        dry = _invoke_cli(db_session, monkeypatch, "--unit", "M3")
+        applied = _invoke_cli(db_session, monkeypatch, "--unit", "M3", "--apply")
+
+        line = (
+            f"  context={scene.ctx} root={scene.ctx} title='Кладка стен' "
+            "family='Кирпичная кладка' job=no reason=not_applicable"
+        )
+        for result in (dry, applied):
+            assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+            assert "step glued hint_only=1" in result.output and line in result.output
+        assert _context(db_session, scene.ctx).variant_split_hint == "path_suspect"
+
     def test_two_glues_in_one_lineage_queue_the_root_once(self, db_session, factories):
         # Лежащие склейки в корне и в его части: одно задание корню, подсказка — обоим.
         scene = _label(db_session, _divided(db_session, factories))
@@ -382,8 +462,17 @@ class TestPrintMatchesApply:
             (parts.ctx, "parts"), (glued.ctx, "glued"),
         ]
         assert [root.groups for root in dry.roots] == [
-            (("Стены", _RULE), ("Колонны", _RULE)), (("Стены", _RULE), ("Потолок", _RULE)),
+            (("Стены", _ROOT), ("Колонны", _RULE)), (("Стены", _ROOT), ("Потолок", _RULE)),
         ]
+
+    def test_the_first_group_stays_in_the_root_and_prints_no_rule(self, db_session, factories):
+        # Запись (`_choose_rules`, `merged[1:]`) первой группе правила не ставит: печать не должна
+        # называть правило, которого не будет, даже если `choose_rule` его нашёл бы.
+        _parts_scene(db_session, factories)
+
+        [root] = _run(db_session).roots
+
+        assert [kind for _, kind in root.groups] == [_ROOT, _RULE]
 
     def test_nothing_is_written_by_the_dry_run(self, db_session, factories):
         self._both_steps(db_session, factories)
@@ -421,12 +510,16 @@ class _Keep:
         pass
 
 
+def _invoke_cli(db, monkeypatch, *args):
+    db.commit()
+    monkeypatch.setenv("APP_ENV", "prod")
+    monkeypatch.setattr(cli, "SessionLocal", lambda: _Keep(db))
+    return CliRunner().invoke(cli.cli, ["catalog-split-sections", *args])
+
+
 class TestCommand:
     def _invoke(self, db, monkeypatch, *args):
-        db.commit()
-        monkeypatch.setenv("APP_ENV", "prod")
-        monkeypatch.setattr(cli, "SessionLocal", lambda: _Keep(db))
-        return CliRunner().invoke(cli.cli, ["catalog-split-sections", *args])
+        return _invoke_cli(db, monkeypatch, *args)
 
     def test_the_dry_run_prints_names_groups_and_rules_and_writes_nothing(
         self, db_session, factories, monkeypatch
@@ -442,7 +535,7 @@ class TestCommand:
         assert f"root={scene.ctx} title='Кладка стен' family='Кирпичная кладка' groups=2" in (
             result.output
         )
-        assert f"group='Стены' rule={_RULE}" in result.output
+        assert "group='Стены' rule=root" in result.output
         assert f"group='Колонны' rule={_RULE}" in result.output
         assert _writes(db_session) == before
 

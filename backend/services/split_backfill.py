@@ -6,15 +6,19 @@
    части не отменённых записей `split`: задание `auto_split` ставится корню родословной
    (`enqueue_auto_split`), а не самой части. Два корня одной единицы — два задания.
 2. **Лежащие склейки.** Контексты единицы без подсказки, у которых `suspect_due` не пуст
-   (спека §3.2): подсказка `'path_suspect'` и задание корню. Контекст с действующей отметкой
-   «сверка не подтвердила» (`split_suspect_dismissed`) `suspect_due` не возвращает — повторный
-   запуск после неподтверждённой сверки подсказку и задание не ставит.
+   (спека §3.2): подсказка `'path_suspect'` и задание корню. Подсказка ставится каждому такому
+   контексту, как это делает `apply_values`, — и тогда, когда корню задания не будет (предмет
+   неприменим или задание этого ключа уже обработано): такие контексты печатаются отдельно
+   (`SplitSectionsHint`). Контекст с действующей отметкой «сверка не подтвердила»
+   (`split_suspect_dismissed`) `suspect_due` не возвращает — повторный запуск после
+   неподтверждённой сверки подсказку и задание не ставит.
 
 План строится только чтением (`prepare_auto_split`, для шага 2 — с допущением подсказки), поэтому
-печать без `apply` называет те же корни, группы и правила, что ставит `apply`. Корень, у которого
-задание нынешнего ключа уже есть (ждёт, идёт, выполнено), в разбор не попадает: `enqueue_auto_split`
-его не поставил бы. Один корень — одно задание, даже если у его родословной несколько контекстов
-шага 2; подсказка ставится каждому из них. Транзакцией владеет вызывающий.
+печать без `apply` называет те же корни, группы, правила и подсказки, что ставит `apply`. Корень,
+у которого задание нынешнего ключа уже есть (ждёт, идёт, выполнено), среди корней не печатается:
+`enqueue_auto_split` его не поставил бы (шаг 1 о нём молчит, контексты шага 2 — в «подсказках без
+задания»). Один корень — одно задание, даже если у его родословной несколько контекстов шага 2;
+подсказка ставится каждому из них. Транзакцией владеет вызывающий.
 """
 from __future__ import annotations
 
@@ -52,6 +56,10 @@ from services.work_variants import _lock_contexts_statement
 #: Вид правила в печати, когда `choose_rule` правила не нашёл.
 NO_RULE = "none"
 
+#: Почему корню склейки задание не ставится: предмет неприменим / задание этого ключа уже есть.
+NOT_APPLICABLE = "not_applicable"
+JOB_EXISTS = "job_exists"
+
 
 class UnknownUnit(ValueError):
     """Единицы с таким кодом нет."""
@@ -70,9 +78,22 @@ class SplitSectionsRoot:
 
 
 @dataclass(frozen=True)
+class SplitSectionsHint:
+    """Лежащая склейка шага 2, которой ставится подсказка, а корню задание — нет: `reason` —
+    `NOT_APPLICABLE` (предмет неприменим) либо `JOB_EXISTS` (задание нынешнего ключа уже есть)."""
+
+    context_id: int
+    root_id: int
+    title: str
+    family_title: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class SplitSectionsReport:
     roots: tuple[SplitSectionsRoot, ...]
     queued: int  # 0 без apply
+    hint_only: tuple[SplitSectionsHint, ...] = ()
 
 
 @dataclass
@@ -124,22 +145,28 @@ def _would_queue(db: Session, root_id: int, prepared: _Prepared) -> bool:
     return existing is None or _is_revivable(existing)
 
 
-def _describe(
-    db: Session, root_id: int, prepared: _Prepared, step: Literal["parts", "glued"]
-) -> SplitSectionsRoot:
+def _labels(db: Session, context_id: int) -> tuple[str, str]:
+    """Наименование позиции и название семьи контекста (пусто, если семьи нет)."""
     title, family_title = db.execute(
         sa.select(CatalogPosition.standard_job_title, WorkFamily.title)
         .select_from(CatalogContext)
         .join(ContextBucket, ContextBucket.id == CatalogContext.bucket_id)
         .join(CatalogPosition, CatalogPosition.id == ContextBucket.catalog_position_id)
         .outerjoin(WorkFamily, WorkFamily.id == CatalogContext.work_family_id)
-        .where(CatalogContext.id == root_id)
+        .where(CatalogContext.id == context_id)
     ).one()
+    return title, family_title or ""
+
+
+def _describe(
+    db: Session, root_id: int, prepared: _Prepared, step: Literal["parts", "glued"]
+) -> SplitSectionsRoot:
+    title, family_title = _labels(db, root_id)
     kinds = plan_rule_kinds(db, prepared)
     return SplitSectionsRoot(
         root_id=root_id,
         title=title,
-        family_title=family_title or "",
+        family_title=family_title,
         step=step,
         groups=tuple(
             (group.title, kind or NO_RULE)
@@ -148,10 +175,28 @@ def _describe(
     )
 
 
-def _plan(db: Session, unit_id: int, settings: Settings) -> list[_Entry]:
-    """Корни обоих шагов в порядке постановки; читает, не пишет."""
-    decided: dict[int, _Entry | None] = {}
-    entries: list[_Entry] = []
+@dataclass
+class _Plan:
+    entries: list[_Entry] = field(default_factory=list)
+    hint_only: list[SplitSectionsHint] = field(default_factory=list)
+
+
+def _plan(db: Session, unit_id: int, settings: Settings) -> _Plan:
+    """Корни обоих шагов в порядке постановки и склейки, которым задание не ставится; читает,
+    не пишет."""
+    plan = _Plan()
+    #: Корень -> его запись (задание будет) либо причина, по которой задания не будет.
+    decided: dict[int, _Entry | str] = {}
+
+    def decide(root_id: int, prepared: _Prepared | None, step: Literal["parts", "glued"]):
+        if prepared is None:
+            decided[root_id] = NOT_APPLICABLE
+        elif not _would_queue(db, root_id, prepared):
+            decided[root_id] = JOB_EXISTS
+        else:
+            entry = _Entry(_describe(db, root_id, prepared, step))
+            plan.entries.append(entry)
+            decided[root_id] = entry
 
     # Шаг 1: части не отменённых делений, оставшиеся «к делению».
     for context_id in _contexts_of_unit(
@@ -160,12 +205,7 @@ def _plan(db: Session, unit_id: int, settings: Settings) -> list[_Entry]:
         root_id = lineage_of(db, context_id).root_id
         if root_id == context_id or root_id in decided:
             continue
-        prepared = prepare_auto_split(db, root_id, level=None, settings=settings)
-        entry = None
-        if prepared is not None and _would_queue(db, root_id, prepared):
-            entry = _Entry(_describe(db, root_id, prepared, "parts"))
-            entries.append(entry)
-        decided[root_id] = entry
+        decide(root_id, prepare_auto_split(db, root_id, level=None, settings=settings), "parts")
 
     # Шаг 2: составные значения «из путей», которые план подозрения считает склейкой.
     glued = sa.exists().where(
@@ -181,42 +221,43 @@ def _plan(db: Session, unit_id: int, settings: Settings) -> list[_Entry]:
             continue
         root_id = lineage_of(db, context_id).root_id
         if root_id not in decided:
-            prepared = prepare_auto_split(
-                db, context_id, level=None, settings=settings, assume_hint=True
+            decide(
+                root_id,
+                prepare_auto_split(db, context_id, level=None, settings=settings, assume_hint=True),
+                "glued",
             )
-            entry = None
-            if prepared is not None and _would_queue(db, root_id, prepared):
-                entry = _Entry(_describe(db, root_id, prepared, "glued"))
-                entries.append(entry)
-            decided[root_id] = entry
-        entry = decided[root_id]
-        if entry is not None:
-            entry.hint_contexts.append(context_id)
-    return entries
+        outcome = decided[root_id]
+        if isinstance(outcome, _Entry):
+            outcome.hint_contexts.append(context_id)
+        else:
+            title, family_title = _labels(db, context_id)
+            plan.hint_only.append(
+                SplitSectionsHint(context_id, root_id, title, family_title, outcome)
+            )
+    return plan
 
 
-def _apply(db: Session, entries: list[_Entry], settings: Settings) -> int:
-    """Подсказки шага 2 и задания корням; число поставленных (созданных или оживлённых)."""
-    if not entries:
-        return 0
-    locked = sorted(
-        {entry.root.root_id for entry in entries}
-        | {context_id for entry in entries for context_id in entry.hint_contexts}
+def _apply(db: Session, plan: _Plan, settings: Settings) -> int:
+    """Подсказки шага 2 (каждому контексту склейки) и задания корням; число поставленных
+    заданий (созданных или оживлённых)."""
+    hinted = sorted(
+        {context_id for entry in plan.entries for context_id in entry.hint_contexts}
+        | {hint.context_id for hint in plan.hint_only}
     )
+    locked = sorted({entry.root.root_id for entry in plan.entries} | set(hinted))
+    if not locked:
+        return 0
     db.execute(_lock_contexts_statement(locked)).all()
+    if hinted:
+        db.execute(
+            sa.update(CatalogContext)
+            .where(CatalogContext.id.in_(hinted), CatalogContext.variant_split_hint.is_(None))
+            .values(variant_split_hint="path_suspect")
+        )
+        db.flush()
+        db.expire_all()
     queued = 0
-    for entry in entries:
-        if entry.hint_contexts:
-            db.execute(
-                sa.update(CatalogContext)
-                .where(
-                    CatalogContext.id.in_(entry.hint_contexts),
-                    CatalogContext.variant_split_hint.is_(None),
-                )
-                .values(variant_split_hint="path_suspect")
-            )
-            db.flush()
-            db.expire_all()
+    for entry in plan.entries:
         if enqueue_auto_split(db, context_id=entry.root.root_id, settings=settings) is not None:
             queued += 1
     return queued
@@ -225,13 +266,14 @@ def _apply(db: Session, entries: list[_Entry], settings: Settings) -> int:
 def split_sections(
     db: Session, *, unit_code: str, apply: bool, settings: Settings
 ) -> SplitSectionsReport:
-    """Разовый разбор единицы `unit_code`. Без `apply` — только план (корни, группы, правила);
-    с `apply` — те же корни получают подсказки (шаг 2) и задания. Транзакция вызывающего.
+    """Разовый разбор единицы `unit_code`. Без `apply` — только план (корни, группы, правила,
+    склейки без задания); с `apply` — те же контексты получают подсказки (шаг 2), а те же корни —
+    задания. Транзакция вызывающего.
 
     Raises:
         UnknownUnit: единицы с таким кодом нет.
     """
-    entries = _plan(db, _unit_id(db, unit_code), settings)
-    roots = tuple(entry.root for entry in entries)
-    queued = _apply(db, entries, settings) if apply else 0
-    return SplitSectionsReport(roots=roots, queued=queued)
+    plan = _plan(db, _unit_id(db, unit_code), settings)
+    roots = tuple(entry.root for entry in plan.entries)
+    queued = _apply(db, plan, settings) if apply else 0
+    return SplitSectionsReport(roots=roots, queued=queued, hint_only=tuple(plan.hint_only))

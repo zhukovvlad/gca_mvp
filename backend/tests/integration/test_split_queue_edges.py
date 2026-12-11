@@ -16,12 +16,13 @@ import pytest
 import sqlalchemy as sa
 
 import services.semantic_worker as worker
-from models import SemanticCancelReason, SemanticJob
+from models import PositionItem, SemanticCancelReason, SemanticJob
 from services.auto_split import close_auto_split_job, enqueue_auto_split, prepare_auto_split
 from services.semantic_decisions import DecisionConflict, release_privacy_hold
 from services.work_variants import JobGuard
 from tests.integration.test_simplify_auto_split import (
     _context,
+    _members,
     _only_auto_split,
     _rename_chapter,
     _scene,
@@ -52,13 +53,16 @@ def _pending(db, **where) -> list[SemanticJob]:
     return [job for job in _jobs(db, "auto_split", **where) if job.status == "pending"]
 
 
-def _legacy_job(db, scene, *, subject=None, level=None) -> SemanticJob:
+def _legacy_job(db, scene, *, subject=None, level=None, on=None) -> SemanticJob:
     """Ждущее задание поделённой родословной в виде до выкатки: предмет — часть (или контекст
     уровня), ключ — прежний отпечаток. Поставлено настоящим `enqueue_auto_split`, затем
-    подменены предмет и ключ."""
+    подменены предмет и ключ. `on` — контекст, которому ставится задание (по умолчанию корень;
+    с уровнем им может быть часть: контекст «Поправить» не обязан быть корнем родословной)."""
     _hint(db, scene.part)
     _hint(db, scene.ctx)
-    job_id = enqueue_auto_split(db, context_id=scene.ctx, settings=S, level=level)
+    job_id = enqueue_auto_split(
+        db, context_id=scene.ctx if on is None else on, settings=S, level=level
+    )
     assert job_id is not None
     job = db.get(SemanticJob, job_id)
     job.request_hash = _LEGACY
@@ -80,6 +84,14 @@ def _current_key(db, context_id, level=None) -> str:
     prepared = prepare_auto_split(db, context_id, level=level, settings=S)
     assert prepared is not None
     return prepared.rendered.request_hash
+
+
+def _rename_chapter_of(db, context_id, heading) -> None:
+    """У одного члена контекста `context_id` под разделом `heading` меняется цепочка разделов."""
+    position_id = _members(db, context_id)[heading][0]
+    chapter_id = db.get(PositionItem, position_id).chapter_item_id
+    db.get(PositionItem, chapter_id).job_title_in_proposal = "Перегородки"
+    db.flush()
 
 
 def _reload(db, job_id) -> SemanticJob:
@@ -166,6 +178,24 @@ class TestClaimWithAStaleKey:
         assert fresh.request_hash == _current_key(db_session, scene.ctx, level=2)
         assert fresh.request_hash != _current_key(db_session, scene.ctx)
 
+    def test_a_level_job_on_a_part_is_requeued_to_the_part_not_to_the_root(
+        self, db_session, factories
+    ):
+        # Контекст «Поправить» — часть, а не корень родословной: «тот же контекст» от «корня»
+        # отличается.
+        scene = _corpus_scene(db_session, factories)
+        legacy = _legacy_job(db_session, scene, level=2, on=scene.part)
+        assert (legacy.context_id, legacy.split_level) == (scene.part, 2)
+        _only_auto_split(db_session)
+
+        assert worker.claim_next(db_session, settings=S, now=EARLY) is None
+
+        assert _reload(db_session, legacy.id).cancel_reason == "input_changed"
+        [fresh] = _pending(db_session)
+        assert (fresh.context_id, fresh.split_level) == (scene.part, 2)
+        assert fresh.request_hash == _current_key(db_session, scene.part, level=2)
+        assert _pending(db_session, context_id=scene.ctx) == []
+
     def test_an_inapplicable_subject_gets_no_new_job(self, db_session, factories):
         scene = _corpus_scene(db_session, factories)
         legacy = _legacy_job(db_session, scene, subject=scene.part)
@@ -220,6 +250,34 @@ class TestTheWorkerCloseKeepsTheLevel:
         assert fresh.request_hash == _current_key(db_session, scene.ctx, level=2)
 
 
+    def test_the_requeue_after_a_drifted_level_job_on_a_part_goes_to_the_part(
+        self, db_session, factories
+    ):
+        scene = _corpus_scene(db_session, factories)
+        job = _legacy_job(db_session, scene, level=2, on=scene.part)
+        job.request_hash = _current_key(db_session, scene.part, level=2)
+        db_session.flush()
+        guard = _claim(db_session, job)
+        _rename_chapter_of(db_session, scene.part, "Колонны")
+
+        outcome = close_auto_split_job(
+            db_session,
+            JobGuard(
+                job_id=guard.job_id, claim_token=guard.claim_token,
+                expected_request_hash=guard.expected_request_hash,
+            ),
+            SemanticCancelReason.input_changed,
+            settings=S,
+        )
+
+        assert outcome.status == "input_changed"
+        [fresh] = _pending(db_session)
+        assert (fresh.context_id, fresh.split_level) == (scene.part, 2)
+        assert fresh.request_hash == _current_key(db_session, scene.part, level=2)
+        assert fresh.request_hash != job.request_hash
+        assert _pending(db_session, context_id=scene.ctx) == []
+
+
 # ---------------------------------------------------------------------------
 #  «Отправить» на устаревшем удержании (спека §8; критерий 14)
 # ---------------------------------------------------------------------------
@@ -259,6 +317,23 @@ class TestReleaseOfAStaleHold:
         [fresh] = _pending(db_session)
         assert (fresh.context_id, fresh.split_level) == (scene.ctx, 2)
         assert fresh.request_hash == _current_key(db_session, scene.ctx, level=2)
+
+    def test_a_held_level_job_on_a_part_is_requeued_to_the_part_not_to_the_root(
+        self, db_session, factories
+    ):
+        scene = _corpus_scene(db_session, factories)
+        held = _hold(db_session, _legacy_job(db_session, scene, level=2, on=scene.part))
+        assert (held.context_id, held.split_level) == (scene.part, 2)
+
+        with pytest.raises(DecisionConflict) as caught:
+            _release(db_session, held, scene.actor)
+
+        assert caught.value.keep is True
+        assert _reload(db_session, held.id).cancel_reason == "stale_hold"
+        [fresh] = _pending(db_session)
+        assert (fresh.context_id, fresh.split_level) == (scene.part, 2)
+        assert fresh.request_hash == _current_key(db_session, scene.part, level=2)
+        assert _pending(db_session, context_id=scene.ctx) == []
 
     def test_an_inapplicable_subject_is_closed_as_stale_without_a_new_job(
         self, db_session, factories

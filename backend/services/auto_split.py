@@ -1457,12 +1457,14 @@ def _clear_hint(db: Session, context_ids: Sequence[int]) -> None:
     db.expire_all()
 
 
-def _choose_rules(
+def _group_rules(
     db: Session, *, bucket_id: int, plan: SplitPlan, merged: list[list[int]],
     own_rule_ids: Collection[int] = (),
-) -> dict[int, RulePredicate] | None:
-    """Правило каждой группы частей (не первой кучи); `None` — хоть у одной его нет. Правила
-    самой родословной (`own_rule_ids`) в «ранних» не учитываются: они снимаются записью."""
+) -> dict[int, RulePredicate | None]:
+    """Правило каждой группы частей (не первой кучи `merged[0]`: она остаётся в корне и правила
+    не получает); `None` — правила у группы нет. Правила самой родословной (`own_rule_ids`) в
+    «ранних» не учитываются: они снимаются записью. Один выбор и для записи (`_choose_rules`), и
+    для печати разового разбора (`plan_rule_kinds`)."""
     earlier = [
         rule_predicate
         for rule_predicate in db.execute(
@@ -1479,25 +1481,38 @@ def _choose_rules(
         for group in plan.groups
         for member_id in group.member_ids
     }
-    rules: dict[int, RulePredicate] = {}
+    rules: dict[int, RulePredicate | None] = {}
     for cluster in merged[1:]:
         others = [plan.groups[i] for other in merged if other is not cluster for i in other]
         for index in cluster:
-            rule = choose_rule(
+            rules[index] = choose_rule(
                 plan.groups[index], others, chains, earlier, basis=plan.basis, level=plan.level,
             )
-            if rule is None:
-                return None
-            rules[index] = rule
     return rules
 
 
+def _choose_rules(
+    db: Session, *, bucket_id: int, plan: SplitPlan, merged: list[list[int]],
+    own_rule_ids: Collection[int] = (),
+) -> dict[int, RulePredicate] | None:
+    """Правило каждой группы частей (не первой кучи); `None` — хоть у одной его нет."""
+    rules = _group_rules(
+        db, bucket_id=bucket_id, plan=plan, merged=merged, own_rule_ids=own_rule_ids
+    )
+    if any(rule is None for rule in rules.values()):
+        return None
+    return rules  # type: ignore[return-value]
+
+
+#: Вид «правила» первой группы в печати: она остаётся в корне, правила не получает.
+ROOT_REMAINDER = "root"
+
+
 def plan_rule_kinds(db: Session, prepared: _Prepared) -> tuple[str | None, ...]:
-    """Вид правила маршрутизации каждой группы плана — таким, каким его выбрала бы запись
-    (`choose_rule` против всех остальных групп; правила самой родословной, которые запись
-    снимает, в «ранних» не учитываются); `None` — правила нет. Группы здесь не сливаются по
-    ответам модели, которых ещё нет: это оценка «до вызова» для печати разового разбора. Только
-    читает."""
+    """Вид правила маршрутизации каждой группы плана — тот, что выберет запись (`_group_rules`,
+    каждая группа сама по себе: ответов модели, по которым группы сливаются, ещё нет).
+    Первая группа остаётся в корне и правила не получает — вместо вида `ROOT_REMAINDER`; `None` —
+    у группы правила нет. Только читает."""
     plan = prepared.plan
     bucket_id = db.execute(
         sa.select(CatalogContext.bucket_id).where(CatalogContext.id == prepared.lineage.root_id)
@@ -1507,27 +1522,14 @@ def plan_rule_kinds(db: Session, prepared: _Prepared) -> tuple[str | None, ...]:
         for record in _lineage_records(db, prepared.lineage)
         for rule_id in record.payload.get("rule_ids", [])
     }
-    earlier = list(
-        db.execute(
-            sa.select(ContextRoutingRule.predicate)
-            .where(
-                ContextRoutingRule.bucket_id == bucket_id,
-                ContextRoutingRule.id.not_in(list(own_rule_ids) or [-1]),
-            )
-            .order_by(ContextRoutingRule.ordinal)
-        ).scalars()
+    rules = _group_rules(
+        db, bucket_id=bucket_id, plan=plan, merged=[[index] for index in range(len(plan.groups))],
+        own_rule_ids=own_rule_ids,
     )
-    chains = {
-        member_id: chapter_context(db, member_id)
-        for group in plan.groups
-        for member_id in group.member_ids
-    }
-    kinds: list[str | None] = []
-    for group in plan.groups:
-        others = [other for other in plan.groups if other is not group]
-        rule = choose_rule(group, others, chains, earlier, basis=plan.basis, level=plan.level)
-        kinds.append(rule["kind"] if rule is not None else None)
-    return tuple(kinds)
+    return tuple(
+        ROOT_REMAINDER if index == 0 else (rules[index]["kind"] if rules[index] else None)
+        for index in range(len(plan.groups))
+    )
 
 
 # ---------------------------------------------------------------------------
