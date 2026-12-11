@@ -778,7 +778,11 @@ def undo_action(db: Session, item_id: int, *, user_id: int) -> JournalItem:
             journal_undo_conflict`); части деления правили вручную (`409
             journal_undo_locked`, в `context` — `locked_by`) — тогда ничего не изменено.
         WorkFamilyError: семья не активна, идёт пересборка схемы.
+
+    Порядок замков у деления: строка каталога и корзина, затем сама запись (как у
+    переделения родословной автоделением), иначе встречные порядки замкнулись бы в цикл.
     """
+    auto_split.lock_split_scope(db, item_id)
     row = _locked_row(db, item_id)
     if row.undone_at is not None:
         raise _refuse(409, REFUSE_JOURNAL_UNDONE, f"запись {item_id} уже отменена")
@@ -833,7 +837,10 @@ def resplit_action(db: Session, item_id: int, *, user_id: int, level: int) -> Jo
         DomainError: записи нет (`404`); отменена (`409 journal_already_undone`); не деление
             (`409 journal_undo_not_applicable`); замок отмены (`409 journal_undo_locked`);
             уровень без групп (`409 journal_resplit_no_groups`).
+
+    Замки берутся в том же порядке, что у отмены: каталог и корзина, затем запись.
     """
+    auto_split.lock_split_scope(db, item_id)
     row = _locked_row(db, item_id)
     if row.undone_at is not None:
         raise _refuse(409, REFUSE_JOURNAL_UNDONE, f"запись {item_id} уже отменена")

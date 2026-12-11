@@ -40,16 +40,14 @@ from models import (
 from services.auto_split import (
     AutoSplitOutcome,
     auto_split_context,
-    auto_split_fingerprint,
-    current_fingerprint,
     load_member_paths,
-    plan_for_context,
     prepare_auto_split,
     run_auto_split_job,
 )
 from services.context_operations import move_members
 from services.context_routing import route_position
 from services.semantic_cost import reserve_for, tariffs_from
+from services.split_lineage import auto_split_key
 from services.variant_answer import ValueItem, ValuesAnswer
 from services.work_variants import (
     apply_values,
@@ -124,11 +122,23 @@ def _only_auto_split(db):
     db.flush()
 
 
-def _ask(table=_TABLE, calls=None):
-    def ask(context_id, group):
+def _titles_of(prepared) -> dict[str, str]:
+    """`{request_hash запроса группы: заголовок группы}` плана задания."""
+    return {
+        request.request_hash: group.title
+        for group, request in zip(prepared.plan.groups, prepared.requests, strict=True)
+    }
+
+
+def _ask_for(prepared, table=_TABLE, calls=None, context_id=None):
+    """Подставной `ask`: отвечает на запрос группы по заголовку группы плана `prepared`."""
+    titles = _titles_of(prepared)
+
+    def ask(request):
+        title = titles[request.request_hash]
         if calls is not None:
-            calls.append((context_id, group.title))
-        return {1: ValueItem(1, "value", table[group.title], "name")}
+            calls.append((context_id, title))
+        return {1: ValueItem(1, "value", table[title], "name")}
 
     return ask
 
@@ -226,31 +236,54 @@ def _job(db, scene, **where):
     return job
 
 
+class _Run(tuple):
+    """Захваченное задание, план и ответы модели: `(guard, plan, answers)`; `answers` — по
+    `request_hash` запроса группы (спека §5.4)."""
+
+    prepared: object
+
+    def __new__(cls, guard, plan, answers, prepared):
+        self = super().__new__(cls, (guard, plan, answers))
+        self.prepared = prepared
+        return self
+
+
 def _prepared(db, scene, table=_TABLE, level=None):
     """Захват задания, план и ответы модели: то, что есть у писателя к моменту записи."""
     job = _jobs(db, "auto_split", context_id=scene.ctx)[-1]
-    plan = plan_for_context(db, scene.ctx, level=level)
+    prepared = prepare_auto_split(db, scene.ctx, level=level, settings=S)
     if level is not None:
-        # Явный уровень — «Поправить»: он считается от корня, лежит в задании, а отпечаток
-        # задания — отпечаток входа этого плана.
+        # Явный уровень — «Поправить»: он считается от корня, лежит в задании, а ключ
+        # задания — вход модели этого плана.
         job.split_level = level
-        job.request_hash = current_fingerprint(db, scene.ctx, plan, settings=S)
+        job.request_hash = prepared.rendered.request_hash
         db.flush()
     guard = _claim(db, job)
-    ask = _ask(table)
-    answers = {index: ask(scene.ctx, group) for index, group in enumerate(plan.groups)}
-    return guard, plan, answers
+    ask = _ask_for(prepared, table)
+    answers = {request.request_hash: ask(request) for request in prepared.requests}
+    return _Run(guard, prepared.plan, answers, prepared)
 
 
 def _write(db, scene, prepared) -> AutoSplitOutcome:
-    guard, plan, answers = prepared
+    guard, _plan, answers = prepared
+    job = db.get(SemanticJob, guard.job_id)
     return auto_split_context(
-        db, context_id=scene.ctx, answers=answers, plan=plan, guard=guard, settings=S
+        db, root_id=job.context_id, answers=answers, level=job.split_level, guard=guard,
+        settings=S,
     )
 
 
 def _split(db, scene, table=_TABLE, level=None) -> AutoSplitOutcome:
     return _write(db, scene, _prepared(db, scene, table, level))
+
+
+def _run_claimed(db, scene, claim, table=_TABLE, calls=None, finish=None, level=None):
+    """Ветка воркера: план читается один раз, ответы подписаны запросами групп."""
+    prepared = prepare_auto_split(db, scene.ctx, level=level, settings=S)
+    return run_auto_split_job(
+        db, claim=claim, prepared=prepared, ask=_ask_for(prepared, table, calls, scene.ctx),
+        settings=S, finish=finish,
+    )
 
 
 def _refused(call) -> DomainError:
@@ -307,7 +340,7 @@ def _new_estimate_row(db, factories, scene, titles) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 class TestQueueing:
-    def test_a_conflict_answer_queues_one_auto_split_job_with_the_current_fingerprint(
+    def test_a_conflict_answer_queues_one_auto_split_job_keyed_by_the_model_input(
         self, db_session, factories
     ):
         scene = _scene(db_session, factories)
@@ -317,8 +350,11 @@ class TestQueueing:
         assert (job.kind, job.status, job.family_id, job.schema_id, job.split_level) == (
             "auto_split", "pending", None, None, None,
         )
-        plan = plan_for_context(db_session, scene.ctx)
-        assert job.request_hash == current_fingerprint(db_session, scene.ctx, plan, settings=S)
+        prepared = prepare_auto_split(db_session, scene.ctx, level=None, settings=S)
+        assert job.request_hash == prepared.rendered.request_hash
+        assert job.request_hash == auto_split_key(
+            "conflict", [request.request_hash for request in prepared.requests]
+        )
 
     def test_the_second_conflict_answer_does_not_queue_a_second_job(self, db_session, factories):
         scene = _scene(db_session, factories)
@@ -468,6 +504,7 @@ class TestSplit:
             "split", scene.family.id, scene.ctx,
         )
         assert entry.payload["level"] == 0
+        assert (entry.payload["level_basis"], entry.payload["replaces"]) == ("nearest", [])
         assert entry.payload["rule_ids"] == [rule.id]
         assert entry.payload["groups"] == [
             {
@@ -739,7 +776,7 @@ def _job_is_not_applicable(db, scene) -> bool:
 
 
 # ---------------------------------------------------------------------------
-#  Отпечаток: устаревший ответ не пишет ничего
+#  Ключ — вход модели: устаревший ответ не пишет ничего (спека §5.4, §6)
 # ---------------------------------------------------------------------------
 
 def _chapter_of(db, scene, heading) -> int:
@@ -750,22 +787,6 @@ def _chapter_of(db, scene, heading) -> int:
 def _rename_chapter(db, scene, heading):
     """(а) Те же члены, у одного изменилась цепочка разделов."""
     db.get(PositionItem, _chapter_of(db, scene, heading)).job_title_in_proposal = "Перегородки"
-    db.flush()
-
-
-def _set_value_by_hand(db, scene, heading):
-    """(б) Человек поставил значение параметра контекста вручную."""
-    value_id = db.execute(
-        sa.select(FamilyParameterValue.id).where(
-            FamilyParameterValue.parameter_id == scene.parameter_id,
-            FamilyParameterValue.value == "стены",
-        )
-    ).scalar_one()
-    db.execute(
-        sa.update(ContextParameterValue)
-        .where(ContextParameterValue.context_id == scene.ctx)
-        .values(value_id=value_id, source="manual")
-    )
     db.flush()
 
 
@@ -814,13 +835,39 @@ def _bump_revision_by_a_values_answer(db, scene, heading):
     assert _apply(db, scene, answer, context_id=other).applied
 
 
-_CHANGES = {
-    "values_answer_bumped_revision": _bump_revision_by_a_values_answer,
+def _bump_revision_only(db, scene, heading):
+    """Ревизия схемы выросла, а список значений и вход модели прежние."""
+    bump_revision(db, scene.schema.id)
+
+
+def _clear_hint(db, scene, heading):
+    """Подсказка «к делению» снята: предмет перестал быть предметом автоделения."""
+    _context(db, scene.ctx).variant_split_hint = None
+    db.flush()
+
+
+def _new_top_ten_path(db, scene, heading):
+    """Строка новой сметы под новым путём: путь входит в первые десять путей группы."""
+    ctx, _ = _new_estimate_row(db, scene.factories, scene, ("Смета", "Корпус 3", heading))
+    assert ctx == scene.ctx
+
+
+#: Меняют вход модели: ключ другой, задание закрывается `input_changed`.
+_KEY_CHANGES = {
+    "list_extended_by_a_values_answer": _bump_revision_by_a_values_answer,
     "chain_changed": _rename_chapter,
-    "value_set_by_hand": _set_value_by_hand,
-    "new_schema_version": _freeze_new_schema,
+    "path_in_the_top_ten": _new_top_ten_path,
+}
+#: Меняют применимость: задание закрывается `not_applicable`, нового нет.
+_APPLICABILITY_CHANGES = {
     "member_moved_by_hand": _move_by_hand,
     "split_blocked": _block,
+    "hint_cleared": _clear_hint,
+}
+#: Не меняют вход модели: ответ пишется по нынешнему плану (спека §5.4 п. 3).
+_KEY_KEPT = {
+    "revision_bumped": _bump_revision_only,
+    "new_schema_version": _freeze_new_schema,
     "member_arrived": _new_arrival,
 }
 
@@ -831,13 +878,13 @@ class TestStaleAnswer:
 
         assert _split(db_session, scene).status == "split"
 
-    @pytest.mark.parametrize("change", list(_CHANGES))
-    def test_a_change_between_the_model_call_and_the_write_writes_nothing(
+    @pytest.mark.parametrize("change", list(_KEY_CHANGES))
+    def test_a_change_of_the_model_input_writes_nothing_and_closes_the_job(
         self, db_session, factories, change
     ):
         scene = _scene(db_session, factories)
         prepared = _prepared(db_session, scene)
-        _CHANGES[change](db_session, scene, "Колонны")
+        _KEY_CHANGES[change](db_session, scene, "Колонны")
         before = _state(db_session)
 
         outcome = _write(db_session, scene, prepared)
@@ -848,6 +895,39 @@ class TestStaleAnswer:
         assert (job.status, job.cancel_reason, job.claim_token) == (
             "cancelled", "input_changed", None,
         )
+
+    @pytest.mark.parametrize("change", list(_APPLICABILITY_CHANGES))
+    def test_a_change_of_the_applicability_writes_nothing_and_closes_the_job(
+        self, db_session, factories, change
+    ):
+        scene = _scene(db_session, factories)
+        prepared = _prepared(db_session, scene)
+        _APPLICABILITY_CHANGES[change](db_session, scene, "Колонны")
+        before = _state(db_session)
+
+        outcome = _write(db_session, scene, prepared)
+
+        assert (outcome.status, outcome.action_id, outcome.reason) == (
+            "input_changed", None, "not_applicable",
+        )
+        assert _state(db_session) == before
+        [only] = _split_jobs(db_session, scene)
+        assert (only.status, only.cancel_reason, only.claim_token) == (
+            "cancelled", "not_applicable", None,
+        )
+
+    @pytest.mark.parametrize("change", list(_KEY_KEPT))
+    def test_a_change_outside_the_model_input_does_not_stale_the_answer(
+        self, db_session, factories, change
+    ):
+        scene = _scene(db_session, factories)
+        prepared = _prepared(db_session, scene)
+        _KEY_KEPT[change](db_session, scene, "Колонны")
+
+        outcome = _write(db_session, scene, prepared)
+
+        assert (outcome.status, outcome.reason) == ("split", None)
+        assert _job(db_session, scene).status == "done"
 
     def test_a_pending_family_of_the_context_stops_the_write(self, db_session, factories):
         from tests.integration.test_work_variants_core import _set_pending
@@ -885,7 +965,7 @@ class TestStaleAnswer:
 
         scene = _scene(db_session, factories)
         guard, plan, answers = _prepared(db_session, scene)
-        answers[1] = {}
+        answers[next(iter(answers))] = {}
         before = _state(db_session)
 
         with pytest.raises(AnswerSchemaError) as raised:
@@ -927,138 +1007,12 @@ class TestStaleAnswer:
         assert _state(db_session) == before
 
 
-class TestFingerprintInputs:
-    """Каждая составляющая отпечатка меняет его сама по себе (одна на вход)."""
-
-    @staticmethod
-    def _fingerprint(db, scene, hashes=("h1", "h2")):
-        return auto_split_fingerprint(db, scene.ctx, group_request_hashes=list(hashes))
-
-    def test_the_same_state_gives_the_same_fingerprint(self, db_session, factories):
-        scene = _scene(db_session, factories)
-
-        assert self._fingerprint(db_session, scene) == self._fingerprint(db_session, scene)
-
-    def test_the_group_request_hashes_are_part_of_it_in_order(self, db_session, factories):
-        scene = _scene(db_session, factories)
-
-        base = self._fingerprint(db_session, scene)
-
-        assert self._fingerprint(db_session, scene, ("h1", "h3")) != base
-        assert self._fingerprint(db_session, scene, ("h2", "h1")) != base
-
-    @pytest.mark.parametrize("change", list(_CHANGES))
-    def test_the_state_changes_of_the_stale_cases_change_it(self, db_session, factories, change):
-        scene = _scene(db_session, factories)
-        base = self._fingerprint(db_session, scene)
-
-        _CHANGES[change](db_session, scene, "Колонны")
-
-        assert self._fingerprint(db_session, scene) != base
-
-    def test_the_routing_rule_of_a_member_changes_it(self, db_session, factories):
-        scene = _scene(db_session, factories)
-        base = self._fingerprint(db_session, scene)
-        bucket = _context(db_session, scene.ctx).bucket_id
-        rule = ContextRoutingRule(
-            bucket_id=bucket, ordinal=1, context_id=scene.ctx, created_by=scene.actor,
-            predicate={"kind": "nearest_chapter_equals", "value": "Стены"},
-        )
-        db_session.add(rule)
-        db_session.flush()
-        member_id = _members(db_session, scene.ctx)["Стены"][0]
-        db_session.execute(
-            sa.update(ContextMember)
-            .where(ContextMember.position_item_id == member_id)
-            .values(routed_by="rule", routing_rule_id=rule.id)
-        )
-        db_session.flush()
-
-        assert self._fingerprint(db_session, scene) != base
-
-    def test_the_variant_of_the_context_changes_it(self, db_session, factories):
-        scene = _scene(db_session, factories)
-        base = self._fingerprint(db_session, scene)
-        other = WorkVariant(
-            family_id=scene.family.id, schema_id=scene.schema.id, values_key="1=999",
-            status="active",
-        )
-        db_session.add(other)
-        db_session.flush()
-        _context(db_session, scene.ctx).work_variant_id = other.id
-        db_session.flush()
-
-        assert self._fingerprint(db_session, scene) != base
-
-    def test_the_hint_of_the_context_changes_it(self, db_session, factories):
-        scene = _scene(db_session, factories)
-        base = self._fingerprint(db_session, scene)
-
-        _context(db_session, scene.ctx).variant_split_hint = None
-        db_session.flush()
-
-        assert self._fingerprint(db_session, scene) != base
-
-    def test_the_archiving_of_the_context_changes_it(self, db_session, factories):
-        scene = _scene(db_session, factories)
-        base = self._fingerprint(db_session, scene)
-
-        _context(db_session, scene.ctx).archived_at = dt.datetime.now(dt.UTC)
-        db_session.flush()
-
-        assert self._fingerprint(db_session, scene) != base
-
-    def test_the_revision_of_the_schema_changes_it(self, db_session, factories):
-        scene = _scene(db_session, factories)
-        base = self._fingerprint(db_session, scene)
-
-        bump_revision(db_session, scene.schema.id)
-
-        assert self._fingerprint(db_session, scene) != base
-
-    def test_the_off_list_text_of_a_row_changes_it(self, db_session, factories):
-        scene = _scene(db_session, factories)
-        base = self._fingerprint(db_session, scene)
-        db_session.execute(
-            sa.update(ContextParameterValue)
-            .where(ContextParameterValue.context_id == scene.ctx)
-            .values(source="off_list", off_list_text="что-то своё")
-        )
-        db_session.flush()
-
-        assert self._fingerprint(db_session, scene) != base
-
-    def test_the_source_of_a_row_changes_it(self, db_session, factories):
-        scene = _scene(db_session, factories)
-        base = self._fingerprint(db_session, scene)
-        db_session.execute(
-            sa.update(ContextParameterValue)
-            .where(ContextParameterValue.context_id == scene.ctx)
-            .values(source="none")
-        )
-        db_session.flush()
-
-        assert self._fingerprint(db_session, scene) != base
-
-    def test_the_family_of_the_context_changes_it(self, db_session, factories):
-        scene = _scene(db_session, factories)
-        base = self._fingerprint(db_session, scene)
-        from tests.integration.test_work_variants_schema import _family
-
-        other = _family(db_session, status="active", definition="Другая семья")
-        context = _context(db_session, scene.ctx)
-        context.work_family_id = other.id
-        db_session.flush()
-
-        assert self._fingerprint(db_session, scene) != base
-
-
 # ---------------------------------------------------------------------------
 #  Ветка воркера
 # ---------------------------------------------------------------------------
 
 class TestWorkerBranch:
-    def test_the_claim_renders_the_job_with_the_values_tariffs_and_the_fingerprint(
+    def test_the_claim_renders_the_job_with_the_values_tariffs_and_the_key(
         self, db_session, factories
     ):
         scene = _scene(db_session, factories)
@@ -1117,9 +1071,7 @@ class TestWorkerBranch:
         claim = worker.claim_next(db_session, settings=S, now=NOW)
         calls: list = []
 
-        outcome = run_auto_split_job(
-            db_session, claim=claim, ask=_ask(calls=calls), settings=S
-        )
+        outcome = _run_claimed(db_session, scene, claim, calls=calls)
 
         assert outcome.status == "split"
         assert calls == [(scene.ctx, "Стены"), (scene.ctx, "Колонны")]
@@ -1133,8 +1085,8 @@ class TestWorkerBranch:
         claim = worker.claim_next(db_session, settings=S, now=NOW)
         seen: list = []
 
-        run_auto_split_job(
-            db_session, claim=claim, ask=_ask(), settings=S,
+        _run_claimed(
+            db_session, scene, claim,
             finish=lambda db, outcome: seen.append((outcome.status, len(_all_contexts(db, scene)))),
         )
 
@@ -1146,9 +1098,7 @@ class TestWorkerBranch:
         scene = _scene(db_session, factories)
         claim = worker.claim_next(db_session, settings=S, now=NOW)
 
-        outcome = run_auto_split_job(
-            db_session, claim=claim, ask=_ask({"Стены": "балки", "Колонны": "балки"}), settings=S
-        )
+        outcome = _run_claimed(db_session, scene, claim, {"Стены": "балки", "Колонны": "балки"})
 
         assert outcome.status == "resolved"
         assert _values(db_session, scene.ctx) == [("балки", "path")]
@@ -1160,7 +1110,7 @@ class TestWorkerBranch:
         db_session.flush()
         before = _state(db_session)
 
-        outcome = run_auto_split_job(db_session, claim=claim, ask=_ask(), settings=S)
+        outcome = _run_claimed(db_session, scene, claim)
 
         assert outcome.status == "lost_claim"
         assert _state(db_session) == before
@@ -1577,13 +1527,14 @@ class TestResplit:
         _only_auto_split(db_session)
 
         claim = worker.claim_next(db_session, settings=S, now=NOW)
-        outcome = run_auto_split_job(db_session, claim=claim, ask=_ask(_DEEP_FIRST), settings=S)
+        outcome = _run_claimed(db_session, scene, claim, _DEEP_FIRST, level=3)
 
         assert outcome.status == "split", outcome
         rows = _journal_rows(db_session)
         assert [row.kind for row in rows] == ["split", "split"]
         assert rows[0].undone_at is not None and rows[1].undone_at is None
         assert rows[1].payload["level"] == 3
+        assert (rows[1].payload["level_basis"], rows[1].payload["replaces"]) == ("root", [])
         assert [g["title"] for g in rows[1].payload["groups"]] == ["Бетон", "Кирпич"]
         assert rows[1].id == outcome.action_id
 
@@ -2020,10 +1971,9 @@ class TestPartsCarryTheFamilyBeforeTheQueueIsReconciled:
 # ---------------------------------------------------------------------------
 
 _STILL_ELIGIBLE = (
-    "values_answer_bumped_revision", "chain_changed", "value_set_by_hand",
-    "new_schema_version", "member_arrived",
+    "list_extended_by_a_values_answer", "chain_changed", "path_in_the_top_ten",
 )
-_NO_LONGER_ELIGIBLE = ("member_moved_by_hand", "split_blocked")
+_NO_LONGER_ELIGIBLE = ("member_moved_by_hand", "split_blocked", "hint_cleared")
 
 
 def _split_jobs(db, scene):
@@ -2031,7 +1981,7 @@ def _split_jobs(db, scene):
 
 
 class TestTheSplitIsNotLostWhenTheInputChanged:
-    def test_a_values_answer_of_another_context_bumps_the_revision_and_stales_the_write(
+    def test_a_values_answer_of_another_context_extends_the_list_and_stales_the_write(
         self, db_session, factories
     ):
         scene = _scene(db_session, factories)
@@ -2042,18 +1992,19 @@ class TestTheSplitIsNotLostWhenTheInputChanged:
 
         db_session.expire_all()
         assert db_session.get(FamilyParameterSchema, scene.schema.id).revision == revision + 1
-        assert current_fingerprint(db_session, scene.ctx, plan, settings=S) != guard.expected_request_hash
+        current = prepare_auto_split(db_session, scene.ctx, level=None, settings=S)
+        assert current.rendered.request_hash != guard.expected_request_hash
         outcome = _write(db_session, scene, (guard, plan, answers))
         assert (outcome.status, outcome.reason) == ("input_changed", "input_changed")
 
     @pytest.mark.parametrize("change", _STILL_ELIGIBLE)
-    def test_an_eligible_context_gets_one_new_job_with_the_fresh_fingerprint(
+    def test_an_eligible_context_gets_one_new_job_with_the_fresh_key(
         self, db_session, factories, change
     ):
         scene = _scene(db_session, factories)
         prepared = _prepared(db_session, scene)
         old_hash = prepared[0].expected_request_hash
-        _CHANGES[change](db_session, scene, "Колонны")
+        _KEY_CHANGES[change](db_session, scene, "Колонны")
 
         outcome = _write(db_session, scene, prepared)
 
@@ -2072,7 +2023,7 @@ class TestTheSplitIsNotLostWhenTheInputChanged:
         _only_auto_split(db_session)
 
         claim = worker.claim_next(db_session, settings=S, now=NOW)
-        outcome = run_auto_split_job(db_session, claim=claim, ask=_ask(), settings=S)
+        outcome = _run_claimed(db_session, scene, claim)
 
         assert outcome.status == "split"
         assert [job.status for job in _split_jobs(db_session, scene)] == ["cancelled", "done"]
@@ -2083,13 +2034,13 @@ class TestTheSplitIsNotLostWhenTheInputChanged:
     ):
         scene = _scene(db_session, factories)
         prepared = _prepared(db_session, scene)
-        _CHANGES[change](db_session, scene, "Колонны")
+        _APPLICABILITY_CHANGES[change](db_session, scene, "Колонны")
 
         outcome = _write(db_session, scene, prepared)
 
-        assert outcome.status == "input_changed"
+        assert (outcome.status, outcome.reason) == ("input_changed", "not_applicable")
         [only] = _split_jobs(db_session, scene)
-        assert (only.status, only.cancel_reason) == ("cancelled", "input_changed")
+        assert (only.status, only.cancel_reason) == ("cancelled", "not_applicable")
 
     def test_an_archived_context_gets_no_new_job(self, db_session, factories):
         scene = _scene(db_session, factories)
@@ -2105,7 +2056,7 @@ class TestTheSplitIsNotLostWhenTheInputChanged:
     def test_a_lost_claim_queues_nothing(self, db_session, factories):
         scene = _scene(db_session, factories)
         prepared = _prepared(db_session, scene)
-        _bump_revision_by_a_values_answer(db_session, scene, "Колонны")
+        _rename_chapter(db_session, scene, "Колонны")
         _job(db_session, scene).claim_token = uuid.uuid4()
         db_session.flush()
 
@@ -2131,7 +2082,7 @@ class TestTheSplitIsNotLostWhenTheInputChanged:
 
         scene = _scene(db_session, factories)
         guard, _plan, _answers = _prepared(db_session, scene)
-        _bump_revision_by_a_values_answer(db_session, scene, "Колонны")
+        _rename_chapter(db_session, scene, "Колонны")
 
         outcome = close_auto_split_job(
             db_session,
@@ -2167,17 +2118,17 @@ _NEAREST_COLUMNS = [
 _NEAREST_COLUMNS_FIRST = [_NEAREST_COLUMNS[1], _NEAREST_COLUMNS[2], _NEAREST_COLUMNS[0]]
 
 
-def _answers_with_conflict(plan, conflicting_titles):
-    """Ответы по группам: у групп из `conflicting_titles` конфликт, у прочих — значение."""
+def _answers_with_conflict(run, conflicting_titles):
+    """Ответы по запросам групп: у групп из `conflicting_titles` конфликт, у прочих — значение."""
     return {
-        index: {
+        request_hash: {
             1: (
                 ValueItem(1, "conflict", None, None)
-                if group.title in conflicting_titles
+                if title in conflicting_titles
                 else ValueItem(1, "value", "стены", "name")
             )
         }
-        for index, group in enumerate(plan.groups)
+        for request_hash, title in _titles_of(run.prepared).items()
     }
 
 
@@ -2186,11 +2137,11 @@ class TestConflictPersists:
         self, db_session, factories
     ):
         scene = _scene(db_session, factories)
-        guard, plan, _ = _prepared(db_session, scene)
-        answers = _answers_with_conflict(plan, {"Стены", "Колонны"})
+        run = _prepared(db_session, scene)
+        answers = _answers_with_conflict(run, {"Стены", "Колонны"})
         before = _state(db_session)
 
-        outcome = _write(db_session, scene, (guard, plan, answers))
+        outcome = _write(db_session, scene, (run[0], run[1], answers))
 
         assert (outcome.status, outcome.action_id, outcome.reason) == (
             "not_split", None, "conflict_persists",
@@ -2209,10 +2160,10 @@ class TestConflictPersists:
         self, db_session, factories, specs
     ):
         scene = _scene(db_session, factories, specs)
-        guard, plan, _ = _prepared(db_session, scene, level=2)
-        answers = _answers_with_conflict(plan, {"Колонны"})
+        run = _prepared(db_session, scene, level=2)
+        answers = _answers_with_conflict(run, {"Колонны"})
 
-        outcome = _write(db_session, scene, (guard, plan, answers))
+        outcome = _write(db_session, scene, (run[0], run[1], answers))
 
         assert (outcome.status, outcome.reason) == ("split", None)
         parts = _all_contexts(db_session, scene)
@@ -2236,11 +2187,11 @@ class TestConflictPersists:
         self, db_session, factories, specs
     ):
         scene = _scene(db_session, factories, specs)
-        guard, plan, _ = _prepared(db_session, scene)
-        assert (plan.basis, plan.level) == ("nearest", 0)
-        answers = _answers_with_conflict(plan, {"Колонны"})
+        run = _prepared(db_session, scene)
+        assert (run[1].basis, run[1].level) == ("nearest", 0)
+        answers = _answers_with_conflict(run, {"Колонны"})
 
-        outcome = _write(db_session, scene, (guard, plan, answers))
+        outcome = _write(db_session, scene, (run[0], run[1], answers))
 
         assert (outcome.status, outcome.reason) == ("split", None)
         parts = _all_contexts(db_session, scene)

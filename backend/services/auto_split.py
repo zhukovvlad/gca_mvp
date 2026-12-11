@@ -1,35 +1,36 @@
 """Автоделение контекстов «к делению» по разделам сметы, его отмена и «поправить»
-(спека упрощения каталога §2.5, §2.7).
+(спека упрощения каталога §2.5, §2.7; спека разбиения по разделам §4–§6).
 
-Вход — контекст с подсказкой «к делению» (`variant_split_hint` из `SPLIT_HINTS`):
-`'path_conflict'` — по путям его членов модель не смогла назвать одно значение главных
-параметров, `'path_suspect'` — она склеила в одно значение части из разных разделов (спека
-разбиения по разделам §3). Делит он по первому уровню цепочки
-разделов, на котором члены расходятся (`plan_groups`): для каждой группы модель спрашивается
-отдельно по её путям, группы с одинаковыми значениями сливаются, остальные получают свои
-контексты и правило маршрутизации по заголовку (`choose_rule`).
+Предмет задания — родословная (`services/split_lineage.py`): исходная позиция и все части её не
+отменённых системных делений. Вход — родословная, у которой хоть у одного контекста подсказка
+«к делению» (`variant_split_hint` из `SPLIT_HINTS`): `'path_conflict'` — по путям членов модель не
+смогла назвать одно значение главных параметров, `'path_suspect'` — она склеила в одно значение
+части из разных разделов. Делит она по первому уровню цепочки разделов, на котором члены
+расходятся (`plan_groups`): для каждой группы модель спрашивается отдельно по её путям, группы с
+одинаковыми значениями сливаются, остальные получают свои контексты и правило маршрутизации по
+заголовку (`choose_rule`).
 
-Деление идёт только заданием очереди `auto_split`. Вызов модели стоит вне транзакции, запись
-(`auto_split_context`) — одна транзакция под замком корзины и строкой задания `FOR UPDATE`;
-перед любой записью две проверки: задание всё ещё наше и отпечаток входа
-(`auto_split_fingerprint`) тот же, что при захвате. Отпечаток — sha256 от членов контекста с
-`routed_by` и правилом, нормализованной цепочки разделов каждого, семьи, варианта, подсказки,
-пометки и архивации контекста, действующей версии схемы семьи (id и `revision`), строк
-значений контекста и `request_hash` запроса каждой группы. Устаревший ответ не пишет ничего.
+Деление идёт только заданием очереди `auto_split`; его ключ (`request_hash`) — вход модели
+(`auto_split_key`): тела запросов групп и причина запуска. Вызов модели стоит вне транзакции,
+запись (`auto_split_context`) — одна транзакция под замками строки каталога, корзины, домена
+корня и записей родословной (в этом порядке). Перед любой записью, под замками, заново читаются
+применимость, родословная, план и ключ; ответы привязаны к `request_hash` запроса группы, а не к
+состоянию частей. Устаревший ответ не пишет ничего.
 
-Система действует от имени `actor_id = NULL`: правила и события без автора. Автодействие
-пишется в «Журнал ИИ» (`services/ai_journal.py`) той же транзакцией.
+Переделение родословной больше одного контекста отменяет прежние записи (`undone_by = NULL`,
+`undo_decision = {"by": "auto_resplit", "action_id": <новая запись>}`) и пишет новое деление
+корня одной транзакцией. Система действует от имени `actor_id = NULL`: правила и события без
+автора. Автодействие пишется в «Журнал ИИ» (`services/ai_journal.py`) той же транзакцией.
 
 Отмена (`undo_split`) берёт нынешних членов всех частей, снимает только правила записи и
 возвращает контекст в «конфликт путей». Она недоступна после ручной правки частей
 (`split_lock`). «Поправить» — та же отмена без пометки «автоделение не трогает» и новое
-задание с заданным уровнем.
+задание с заданным уровнем; оно ставится на контекст записи и делит только его нынешних членов.
 """
 from __future__ import annotations
 
 import copy
 import hashlib
-import json
 import logging
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -44,6 +45,7 @@ from sqlalchemy.orm import Session
 from config import Settings
 from config import settings as app_settings
 from models import (
+    UNDO_BY_AUTO_RESPLIT,
     CatalogAutoAction,
     CatalogContext,
     CatalogPosition,
@@ -84,11 +86,13 @@ from services.semantic_answer import AnswerSchemaError
 from services.semantic_events import record_event
 from services.semantic_reconcile import (
     Fingerprint,
+    _is_revivable,
     _job_conflict_arbiter,
     _job_row,
     deferred_reconcile,
 )
 from services.semantic_request import RenderedRequest
+from services.split_lineage import Lineage, auto_split_key, lineage_of, part_ids
 from services.variant_answer import ValueItem, ValuesAnswer
 from services.variant_request import (
     VALUES_PROMPT_VERSION,
@@ -277,7 +281,7 @@ def choose_rule(
 
 
 # ---------------------------------------------------------------------------
-#  Чтение: пути членов, запросы групп, отпечаток
+#  Чтение: пути членов, применимость, запросы групп
 # ---------------------------------------------------------------------------
 
 def load_member_paths(db: Session, context_id: int) -> dict[int, tuple[str, ...]]:
@@ -298,26 +302,12 @@ def load_member_paths(db: Session, context_id: int) -> dict[int, tuple[str, ...]
     }
 
 
-def plan_for_context(
-    db: Session, context_id: int, *, level: int | None = None
-) -> SplitPlan | None:
-    """План деления по нынешним членам контекста."""
-    return plan_groups(
-        load_member_paths(db, context_id), level=level,
-        basis="root" if level is not None else "nearest",
-    )
-
-
-def group_requests(
-    db: Session, context_id: int, plan: SplitPlan, *, settings: Settings,
-    paths: Mapping[int, Sequence[str]] | None = None,
-) -> list[RenderedRequest] | None:
+def _group_requests(
+    material, plan: SplitPlan, paths: Mapping[int, Sequence[str]], *, settings: Settings
+) -> list[RenderedRequest]:
     """Запрос значений для каждой группы плана: тот же рендер, что у контекста, на путях
-    только этой группы. `None` — у контекста нет материала (нет семьи или схемы)."""
-    material = load_values_material(db, [context_id]).get(context_id)
-    if material is None:
-        return None
-    paths = paths if paths is not None else load_member_paths(db, context_id)
+    только этой группы (не больше `MAX_PATHS` самых частых). Материал — корня родословной:
+    наименование, единица, статья и схема у всех её контекстов одни."""
     requests = []
     for group in plan.groups:
         counts = Counter(
@@ -333,103 +323,104 @@ def group_requests(
     return requests
 
 
-def _canonical_hash(obj: object) -> str:
-    text = json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+@dataclass(frozen=True)
+class _Scope:
+    """Применимая родословная: пути всех членов и члены каждого контекста."""
+
+    lineage: Lineage
+    paths: dict[int, tuple[str, ...]]
+    members: dict[int, frozenset[int]]
+    trigger: Literal["conflict", "suspect"]
+    catalog_position_id: int
 
 
-def _iso(value: datetime | None) -> str | None:
-    return value.isoformat() if value is not None else None
-
-
-def auto_split_fingerprint(
-    db: Session, context_id: int, *, group_request_hashes: Sequence[str]
-) -> str:
-    """Полный отпечаток входа автоделения (см. докстроку модуля). Читает без блокировок:
-    писатель вызывает её под своими замками."""
-    context = db.execute(
-        sa.select(
-            CatalogContext.work_family_id, CatalogContext.work_variant_id,
-            CatalogContext.variant_split_hint, CatalogContext.auto_split_blocked_at,
-            CatalogContext.archived_at,
-        ).where(CatalogContext.id == context_id)
-    ).one()
-    members = db.execute(
-        sa.select(
-            ContextMember.position_item_id, ContextMember.routed_by,
-            ContextMember.routing_rule_id, PositionItem.chapter_item_id,
-        )
-        .join(PositionItem, PositionItem.id == ContextMember.position_item_id)
-        .where(ContextMember.context_id == context_id)
-        .order_by(ContextMember.position_item_id)
+def _lineage_locked(db: Session, lineage: Lineage) -> bool:
+    """Заперта ли хоть одна запись родословной (`split_locks`)."""
+    if not lineage.action_ids:
+        return False
+    rows = db.execute(
+        sa.select(CatalogAutoAction.id, CatalogAutoAction.created_at, CatalogAutoAction.payload)
+        .where(CatalogAutoAction.id.in_(list(lineage.action_ids)))
     ).all()
-    by_chapter = chapter_paths(db, {row.chapter_item_id for row in members if row.chapter_item_id})
-    normalized: dict[str, str] = {}
+    return bool(split_locks(db, [(row.id, row.created_at, part_ids(row.payload)) for row in rows]))
 
-    def _chain(chapter_id: int | None) -> list[str]:
-        titles = by_chapter[chapter_id] if chapter_id is not None else ()
-        return [normalized.setdefault(title, _norm(title)) for title in titles]
 
-    schema = (
-        db.execute(
-            sa.select(FamilyParameterSchema.id, FamilyParameterSchema.revision).where(
-                FamilyParameterSchema.family_id == context.work_family_id,
-                FamilyParameterSchema.status == SchemaStatus.frozen.value,
-            )
-        ).one_or_none()
-        if context.work_family_id is not None
-        else None
-    )
+def _applicable_scope(db: Session, lineage: Lineage) -> _Scope | None:
+    """Применимость задания (спека §5.2) по нынешним данным; `None` — предмет неприменим:
+    корень архивирован, без семьи или она ожидается; у какого-либо контекста родословной стоит
+    пометка «автоделение не трогает»; ни у одного нет подсказки «к делению»; у какого-либо
+    есть член, перенесённый вручную; заперта хоть одна запись родословной; цепочка разделов
+    зациклена. Схемы и плана здесь нет — их читает `prepare_auto_split`."""
     rows = db.execute(
         sa.select(
-            ContextParameterValue.parameter_id, ContextParameterValue.value_id,
-            ContextParameterValue.source, ContextParameterValue.off_list_text,
+            CatalogContext.id, CatalogContext.archived_at, CatalogContext.variant_split_hint,
+            CatalogContext.auto_split_blocked_at, CatalogContext.work_family_id,
+            CatalogContext.pending_family_id, ContextBucket.catalog_position_id,
         )
-        .where(ContextParameterValue.context_id == context_id)
-        .order_by(ContextParameterValue.parameter_id)
+        .join(ContextBucket, ContextBucket.id == CatalogContext.bucket_id)
+        .where(CatalogContext.id.in_(list(lineage.context_ids)))
     ).all()
-    return _canonical_hash(
-        {
-            "members": [
-                [row.position_item_id, row.routed_by, row.routing_rule_id, _chain(row.chapter_item_id)]
-                for row in members
-            ],
-            "context": [
-                context.work_family_id, context.work_variant_id, context.variant_split_hint,
-                _iso(context.auto_split_blocked_at), _iso(context.archived_at),
-            ],
-            "schema": [schema.id, schema.revision] if schema is not None else None,
-            "values": [[r.parameter_id, r.value_id, r.source, r.off_list_text] for r in rows],
-            "groups": list(group_request_hashes),
-        }
-    )
-
-
-def current_fingerprint(
-    db: Session, context_id: int, plan: SplitPlan, *, settings: Settings
-) -> str | None:
-    """Отпечаток входа плана по нынешним данным; `None` — запросы групп не собрать."""
-    requests = group_requests(db, context_id, plan, settings=settings)
-    if requests is None:
+    by_id = {row.id: row for row in rows}
+    root = by_id.get(lineage.root_id)
+    if (
+        set(by_id) != set(lineage.context_ids)
+        or root is None
+        or root.archived_at is not None
+        or root.work_family_id is None
+        or root.pending_family_id is not None
+        or any(row.auto_split_blocked_at is not None for row in rows)
+        or not any(row.variant_split_hint in SPLIT_HINTS for row in rows)
+    ):
         return None
-    return auto_split_fingerprint(
-        db, context_id, group_request_hashes=[request.request_hash for request in requests]
+    manual = db.execute(
+        sa.select(
+            sa.exists().where(
+                ContextMember.context_id.in_(list(lineage.context_ids)),
+                ContextMember.routed_by == RoutedBy.manual.value,
+            )
+        )
+    ).scalar_one()
+    if manual:
+        return None
+    paths: dict[int, tuple[str, ...]] = {}
+    members: dict[int, frozenset[int]] = {}
+    try:
+        for context_id in lineage.context_ids:
+            own = load_member_paths(db, context_id)
+            members[context_id] = frozenset(own)
+            paths.update(own)
+    except RoutingError:
+        return None
+    if _lineage_locked(db, lineage):
+        return None
+    trigger: Literal["conflict", "suspect"] = (
+        "conflict" if any(row.variant_split_hint == "path_conflict" for row in rows) else "suspect"
+    )
+    return _Scope(
+        lineage=lineage, paths=paths, members=members, trigger=trigger,
+        catalog_position_id=root.catalog_position_id,
     )
 
 
 @dataclass(frozen=True)
 class _Prepared:
+    """Что нужно заданию: родословная, план, запросы групп, сводный запрос (его
+    `request_hash` — ключ задания, спека §6) и признак «разбиение уже такое»."""
+
+    lineage: Lineage
     plan: SplitPlan
     requests: tuple[RenderedRequest, ...]
     parameters: tuple[SchemaParameterIn, ...]
     rendered: RenderedRequest
     unit_id: int | None
+    trigger: Literal["conflict", "suspect"]
+    same_partition: bool
 
 
-def _aggregate(requests: Sequence[RenderedRequest], fingerprint: str) -> RenderedRequest:
+def _aggregate(requests: Sequence[RenderedRequest], key: str) -> RenderedRequest:
     """Один запрос задания: тело первой группы с текстами всех групп и пределом ответа по
     числу вызовов. Для проверки приватности и резерва (оба читают тело) он покрывает все
-    вызовы; `request_hash` — отпечаток входа."""
+    вызовы; `request_hash` — ключ задания."""
     first = requests[0]
     body = copy.deepcopy(first.body)
     user_text = "\n\n".join(request.body["messages"][1]["content"] for request in requests)
@@ -437,7 +428,7 @@ def _aggregate(requests: Sequence[RenderedRequest], fingerprint: str) -> Rendere
     body["max_tokens"] = first.body["max_tokens"] * len(requests)
     return RenderedRequest(
         body=body,
-        request_hash=fingerprint,
+        request_hash=key,
         prefix_hash=first.prefix_hash,
         candidates_hash=first.candidates_hash,
         input_hash=hashlib.sha256(user_text.encode("utf-8")).hexdigest(),
@@ -450,66 +441,31 @@ def _aggregate(requests: Sequence[RenderedRequest], fingerprint: str) -> Rendere
 def prepare_auto_split(
     db: Session, context_id: int, *, level: int | None, settings: Settings
 ) -> _Prepared | None:
-    """Что нужно задания: план, запросы групп и сводный запрос. `None` — предмет неприменим:
-    контекста нет или он архивирован, подсказки «к делению» нет, стоит пометка «автоделение не
-    трогает», нет семьи (или она ожидается) либо схемы, среди членов есть перенесённый
-    вручную (его деление не переписывает), цепочка разделов зациклена либо делить нечего."""
-    context = db.execute(
-        sa.select(
-            CatalogContext.archived_at, CatalogContext.variant_split_hint,
-            CatalogContext.auto_split_blocked_at, CatalogContext.work_family_id,
-            CatalogContext.pending_family_id, ContextBucket.catalog_position_id,
-        )
-        .join(ContextBucket, ContextBucket.id == CatalogContext.bucket_id)
-        .where(CatalogContext.id == context_id)
-    ).one_or_none()
-    if (
-        context is None
-        or context.archived_at is not None
-        or context.variant_split_hint not in SPLIT_HINTS
-        or context.auto_split_blocked_at is not None
-        or context.work_family_id is None
-        or context.pending_family_id is not None
-    ):
+    """Что нужно заданию: родословная, план, запросы групп и сводный запрос. Без уровня
+    `context_id` переводится в корень своей родословной; с уровнем («Поправить») предмет — сам
+    этот контекст без записей (`Lineage.single`). `None` — предмет неприменим (спека §5.2):
+    см. `_applicable_scope`; нет схемы у семьи корня; делить нечего. Читает без блокировок."""
+    lineage = lineage_of(db, context_id) if level is None else Lineage.single(context_id)
+    scope = _applicable_scope(db, lineage)
+    if scope is None:
         return None
-    manual = db.execute(
-        sa.select(
-            sa.exists().where(
-                ContextMember.context_id == context_id,
-                ContextMember.routed_by == RoutedBy.manual.value,
-            )
-        )
-    ).scalar_one()
-    if manual:
-        return None
-    try:
-        paths = load_member_paths(db, context_id)
-    except RoutingError:
-        return None
-    plan = plan_groups(paths, level=level, basis="root" if level is not None else "nearest")
+    plan = plan_groups(scope.paths, level=level, basis="root" if level is not None else "nearest")
     if plan is None:
         return None
-    material = load_values_material(db, [context_id]).get(context_id)
+    material = load_values_material(db, [lineage.root_id]).get(lineage.root_id)
     if material is None:
         return None
-    requests = group_requests(db, context_id, plan, settings=settings, paths=paths)
-    assert requests is not None  # материал есть — запросы собираются
-    fingerprint = auto_split_fingerprint(
-        db, context_id, group_request_hashes=[request.request_hash for request in requests]
-    )
+    requests = _group_requests(material, plan, scope.paths, settings=settings)
+    key = auto_split_key(scope.trigger, [request.request_hash for request in requests])
     unit_id = db.execute(
-        sa.select(CatalogPosition.unit_id).where(CatalogPosition.id == context.catalog_position_id)
+        sa.select(CatalogPosition.unit_id).where(CatalogPosition.id == scope.catalog_position_id)
     ).scalar_one()
     return _Prepared(
-        plan=plan, requests=tuple(requests), parameters=material.parameters,
-        rendered=_aggregate(requests, fingerprint), unit_id=unit_id,
+        lineage=lineage, plan=plan, requests=tuple(requests), parameters=material.parameters,
+        rendered=_aggregate(requests, key), unit_id=unit_id, trigger=scope.trigger,
+        same_partition={frozenset(group.member_ids) for group in plan.groups}
+        == set(scope.members.values()),
     )
-
-
-def render_auto_split(db: Session, job: SemanticJob, *, settings: Settings) -> RenderedRequest | None:
-    """Сводный запрос задания по нынешним данным; `None` — предмет неприменим."""
-    prepared = prepare_auto_split(db, job.context_id, level=job.split_level, settings=settings)
-    return prepared.rendered if prepared is not None else None
 
 
 # ---------------------------------------------------------------------------
@@ -557,19 +513,42 @@ def cancel_live_auto_split_jobs(db: Session, context_id: int) -> int:
     return len(job_ids)
 
 
+def _revive(job: SemanticJob) -> None:
+    """Законченное задание того же ключа возвращается в `pending` с новым поколением попыток."""
+    job.status = SemanticJobStatus.pending.value
+    job.cancel_reason = None
+    job.claim_token = None
+    job.retry_generation = job.retry_generation + 1
+    job.attempts_in_generation = 0
+    job.next_attempt_at = sa.func.now()
+    job.last_error_class = None
+    job.privacy_released_matches = None
+
+
+def _job_subject(prepared: _Prepared, context_id: int, level: int | None) -> int:
+    """Предмет задания: без уровня — корень родословной, с уровнем — контекст записи."""
+    return context_id if level is not None else prepared.lineage.root_id
+
+
 def enqueue_auto_split(
     db: Session, *, context_id: int, settings: Settings, level: int | None = None,
     revive: bool = False,
 ) -> int | None:
-    """Ставит задание `auto_split` контекста; `id` задания либо `None` — предмет неприменим
-    или задание этого отпечатка уже есть. `revive` — вернуть в `pending` законченное задание
-    того же отпечатка («поправить» даёт тот же вход, что уже разбирали): иначе уникальный
-    ключ не дал бы поставить его снова. Поставленный вызывающим замок контекста держится."""
+    """Ставит задание `auto_split`; `id` задания либо `None` — предмет неприменим или задание
+    этого ключа уже есть. Без уровня задание ставится корню родословной `context_id`, с уровнем
+    («Поправить») — самому `context_id`. Ключ — вход модели (спека §6).
+
+    Выполненное задание того же ключа — обработанный вход: без `revive` оно не оживляется.
+    Отменённое с причиной из `_REVIVABLE_CANCEL_REASONS` — необработанный вход: возвращается в
+    `pending` всегда. `revive` — вернуть в `pending` любое законченное задание того же ключа
+    («поправить» и «вернуть автоматику» дают тот же вход, что уже разбирали). Поставленный
+    вызывающим замок контекста держится."""
     prepared = prepare_auto_split(db, context_id, level=level, settings=settings)
     if prepared is None:
         return None
+    subject_id = _job_subject(prepared, context_id, level)
     fingerprint = Fingerprint(
-        SemanticJobKind.auto_split, context_id, None, None, prepared.rendered.request_hash
+        SemanticJobKind.auto_split, subject_id, None, None, prepared.rendered.request_hash
     )
     row = _job_row(
         fingerprint, prepared.rendered, unit_id=prepared.unit_id,
@@ -584,13 +563,11 @@ def enqueue_auto_split(
     ).scalars().all()
     if created:
         return created[0]
-    if not revive:
-        return None
     existing = db.execute(
         sa.select(SemanticJob)
         .where(
             SemanticJob.kind == SemanticJobKind.auto_split.value,
-            SemanticJob.context_id == context_id,
+            SemanticJob.context_id == subject_id,
             SemanticJob.family_id.is_(None),
             SemanticJob.schema_id.is_(None),
             SemanticJob.section_chain_id.is_(None),
@@ -599,16 +576,16 @@ def enqueue_auto_split(
         .with_for_update()
         .execution_options(populate_existing=True)
     ).scalar_one()
+    if revive:
+        existing.split_level = level
+        if existing.status in _FINISHED_STATUSES:
+            _revive(existing)
+        db.flush()
+        return existing.id
+    if not _is_revivable(existing):
+        return None
     existing.split_level = level
-    if existing.status in _FINISHED_STATUSES:
-        existing.status = SemanticJobStatus.pending.value
-        existing.cancel_reason = None
-        existing.claim_token = None
-        existing.retry_generation = existing.retry_generation + 1
-        existing.attempts_in_generation = 0
-        existing.next_attempt_at = sa.func.now()
-        existing.last_error_class = None
-        existing.privacy_released_matches = None
+    _revive(existing)
     db.flush()
     return existing.id
 
@@ -617,7 +594,7 @@ def split_job_to_queue(
     db: Session, *, context_id: int, settings: Settings
 ) -> RenderedRequest | None:
     """Сводный запрос задания, которое `enqueue_auto_split` поставило бы контексту сейчас;
-    `None` — предмет неприменим или задание этого отпечатка уже есть (в любом состоянии).
+    `None` — предмет неприменим или задание этого ключа уже есть (в любом состоянии).
     Только читает: так первый прогон печатает то же, что поставит."""
     prepared = prepare_auto_split(db, context_id, level=None, settings=settings)
     if prepared is None:
@@ -626,7 +603,7 @@ def split_job_to_queue(
         sa.select(
             sa.exists().where(
                 SemanticJob.kind == SemanticJobKind.auto_split.value,
-                SemanticJob.context_id == context_id,
+                SemanticJob.context_id == prepared.lineage.root_id,
                 SemanticJob.family_id.is_(None),
                 SemanticJob.schema_id.is_(None),
                 SemanticJob.section_chain_id.is_(None),
@@ -639,16 +616,15 @@ def split_job_to_queue(
 
 def schedule_auto_split(db: Session, *, context_id: int, settings: Settings) -> None:
     """Вызывается `apply_values` после того, как контексту поставлен вариант и пересчитана
-    подсказка: «к делению» без пометки «автоделение не трогает» — ставит задание; с пометкой
-    или без подсказки — открытые задания снимает."""
-    context = db.execute(
-        sa.select(CatalogContext.variant_split_hint, CatalogContext.auto_split_blocked_at)
-        .where(CatalogContext.id == context_id)
-    ).one()
-    if context.variant_split_hint in SPLIT_HINTS and context.auto_split_blocked_at is None:
-        enqueue_auto_split(db, context_id=context_id, settings=settings)
-    else:
-        cancel_live_auto_split_jobs(db, context_id)
+    подсказка: родословная контекста «к делению» и применима — ставит задание её корню; нет —
+    открытые задания корня и самого контекста снимает. Часть, оставшаяся «к делению», ставит
+    задание корню, а не себе (спека §5.2)."""
+    lineage = lineage_of(db, context_id)
+    if _applicable_scope(db, lineage) is None:
+        for subject_id in dict.fromkeys((lineage.root_id, context_id)):
+            cancel_live_auto_split_jobs(db, subject_id)
+        return
+    enqueue_auto_split(db, context_id=context_id, settings=settings)
 
 
 # ---------------------------------------------------------------------------
@@ -657,12 +633,14 @@ def schedule_auto_split(db: Session, *, context_id: int, settings: Settings) -> 
 
 @dataclass(frozen=True)
 class AutoSplitOutcome:
-    """`split` — контекст поделён, `action_id` — запись журнала; `resolved` — после слияния
-    групп осталась одна, значения поставлены, делить не пришлось; `not_split` — правила хоть
-    одной группы нет (`reason = no_rule`) либо после слияния осталась одна группа, но ответ
-    по ней — конфликт (`reason = conflict_persists`: подсказка остаётся, новое задание не
-    ставится), контекст остался «к делению»; `input_changed` — вход
-    изменился после вызова модели; `lost_claim` — задание уже не наше. Два последних ничего не
+    """`split` — родословная поделена, `action_id` — запись журнала; `resolved` — после слияния
+    групп осталась одна, значения поставлены, делить не пришлось; `not_split` — ничего не
+    записано, исход назван причиной: `no_rule` (правила хоть одной группы нет),
+    `conflict_persists` (после слияния осталась одна группа, но ответ по ней — конфликт:
+    подсказка остаётся, новое задание не ставится), `same_partition` (разбиение уже такое);
+    `input_changed` — вход изменился после вызова модели (`reason = input_changed`, задание
+    закрыто, корню поставлено задание нынешнего ключа) либо предмет стал неприменим
+    (`reason = not_applicable`); `lost_claim` — задание уже не наше. Три последних ничего не
     записали."""
 
     status: Literal["split", "resolved", "not_split", "input_changed", "lost_claim"]
@@ -670,7 +648,8 @@ class AutoSplitOutcome:
     reason: str | None
 
 
-AskGroupValues = Callable[[int, SplitGroup], Mapping[int, ValueAnswer]]
+#: Ответ на запрос одной группы: `{ordinal: ValueItem}` по всем активным параметрам.
+AskGroupValues = Callable[[RenderedRequest], Mapping[int, ValueAnswer]]
 
 
 def _lock_catalog_then_bucket(db: Session, bucket_id: int) -> None:
@@ -819,115 +798,232 @@ def _value_ids(db: Session, context_id: int) -> list[int]:
     )
 
 
-def _requeue_after_input_changed(db: Session, context_id: int, settings: Settings) -> None:
-    """Задание отменено как устаревшее: если контекст всё ещё предмет автоделения, в той же
-    транзакции ставится одно новое задание со свежим отпечатком (иначе работа теряется: ставит
-    задание только `apply_values`). Применимость — та же, что у постановки: подсказка «к
-    делению», не архивирован, нет пометки «автоделение не трогает», у семьи есть действующая
-    схема, нет членов, перенесённых вручную. Цикла нет: новое задание живёт, пока вход не
-    изменится снова, и тогда его отменит уже его собственный захват."""
-    enqueue_auto_split(db, context_id=context_id, settings=settings)
+def _requeue_after_input_changed(
+    db: Session, context_id: int, settings: Settings, level: int | None = None
+) -> None:
+    """Задание отменено как устаревшее: если предмет всё ещё применим, в той же транзакции
+    ставится одно новое задание нынешнего ключа (иначе работа теряется: ставит задание только
+    `apply_values`). `context_id` — предмет задания (корень либо, с уровнем, контекст записи).
+    Цикла нет: новое задание живёт, пока вход не изменится снова, и тогда его отменит уже его
+    собственный захват. Ключ, вернувшийся к прежнему, оживляет это же задание."""
+    enqueue_auto_split(db, context_id=context_id, settings=settings, level=level)
 
 
-def auto_split_context(
-    db: Session, *, context_id: int, answers: Mapping[int, Mapping[int, ValueAnswer]],
-    plan: SplitPlan, guard: JobGuard, settings: Settings | None = None,
-) -> AutoSplitOutcome:
-    """Применяет ответы модели по группам плана одной транзакцией; коммит за вызывающим.
+def _lock_lineage_actions(db: Session, lineage: Lineage) -> None:
+    """Записи родословной `FOR NO KEY UPDATE` по возрастанию `id`, с перечитыванием: их
+    `undone_at` перечитывается под замком раньше любой записи (решение порядка замков: строка
+    каталога -> корзина -> домен -> записи журнала). Вызывающий уже держит каталог и корзину."""
+    if not lineage.action_ids:
+        return
+    db.execute(
+        sa.select(CatalogAutoAction)
+        .where(CatalogAutoAction.id.in_(list(lineage.action_ids)))
+        .order_by(CatalogAutoAction.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).scalars().all()
 
-    `answers[i]` — ответ по группе `plan.groups[i]`: `{ordinal: ValueItem}` по всем активным
-    параметрам. Замки: корзина `FOR UPDATE`, затем домен в порядке `apply_values` и строка
-    задания `FOR UPDATE`. До любой записи две проверки: задание ещё наше (`lost_claim`) и
-    отпечаток входа тот же, что при захвате (`input_changed`, задание закрыто отменой).
 
-    Raises:
-        AnswerSchemaError: в ответе нет значения активного параметра — до любой записи.
-    """
-    settings = settings if settings is not None else app_settings
+def lock_split_scope(db: Session, action_id: int) -> None:
+    """Строка каталога и корзина записи `split` — раньше самой записи. Ручная отмена и
+    «Поправить» берут их первыми, как переделение родословной, иначе встречный порядок (запись,
+    затем каталог) замкнулся бы с ним в цикл. Запись читается без замка; нет записи или она не
+    деление — ничего не берётся."""
+    bucket_id = db.execute(
+        sa.select(CatalogContext.bucket_id)
+        .join(CatalogAutoAction, CatalogAutoAction.context_id == CatalogContext.id)
+        .where(CatalogAutoAction.id == action_id, CatalogAutoAction.kind == "split")
+    ).scalar_one_or_none()
+    if bucket_id is not None:
+        _lock_catalog_then_bucket(db, bucket_id)
+
+
+@dataclass(frozen=True)
+class _Entered:
+    """Итог захвата замков и перечитывания: `outcome` — запись не нужна (исход готов), иначе
+    задание, свежий план и то, что нужно записи."""
+
+    outcome: AutoSplitOutcome | None
+    job: SemanticJob | None = None
+    prepared: _Prepared | None = None
+    bucket_id: int | None = None
+    schema_id: int | None = None
+    family_id: int | None = None
+
+
+def _closed(
+    db: Session, job: SemanticJob, cancel: SemanticCancelReason, root_id: int, level: int | None,
+    settings: Settings,
+) -> _Entered:
+    """Задание закрыто отменой: `input_changed` ставит корню задание нынешнего ключа,
+    `not_applicable` — нет."""
+    _close_job(job, SemanticJobStatus.cancelled, cancel)
+    db.flush()
+    if cancel == SemanticCancelReason.input_changed:
+        _requeue_after_input_changed(db, root_id, settings, level)
+    return _Entered(AutoSplitOutcome("input_changed", None, cancel.value))
+
+
+def _enter(
+    db: Session, *, root_id: int, level: int | None, guard: JobGuard, settings: Settings
+) -> _Entered:
+    """Замки и шаг 1 записи (спека §5.5, §5.4): строка каталога и корзина, домен корня, задание,
+    записи родословной — в этом порядке; затем применимость, родословная, план и ключ
+    перечитываются заново. Задание не наше — `lost_claim`; предмет неприменим — задание
+    закрыто `not_applicable`; ключ другой — `input_changed`; ничего не пишется."""
     subject = db.execute(
         sa.select(
             CatalogContext.bucket_id,
             sa.func.coalesce(CatalogContext.pending_family_id, CatalogContext.work_family_id)
             .label("family_id"),
-        ).where(CatalogContext.id == context_id)
+        ).where(CatalogContext.id == root_id)
     ).one()
-    bucket_id = subject.bucket_id
     schema_id = db.execute(
         sa.select(FamilyParameterSchema.id).where(
             FamilyParameterSchema.family_id == subject.family_id,
             FamilyParameterSchema.status == SchemaStatus.frozen.value,
         )
     ).scalar_one_or_none()
-    _lock_catalog_then_bucket(db, bucket_id)
+    _lock_catalog_then_bucket(db, subject.bucket_id)
     if schema_id is None:
         job = db.execute(_lock_job_statement(guard.job_id)).scalar_one()
         if not _owns(job, guard):
-            return AutoSplitOutcome("lost_claim", None, None)
-        _close_job(job, SemanticJobStatus.cancelled, SemanticCancelReason.not_applicable)
-        db.flush()
-        return AutoSplitOutcome("input_changed", None, "not_applicable")
+            return _Entered(AutoSplitOutcome("lost_claim", None, None))
+        return _closed(db, job, SemanticCancelReason.not_applicable, root_id, level, settings)
 
     locked = _acquire_domain_locks(
-        db, context_id=context_id, schema_id=schema_id, job_id=guard.job_id
+        db, context_id=root_id, schema_id=schema_id, job_id=guard.job_id
     )
     job = locked.job
     if not _owns(job, guard):  # type: ignore[arg-type]
-        return AutoSplitOutcome("lost_claim", None, None)
-    context = locked.context
-    if (
-        locked.stale
-        or context.pending_family_id is not None
-        or current_fingerprint(db, context_id, plan, settings=settings) != guard.expected_request_hash
-    ):
-        _close_job(job, SemanticJobStatus.cancelled, SemanticCancelReason.input_changed)  # type: ignore[arg-type]
-        db.flush()
-        _requeue_after_input_changed(db, context_id, settings)
-        return AutoSplitOutcome("input_changed", None, "input_changed")
+        return _Entered(AutoSplitOutcome("lost_claim", None, None))
+    if locked.stale or locked.context.pending_family_id is not None:
+        return _closed(db, job, SemanticCancelReason.input_changed, root_id, level, settings)  # type: ignore[arg-type]
     if not _is_applicable(db, locked):
-        _close_job(job, SemanticJobStatus.cancelled, SemanticCancelReason.not_applicable)  # type: ignore[arg-type]
+        return _closed(db, job, SemanticCancelReason.not_applicable, root_id, level, settings)  # type: ignore[arg-type]
+
+    lineage = Lineage.single(root_id) if level is not None else lineage_of(db, root_id)
+    _lock_lineage_actions(db, lineage)
+    prepared = prepare_auto_split(db, root_id, level=level, settings=settings)
+    if prepared is None or prepared.lineage.root_id != root_id:
+        return _closed(db, job, SemanticCancelReason.not_applicable, root_id, level, settings)  # type: ignore[arg-type]
+    if prepared.rendered.request_hash != guard.expected_request_hash:
+        return _closed(db, job, SemanticCancelReason.input_changed, root_id, level, settings)  # type: ignore[arg-type]
+    return _Entered(
+        None, job=job, prepared=prepared, bucket_id=subject.bucket_id, schema_id=schema_id,  # type: ignore[arg-type]
+        family_id=subject.family_id,
+    )
+
+
+def close_same_partition(
+    db: Session, guard: JobGuard, *, settings: Settings | None = None
+) -> AutoSplitOutcome:
+    """Закрывает задание, у которого план совпал с нынешними частями родословной, без вызова
+    модели (спека §5.3). Под теми же замками, что запись, совпадение перепроверяется: оно есть —
+    задание выполнено, `not_split / same_partition`; уже нет — `input_changed` и задание
+    нынешнего ключа. Ничего в домене не пишет. Коммит за вызывающим."""
+    settings = settings if settings is not None else app_settings
+    subject = db.execute(
+        sa.select(SemanticJob.context_id, SemanticJob.split_level).where(
+            SemanticJob.id == guard.job_id
+        )
+    ).one()
+    entered = _enter(
+        db, root_id=subject.context_id, level=subject.split_level, guard=guard, settings=settings
+    )
+    if entered.outcome is not None:
+        return entered.outcome
+    job = entered.job
+    assert job is not None and entered.prepared is not None
+    if entered.prepared.same_partition:
+        _close_job(job, SemanticJobStatus.done)
         db.flush()
-        return AutoSplitOutcome("input_changed", None, "not_applicable")
+        return AutoSplitOutcome("not_split", None, "same_partition")
+    return _closed(
+        db, job, SemanticCancelReason.input_changed, subject.context_id, subject.split_level,
+        settings,
+    ).outcome  # type: ignore[return-value]
+
+
+def auto_split_context(
+    db: Session, *, root_id: int, answers: Mapping[str, Mapping[int, ValueAnswer]],
+    level: int | None, guard: JobGuard, settings: Settings | None = None,
+) -> AutoSplitOutcome:
+    """Применяет ответы модели по группам одной транзакцией; коммит за вызывающим (спека §5.5).
+
+    `root_id` — предмет задания: корень родословной, а с `level` («Поправить») — контекст
+    записи; `answers[request_hash]` — ответ на запрос группы `{ordinal: ValueItem}` по всем
+    активным параметрам. Под замками (каталог, корзина, домен корня, записи родословной) заново
+    читаются применимость, родословная, план и ключ (`_enter`): запись идёт по нынешнему
+    плану, а ответ каждой группы берётся по `request_hash` её запроса. Прежние записи
+    родословной отменяются автоматикой после того, как новая запись написана, одним `UPDATE`.
+
+    Raises:
+        AnswerSchemaError: в ответе нет значения активного параметра — до любой записи.
+    """
+    settings = settings if settings is not None else app_settings
+    entered = _enter(db, root_id=root_id, level=level, guard=guard, settings=settings)
+    if entered.outcome is not None:
+        return entered.outcome
+    job, prepared = entered.job, entered.prepared
+    bucket_id, schema_id, family_id = entered.bucket_id, entered.schema_id, entered.family_id
+    assert job is not None and prepared is not None
+    assert bucket_id is not None and schema_id is not None and family_id is not None
+    plan, lineage = prepared.plan, prepared.lineage
 
     active = _active_ordinals(db, schema_id)
-    if len(answers) != len(plan.groups):
-        raise ValueError(f"ответов {len(answers)}, а групп {len(plan.groups)}")
-    for index in range(len(plan.groups)):
-        missing = active - set(answers[index])
+    by_group: list[Mapping[int, ValueAnswer]] = []
+    for index, request in enumerate(prepared.requests):
+        given = answers.get(request.request_hash)
+        if given is None:
+            raise ValueError(f"нет ответа на запрос группы {index}")
+        missing = active - set(given)
         if missing:
             raise AnswerSchemaError(
                 "bad_ordinal",
                 f"в ответе по группе «{plan.groups[index].title}» нет параметров {sorted(missing)}",
             )
+        by_group.append(given)
 
     # Группы с одинаковыми значениями главных параметров сливаются (первая остаётся первой).
     main = sorted(active_main_ordinals(db, schema_id))
     clusters: dict[tuple, list[int]] = {}
     for index in range(len(plan.groups)):
-        key = tuple(_item_key(answers[index][ordinal]) for ordinal in main)
+        key = tuple(_item_key(by_group[index][ordinal]) for ordinal in main)
         clusters.setdefault(key, []).append(index)
     merged = list(clusters.values())
 
     if len(merged) == 1:
-        _apply_group_values(
-            db, context_id=context_id, schema_id=schema_id,
-            answer=_answer_for(answers[0], active), settings=settings,
-        )
-        if _in_path_conflict(db, [context_id], schema_id):
-            # Одна группа с ответом «конфликт»: те же пути дали бы те же группы, повторное
-            # задание было бы платным кругом.
-            _set_hints(db, cleared=[], kept=[context_id])
-            _close_job(job, SemanticJobStatus.done)  # type: ignore[arg-type]
+        if len(lineage.context_ids) > 1:
+            # Слияние родословной в корень и защита значений — исходы ответов родословной;
+            # пока одна итоговая группа у неё ничего не меняет.
+            _close_job(job, SemanticJobStatus.done)
             db.flush()
             return AutoSplitOutcome("not_split", None, "conflict_persists")
-        _set_hints(db, cleared=[context_id], kept=[])
-        _close_job(job, SemanticJobStatus.done)  # type: ignore[arg-type]
+        _apply_group_values(
+            db, context_id=root_id, schema_id=schema_id,
+            answer=_answer_for(by_group[0], active), settings=settings,
+        )
+        if _in_path_conflict(db, [root_id], schema_id):
+            # Одна группа с ответом «конфликт»: те же пути дали бы те же группы, повторное
+            # задание было бы платным кругом.
+            _set_hints(db, cleared=[], kept=[root_id])
+            _close_job(job, SemanticJobStatus.done)
+            db.flush()
+            return AutoSplitOutcome("not_split", None, "conflict_persists")
+        _set_hints(db, cleared=[root_id], kept=[])
+        _close_job(job, SemanticJobStatus.done)
         db.flush()
         return AutoSplitOutcome("resolved", None, None)
 
-    rules = _choose_rules(db, context_id=context_id, bucket_id=bucket_id, plan=plan, merged=merged)
+    records = _lineage_records(db, lineage)
+    own_rule_ids = {rule_id for record in records for rule_id in record.payload.get("rule_ids", [])}
+    rules = _choose_rules(
+        db, bucket_id=bucket_id, plan=plan, merged=merged, own_rule_ids=own_rule_ids
+    )
     if rules is None:
-        logger.info("Контекст %s не делится: для группы нет правила маршрутизации", context_id)
-        _close_job(job, SemanticJobStatus.done)  # type: ignore[arg-type]
+        logger.info("Родословная %s не делится: для группы нет правила маршрутизации", root_id)
+        _close_job(job, SemanticJobStatus.done)
         db.flush()
         return AutoSplitOutcome("not_split", None, "no_rule")
 
@@ -935,16 +1031,17 @@ def auto_split_context(
     # сверка посреди деления увидела бы новую часть без семьи и поставила бы платное
     # предложение семьи тому, что семью уже наследует.
     with db.begin_nested(), deferred_reconcile(db):
-        parts: list[tuple[int, list[int]]] = [(context_id, merged[0])]
+        merged_away = _unwind_records(db, records)
+        parts: list[tuple[int, list[int]]] = [(root_id, merged[0])]
         rule_ids: list[int] = []
         for cluster in merged[1:]:
             first = plan.groups[cluster[0]]
             result = split_context(
-                db, context_id=context_id, position_item_ids=list(first.member_ids),
+                db, context_id=root_id, position_item_ids=list(first.member_ids),
                 rule=rules[cluster[0]], actor_id=None,
             )
             rule_ids.append(result.rule_id)
-            _inherit_family(db, context_id, result.new_context_id)
+            _inherit_family(db, root_id, result.new_context_id)
             for extra in cluster[1:]:
                 rule_ids.append(
                     _add_rule(
@@ -957,13 +1054,13 @@ def auto_split_context(
         for part_id, cluster in parts:
             _apply_group_values(
                 db, context_id=part_id, schema_id=schema_id,
-                answer=_answer_for(answers[cluster[0]], active), settings=settings,
+                answer=_answer_for(by_group[cluster[0]], active), settings=settings,
             )
-        part_ids = [part_id for part_id, _ in parts]
-        conflicting = _in_path_conflict(db, part_ids, schema_id)
+        part_contexts = [part_id for part_id, _ in parts]
+        conflicting = _in_path_conflict(db, part_contexts, schema_id)
         _set_hints(
-            db, cleared=[p for p in part_ids if p not in conflicting],
-            kept=[p for p in part_ids if p in conflicting],
+            db, cleared=[p for p in part_contexts if p not in conflicting] + merged_away,
+            kept=[p for p in part_contexts if p in conflicting],
         )
         groups = [
             {
@@ -979,9 +1076,13 @@ def auto_split_context(
             for part_id, cluster in parts
         ]
         action_id = record_action(
-            db, kind="split", family_id=subject.family_id, context_id=context_id,
-            payload={"level": plan.level, "groups": groups, "rule_ids": rule_ids},
+            db, kind="split", family_id=family_id, context_id=root_id,
+            payload={
+                "level": plan.level, "groups": groups, "rule_ids": rule_ids,
+                "level_basis": plan.basis, "replaces": sorted(record.id for record in records),
+            },
         )
+        _mark_undone_by_system(db, records, action_id)
     _cancel_part_suggestions(db, [part_id for part_id, _ in parts[1:]])
     job = db.execute(_lock_job_statement(guard.job_id)).scalar_one()
     _close_job(job, SemanticJobStatus.done)
@@ -989,7 +1090,70 @@ def auto_split_context(
     return AutoSplitOutcome("split", action_id, None)
 
 
-def _cancel_part_suggestions(db: Session, part_ids: Sequence[int]) -> None:
+@dataclass(frozen=True)
+class _Record:
+    """Не отменённая запись родословной: снимок под замком, `id` по убыванию при обходе."""
+
+    id: int
+    context_id: int
+    payload: dict
+
+
+def _lineage_records(db: Session, lineage: Lineage) -> list[_Record]:
+    """Записи родословной по убыванию `id` — порядок отмены: вложенные раньше охватывающих."""
+    if not lineage.action_ids:
+        return []
+    rows = db.execute(
+        sa.select(CatalogAutoAction.id, CatalogAutoAction.context_id, CatalogAutoAction.payload)
+        .where(CatalogAutoAction.id.in_(list(lineage.action_ids)))
+        .order_by(CatalogAutoAction.id.desc())
+    ).all()
+    return [_Record(row.id, row.context_id, copy.deepcopy(row.payload)) for row in rows]
+
+
+def _unwind_records(db: Session, records: Sequence[_Record]) -> list[int]:
+    """Прежние деления снимаются по убыванию `id` записи: части сливаются в контекст записи
+    (`merge_contexts`, система), правила записи удаляются, их члены остаются на маршруте «по
+    умолчанию». Возвращает контексты частей, ушедшие в архив при слиянии. Саму запись помечает
+    `_mark_undone_by_system` — после того, как написана новая."""
+    gone: list[int] = []
+    for record in records:
+        for part_id in part_ids(record.payload)[1:]:
+            merge_contexts(
+                db, source_context_id=part_id, target_context_id=record.context_id, actor_id=None
+            )
+            gone.append(part_id)
+        rule_ids = list(record.payload.get("rule_ids", []))
+        if rule_ids:
+            db.execute(
+                sa.update(ContextMember)
+                .where(ContextMember.routing_rule_id.in_(rule_ids))
+                .values(routed_by=RoutedBy.default.value, routing_rule_id=None)
+            )
+            db.execute(sa.delete(ContextRoutingRule).where(ContextRoutingRule.id.in_(rule_ids)))
+        db.flush()
+    return gone
+
+
+def _mark_undone_by_system(db: Session, records: Sequence[_Record], new_action_id: int) -> None:
+    """Отмена автоматикой одним `UPDATE` на запись: `undone_at`, `undone_by = NULL` и маркер в
+    `payload.undo_decision` — CHECK журнала видит их в одной строке; новая запись к этому
+    моменту уже есть (спека §5.5 шаг 8)."""
+    now = datetime.now(UTC)
+    decision = {"by": UNDO_BY_AUTO_RESPLIT, "action_id": new_action_id}
+    for record in records:
+        db.execute(
+            sa.update(CatalogAutoAction)
+            .where(CatalogAutoAction.id == record.id)
+            .values(
+                undone_at=now, undone_by=None,
+                payload={**record.payload, "undo_decision": decision},
+            )
+        )
+    db.flush()
+
+
+def _cancel_part_suggestions(db: Session, context_ids: Sequence[int]) -> None:
     """Новые части наследуют семью исходного контекста, решение уже принято: сверка очереди
     поставила бы им платное предложение семьи (применимость от семьи не зависит), и живые
     задания `family_suggestion` частей закрываются как неприменимые. Задания исходного
@@ -998,7 +1162,7 @@ def _cancel_part_suggestions(db: Session, part_ids: Sequence[int]) -> None:
         sa.select(SemanticJob.id)
         .where(
             SemanticJob.kind == SemanticJobKind.family_suggestion.value,
-            SemanticJob.context_id.in_(list(part_ids)),
+            SemanticJob.context_id.in_(list(context_ids)),
             SemanticJob.status.in_(
                 (SemanticJobStatus.pending.value, SemanticJobStatus.privacy_hold.value)
             ),
@@ -1065,14 +1229,19 @@ def _clear_hint(db: Session, context_ids: Sequence[int]) -> None:
 
 
 def _choose_rules(
-    db: Session, *, context_id: int, bucket_id: int, plan: SplitPlan, merged: list[list[int]]
+    db: Session, *, bucket_id: int, plan: SplitPlan, merged: list[list[int]],
+    own_rule_ids: Collection[int] = (),
 ) -> dict[int, RulePredicate] | None:
-    """Правило каждой группы частей (не первой кучи); `None` — хоть у одной его нет."""
+    """Правило каждой группы частей (не первой кучи); `None` — хоть у одной его нет. Правила
+    самой родословной (`own_rule_ids`) в «ранних» не учитываются: они снимаются записью."""
     earlier = [
         rule_predicate
         for rule_predicate in db.execute(
             sa.select(ContextRoutingRule.predicate)
-            .where(ContextRoutingRule.bucket_id == bucket_id)
+            .where(
+                ContextRoutingRule.bucket_id == bucket_id,
+                ContextRoutingRule.id.not_in(list(own_rule_ids) or [-1]),
+            )
             .order_by(ContextRoutingRule.ordinal)
         ).scalars()
     ]
@@ -1099,12 +1268,15 @@ def _choose_rules(
 # ---------------------------------------------------------------------------
 
 def run_auto_split_job(
-    db: Session, *, claim, ask: AskGroupValues, settings: Settings | None = None,
+    db: Session, *, claim, prepared: _Prepared | None, ask: AskGroupValues,
+    settings: Settings | None = None,
     finish: Callable[[Session, AutoSplitOutcome], None] | None = None,
 ) -> AutoSplitOutcome:
-    """Выполняет захваченное задание: читает план, коммитит (модель вызывается вне
-    транзакции), спрашивает каждую группу через `ask`, записывает `auto_split_context`
-    и коммитит. `finish` вызывается с исходом до коммита — в той же транзакции, что запись.
+    """Выполняет захваченное задание: `prepared` — план, прочитанный воркером до захвата
+    (`None` — предмет неприменим). Коммитит (модель вызывается вне транзакции), спрашивает
+    запрос каждой группы через `ask`, записывает `auto_split_context` и коммитит; ответы
+    ключуются `request_hash` запроса. План, совпавший с нынешними частями, закрывается без
+    вызова `ask`. `finish` вызывается с исходом до коммита — в той же транзакции, что запись.
     Ошибки `ask` и схемные ошибки ответа идут наружу: транзакцию закрывает вызывающий."""
     settings = settings if settings is not None else app_settings
     job = db.execute(
@@ -1116,16 +1288,18 @@ def run_auto_split_job(
         job_id=claim.job_id, claim_token=claim.claim_token,
         expected_request_hash=claim.rendered.request_hash,
     )
-    prepared = prepare_auto_split(db, job.context_id, level=job.split_level, settings=settings)
     db.commit()
     if prepared is None:
         outcome = _close_not_applicable(db, guard)
+    elif prepared.same_partition:
+        outcome = close_same_partition(db, guard, settings=settings)
     else:
-        answers = {
-            index: dict(ask(job.context_id, group)) for index, group in enumerate(prepared.plan.groups)
-        }
+        answers: dict[str, Mapping[int, ValueAnswer]] = {}
+        for request in prepared.requests:
+            if request.request_hash not in answers:
+                answers[request.request_hash] = dict(ask(request))
         outcome = auto_split_context(
-            db, context_id=job.context_id, answers=answers, plan=prepared.plan, guard=guard,
+            db, root_id=job.context_id, answers=answers, level=job.split_level, guard=guard,
             settings=settings,
         )
     if finish is not None:
@@ -1171,8 +1345,7 @@ def _close_not_applicable(db: Session, guard: JobGuard) -> AutoSplitOutcome:
 #  Замок отмены и части записи
 # ---------------------------------------------------------------------------
 
-def _part_ids(payload: Mapping) -> list[int]:
-    return [group["context_id"] for group in payload.get("groups", [])]
+_part_ids = part_ids
 
 
 def split_locks(
