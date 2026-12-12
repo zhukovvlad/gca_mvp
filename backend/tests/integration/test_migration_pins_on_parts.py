@@ -232,8 +232,12 @@ def test_the_migration_does_not_import_application_code():
 EMPTY_SNAPSHOT_HASH = hashlib.sha256(b"[]").hexdigest()
 
 
-def _insert_suggestion(conn, context_id, family_id, decision, user_id) -> int:
-    """Подсказка в схеме 0039 (`_insert_suggestion` из `test_reask_migration` — для схемы 0035)."""
+def _insert_suggestion(conn, context_id, family_id, decision, user_id, *, published=True) -> int:
+    """Подсказка в схеме 0039 (`_insert_suggestion` из `test_reask_migration` — для схемы 0035).
+
+    `published=False` — прежняя подсказка, с которой штатная публикация новой сняла флаг
+    (`stale_fingerprint`): уникальный индекс держит одну опубликованную на контекст.
+    """
     conn.execute(
         sa.text(
             "INSERT INTO family_candidate_snapshots (candidates_hash, snapshot) "
@@ -263,11 +267,13 @@ def _insert_suggestion(conn, context_id, family_id, decision, user_id) -> int:
         sa.text(
             "INSERT INTO family_suggestions "
             "(context_id, job_id, attempt_id, request_hash, candidates_hash, "
-            " family_id, confidence, reason, is_published, decision, decided_by, decided_at) "
-            "VALUES (:c, :j, :a, 'h', :ch, :f, 0.9, 'r', true, :d, :u, now()) RETURNING id"
+            " family_id, confidence, reason, is_published, unpublished_reason, decision, "
+            " decided_by, decided_at) "
+            "VALUES (:c, :j, :a, 'h', :ch, :f, 0.9, 'r', :p, :ur, :d, :u, now()) RETURNING id"
         ),
         {"c": context_id, "j": job_id, "a": attempt_id, "f": family_id, "d": decision,
-         "ch": EMPTY_SNAPSHOT_HASH, "u": user_id if decision else None},
+         "ch": EMPTY_SNAPSHOT_HASH, "u": user_id if decision else None, "p": published,
+         "ur": None if published else "stale_fingerprint"},
     ).scalar_one()
 
 SEED_DAY = "2026-12-01"
@@ -388,12 +394,17 @@ def _seed_scenes(conn) -> tuple[dict, dict]:
     add("other_source", _pair(conn, env, part_source="auto_suggestion"), False)
     # 5. ручной корень не из перечня
     add("manual_root", _pair(conn, env, root_source="manual"), False)
-    # 6. переназначенный корень: A -> B -> A через «Принять», новый family_at у корня
+    # 6. переназначенный корень: семья A создана из подсказки (`family_created`), деление
+    # (часть унаследовала `suggestion` и `family_at` того назначения), смена на B, возврат A
+    # через «Принять» — новое событие и новый `family_at` у корня. Прежняя подсказка
+    # снята с публикации штатно, когда опубликовали новую.
     root = _context(conn, env, family=env["family"], source="suggestion", at=LATER_AT)
-    _insert_event(conn, root, to_family=env["family"], source="manual", actor_id=env["user"],
-                  day="2026-11-20")
+    old_sid = _insert_suggestion(conn, root, env["family"], "family_created", env["user"],
+                                 published=False)
+    _insert_event(conn, root, to_family=env["family"], source="suggestion",
+                  suggestion_id=old_sid, actor_id=env["user"], day=SEED_DAY)
     _insert_event(conn, root, to_family=env["other"], source="manual", actor_id=env["user"],
-                  day="2026-11-25")
+                  day="2026-12-03")
     sid = _insert_suggestion(conn, root, env["family"], "accepted", env["user"])
     _insert_event(conn, root, to_family=env["family"], source="suggestion", suggestion_id=sid,
                   actor_id=env["user"], day="2026-12-05")
