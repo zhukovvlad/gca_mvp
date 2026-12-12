@@ -23,9 +23,12 @@ from models import (
 )
 from services.auto_split import prepare_auto_split
 from services.split_backfill import (
+    JOB_EXISTS,
+    NOT_APPLICABLE,
     SplitSectionsHint,
     SplitSectionsReport,
     SplitSectionsRoot,
+    SplitSectionsSkipped,
     UnknownUnit,
     split_sections,
 )
@@ -90,6 +93,25 @@ def _parts_scene(db, factories, **label):
     scene = _label(db, _divided(db, factories), **label)
     _hint(db, scene.part)
     return scene
+
+
+def _block(db, scene):
+    """Пометка «автоделение не трогает» на корне: предмет неприменим."""
+    context = _context(db, scene.ctx)
+    context.auto_split_blocked_at = sa.func.now()
+    context.auto_split_blocked_by = scene.actor
+    db.flush()
+    db.expire_all()
+
+
+def _blocked_parts_scene(db, factories):
+    scene = _parts_scene(db, factories)
+    _block(db, scene)
+    return scene
+
+
+def _skipped(scene, reason, title="Кладка стен", family="Кирпичная кладка"):
+    return SplitSectionsSkipped(scene.ctx, title, family, reason)
 
 
 def _cancel_auto_split(db):
@@ -210,27 +232,155 @@ class TestPartsStep:
     def test_the_second_apply_queues_nothing_because_the_job_of_that_key_exists(
         self, db_session, factories
     ):
-        _parts_scene(db_session, factories)
+        scene = _parts_scene(db_session, factories)
         assert _run(db_session, apply=True).queued == 1
         before = _writes(db_session)
 
         again = _run(db_session, apply=True)
 
-        assert again == SplitSectionsReport(roots=(), queued=0)
+        assert again == SplitSectionsReport(
+            roots=(), queued=0, skipped=(_skipped(scene, JOB_EXISTS),)
+        )
         assert _writes(db_session) == before
 
-    def test_a_part_without_a_root_to_split_is_left_out(self, db_session, factories):
+    def test_a_part_without_a_root_to_split_is_left_out_of_the_roots_and_listed_as_skipped(
+        self, db_session, factories
+    ):
         # Родословная неприменима (у корня пометка «автоделение не трогает»): задания не будет,
-        # значит, и в печати корня нет.
-        scene = _parts_scene(db_session, factories)
-        context = _context(db_session, scene.ctx)
-        context.auto_split_blocked_at = sa.func.now()
-        context.auto_split_blocked_by = scene.actor
-        db_session.flush()
+        # корня нет среди корней и подсказок, но разбор называет его пропущенным.
+        scene = _blocked_parts_scene(db_session, factories)
+
+        report = _run(db_session)
+
+        assert report.roots == () and report.hint_only == ()
+        assert report.skipped == (_skipped(scene, NOT_APPLICABLE),)
+
+    def test_a_root_rejected_through_several_parts_is_skipped_once(self, db_session, factories):
+        specs = [
+            (("Смета", "Корпус 1", "Стены"), 1),
+            (("Смета", "Корпус 2", "Стены"), 1),
+            (("Смета", "Корпус 3", "Стены"), 1),
+        ]
+        scene = _label(db_session, _scene(db_session, factories, specs))
+        table = {"Корпус 1": "стены", "Корпус 2": "колонны", "Корпус 3": "балки"}
+        assert _split(db_session, scene, table, level=1).status == "split"
+        parts = [c for c in _all_contexts(db_session, scene) if c != scene.ctx]
+        assert len(parts) == 2
+        for part in parts:
+            _hint(db_session, part)
+        _block(db_session, scene)
 
         report = _run(db_session)
 
         assert report.roots == ()
+        assert report.skipped == (_skipped(scene, NOT_APPLICABLE),)
+
+    def test_a_root_whose_job_of_the_current_key_is_done_is_skipped_as_job_exists(
+        self, db_session, factories
+    ):
+        scene = _parts_scene(db_session, factories)
+        assert _run(db_session, apply=True).queued == 1
+        db_session.execute(
+            sa.update(SemanticJob)
+            .where(SemanticJob.kind == "auto_split", SemanticJob.status == "pending")
+            .values(status="done")
+        )
+        db_session.flush()
+
+        report = _run(db_session)
+
+        assert report.roots == () and report.hint_only == ()
+        assert report.skipped == (_skipped(scene, JOB_EXISTS),)
+
+    def test_a_part_pinned_by_the_migration_makes_the_lineage_inapplicable_until_it_is_unpinned(
+        self, db_session, factories
+    ):
+        # Связка с миграцией 0040 (спека §4.2): закрепление `migration` на части при том, что у
+        # корня закрепления нет, неприменимо; тот же `UPDATE`, что у миграции, снимает преграду.
+        scene = _parts_scene(db_session, factories)
+        db_session.execute(
+            sa.update(CatalogContext)
+            .where(CatalogContext.id == scene.part)
+            .values(family_pinned_at=sa.func.now(), family_pin_reason="migration")
+        )
+        db_session.flush()
+        db_session.expire_all()
+        root, part = _context(db_session, scene.ctx), _context(db_session, scene.part)
+        assert root.family_pinned_at is None and part.work_family_id == root.work_family_id
+
+        before = _run(db_session)
+
+        assert before.roots == () and before.hint_only == ()
+        assert before.skipped == (_skipped(scene, NOT_APPLICABLE),)
+
+        db_session.execute(
+            sa.text(
+                "UPDATE catalog_contexts SET family_pinned_at = NULL, family_pinned_by = NULL, "
+                "family_pin_reason = NULL, family_pin_action_id = NULL WHERE id = ANY(:ids)"
+            ),
+            {"ids": [scene.part]},
+        )
+        db_session.flush()
+        db_session.expire_all()
+
+        after = _run(db_session)
+
+        assert after == SplitSectionsReport(
+            roots=(
+                SplitSectionsRoot(
+                    root_id=scene.ctx, title="Кладка стен", family_title="Кирпичная кладка",
+                    step="parts", groups=(("Стены", _ROOT), ("Колонны", _RULE)),
+                ),
+            ),
+            queued=0,
+        )
+        assert after.skipped == ()
+
+    def test_apply_writes_nothing_for_a_skipped_root(self, db_session, factories):
+        scene = _blocked_parts_scene(db_session, factories)
+        before = _writes(db_session)
+        dry = _run(db_session)
+
+        applied = _run(db_session, apply=True)
+
+        assert applied == SplitSectionsReport(
+            roots=(), queued=0, skipped=(_skipped(scene, NOT_APPLICABLE),)
+        )
+        assert applied == dry
+        assert _writes(db_session) == before
+
+    def test_a_root_skipped_by_the_parts_step_and_glued_in_the_second_still_gets_the_hint(
+        self, db_session, factories
+    ):
+        # Шаг 1 отклонил корень (skipped); сам корень — склейка шага 2 (hint_only): подсказка
+        # `path_suspect` ставится по шагу 2, задания корню нет.
+        scene = _label(db_session, _divided(db_session, factories))
+        _cancel_auto_split(db_session)
+        answer = ValuesAnswer(items=(_several("стены", "колонны"),))
+        assert _apply(
+            db_session, scene, answer, context_id=scene.ctx, split_suspect=False,
+            queue_auto_split=False,
+        ).applied
+        _cancel_auto_split(db_session)
+        _hint(db_session, scene.part)
+        _block(db_session, scene)
+        assert _context(db_session, scene.ctx).variant_split_hint is None
+        assert suspect_due(db_session, scene.ctx)
+
+        dry = _run(db_session)
+
+        assert dry.roots == ()
+        assert dry.skipped == (_skipped(scene, NOT_APPLICABLE),)
+        assert [(h.context_id, h.root_id, h.reason) for h in dry.hint_only] == [
+            (scene.ctx, scene.ctx, NOT_APPLICABLE)
+        ]
+
+        applied = _run(db_session, apply=True)
+
+        assert applied.queued == 0 and applied.skipped == dry.skipped
+        assert applied.hint_only == dry.hint_only
+        assert _context(db_session, scene.ctx).variant_split_hint == "path_suspect"
+        assert _pending(db_session) == []
 
 
 # ---------------------------------------------------------------------------
@@ -557,6 +707,38 @@ class TestCommand:
         # Откат после команды стёр бы незакоммиченное: задание обязано пережить его.
         db_session.rollback()
         assert [job.context_id for job in _pending(db_session)] == [scene.ctx]
+
+    def test_the_command_prints_the_roots_of_the_parts_step_that_get_no_job(
+        self, db_session, factories, monkeypatch
+    ):
+        scene = _blocked_parts_scene(db_session, factories)
+
+        dry = self._invoke(db_session, monkeypatch, "--unit", "M3")
+        applied = self._invoke(db_session, monkeypatch, "--unit", "M3", "--apply")
+
+        line = (
+            f"  root={scene.ctx} title='Кладка стен' family='Кирпичная кладка' "
+            "job=no reason=not_applicable"
+        )
+        for result in (dry, applied):
+            assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+            lines = result.output.splitlines()
+            at = lines.index("step parts skipped=1")
+            assert lines[at - 1] == "step parts roots=0"
+            assert lines[at + 1] == line
+            assert lines[at + 2] == "step glued roots=0"
+        assert "queued=0" in dry.output and "queued=0" in applied.output
+
+    def test_the_command_prints_zero_skipped_when_every_root_gets_a_job(
+        self, db_session, factories, monkeypatch
+    ):
+        _parts_scene(db_session, factories)
+
+        result = self._invoke(db_session, monkeypatch, "--unit", "M3")
+
+        lines = result.output.splitlines()
+        assert lines.index("step parts skipped=0") < lines.index("step glued roots=0")
+        assert not [line for line in lines if "job=no" in line]
 
     def test_an_unknown_unit_is_a_usage_error(self, db_session, factories, monkeypatch):
         result = self._invoke(db_session, monkeypatch, "--unit", "NOPE")

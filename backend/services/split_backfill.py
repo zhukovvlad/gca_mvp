@@ -16,8 +16,8 @@
 План строится только чтением (`prepare_auto_split`, для шага 2 — с допущением подсказки), поэтому
 печать без `apply` называет те же корни, группы, правила и подсказки, что ставит `apply`. Корень,
 у которого задание нынешнего ключа уже есть (ждёт, идёт, выполнено), среди корней не печатается:
-`enqueue_auto_split` его не поставил бы (шаг 1 о нём молчит, контексты шага 2 — в «подсказках без
-задания»). Один корень — одно задание, даже если у его родословной несколько контекстов шага 2;
+`enqueue_auto_split` его не поставил бы (шаг 1 называет его в `skipped` с причиной, контексты
+шага 2 — в «подсказках без задания»). Один корень — одно задание, даже если у его родословной несколько контекстов шага 2;
 подсказка ставится каждому из них. Транзакцией владеет вызывающий.
 """
 from __future__ import annotations
@@ -90,10 +90,21 @@ class SplitSectionsHint:
 
 
 @dataclass(frozen=True)
+class SplitSectionsSkipped:
+    """Корень шага 1, которому задание не ставится: `reason` — `NOT_APPLICABLE` либо `JOB_EXISTS`."""
+
+    root_id: int
+    title: str
+    family_title: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class SplitSectionsReport:
     roots: tuple[SplitSectionsRoot, ...]
     queued: int  # 0 без apply
     hint_only: tuple[SplitSectionsHint, ...] = ()
+    skipped: tuple[SplitSectionsSkipped, ...] = ()
 
 
 @dataclass
@@ -179,6 +190,8 @@ def _describe(
 class _Plan:
     entries: list[_Entry] = field(default_factory=list)
     hint_only: list[SplitSectionsHint] = field(default_factory=list)
+    #: Корни шага 1, которым задание не ставится (один раз на корень).
+    skipped: list[SplitSectionsSkipped] = field(default_factory=list)
 
 
 def _plan(db: Session, unit_id: int, settings: Settings) -> _Plan:
@@ -206,6 +219,10 @@ def _plan(db: Session, unit_id: int, settings: Settings) -> _Plan:
         if root_id == context_id or root_id in decided:
             continue
         decide(root_id, prepare_auto_split(db, root_id, level=None, settings=settings), "parts")
+        outcome = decided[root_id]
+        if isinstance(outcome, str):
+            title, family_title = _labels(db, root_id)
+            plan.skipped.append(SplitSectionsSkipped(root_id, title, family_title, outcome))
 
     # Шаг 2: составные значения «из путей», которые план подозрения считает склейкой.
     glued = sa.exists().where(
@@ -276,4 +293,9 @@ def split_sections(
     plan = _plan(db, _unit_id(db, unit_code), settings)
     roots = tuple(entry.root for entry in plan.entries)
     queued = _apply(db, plan, settings) if apply else 0
-    return SplitSectionsReport(roots=roots, queued=queued, hint_only=tuple(plan.hint_only))
+    return SplitSectionsReport(
+        roots=roots,
+        queued=queued,
+        hint_only=tuple(plan.hint_only),
+        skipped=tuple(plan.skipped),
+    )
