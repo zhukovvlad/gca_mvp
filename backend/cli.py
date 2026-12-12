@@ -356,6 +356,7 @@ def catalog_split_sections(unit_code: str, apply_: bool) -> None:
     Задания выполняет обычная очередь: платные вызовы идут только
     после запуска опросчика.
 
+    Корни шага 1 без задания печатаются после его корней (`step parts skipped=N`, причина).
     Печать — по каждому корню: позиция, семья, группы плана и вид правила каждой; без `--apply`
     печатается то же, что поставит `--apply`. Идемпотентна: повторный запуск задания не
     дублирует, а склейку после неподтверждённой сверки не трогает. Печать содержит наименования:
@@ -383,6 +384,13 @@ def catalog_split_sections(unit_code: str, apply_: bool) -> None:
                 )
                 for title, kind in root.groups:
                     click.echo(f"    group={title or '(rest)'!r} rule={kind}")
+            if step == "parts":
+                click.echo(f"step parts skipped={len(report.skipped)}")
+                for skipped in report.skipped:
+                    click.echo(
+                        f"  root={skipped.root_id} title={skipped.title!r} "
+                        f"family={skipped.family_title!r} job=no reason={skipped.reason}"
+                    )
         click.echo(f"step glued hint_only={len(report.hint_only)}")
         for hint in report.hint_only:
             click.echo(
