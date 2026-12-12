@@ -104,8 +104,16 @@
 
 ## Проверки на финальном коммите
 
-Будут дописаны после пуша: номера прогонов `backend-tests`, `backend-slow`, `docs-guard`,
-`frontend-tests`.
+Коммит `e7ad25ed`, все четыре зелёные:
+
+- `backend-tests` — прогон 48979116395, success;
+- `backend-slow` — прогон 48979116412, success со второй попытки: первая упала до тестов на шаге
+  установки Postgres (`apt-get update` — 403 от `packages.microsoft.com`), перезапуск `--failed`;
+- `docs-guard` — прогон 48979116424, success;
+- `frontend-tests` — прогон 48979131051 (ручной запуск), success.
+
+Перед пушем локально: тесты обеих задач на итоговом дереве — 66 passed (35 + 31), ruff по тронутым
+файлам чист, `just check-agents-index` — 18 из 18.
 
 ## Тронутые области и грабли
 
