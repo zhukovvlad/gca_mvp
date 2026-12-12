@@ -5,6 +5,7 @@
 **Спека:** [`docs/superpowers/specs/2026-12-12-migration-pins-on-parts-design.md`](../specs/2026-12-12-migration-pins-on-parts-design.md), редакция 4 (гейт 2 одобрен 12.12.2026 на редакции 3)
 **Дизайн:** [`docs/superpowers/design/2026-12-12-migration-pins-on-parts.md`](../design/2026-12-12-migration-pins-on-parts.md), редакция 4
 **Ветка:** `fix/migration-pins-on-parts` от `main` (`25c010e`), черновой PR #136
+**Гейт 3 одобрен пользователем 12.12.2026** после ревью Codex редакции 3 (замечаний нет).
 
 **Редакция 3, 12.12.2026** — по ревью Codex редакции 2: локального `just ci` перед пушем нет — это
 отступление от `AGENTS.md` §9.3 по решению пользователя 07.10.2026 (расширено 11.10 и 13.10.2026);
