@@ -17,7 +17,9 @@
   `restored_at`. Исправление значения он не откатывает: пометка снимается, а не исправление.
 
 `undo` записи `value_added` (слияние идёт через схему значений) здесь отказывает кодом
-`journal_undo_not_applicable`.
+`journal_undo_not_applicable`; так же — запись `merge_back` (слияние в корень автоделением,
+действий у неё нет) и «вернуть автоматику» на записи, отменённой автоматикой переделения
+(`undone.by = "auto_resplit"`: действует новая запись, вернуть нечего).
 
 Записи значений идут через `services/schema_edit.py` (правка схемы на месте), а не прямыми
 `UPDATE`: список значений, варианты и очередь заданий сверяются там. Отказ отмены ничего не
@@ -39,6 +41,7 @@ from crud.common import DomainError, iso
 from crud.semantic_queue import _path_list, _verdicts
 from models import (
     AUTO_ACTION_KINDS,
+    UNDO_BY_AUTO_RESPLIT,
     CatalogAutoAction,
     CatalogContext,
     CatalogPosition,
@@ -97,6 +100,17 @@ FAMILY_KINDS = ("family_assigned", "family_changed")
 _UNDOABLE = ("composite", "equated", "split", *FAMILY_KINDS)
 
 
+class JournalUndone(TypedDict):
+    """Кто и когда отменил запись. `by = "user"` — человек (`by_email` — его адрес, `action_id`
+    пуст); `by = "auto_resplit"` — автоматика переделения (адреса нет, `action_id` — новая запись
+    `split` либо `merge_back`, спека разбиения по разделам §10)."""
+
+    at: str
+    by_email: str | None
+    by: Literal["user", "auto_resplit"]
+    action_id: int | None
+
+
 class JournalItem(TypedDict, total=False):
     id: int
     kind: str
@@ -109,7 +123,7 @@ class JournalItem(TypedDict, total=False):
     summary_values: list[str]
     state: JournalState
     undo: dict
-    undone: dict | None
+    undone: JournalUndone | None
     restored_at: str | None
     details: dict
     change: dict
@@ -353,7 +367,23 @@ def _summary_values(row: Any, part_texts: dict[int, str]) -> list[str]:
         return [payload["text"], row.value_text] if row.value_text is not None else [payload["text"]]
     if row.kind == "value_added":
         return [payload["text"]]
+    if row.kind == "merge_back":
+        return [part_texts[value_id] for value_id in payload.get("value_ids", []) if value_id in part_texts]
     return [group["title"] for group in payload.get("groups", [])]
+
+
+def _undone(row: Any) -> JournalUndone | None:
+    """Отмена записи: человек (адрес и время) либо автоматика переделения с маркером
+    `payload.undo_decision.by` и ссылкой на новую запись."""
+    if row.undone_at is None:
+        return None
+    decision = row.payload.get("undo_decision") or {}
+    if decision.get("by") == UNDO_BY_AUTO_RESPLIT:
+        return {
+            "at": iso(row.undone_at), "by_email": None, "by": "auto_resplit",
+            "action_id": decision.get("action_id"),
+        }
+    return {"at": iso(row.undone_at), "by_email": row.undone_by_email, "by": "user", "action_id": None}
 
 
 def _item(
@@ -394,9 +424,7 @@ def _item(
         "summary_values": _summary_values(row, part_texts),
         "state": "undone" if undone else ("locked" if locked_by is not None else "active"),
         "undo": {"available": undoable, "locked_by": locked_by},
-        "undone": (
-            {"at": iso(row.undone_at), "by_email": row.undone_by_email} if undone else None
-        ),
+        "undone": _undone(row),
         "restored_at": iso(row.restored_at),
     }
     if row.kind in FAMILY_KINDS:
@@ -463,6 +491,11 @@ def _part_texts(db: Session, rows: list[Any]) -> dict[int, str]:
         for row in rows
         if row.kind == "composite"
         for part_id in row.payload.get("part_ids", [])
+    } | {
+        value_id
+        for row in rows
+        if row.kind == "merge_back"
+        for value_id in row.payload.get("value_ids", [])
     }
     if not ids:
         return {}
@@ -591,7 +624,15 @@ def get_journal_item(db: Session, item_id: int) -> JournalItem:
     if row.kind == "split":
         item["details"] = {
             "level": row.payload.get("level"),
+            # Записи без поля писали до разбиения по разделам: уровень у них от корня.
+            "level_basis": row.payload.get("level_basis", "root"),
             "parts": auto_split.split_parts(db, row.payload),
+        }
+    elif row.kind == "merge_back":
+        item["details"] = {
+            "replaces": list(row.payload.get("replaces", [])),
+            "value_ids": list(row.payload.get("value_ids", [])),
+            "members_count": len(row.payload.get("members", [])),
         }
     elif row.kind in _UNDOABLE and row.kind not in FAMILY_KINDS:
         item["details"] = _details(db, row)
@@ -778,7 +819,11 @@ def undo_action(db: Session, item_id: int, *, user_id: int) -> JournalItem:
             journal_undo_conflict`); части деления правили вручную (`409
             journal_undo_locked`, в `context` — `locked_by`) — тогда ничего не изменено.
         WorkFamilyError: семья не активна, идёт пересборка схемы.
+
+    Порядок замков у деления: строка каталога и корзина, затем сама запись (как у
+    переделения родословной автоделением), иначе встречные порядки замкнулись бы в цикл.
     """
+    auto_split.lock_split_scope(db, item_id)
     row = _locked_row(db, item_id)
     if row.undone_at is not None:
         raise _refuse(409, REFUSE_JOURNAL_UNDONE, f"запись {item_id} уже отменена")
@@ -833,7 +878,10 @@ def resplit_action(db: Session, item_id: int, *, user_id: int, level: int) -> Jo
         DomainError: записи нет (`404`); отменена (`409 journal_already_undone`); не деление
             (`409 journal_undo_not_applicable`); замок отмены (`409 journal_undo_locked`);
             уровень без групп (`409 journal_resplit_no_groups`).
+
+    Замки берутся в том же порядке, что у отмены: каталог и корзина, затем запись.
     """
+    auto_split.lock_split_scope(db, item_id)
     row = _locked_row(db, item_id)
     if row.undone_at is not None:
         raise _refuse(409, REFUSE_JOURNAL_UNDONE, f"запись {item_id} уже отменена")
@@ -877,9 +925,15 @@ def restore_auto(db: Session, item_id: int, *, user_id: int) -> JournalItem:
     row = _locked_row(db, item_id)
     if row.undone_at is None:
         raise _refuse(409, REFUSE_JOURNAL_NOT_UNDONE, f"запись {item_id} не отменялась")
+    decision = row.payload.get("undo_decision", {})
+    if decision.get("by") == UNDO_BY_AUTO_RESPLIT:
+        # Отменила автоматика, а не человек: возвращать нечего, действует новая запись.
+        raise _refuse(
+            409, REFUSE_JOURNAL_UNDO_NOT_APPLICABLE,
+            f"запись {item_id} отменена автоматикой: действует запись {decision.get('action_id')}",
+        )
     if row.restored_at is not None:
         raise _refuse(409, REFUSE_JOURNAL_ALREADY_RESTORED, f"запись {item_id} уже возвращена")
-    decision = row.payload.get("undo_decision", {})
     if decision.get("blocked"):
         db.execute(
             sa.update(CatalogContext)

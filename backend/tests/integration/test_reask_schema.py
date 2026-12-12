@@ -275,13 +275,14 @@ class TestFamilyBans:
 # ---------------------------------------------------------------------------
 
 class TestJournalKinds:
-    def test_the_six_kinds(self):
+    def test_the_seven_kinds(self):
         assert AUTO_ACTION_KINDS == (
             "split", "value_added", "composite", "equated", "family_assigned", "family_changed",
+            "merge_back",
         )
         assert CK_AUTO_ACTION_KIND == (
             "kind IN ('split', 'value_added', 'composite', 'equated', "
-            "'family_assigned', 'family_changed')"
+            "'family_assigned', 'family_changed', 'merge_back')"
         )
 
     @pytest.mark.parametrize("kind", ["family_assigned", "family_changed"])
@@ -289,7 +290,7 @@ class TestJournalKinds:
         assert _action(db_session, kind=kind).kind == kind
 
     @pytest.mark.parametrize("bad", ["family_removed", "FAMILY_ASSIGNED", ""])
-    def test_a_kind_outside_the_six_is_rejected(self, db_session, bad):
+    def test_a_kind_outside_the_list_is_rejected(self, db_session, bad):
         with rejected_by(db_session, "ck_catalog_auto_actions_kind"):
             _action(db_session, kind=bad)
 

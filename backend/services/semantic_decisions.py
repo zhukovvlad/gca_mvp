@@ -57,6 +57,7 @@ from models import (
     SuggestionUnpublishedReason,
     WorkFamily,
 )
+from services.auto_split import enqueue_auto_split
 from services.family_categories import require_category
 from services.family_change import (
     HUMAN_DECISION_STATES,
@@ -511,11 +512,39 @@ def _conflict_keeping_refresh(
     raise DecisionConflict(CODE_JOB_CHANGED)
 
 
+def _close_stale_auto_split_hold(db: Session, job: SemanticJob) -> bool:
+    """Удержанное автоделение, чей ключ нынешний рендер не даёт (вход изменился или предмет
+    неприменим), закрывается `cancelled / stale_hold`; если предмет применим, в той же
+    транзакции ставится задание нынешнего ключа — на тот же контекст с тем же уровнем (у
+    задания «Поправить» уровень есть, у прочих предмет — корень). Новое задание проходит
+    проверку приватности при захвате. Истина — задание закрыто, вызывающий отвечает отказом
+    `job_changed` с `keep`; ложь — не автоделение, не удержание или ключ нынешний."""
+    if (
+        job.kind != SemanticJobKind.auto_split.value
+        or job.status != SemanticJobStatus.privacy_hold.value
+    ):
+        return False
+    rendered = render_job_request(db, job, settings=settings).rendered
+    if rendered is not None and rendered.request_hash == job.request_hash:
+        return False
+    job.status = SemanticJobStatus.cancelled.value
+    job.cancel_reason = SemanticCancelReason.stale_hold.value
+    db.flush()
+    enqueue_auto_split(
+        db, context_id=job.context_id, settings=settings, level=job.split_level
+    )
+    return True
+
+
 def release_privacy_hold(
     db: Session, *, job_id: int, shown_matches: list[dict], actor_id: int
 ) -> None:
-    """«Отправить»: задание -> `pending`, разрешённый набор = показанный."""
+    """«Отправить»: задание -> `pending`, разрешённый набор = показанный. Удержанное автоделение
+    с устаревшим ключом закрывается `stale_hold` и заменяется заданием нынешнего ключа (спека
+    разбиения по разделам §8): отказ `job_changed` несёт `keep`, запись остаётся."""
     job = _lock_job(db, job_id)
+    if _close_stale_auto_split_hold(db, job):
+        raise DecisionConflict(CODE_JOB_CHANGED, keep=True)
     ok, current = _hold_verdict(db, job, shown_matches, build_privacy_dictionary(db))
     if not ok:
         _conflict_keeping_refresh(db, job, current)

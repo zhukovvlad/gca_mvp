@@ -91,11 +91,20 @@ def _migration_0036():
     return _load("*0036-family_pins.py", "_migration_0036_simplify_test")
 
 
+def _migration_0039():
+    return _load("*0039-split_by_sections.py", "_migration_0039_simplify_test")
+
+
 #: Ограничения, чей действующий литерал переписала 0036 (два новых вида журнала).
 _REWRITTEN_BY_0036 = {"CK_AUTO_ACTION_KIND"}
+#: Ограничения журнала, чей действующий литерал переписала 0039 (вид `merge_back`, отмена
+#: автоматикой без автора).
+_REWRITTEN_BY_0039 = {"CK_AUTO_ACTION_KIND", "CK_AUTO_ACTION_UNDONE_PAIR"}
 
 
 def _owner_of(name: str):
+    if name in _REWRITTEN_BY_0039:
+        return _migration_0039()
     if name in _REWRITTEN_BY_0036:
         return _migration_0036()
     return _migration_0027() if name in _REWRITTEN_BY_0027 else _migration_0025()
@@ -276,6 +285,7 @@ class TestTablesColumnsAndConstraintNames:
         assert COMPOSITE_KINDS == ("all", "any")
         assert AUTO_ACTION_KINDS == (
             "split", "value_added", "composite", "equated", "family_assigned", "family_changed",
+            "merge_back",
         )
         assert KP_TARGET_KINDS == ("freshest", "analog", "contractor", "reference")
         assert {kind.value for kind in SemanticJobKind} == {
@@ -516,8 +526,8 @@ class TestAutoActions:
     def test_every_listed_kind_is_accepted(self, db_session, kind):
         assert _action(db_session, kind=kind).kind == kind
 
-    @pytest.mark.parametrize("bad", ["undo", "Split", ""])
-    def test_a_kind_outside_the_six_is_rejected(self, db_session, bad):
+    @pytest.mark.parametrize("bad", ["undo", "Split", "merge", ""])
+    def test_a_kind_outside_the_list_is_rejected(self, db_session, bad):
         with rejected_by(db_session, "ck_catalog_auto_actions_kind"):
             _action(db_session, kind=bad)
 
@@ -719,9 +729,11 @@ class TestParityWithMigration:
         (CK_COMPOSITE_VETO_KIND, "CK_COMPOSITE_VETO_KIND", "kind IN ('all', 'any')"),
         (CK_AUTO_ACTION_KIND, "CK_AUTO_ACTION_KIND",
          "kind IN ('split', 'value_added', 'composite', 'equated', "
-         "'family_assigned', 'family_changed')"),
+         "'family_assigned', 'family_changed', 'merge_back')"),
         (CK_AUTO_ACTION_UNDONE_PAIR, "CK_AUTO_ACTION_UNDONE_PAIR",
-         "(undone_at IS NULL) = (undone_by IS NULL)"),
+         "undone_at IS NULL AND undone_by IS NULL OR undone_at IS NOT NULL AND "
+         "(undone_by IS NOT NULL OR (payload -> 'undo_decision' ->> 'by') IS NOT DISTINCT FROM "
+         "'auto_resplit')"),
         (CK_CONTEXT_AUTO_SPLIT_BLOCKED_PAIR, "CK_CONTEXT_AUTO_SPLIT_BLOCKED_PAIR",
          "(auto_split_blocked_at IS NULL) = (auto_split_blocked_by IS NULL)"),
         (CK_KP_TARGET_KIND, "CK_KP_TARGET_KIND",

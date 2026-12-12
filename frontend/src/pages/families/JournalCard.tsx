@@ -30,7 +30,9 @@ import type {
   JournalContextDetail,
   JournalFamilyLock,
   JournalItemDetail,
+  JournalLevelBasis,
   JournalLockedBy,
+  JournalMergeBackDetails,
   JournalSplitPart,
 } from "@/types/domain";
 
@@ -55,8 +57,23 @@ function agree(n: number, one: string, many: string): string {
   return n % 10 === 1 && n % 100 !== 11 ? one : many;
 }
 
-function splitParts(item: JournalItemDetail): { level: number | null; parts: JournalSplitPart[] } | null {
+function splitParts(
+  item: JournalItemDetail
+): { level: number | null; level_basis: JournalLevelBasis; parts: JournalSplitPart[] } | null {
   return item.details !== undefined && "parts" in item.details ? item.details : null;
+}
+
+function mergeBackDetails(item: JournalItemDetail): JournalMergeBackDetails | null {
+  return item.details !== undefined && "replaces" in item.details ? item.details : null;
+}
+
+/** «1 строка», «2 строки», «5 строк». */
+function rowsCount(n: number): string {
+  const tail = n % 100;
+  if (tail >= 11 && tail <= 14) return `${n} строк`;
+  if (n % 10 === 1) return `${n} строка`;
+  if (n % 10 >= 2 && n % 10 <= 4) return `${n} строки`;
+  return `${n} строк`;
 }
 
 function contextDetails(
@@ -253,8 +270,55 @@ function FamilyCardBody({ item }: { item: JournalItemDetail }) {
   );
 }
 
+/** Уровень в диалоге «Поправить»: он всегда считается от корня; `current` — уровень записи от корня (у записи от ближайшего раздела его нет). */
 function levelLabel(level: number, current: number | null): string {
   return `${level + 1}-й уровень от корня${level === current ? " (сейчас)" : ""}`;
+}
+
+/** Уровень записи как его считало деление: от ближайшего раздела члена либо от корня (спека разбиения по разделам §4, §10). */
+function recordLevelLabel(level: number, basis: JournalLevelBasis): string {
+  return basis === "nearest" ? `${level + 1}-й от ближайшего раздела` : `${level + 1}-й уровень от корня`;
+}
+
+/** Ссылка на запись журнала: выбранная запись живёт в адресе (`entry`), карточка и строка следуют за ним. */
+function EntryLink({ id }: { id: number }) {
+  return (
+    <Link
+      to={`/families?tab=journal&entry=${id}`}
+      className="font-medium text-accent-text underline underline-offset-2 hover:no-underline"
+    >
+      {`запись ${id} →`}
+    </Link>
+  );
+}
+
+/**
+ * Подпись записи, отменённой автоматикой (спека §10): вместо e-mail — что сделала автоматика, со
+ * ссылкой на запись, которая теперь действует. Какая это запись, знает она сама, поэтому читаем её
+ * по `action_id`: деление (`split`) или слияние в корень (`merge_back`).
+ */
+function AutoUndoneNote({ item }: { item: JournalItemDetail }) {
+  const undone = item.undone;
+  const actionId = undone?.action_id ?? null;
+  const replacementQ = useJournalItem(actionId);
+  const label =
+    replacementQ.data === undefined
+      ? "отменено автоматикой"
+      : replacementQ.data.kind === "merge_back"
+        ? "отменено автоматикой: разделы ответили одинаково, части слиты"
+        : "отменено автоматикой: поделено заново";
+  return (
+    <p className="rounded-lg border-l-[3px] border-danger bg-surface-sunken px-3 py-2.5 text-[12.5px] text-fg-secondary first-letter:uppercase">
+      <span>{label}</span>
+      {` · ${formatDateTime(undone?.at)}`}
+      {actionId !== null && (
+        <>
+          {" · "}
+          <EntryLink id={actionId} />
+        </>
+      )}
+    </p>
+  );
 }
 
 /** Карточка записи «Журнала ИИ» — панель справа от ленты (спека упрощения каталога §2.7). */
@@ -291,6 +355,7 @@ function CardBody({ item }: { item: JournalItemDetail }) {
   const resplit = useJournalResplit();
   const restore = useJournalRestore();
   const split = splitParts(item);
+  const merge = mergeBackDetails(item);
   const withContexts = contextDetails(item);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -299,8 +364,11 @@ function CardBody({ item }: { item: JournalItemDetail }) {
   const [level, setLevel] = useState<number>(split?.level ?? 0);
 
   const undone = item.state === "undone";
+  const undoneByAutomation = undone && item.undone?.by === "auto_resplit";
   const locked = item.state === "locked";
   const target = item.summary_values[1] ?? "";
+  // «Поправить» считает уровень от корня; у записи от ближайшего раздела «сейчас» нет ни у одного.
+  const currentLevel = split?.level_basis === "nearest" ? null : (split?.level ?? null);
   const contexts = withContexts?.contexts ?? [];
 
   function showRefusal(error: unknown) {
@@ -333,7 +401,9 @@ function CardBody({ item }: { item: JournalItemDetail }) {
   }
 
   const heading =
-    item.kind === "split"
+    item.kind === "merge_back"
+      ? "Части слиты обратно: разделы ответили одинаково"
+      : item.kind === "split"
       ? `Контекст ${item.context ? `«${item.context.title}» ` : ""}разделён`
       : item.kind === "composite"
         ? `«${item.text ?? ""}» стало составным значением из ${item.summary_values.length} частей`
@@ -368,6 +438,32 @@ function CardBody({ item }: { item: JournalItemDetail }) {
             <dd>контекст «{item.context.title}»</dd>
           </>
         )}
+        {item.kind === "split" && split?.level != null && (
+          <>
+            <dt className="text-fg-tertiary">Уровень</dt>
+            <dd>{recordLevelLabel(split.level, split.level_basis)}</dd>
+          </>
+        )}
+        {item.kind === "merge_back" && (
+          <>
+            <dt className="text-fg-tertiary">Позиция</dt>
+            <dd>{item.context?.title ?? "—"}</dd>
+            <dt className="text-fg-tertiary">Значение</dt>
+            <dd>{item.summary_values.length > 0 ? item.summary_values.join(", ") : "—"}</dd>
+            {merge !== null && (
+              <>
+                <dt className="text-fg-tertiary">Слито строк</dt>
+                <dd>{rowsCount(merge.members_count)}</dd>
+                <dt className="text-fg-tertiary">Заменены деления</dt>
+                <dd className="flex flex-wrap gap-x-3 gap-y-1">
+                  {merge.replaces.map((id) => (
+                    <EntryLink key={id} id={id} />
+                  ))}
+                </dd>
+              </>
+            )}
+          </>
+        )}
       </dl>
 
       {item.kind === "split" && split && <SplitParts parts={split.parts} undone={undone} />}
@@ -387,7 +483,8 @@ function CardBody({ item }: { item: JournalItemDetail }) {
         </p>
       )}
 
-      {undone && (
+      {undoneByAutomation && <AutoUndoneNote item={item} />}
+      {undone && !undoneByAutomation && (
         <p className="rounded-lg border-l-[3px] border-danger bg-surface-sunken px-3 py-2.5 text-[12.5px] text-fg-secondary">
           {`Отменено · ${item.undone?.by_email ?? "администратор"} · ${formatDateTime(item.undone?.at)}. ${undoneNote(item, target)}`}
         </p>
@@ -410,12 +507,12 @@ function CardBody({ item }: { item: JournalItemDetail }) {
             </Label>
             <Select value={String(level)} onValueChange={(next) => setLevel(Number(next))}>
               <SelectTrigger id="journal-resplit-level" className="w-64">
-                <SelectValue>{(raw) => levelLabel(Number(raw), split.level)}</SelectValue>
+                <SelectValue>{(raw) => levelLabel(Number(raw), currentLevel)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {JOURNAL_RESPLIT_LEVELS.map((option) => (
                   <SelectItem key={option} value={String(option)}>
-                    {levelLabel(option, split.level)}
+                    {levelLabel(option, currentLevel)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -478,12 +575,12 @@ function CardBody({ item }: { item: JournalItemDetail }) {
           </Button>
         )}
         {item.kind === "value_added" && <MergeAction item={item} open={merging} onOpenChange={setMerging} />}
-        {undone && item.restored_at === null && item.kind !== "value_added" && (
+        {undone && !undoneByAutomation && item.restored_at === null && item.kind !== "value_added" && (
           <Button variant="outline" loading={restore.isPending} onClick={runRestore}>
             Вернуть автоматику
           </Button>
         )}
-        {item.kind === "split" && item.context && (
+        {(item.kind === "split" || item.kind === "merge_back") && item.context && (
           <Link to={`/families?context=${item.context.id}`} className={buttonVariants({ variant: "link" })}>
             Открыть контекст →
           </Link>

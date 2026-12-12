@@ -671,7 +671,7 @@ class TestManualChoiceRepinsUndo:
 # ---------------------------------------------------------------------------
 
 class TestKindList:
-    def test_the_kind_list_returns_both_family_kinds_and_counts_cover_six(
+    def test_the_kind_list_returns_both_family_kinds_and_counts_cover_every_kind(
         self, db_session, factories, admin_client
     ):
         scene = _scene(db_session, factories, bound=False)
@@ -688,6 +688,7 @@ class TestKindList:
         assert body["total"] == 2
         assert set(body["counts"]) == {
             "split", "value_added", "composite", "equated", "family_assigned", "family_changed",
+            "merge_back",
         }
         change = next(i for i in body["items"] if i["kind"] == "family_changed")["change"]
         assert change["from_family"]["title"] == "Семья B"

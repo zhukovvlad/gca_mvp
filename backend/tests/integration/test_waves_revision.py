@@ -792,9 +792,9 @@ def _banned_scene(db, factories):
 
 
 def _write(db, scene, prepared):
-    guard, plan, answers = prepared
+    guard, _plan, answers = prepared
     return auto_split_context(
-        db, context_id=scene.ctx, answers=answers, plan=plan, guard=guard, settings=_split_settings()
+        db, root_id=scene.ctx, answers=answers, level=None, guard=guard, settings=_split_settings()
     )
 
 
@@ -970,11 +970,11 @@ def _no_deadlock(*threads) -> None:
 
 
 def _split_body(scene, prepared):
-    guard, plan, answers = prepared
+    guard, _plan, answers = prepared
 
     def body(db):
         return auto_split_context(
-            db, context_id=scene.ctx, answers=answers, plan=plan, guard=guard,
+            db, root_id=scene.ctx, answers=answers, level=None, guard=guard,
             settings=_split_settings(),
         )
 

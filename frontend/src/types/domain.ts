@@ -4632,14 +4632,19 @@ export interface SchemaComposite {
 //  «Журнал ИИ» (спека упрощения каталога §2.7; `backend/crud/ai_journal.py`)
 // ---------------------------------------------------------------------------
 
-/** Вид записи журнала: деление контекста, новое значение, склейка в составное, приравнивание. */
+/**
+ * Вид записи журнала: деление контекста, новое значение, склейка в составное, приравнивание,
+ * назначение и смена семьи, слияние частей обратно в корень (`merge_back`, спека разбиения по
+ * разделам §10).
+ */
 export type JournalKind =
   | "split"
   | "value_added"
   | "composite"
   | "equated"
   | "family_assigned"
-  | "family_changed";
+  | "family_changed"
+  | "merge_back";
 
 /** Состояние записи: действует, отменена, отмена недоступна (`locked` — только у деления). */
 export type JournalState = "active" | "undone" | "locked";
@@ -4669,6 +4674,18 @@ export interface JournalChange {
   undo_decision: { pinned_family_id?: number; ban_family_id?: number; via_pending?: boolean } | null;
 }
 
+/**
+ * Кто и когда отменил запись (`crud/ai_journal.py::JournalUndone`): человек (`by = "user"`, адрес
+ * в `by_email`) либо автоматика переделения (`by = "auto_resplit"`, адреса нет, `action_id` —
+ * новая запись `split` или `merge_back`, которая действует вместо отменённой).
+ */
+export interface JournalUndone {
+  at: string;
+  by_email: string | null;
+  by: "user" | "auto_resplit";
+  action_id: number | null;
+}
+
 export interface JournalItem {
   id: number;
   kind: JournalKind;
@@ -4684,7 +4701,7 @@ export interface JournalItem {
   state: JournalState;
   /** `locked_by`: у деления — событие человека, у семейных видов — строка причины. */
   undo: { available: boolean; locked_by: JournalLockedBy | JournalFamilyLock | null };
-  undone: { at: string; by_email: string | null } | null;
+  undone: JournalUndone | null;
   restored_at: string | null;
   /** Только у `family_assigned` / `family_changed`. */
   change?: JournalChange;
@@ -4707,8 +4724,19 @@ export interface JournalContextDetail {
   parameter_value: string | null;
 }
 
+/** От чего считан уровень деления: от ближайшего раздела члена (`nearest`) либо от корня цепочки (`root`; записи без поля). */
+export type JournalLevelBasis = "nearest" | "root";
+
+/** Подробности записи слияния в корень: заменённые деления, значения корня, сколько строк слито. */
+export interface JournalMergeBackDetails {
+  replaces: number[];
+  value_ids: number[];
+  members_count: number;
+}
+
 export type JournalDetails =
-  | { level: number | null; parts: JournalSplitPart[] }
+  | { level: number | null; level_basis: JournalLevelBasis; parts: JournalSplitPart[] }
+  | JournalMergeBackDetails
   | {
       contexts: JournalContextDetail[];
       undo_text: string;

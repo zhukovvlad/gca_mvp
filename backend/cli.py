@@ -21,6 +21,7 @@ from services.simplify_backfill import (
     backfill_path_conflicts,
     families_for_backfill,
 )
+from services.split_backfill import UnknownUnit, split_sections
 from services.work_families import load_seed
 
 
@@ -280,9 +281,13 @@ def catalog_simplify_backfill(dry_run: bool, family_id: int | None, limit: int |
     """Первый прогон упрощения каталога на накопленных данных (`services/simplify_backfill`,
     спека упрощения каталога §2.12). Шаг 1: склейки в списках значений становятся составными
     на месте, совпавшие по составу сливаются, состав под вето и склейки с частью не из списка
-    остаются целыми. Шаг 2: контексты «к делению» получают задание значений заново (промпт v2);
+    остаются целыми. Шаг 2: контексты «к делению» получают задание значений заново (промпт v3);
     резерв стоимости печатается по тарифам `context_values`. Платные вызовы — только по явному
     запуску: без `--dry-run` задания ставятся, и их выполняет обычная очередь.
+
+    Внимание: после смены версии промпта значений (`VALUES_PROMPT_VERSION`) шаг 2 считает
+    контексты «к делению», отвеченные прежней версией, неотвеченными и ставит им задания заново
+    (спека разбиения по разделам §2).
 
     Печать — только латиница, числа и id. Идемпотентна: повторный запуск шаг 1 не меняет, а
     задания, уже ждущие или идущие, не дублирует."""
@@ -332,6 +337,59 @@ def catalog_simplify_backfill(dry_run: bool, family_id: int | None, limit: int |
         click.echo(f"step2 auto_split_reserve_usd={step2.auto_split_reserve_usd:.4f}")
         total = step1.reserve_usd + step2.reserve_usd + step2.auto_split_reserve_usd
         click.echo(f"total reserve_usd={total:.4f}")
+    finally:
+        db.close()
+
+
+@cli.command("catalog-split-sections")
+@click.option("--unit", "unit_code", required=True, help="Код единицы измерения (например M3)")
+@click.option(
+    "--apply", "apply_", is_flag=True,
+    help="Поставить подсказки и задания; без флага — только печать плана",
+)
+def catalog_split_sections(unit_code: str, apply_: bool) -> None:
+    """Разовый разбор «делить по разделам» по единице (`services/split_backfill`, спека
+    разбиения по разделам §9). Шаг 1: части прежних делений, оставшиеся «к делению», — задание
+    корню родословной. Шаг 2: лежащие склейки в составных значениях — подсказка и задание корню,
+    без перезапроса значений; если корню задание не ставится (предмет неприменим или задание этого
+    ключа уже есть), подсказка всё равно ставится, а контекст печатается отдельно (`hint_only`).
+    Задания выполняет обычная очередь: платные вызовы идут только
+    после запуска опросчика.
+
+    Печать — по каждому корню: позиция, семья, группы плана и вид правила каждой; без `--apply`
+    печатается то же, что поставит `--apply`. Идемпотентна: повторный запуск задания не
+    дублирует, а склейку после неподтверждённой сверки не трогает. Печать содержит наименования:
+    в Windows запускать с PYTHONIOENCODING=utf-8."""
+    _guard("catalog-split-sections")
+    db = SessionLocal()
+    try:
+        try:
+            report = split_sections(db, unit_code=unit_code, apply=apply_, settings=settings)
+        except UnknownUnit:
+            db.rollback()
+            raise click.ClickException(f"Единицы измерения с кодом {unit_code!r} нет") from None
+        if apply_:
+            db.commit()
+        else:
+            db.rollback()
+        click.echo(f"unit={unit_code.strip().upper()} apply={int(apply_)}")
+        for step in ("parts", "glued"):
+            roots = [root for root in report.roots if root.step == step]
+            click.echo(f"step {step} roots={len(roots)}")
+            for root in roots:
+                click.echo(
+                    f"  root={root.root_id} title={root.title!r} family={root.family_title!r} "
+                    f"groups={len(root.groups)}"
+                )
+                for title, kind in root.groups:
+                    click.echo(f"    group={title or '(rest)'!r} rule={kind}")
+        click.echo(f"step glued hint_only={len(report.hint_only)}")
+        for hint in report.hint_only:
+            click.echo(
+                f"  context={hint.context_id} root={hint.root_id} title={hint.title!r} "
+                f"family={hint.family_title!r} job=no reason={hint.reason}"
+            )
+        click.echo(f"queued={report.queued}")
     finally:
         db.close()
 

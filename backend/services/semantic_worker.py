@@ -54,8 +54,9 @@ from models import (
 )
 from services.auto_split import (
     close_auto_split_job,
+    close_same_partition,
+    enqueue_auto_split,
     prepare_auto_split,
-    render_auto_split,
     run_auto_split_job,
 )
 from services.discovery_result import apply_discovery
@@ -422,10 +423,13 @@ def render_job_request(db: Session, job: SemanticJob, *, settings: Settings) -> 
             rendered=render_zone_request(db, job.section_chain_id, settings=settings)
         )
     if kind == SemanticJobKind.auto_split.value:
-        rendered = render_auto_split(db, job, settings=settings)
-        if rendered is None:
+        prepared = prepare_auto_split(
+            db, job.context_id, level=job.split_level, settings=settings
+        )
+        if prepared is None:
             return _not_renderable(SemanticCancelReason.not_applicable)
-        return JobRender(rendered=rendered)
+        # План совпал с нынешними частями родословной — модель не зовётся (спека §5.3).
+        return JobRender(rendered=prepared.rendered, without_model=prepared.same_partition)
     if kind == SemanticJobKind.releasable_params.value:
         # Спрашивать нечего: версия не действующая, нет активных главных или все
         # главные уже размечены.
@@ -502,6 +506,15 @@ def claim_next(
         assert rendered is not None  # причины отмены нет — запрос отрендерен
         if rendered.request_hash != job.request_hash:
             _cancel(db, job, SemanticCancelReason.input_changed)
+            if job.kind == SemanticJobKind.auto_split.value:
+                # Для автоделения работа не теряется (спека разбиения по разделам §6): в той же
+                # транзакции предмет получает задание нынешнего ключа. Без замков домена —
+                # цикл захвата держит строки заданий; вставка идемпотентна по уникальному
+                # индексу, а новое задание проверит свой захват. Задание «Поправить» (есть
+                # уровень) ставится на тот же контекст с тем же уровнем, прочие — корню.
+                enqueue_auto_split(
+                    db, context_id=job.context_id, settings=settings, level=job.split_level
+                )
             _note_closed(closed_units, job)
             _note_values_closed(db, closed_values_families, job)
             continue
@@ -1229,6 +1242,20 @@ def complete_without_model(
         )
         db.commit()
         return
+    if claim.kind == SemanticJobKind.auto_split:
+        job_hash = db.execute(
+            sa.select(SemanticJob.request_hash).where(SemanticJob.id == claim.job_id)
+        ).scalar_one()
+        close_same_partition(
+            db,
+            JobGuard(
+                job_id=claim.job_id, claim_token=claim.claim_token,
+                expected_request_hash=job_hash,
+            ),
+            settings=settings,
+        )
+        db.commit()
+        return
     subject = db.execute(
         sa.select(
             SemanticJob.context_id, SemanticJob.schema_id, SemanticJob.request_hash,
@@ -1860,20 +1887,9 @@ def _run_auto_split_claim(
             prepared = prepare_auto_split(
                 db, subject.context_id, level=subject.split_level, settings=settings
             )
-        requests = (
-            {}
-            if prepared is None
-            else {group.member_ids: request
-                  for group, request in zip(prepared.plan.groups, prepared.requests, strict=True)}
-        )
-        calls = len(requests)
+        calls = 0 if prepared is None else len(prepared.requests)
 
-        def ask(context_id, group):
-            request = requests.get(group.member_ids)
-            if request is None:
-                raise TransientModelError(
-                    "план деления изменился между чтениями", error_class="StalePlan"
-                )
+        def ask(request):
             response = client.complete(request.body, timeout_s=settings.SEMANTIC_CALL_TIMEOUT_S)
             responses.append(response)
             answer = parse_values_answer(response.content, prepared.parameters)
@@ -1914,7 +1930,9 @@ def _run_auto_split_claim(
 
         try:
             with session_factory() as db:
-                run_auto_split_job(db, claim=claim, ask=ask, settings=settings, finish=finish)
+                run_auto_split_job(
+                    db, claim=claim, prepared=prepared, ask=ask, settings=settings, finish=finish
+                )
         except (TransientModelError, PermanentModelError) as exc:
             _record_failure_in_new_session(
                 session_factory, claim, exc, settings=settings, clock=clock, completed=responses

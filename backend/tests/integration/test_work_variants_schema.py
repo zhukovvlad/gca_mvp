@@ -156,7 +156,13 @@ def _migration_0036():
     return _load_migration("*0036-family_pins.py", "_migration_0036")
 
 
+def _migration_0039():
+    return _load_migration("*0039-split_by_sections.py", "_migration_0039")
+
+
 def _current_migration_for(name: str):
+    if name == "VARIANT_SPLIT_HINTS":  # переписан миграцией 0039 (подсказка `path_suspect`)
+        return _migration_0039()
     if name == "SEMANTIC_EVENT_TYPES_SQL":  # переписан миграцией 0036 (события закрепления)
         return _migration_0036()
     if name in _REWRITTEN_BY_0025:
@@ -1726,7 +1732,7 @@ class TestParityWithMigration:
             VALUE_SOURCES, "VALUE_SOURCES",
             {"name", "path", "manual", "path_conflict", "none", "off_list"},
         ),
-        (VARIANT_SPLIT_HINTS, "VARIANT_SPLIT_HINTS", {"path_conflict"}),
+        (VARIANT_SPLIT_HINTS, "VARIANT_SPLIT_HINTS", {"path_conflict", "path_suspect"}),
         (
             SEMANTIC_JOB_KINDS, "SEMANTIC_JOB_KINDS",
             {

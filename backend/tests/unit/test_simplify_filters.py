@@ -213,15 +213,15 @@ def test_the_format_spells_values_and_combine_through_any_of_for_null():
     }
 
 
-def test_the_values_prompt_is_version_two():
-    assert VALUES_PROMPT_VERSION == 2
+def test_the_values_prompt_is_version_three():
+    assert VALUES_PROMPT_VERSION == 3
 
 
 def test_the_values_prompt_states_the_several_and_conflict_rule():
     assert '"kind": "several"' in VALUES_PROMPT
     assert '"combine": "all"' in VALUES_PROMPT
     assert '"combine": "any"' in VALUES_PROMPT
-    assert "только когда разные строки" in VALUES_PROMPT
+    assert "Несколько значений в самом наименовании" in VALUES_PROMPT
 
 
 def test_the_values_prompt_makes_the_source_mandatory_for_several():

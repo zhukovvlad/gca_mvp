@@ -1,7 +1,13 @@
 """Запись «Журнала ИИ»: что система сделала сама (спека упрощения каталога §2.7).
 
 Строка — `catalog_auto_actions`; состав `payload` зависит от вида (`split`, `value_added`,
-`composite`, `equated`). Функция ничего не коммитит: транзакцией владеет вызывающий.
+`composite`, `equated`, `family_assigned`, `family_changed`, `merge_back`). У `split` в нём
+`level`, `level_basis` (`"nearest"` — уровень от ближайшего раздела, нет поля — от корня),
+`groups`, `rule_ids`, у переделения — `replaces`; у `merge_back` (родословная слита в корень,
+разделы ответили одинаково) — `replaces`, `value_ids`, `members`. Запись, отменённую
+автоматикой, помечает `payload.undo_decision = {"by": "auto_resplit", "action_id": <новая
+запись>}` (спека разбиения по разделам §5.5, §10). Функция ничего не коммитит: транзакцией
+владеет вызывающий.
 """
 from __future__ import annotations
 

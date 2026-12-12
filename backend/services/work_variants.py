@@ -98,6 +98,7 @@ from services.semantic_reconcile import (
     revive_answered_suggestion_job,
     schedule_extension_wave,
 )
+from services.split_suspect import suspect_due
 from services.variant_answer import SchemaAnswer, ValuesAnswer
 from services.variant_request import (
     EMPTY_NAMES_CANDIDATES_HASH,
@@ -396,8 +397,8 @@ def archive_variant_if_empty(db: Session, variant_id: int) -> bool:
 
 def clear_variant(db: Session, *, context_id: int) -> int | None:
     """Снимает вариант с контекста: `work_variant_id`, `variant_at`,
-    `variant_paths_hash`, `variant_split_hint` очищаются, значения контекста
-    удаляются (текущее состояние, а не история — спека §2.4), опустевший прежний
+    `variant_paths_hash`, `variant_split_hint` и отметка `split_suspect_dismissed` (спека
+    разбиения по разделам §3.3) очищаются, значения контекста удаляются (текущее состояние, а не история — спека §2.4), опустевший прежний
     вариант архивируется. Возвращает прежний вариант (`None` — варианта не было).
     Семью, ожидание и состояние контекста не трогает: их снимает вызывающий.
 
@@ -416,6 +417,7 @@ def clear_variant(db: Session, *, context_id: int) -> int | None:
     context.variant_at = None
     context.variant_paths_hash = None
     context.variant_split_hint = None
+    context.split_suspect_dismissed = None
     db.execute(
         sa.delete(ContextParameterValue).where(ContextParameterValue.context_id == context_id)
     )
@@ -1505,6 +1507,7 @@ def apply_values(
     guard: JobGuard | None, settings: Settings,
     requested_ordinals: Sequence[int] | None = None,
     queue_auto_split: bool = True,
+    split_suspect: bool = True,
 ) -> ApplyValuesOutcome:
     """Применяет результат `context_values` одной транзакцией (спека §2.6, шаги
     (0)-(8), 3в §2.4); коммит за вызывающим.
@@ -1533,6 +1536,11 @@ def apply_values(
     трогает», снимать) задание автоделения контекста «к делению» (спека упрощения каталога
     §2.5). Само автоделение и отмена деления применяют значения с `False`: задание они ведут
     сами.
+
+    `split_suspect` — считать ли подсказку `'path_suspect'` (спека разбиения по разделам §3.2):
+    шаг (5) ставит `'path_conflict'`, если у главного параметра `source = path_conflict`; иначе
+    `'path_suspect'`, если `split_suspect` и `suspect_due` не пуст; иначе подсказки нет. Внутри
+    автоделения и отмены деления подсказки ставит само автоделение — они зовут с `False`.
 
     Raises:
         AnswerSchemaError: ответ не согласуется со схемой (состав `ordinal`,
@@ -1766,11 +1774,12 @@ def apply_values(
         # Схема без активных параметров: путей у варианта нет, хэш — константа
         # пустого списка.
         context.variant_paths_hash = paths_hash if active else paths_hash_of(())
-        context.variant_split_hint = (
-            "path_conflict"
-            if any(row.source == ValueSource.path_conflict.value for row in stored.values())
-            else None
-        )
+        if any(row.source == ValueSource.path_conflict.value for row in stored.values()):
+            context.variant_split_hint = "path_conflict"
+        elif split_suspect and suspect_due(db, context_id):
+            context.variant_split_hint = "path_suspect"
+        else:
+            context.variant_split_hint = None
         db.flush()
 
         # (6) промоушен

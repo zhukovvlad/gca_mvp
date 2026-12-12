@@ -2326,7 +2326,10 @@ def auto_accept_route(
 @router.get("/journal")
 def list_journal_route(
     kind: list[
-        Literal["split", "value_added", "composite", "equated", "family_assigned", "family_changed"]
+        Literal[
+            "split", "value_added", "composite", "equated", "family_assigned", "family_changed",
+            "merge_back",
+        ]
     ] | None = Query(default=None),
     family_id: int | None = Query(default=None),
     state: Literal["active", "undone", "locked"] | None = Query(default=None),

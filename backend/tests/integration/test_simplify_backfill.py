@@ -39,6 +39,7 @@ from services.simplify_backfill import (
     backfill_path_conflicts,
     families_for_backfill,
 )
+from services.variant_request import VALUES_PROMPT_VERSION
 from services.work_variants import merge_parameter_values
 from tests.integration import test_simplify_auto_split as split
 from tests.integration.test_simplify_composite import (
@@ -554,7 +555,7 @@ class TestPathConflictContexts:
 
         assert report.queued == [scene.ctx]
         (job,) = _pending(db_session, scene.ctx)
-        assert job.prompt_version == "2"
+        assert job.prompt_version == str(VALUES_PROMPT_VERSION)
         assert _marked(db_session, scene.ctx) is not None
         assert report.jobs_created + report.jobs_revived == 1
 
@@ -667,7 +668,7 @@ class TestStepTwoAskedOnce:
         scene = split._scene(db_session, factories)
         _run2(db_session)
         (job,) = _pending(db_session, scene.ctx)
-        _finish(db_session, job.id, prompt_version="2")
+        _finish(db_session, job.id, prompt_version=str(VALUES_PROMPT_VERSION))
 
         report = _run2(db_session)
 
@@ -693,7 +694,7 @@ class TestStepTwoAskedOnce:
         _run2(db_session)
 
         (revived,) = _pending(db_session, scene.ctx)
-        assert revived.id == job.id and revived.prompt_version == "2"
+        assert revived.id == job.id and revived.prompt_version == str(VALUES_PROMPT_VERSION)
         # ответ получен, конфликт остался: второй запрос уже не нужен
         _finish(db_session, revived.id, prompt_version=revived.prompt_version)
         assert _run2(db_session).queued == []
@@ -702,7 +703,7 @@ class TestStepTwoAskedOnce:
         scene = split._scene(db_session, factories)
         _run2(db_session)
         (job,) = _pending(db_session, scene.ctx)
-        _finish(db_session, job.id, prompt_version="2")
+        _finish(db_session, job.id, prompt_version=str(VALUES_PROMPT_VERSION))
 
         dry = _run2(db_session, apply=False)
 
@@ -838,7 +839,7 @@ def _answered_context(db, factories, *, split_job="stale"):
     db.flush()
     _run2(db, settings=S, family_id=scene.family.id)
     (values_job,) = _pending(db, scene.ctx)
-    _finish(db, values_job.id, prompt_version="2")
+    _finish(db, values_job.id, prompt_version=str(VALUES_PROMPT_VERSION))
     return scene
 
 

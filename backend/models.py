@@ -1,4 +1,5 @@
 import enum
+from typing import Final
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
@@ -1715,7 +1716,7 @@ VALUE_SOURCES = _sql_str_list(ValueSource)
 PARAMETER_ROLES = _sql_str_list(ParameterRole)
 PARAMETER_VALUE_KINDS = _sql_str_list(ParameterValueKind)
 PARAMETER_ORIGINS = _sql_str_list(ParameterOrigin)
-VARIANT_SPLIT_HINTS = _sql_str_list(("path_conflict",))
+VARIANT_SPLIT_HINTS = _sql_str_list(("path_conflict", "path_suspect"))
 SEMANTIC_JOB_KINDS = _sql_str_list(SemanticJobKind)
 
 CK_SCHEMA_CANCELLED_PAIR = "(status = 'cancelled') = (cancelled_at IS NOT NULL)"
@@ -2175,6 +2176,9 @@ class CatalogContext(Base):
     variant_at = Column(DateTime(timezone=True), nullable=True)
     variant_paths_hash = Column(Text, nullable=True)
     variant_split_hint = Column(Text, nullable=True)
+    # Отметка «сверка по подозрению не подтвердила» (спека §3.3): sha256 от нынешних путей
+    # контекста и id значений подозрительных параметров; сбрасывается вместе с вариантом.
+    split_suspect_dismissed = Column(Text, nullable=True)
     # Ожидающее назначение семьи — целиком или никак (`CK_CONTEXT_PENDING`).
     pending_family_id = Column(
         BigInteger, ForeignKey("work_families.id", ondelete="RESTRICT"), nullable=True
@@ -3826,7 +3830,11 @@ class FamilyLink(Base):
 #: Вид действия журнала ИИ (спека §2.7).
 AUTO_ACTION_KINDS = (
     "split", "value_added", "composite", "equated", "family_assigned", "family_changed",
+    "merge_back",
 )
+
+#: Маркер отмены записи журнала автоматикой переделения: `payload.undo_decision.by` (спека §11).
+UNDO_BY_AUTO_RESPLIT: Final = "auto_resplit"
 
 #: Виды `family_assigned` и `family_changed` — миграция 0036 (пересмотр семей §2.4).
 #: Литералы CHECK продублированы в миграции 0025 (она не импортирует `models.py`);
@@ -3834,8 +3842,14 @@ AUTO_ACTION_KINDS = (
 CK_VALUE_PART_NOT_SELF = "value_id <> part_value_id"
 CK_COMPOSITE_VETO_KIND = "kind IN (" + ", ".join(f"'{v}'" for v in COMPOSITE_KINDS) + ")"
 CK_AUTO_ACTION_KIND = "kind IN (" + ", ".join(f"'{v}'" for v in AUTO_ACTION_KINDS) + ")"
-#: Время и автор отмены записи журнала пишутся вместе (миграция 0025).
-CK_AUTO_ACTION_UNDONE_PAIR = "(undone_at IS NULL) = (undone_by IS NULL)"
+#: Время и автор отмены записи журнала пишутся вместе; без автора — только отмена автоматикой
+#: переделения с маркером `undo_decision.by` (миграция 0039, спека §11). Сравнение —
+#: `IS NOT DISTINCT FROM`: `=` без маркера даёт SQL NULL, а CHECK с NULL строку принимает.
+CK_AUTO_ACTION_UNDONE_PAIR = (
+    "undone_at IS NULL AND undone_by IS NULL OR undone_at IS NOT NULL AND "
+    "(undone_by IS NOT NULL OR (payload -> 'undo_decision' ->> 'by') IS NOT DISTINCT FROM "
+    f"'{UNDO_BY_AUTO_RESPLIT}')"
+)
 
 
 class FamilyValuePart(Base):

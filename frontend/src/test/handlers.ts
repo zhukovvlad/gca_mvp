@@ -2483,6 +2483,7 @@ function journalAction(
   if (!item) return journalRefusalResponse("journal_not_found", 404);
   if (action === "restore-auto") {
     if (item.state !== "undone") return journalRefusalResponse("journal_not_undone", 409);
+    if (item.undone?.by === "auto_resplit") return journalRefusalResponse("journal_undo_not_applicable", 409);
     if (item.restored_at !== null) return journalRefusalResponse("journal_already_restored", 409);
     item.restored_at = "2026-09-11T13:00:00+00:00";
     return item;
@@ -2493,7 +2494,7 @@ function journalAction(
   }
   item.state = "undone";
   item.undo = { available: false, locked_by: null };
-  item.undone = { at: "2026-09-11T12:59:00+00:00", by_email: "test@example.com" };
+  item.undone = { at: "2026-09-11T12:59:00+00:00", by_email: "test@example.com", by: "user", action_id: null };
   if (item.change !== undefined) {
     // Решение отмены, как его пишет сервер (спека пересмотра семей §7.2): прежняя семья закреплена или назначенной поставлен запрет.
     item.change.undo_decision =
@@ -5178,6 +5179,7 @@ export const handlers = [
       equated: 0,
       family_assigned: 0,
       family_changed: 0,
+      merge_back: 0,
     };
     for (const item of common) counts[item.kind] += 1;
     return HttpResponse.json({
