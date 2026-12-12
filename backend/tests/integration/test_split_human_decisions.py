@@ -18,6 +18,7 @@ import threading
 import pytest
 import sqlalchemy as sa
 
+import crud.ai_journal as journal
 import services.auto_split as auto_split
 import services.family_change as family_change
 import services.schema_edit as schema_edit
@@ -392,6 +393,64 @@ class TestHumanFamilyChoiceOnAPart:
             assert (context.family_pin_reason, context.family_pinned_by, context.family_pinned_at) == (
                 "manual", scene.actor, pin.family_pinned_at,
             )
+
+    def test_the_pin_of_the_root_after_the_split_does_not_lock_and_is_carried_to_the_new_parts(
+        self, db_session, factories
+    ):
+        # Ревью Codex, круг 2: корень — первая группа записи, но его решение переделение сохраняет
+        # (`_inherit_family` переносит закрепление), поэтому событие корня замком не служит.
+        scene = _corpus_scene(db_session, factories)
+        assert _pin_part(db_session, scene, scene.ctx).kind == "unchanged"
+        root = _context(db_session, scene.ctx)
+        assert (root.family_pin_reason, root.family_pinned_by) == ("manual", scene.actor)
+
+        assert auto_split.split_lock(db_session, scene.a) is None
+        item = journal.get_journal_item(db_session, scene.a)
+        assert (item["state"], item["undo"]) == ("active", {"available": True, "locked_by": None})
+        _arm(db_session, scene)
+        run = _prepared(db_session, scene, _BY_SECTION)
+
+        outcome = _write(db_session, scene, run)
+
+        assert (outcome.status, outcome.reason) == ("split", None)
+        alive = _alive(db_session, scene)
+        assert len(alive) == 2
+        for context_id in alive:
+            context = _context(db_session, context_id)
+            assert (context.family_pin_reason, context.family_pinned_by, context.family_pinned_at) == (
+                "manual", scene.actor, root.family_pinned_at,
+            )
+
+    def test_the_pending_family_of_the_root_after_the_split_does_not_lock_but_stops_the_job(
+        self, db_session, factories
+    ):
+        scene = _corpus_scene(db_session, factories)
+        request_family_change(
+            db_session, context_id=scene.ctx, family_id=_other_family(db_session).id,
+            actor_id=scene.actor, source="manual",
+        )
+        assert _context(db_session, scene.ctx).pending_family_id is not None
+        jobs = _jobs_of(db_session, scene)
+        _hint(db_session, scene.ctx)
+
+        assert auto_split.split_lock(db_session, scene.a) is None
+        # Ожидание семьи на корне исключает автоделение применимостью §5.2, а не замком.
+        assert prepare_auto_split(db_session, scene.ctx, level=None, settings=S) is None
+        assert enqueue_auto_split(db_session, context_id=scene.ctx, settings=S) is None
+        assert _jobs_of(db_session, scene) == jobs
+
+    def test_a_nested_record_counts_the_pin_of_its_own_root_only_for_the_record_above(
+        self, db_session, factories
+    ):
+        from tests.integration.test_split_lineage import _nested_scene
+
+        scene = _nested_scene(db_session, factories)
+        # Часть C — корень записи B (первая группа) и часть записи A (не первая).
+        assert _pin_part(db_session, scene, scene.part).kind == "unchanged"
+
+        assert auto_split.split_lock(db_session, scene.b) is None
+        lock = auto_split.split_lock(db_session, scene.a)
+        assert lock is not None and lock["event_type"] == "context_family_pinned"
 
     @pytest.mark.parametrize(
         ("how", "event_type"),

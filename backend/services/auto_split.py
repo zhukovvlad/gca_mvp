@@ -143,6 +143,12 @@ LOCK_EVENT_TYPES = (
     "context_family_pending",
 )
 
+#: События замка, которые считаются только на контекстах, которые переделение заменит: на частях
+#: записи, кроме её корня (первой группы). Решение корня — закрепление, ожидание семьи —
+#: переделение сохраняет (`_inherit_family` переносит закрепление; ожидание на корне исключает
+#: автоделение применимостью §5.2), поэтому оно замком не служит (ревью Codex, круг 2).
+_REPLACED_PARTS_ONLY = frozenset({"context_family_pinned", "context_family_pending"})
+
 #: Разделитель звеньев пути в запросе модели (как у `load_request_material`).
 _PATH_SEPARATOR = " / "
 
@@ -1687,7 +1693,8 @@ def split_locks(
     created_at, id частей)`. В ответе только записи с замком; значение — `{event_type,
     actor_email, at}`, у замка без события (ручной член, архивная часть) — с пустыми полями.
 
-    Замок: у любой части после записи есть событие человека из `LOCK_EVENT_TYPES`, либо член
+    Замок: у любой части после записи есть событие человека из `LOCK_EVENT_TYPES` (закрепление и
+    ожидание семьи — только у частей, кроме корня записи), либо член
     части с `routed_by = 'manual'`, либо часть архивирована (спека §2.5)."""
     if not entries:
         return {}
@@ -1726,10 +1733,12 @@ def split_locks(
     )
     locks: dict[int, dict] = {}
     for action_id, created_at, parts in entries:
+        replaced = list(parts)[1:]
         found = next(
             (
                 event for event in events
-                if event.context_id in parts and event.created_at >= created_at
+                if event.created_at >= created_at
+                and event.context_id in (replaced if event.event_type in _REPLACED_PARTS_ONLY else parts)
             ),
             None,
         )
