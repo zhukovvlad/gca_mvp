@@ -24,6 +24,7 @@ from services.auto_split import (
     _probe_answers,
     _protected_values,
     enqueue_auto_split,
+    prepare_auto_split,
 )
 from services.semantic_answer import AnswerSchemaError
 from services.split_lineage import lineage_of
@@ -31,7 +32,9 @@ from services.split_suspect import dismissal_hash, suspect_due
 from services.variant_answer import ValueItem, ValuesAnswer
 from services.variant_request import load_values_material, paths_hash_of
 from tests.integration.test_simplify_auto_split import (
+    _DEEPER_COLUMNS,
     _all_contexts,
+    _answers_with_conflict,
     _apply,
     _conflict,
     _context,
@@ -493,6 +496,114 @@ class TestValueUnresolved:
         columns = next(c for c in _alive(db_session, scene) if "Колонны" in _members(db_session, c))
         assert _values(db_session, columns) == [(None, "path_conflict")]
         assert _context(db_session, columns).variant_split_hint == "path_conflict"
+
+
+def _auto_split_jobs(db, scene):
+    return [(j.id, j.status, j.cancel_reason, j.request_hash)
+            for j in _jobs(db, "auto_split", context_id=scene.ctx)]
+
+
+def _with_the_last_done(jobs):
+    """Те же задания, у последнего (выполненного сейчас) статус `done`."""
+    job_id, _status, _reason, key = jobs[-1]
+    return [*jobs[:-1], (job_id, "done", None, key)]
+
+
+class TestPartLeftForSplittingQueuesTheRoot:
+    """Спека §5.2, последний абзац: часть, оставшаяся «к делению», ставит задание корню обычной
+    постановкой с дедупликацией — сразу после записи, в той же транзакции."""
+
+    def test_a_conflict_group_next_to_a_new_value_queues_the_job_of_the_new_key(
+        self, db_session, factories
+    ):
+        scene = _two_parts(db_session, factories)
+        run = _prepared(db_session, scene, _ANY)
+        executed = _auto_split_jobs(db_session, scene)
+
+        outcome = _write_answers(
+            db_session, scene, run,
+            {"Стены": _v("стены"), "Колонны": _CONFLICT, "Балки": _new("Арка")},
+        )
+
+        assert (outcome.status, outcome.reason) == ("split", None)
+        jobs = _auto_split_jobs(db_session, scene)
+        assert jobs[:-1] == _with_the_last_done(executed)
+        _job_id, status, cancel_reason, key = jobs[-1]
+        assert (status, cancel_reason) == ("pending", None)
+        # Список значений параметра вырос — вход модели другой, ключ новый и совпадает с нынешним.
+        assert key != executed[-1][3]
+        assert key == prepare_auto_split(
+            db_session, scene.ctx, level=None, settings=S
+        ).rendered.request_hash
+
+    def test_a_conflict_group_next_to_a_listed_value_keeps_the_key_and_queues_nothing(
+        self, db_session, factories
+    ):
+        scene = _two_parts(db_session, factories)
+        run = _prepared(db_session, scene, _ANY)
+        executed = _auto_split_jobs(db_session, scene)
+
+        outcome = _write_answers(
+            db_session, scene, run,
+            {"Стены": _v("стены"), "Колонны": _CONFLICT, "Балки": _v("балки")},
+        )
+
+        assert (outcome.status, outcome.reason) == ("split", None)
+        assert _auto_split_jobs(db_session, scene) == _with_the_last_done(executed)
+
+    def test_a_resplit_with_a_chosen_level_queues_nothing_and_keeps_the_hint(
+        self, db_session, factories
+    ):
+        # «Поправить» (задание с уровнем): уровень выбрал человек, план от ближайшего раздела
+        # перекроил бы его платным вызовом — задание после записи не ставится (решение плана 14).
+        scene = _scene(db_session, factories, _DEEPER_COLUMNS)
+        run = _prepared(db_session, scene, level=2)
+        executed = _auto_split_jobs(db_session, scene)
+
+        outcome = _write(
+            db_session, scene, (run[0], run[1], _answers_with_conflict(run, {"Колонны"}))
+        )
+
+        assert (outcome.status, outcome.reason) == ("split", None)
+        assert _auto_split_jobs(db_session, scene) == _with_the_last_done(executed)
+        columns = next(c for c in _alive(db_session, scene) if "Блок А" in _members(db_session, c))
+        assert _context(db_session, columns).variant_split_hint == "path_conflict"
+        # Постановка вручную от ближайшего раздела по-прежнему возможна: ключ другой.
+        assert enqueue_auto_split(db_session, context_id=scene.ctx, settings=S) is not None
+
+    def test_a_split_without_a_conflict_queues_nothing(self, db_session, factories):
+        scene = _two_parts(db_session, factories)
+        run = _prepared(db_session, scene, _ANY)
+        executed = _auto_split_jobs(db_session, scene)
+
+        outcome = _write_answers(
+            db_session, scene, run,
+            {"Стены": _v("стены"), "Колонны": _v("колонны"), "Балки": _new("Арка")},
+        )
+
+        assert (outcome.status, outcome.reason) == ("split", None)
+        assert _auto_split_jobs(db_session, scene) == _with_the_last_done(executed)
+
+    @pytest.mark.parametrize(
+        ("by_title", "status", "reason"),
+        [
+            ({"Стены": _v("стены"), "Колонны": _v("стены"), "Балки": _v("стены")}, "resolved", None),
+            ({"Стены": _CONFLICT, "Колонны": _CONFLICT, "Балки": _CONFLICT},
+             "not_split", "conflict_persists"),
+        ],
+        ids=["merge_back", "conflict_persists"],
+    )
+    def test_the_other_outcomes_queue_nothing(
+        self, db_session, factories, by_title, status, reason
+    ):
+        scene = _two_parts(db_session, factories)
+        run = _prepared(db_session, scene, _ANY)
+        executed = _auto_split_jobs(db_session, scene)
+
+        outcome = _write_answers(db_session, scene, run, by_title)
+
+        assert (outcome.status, outcome.reason) == (status, reason)
+        assert _auto_split_jobs(db_session, scene) == _with_the_last_done(executed)
 
 
 # ---------------------------------------------------------------------------

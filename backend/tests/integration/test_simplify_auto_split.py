@@ -1332,7 +1332,8 @@ class TestUndo:
 
     @pytest.mark.parametrize(
         "event_type", ["context_split", "context_merged", "context_archived",
-                       "context_variant_assigned", "context_family_assigned"],
+                       "context_variant_assigned", "context_family_assigned",
+                       "context_family_pinned", "context_family_pending"],
     )
     def test_each_listed_human_event_after_the_record_locks_the_undo(
         self, db_session, factories, event_type
@@ -2165,6 +2166,8 @@ class TestConflictPersists:
     def test_a_part_that_stays_in_conflict_keeps_the_hint_and_queues_nothing(
         self, db_session, factories, specs
     ):
+        # После «Поправить» (явный уровень) задание корню не ставится: уровень выбрал человек,
+        # а план от ближайшего раздела перекроил бы его платным вызовом (решение плана 14).
         scene = _scene(db_session, factories, specs)
         run = _prepared(db_session, scene, level=2)
         answers = _answers_with_conflict(run, {"Колонны"})

@@ -363,6 +363,8 @@ const JOURNAL_LOCK_EVENT_LABEL: Record<string, string> = {
   context_archived: "архивация контекста",
   context_variant_assigned: "назначение варианта",
   context_family_assigned: "назначение семьи",
+  context_family_pinned: "закрепление семьи",
+  context_family_pending: "выбор другой семьи",
 };
 
 /** Одной строкой для ленты отбора «ИИ сомневается»: что предлагал ИИ и в какой семье контекст сейчас (макет, «Журнал ИИ»). */

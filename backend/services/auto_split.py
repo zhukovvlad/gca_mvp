@@ -130,7 +130,8 @@ SPLIT_HINTS = ("path_conflict", "path_suspect")
 ValueAnswer = ValueItem
 
 #: События, которые делает человек; после записи деления на любой из частей они
-#: закрывают отмену (спека §2.5).
+#: закрывают отмену (спека §2.5). Закрепление семьи и ожидание новой семьи — тоже выбор человека
+#: на части (ревью Codex реализации, круг 1): переделение архивировало бы часть и потеряло его.
 LOCK_EVENT_TYPES = (
     "members_moved",
     "context_split",
@@ -138,6 +139,8 @@ LOCK_EVENT_TYPES = (
     "context_archived",
     "context_variant_assigned",
     "context_family_assigned",
+    "context_family_pinned",
+    "context_family_pending",
 )
 
 #: Разделитель звеньев пути в запросе модели (как у `load_request_material`).
@@ -351,13 +354,52 @@ def _lineage_locked(db: Session, lineage: Lineage) -> bool:
     return bool(split_locks(db, [(row.id, row.created_at, part_ids(row.payload)) for row in rows]))
 
 
+def _pin_of(row) -> tuple:
+    """Закрепление семьи контекста: время, автор, причина, запись отмены."""
+    return (
+        row.family_pinned_at, row.family_pinned_by, row.family_pin_reason,
+        row.family_pin_action_id,
+    )
+
+
+def _banned_families_by_context(db: Session, context_ids: Sequence[int]) -> dict[int, set[int]]:
+    """Запреты семей контекстов: `{контекст: {семьи}}`, контекстов без запретов в ответе нет."""
+    result: dict[int, set[int]] = {}
+    for context_id, family_id in db.execute(
+        sa.select(ContextFamilyBan.context_id, ContextFamilyBan.family_id)
+        .where(ContextFamilyBan.context_id.in_(list(context_ids)))
+    ):
+        result.setdefault(context_id, set()).add(family_id)
+    return result
+
+
+def _part_decided_by_hand(root, rows, bans: Mapping[int, set[int]]) -> bool:
+    """Выбор семьи на дочерней части, которого новые части не унаследуют (спека §5.2): у части
+    ожидается семья, её семья не семья корня, она закреплена не так, как корень, либо набор
+    запрещённых семей иной, чем у корня. Закрепление и запреты корня частям достаются по праву
+    (`_inherit_family` копирует их), они не мешают."""
+    root_bans = bans.get(root.id, set())
+    return any(
+        row.id != root.id
+        and (
+            row.pending_family_id is not None
+            or row.work_family_id != root.work_family_id
+            or (row.family_pinned_at is not None and _pin_of(row) != _pin_of(root))
+            or bans.get(row.id, set()) != root_bans
+        )
+        for row in rows
+    )
+
+
 def _applicable_scope(
     db: Session, lineage: Lineage, *, assume_hint: bool = False
 ) -> _Scope | None:
     """Применимость задания (спека §5.2) по нынешним данным; `None` — предмет неприменим:
     корень архивирован, без семьи или она ожидается; у какого-либо контекста родословной стоит
     пометка «автоделение не трогает»; ни у одного нет подсказки «к делению»; у какого-либо
-    есть член, перенесённый вручную; заперта хоть одна запись родословной; цепочка разделов
+    есть член, перенесённый вручную; у какого-либо — значение параметра, поставленное вручную
+    (`source = 'manual'`); у какой-либо части, кроме корня, ожидается семья, семья другая,
+    закреплена иначе либо иной набор запрещённых семей, чем у корня; заперта хоть одна запись родословной; цепочка разделов
     зациклена. Схемы и плана здесь нет — их читает `prepare_auto_split`.
 
     `assume_hint` — считать, что подсказка «к делению» есть (разовый разбор печатает план
@@ -367,7 +409,9 @@ def _applicable_scope(
         sa.select(
             CatalogContext.id, CatalogContext.archived_at, CatalogContext.variant_split_hint,
             CatalogContext.auto_split_blocked_at, CatalogContext.work_family_id,
-            CatalogContext.pending_family_id, ContextBucket.catalog_position_id,
+            CatalogContext.pending_family_id, CatalogContext.family_pinned_at,
+            CatalogContext.family_pinned_by, CatalogContext.family_pin_reason,
+            CatalogContext.family_pin_action_id, ContextBucket.catalog_position_id,
         )
         .join(ContextBucket, ContextBucket.id == CatalogContext.bucket_id)
         .where(CatalogContext.id.in_(list(lineage.context_ids)))
@@ -382,6 +426,7 @@ def _applicable_scope(
         or root.pending_family_id is not None
         or any(row.auto_split_blocked_at is not None for row in rows)
         or not (assume_hint or any(row.variant_split_hint in SPLIT_HINTS for row in rows))
+        or _part_decided_by_hand(root, rows, _banned_families_by_context(db, lineage.context_ids))
     ):
         return None
     manual = db.execute(
@@ -389,10 +434,16 @@ def _applicable_scope(
             sa.exists().where(
                 ContextMember.context_id.in_(list(lineage.context_ids)),
                 ContextMember.routed_by == RoutedBy.manual.value,
-            )
+            ),
+            # Значение, поставленное человеком («Слить с…»), ответ модели не затирает: ключ
+            # задания — вход модели, ручных значений в нём нет, поэтому защищает применимость.
+            sa.exists().where(
+                ContextParameterValue.context_id.in_(list(lineage.context_ids)),
+                ContextParameterValue.source == ValueSource.manual.value,
+            ),
         )
-    ).scalar_one()
-    if manual:
+    ).one()
+    if any(manual):
         return None
     paths: dict[int, tuple[str, ...]] = {}
     members: dict[int, frozenset[int]] = {}
@@ -632,7 +683,8 @@ def schedule_auto_split(db: Session, *, context_id: int, settings: Settings) -> 
     """Вызывается `apply_values` после того, как контексту поставлен вариант и пересчитана
     подсказка: родословная контекста «к делению» и применима — ставит задание её корню; нет —
     открытые задания корня и самого контекста снимает. Часть, оставшаяся «к делению», ставит
-    задание корню, а не себе (спека §5.2)."""
+    задание корню, а не себе (спека §5.2); `auto_split_context` вызывает её же сразу после записи
+    деления без уровня, если какая-то часть осталась в конфликте."""
     lineage = lineage_of(db, context_id)
     if _applicable_scope(db, lineage) is None:
         for subject_id in dict.fromkeys((lineage.root_id, context_id)):
@@ -1115,6 +1167,8 @@ def auto_split_context(
     level: int | None, guard: JobGuard, settings: Settings | None = None,
 ) -> AutoSplitOutcome:
     """Применяет ответы модели по группам одной транзакцией; коммит за вызывающим (спека §5.5).
+    После записи деления без уровня, если часть осталась в конфликте, корню ставится задание
+    обычной постановкой (`schedule_auto_split`, спека §5.2); после «Поправить» (есть уровень) — нет.
 
     `root_id` — предмет задания: корень родословной, а с `level` («Поправить») — контекст
     записи; `answers[request_hash]` — ответ на запрос группы `{ordinal: ValueItem}` по всем
@@ -1287,6 +1341,13 @@ def auto_split_context(
     job = db.execute(_lock_job_statement(guard.job_id)).scalar_one()
     _close_job(job, SemanticJobStatus.done)
     db.flush()
+    if conflicting and level is None:
+        # Часть, оставшаяся «к делению», ставит задание корню обычной постановкой (спека §5.2),
+        # уже после закрытия этого задания: вход прежний — выполненное задание того же ключа не
+        # оживает; список значений вырос (`new` другой группы) — ключ новый, и задание встаёт.
+        # После «Поправить» (есть уровень) задание не ставится: уровень выбрал человек, а план от
+        # ближайшего раздела перекроил бы его платным вызовом (решение плана 14).
+        schedule_auto_split(db, context_id=root_id, settings=settings)
     return AutoSplitOutcome("split", action_id, None)
 
 
