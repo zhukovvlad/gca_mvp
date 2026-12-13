@@ -1021,7 +1021,9 @@ function history0() {
 }
 function history() {
   if (S.hist === "none") return [];
-  const H = history0();
+  // КП без базы НДС при единой ставке: API отдаёт историю в этой ставке — карточка, шкала, таблица договоров
+  // и итоговая вилка статей берут одни и те же числа (спека §2.6)
+  const H = vatGone() && S.vatMode === "single" ? history0().map((h) => ({ ...h, v: h.v * vatK() })) : history0();
   if (S.hist === "medzero") return H.map((h) => (h.cls ? { ...h, v: 0 } : h)).sort((x, y) => x.v - y.v);
   return S.hist === "nocls" ? H.map((h) => ({ ...h, cls: false })) : H;
 }
@@ -1349,7 +1351,7 @@ function articlesTable() {
   let h = '<table class="arts"><thead><tr>' +
     '<th style="width:26%">Статья</th><th class="r">КП, ₽/м²</th><th class="r">Наши договоры класса, ₽/м²</th><th class="r">Статья целиком</th>' +
     '<th>По строкам: ← ниже · дороже →</th><th class="r">Дороже расценки</th><th class="r">Ниже платили</th><th class="r">Не с чем / разные ед.</th></tr></thead><tbody>';
-  h += '<tr class="total" data-testid="article-total"><td>Итого на м² объекта</td><td class="r num">' + (no ? "—" : num(kpSqm())) + '</td><td class="r num">' + (vatGone() && S.vatMode !== "single" ? "—" : vatGone() ? fork(clsLo * vatK(), clsHi * vatK()) : fork(clsLo, clsHi)) + '</td>' +
+  h += '<tr class="total" data-testid="article-total"><td>Итого на м² объекта</td><td class="r num">' + (no ? "—" : num(kpSqm())) + '</td><td class="r num">' + (vatGone() && S.vatMode !== "single" ? "—" : fork(clsLo, clsHi)) + '</td>' +
     '<td class="r num ' + (no || W === null ? "" : TONE[signShown(W, 2)]) + '">' + (no || W === null ? "—" : signShown(W, 2) === 0 ? "0" : smln(W)) + '</td><td></td>' +
     '<td class="r num up">' + (nt ? "—" : smln(T.above)) + '</td><td class="r num down">' + (nt ? "—" : smln(T.below)) + '</td><td class="r num">' + (nt ? "—" : mln(T.none) + '<span class="warnc">⚠ ' + T.mismatch + '</span>') + '</td></tr>';
   D.articles.forEach((a) => {
@@ -1380,7 +1382,8 @@ function articlesTable() {
 /* ---------- строки статьи ---------- */
 /** База НДС КП неизвестна: итогов нет, все строки — «не с чем сравнить» (вопрос подрядчику). */
 function vatGone() { return S.baseUnknown && S.noTotals; }
-/* КП без базы: вилка класса — в единой ставке показа (нетто × (1 + ставка)); в макете только здесь, остальные состояния — без НДС */
+/* КП без базы: история и вилки класса — в единой ставке показа (нетто × (1 + ставка)); в макете только здесь,
+   остальные состояния — без НДС */
 function vatK() { return 1 + parseFloat(S.singleRate || "22") / 100; }
 function lineVisible(l) {
   if (vatGone()) l = { ...l, f: ["not_comparable"] };
