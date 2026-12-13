@@ -769,7 +769,8 @@ function applyState(name) {
   if (name === "vatmenu") S.menu = "vat";
   if (name === "inflmenu") S.menu = "infl";
   // База НДС КП неизвестна: итогов нет (totals = null) — суммы прочерками, разбора причин нет, выгрузка заперта;
-  // история договоров видна в выбранном виде НДС; строки — в состоянии «база НДС КП неизвестна».
+  // история договоров видна в выбранном виде НДС; строки — со статусом из ответа (почти все «база НДС КП неизвестна»);
+  // вилка класса в статьях — только при единой ставке (спека §2.6).
   if (name === "vatunknown") { S.baseUnknown = true; S.noTotals = true; S.noPerSqm = "unknown_vat_base"; }
   if (name === "noarea") { S.noPerSqm = document.getElementById("reasonSel").value; S.filter = "not_comparable"; }
   if (name === "refusal") S.refusal = "missing";
@@ -1340,12 +1341,14 @@ function articlesTable() {
   let h = '<table class="arts"><thead><tr>' +
     '<th style="width:26%">Статья</th><th class="r">КП, ₽/м²</th><th class="r">Наши договоры класса, ₽/м²</th><th class="r">Статья целиком</th>' +
     '<th>По строкам: ← ниже · дороже →</th><th class="r">Дороже расценки</th><th class="r">Ниже платили</th><th class="r">Не с чем / разные ед.</th></tr></thead><tbody>';
-  h += '<tr class="total" data-testid="article-total"><td>Итого на м² объекта</td><td class="r num">' + (no ? "—" : num(kpSqm())) + '</td><td class="r num">' + fork(clsLo, clsHi) + '</td>' +
+  h += '<tr class="total" data-testid="article-total"><td>Итого на м² объекта</td><td class="r num">' + (no ? "—" : num(kpSqm())) + '</td><td class="r num">' + (vatGone() && S.vatMode !== "single" ? "—" : fork(clsLo, clsHi)) + '</td>' +
     '<td class="r num ' + (no || W === null ? "" : TONE[signShown(W, 2)]) + '">' + (no || W === null ? "—" : signShown(W, 2) === 0 ? "0" : smln(W)) + '</td><td></td>' +
     '<td class="r num up">' + (nt ? "—" : smln(T.above)) + '</td><td class="r num down">' + (nt ? "—" : smln(T.below)) + '</td><td class="r num">' + (nt ? "—" : mln(T.none) + '<span class="warnc">⚠ ' + T.mismatch + '</span>') + '</td></tr>';
   D.articles.forEach((a) => {
     let [code, title, kp, mn, mx, whole, above, below, none, warn] = a;
     if (nt) { whole = above = below = none = null; warn = 0; }
+    // КП без базы НДС: вилка класса приходит только при единой ставке (её нетто от базы КП не зависит, спека §2.6)
+    if (vatGone() && S.vatMode !== "single") mn = mx = null;
     const key = code || "unallocated";
     const open = (!nt || vatGone()) && (S.noPriceMode === "only" || S.openArts.has(key));
     const wtone = whole === null ? "" : whole > 0 ? "up" : "down";
@@ -1372,7 +1375,7 @@ function lineVisible(l) {
   if (vatGone()) l = { ...l, f: ["not_comparable"] };
   if (l.only === "noarea" && S.noPerSqm !== "no_area") return false;
   if (l.only === "vatunknown" && !S.baseUnknown) return false;
-  if (l.only === "progress" && !S.progress) return false;
+  if (l.only === "progress" && !S.progress && !vatGone()) return false;   // в КП без базы НДС строка в разборе каталога тоже есть
   if (S.nofresh && S.filter === "above_freshest") return false;
   if (S.filter !== "all" && !l.f.includes(S.filter)) return false;
   if (S.noPriceMode === "hide" && l.noprice) return false;
@@ -1440,8 +1443,9 @@ function sortVal(l) {
 }
 const refc = (c, t) => '<span class="b-ref" style="--c:' + c + '">' + t + '</span>';
 function lineRow(l, depth, path, scale) {
-  // База НДС КП неизвестна: каждая строка — в этом состоянии, без вилки, расценки и разницы (services/our_price.py).
-  if (vatGone()) l = { ...l, fork: null, rung: null, low: null, diff: null, target: null, agreed: null, allCls: false, manual: null, muted: false,
+  // База НДС КП неизвестна: строка — «база НДС КП неизвестна», без вилки, расценки и разницы; но «каталог ещё
+  // разбирает» ядро проверяет раньше НДС, такая строка остаётся со своим статусом (спека §2.6).
+  if (vatGone() && l.st !== "каталог ещё разбирает") l = { ...l, fork: null, rung: null, low: null, diff: null, target: null, agreed: null, allCls: false, manual: null, muted: false,
     pos: null, waiting: false, lump: null, st: "база НДС КП неизвестна", tag: ["con", "bubble", "база НДС КП неизвестна"] };
   const pad = depth ? "padding-left:" + (depth * 18 + 10) + "px" : "";
   const open = S.parOpen.has(l.id);
