@@ -9,6 +9,10 @@
 `badges.css`, `badges.js`)
 **Ветка:** `feat/offer-page-redesign`, черновой PR #137
 
+**Редакция 3, 13.12.2026** — по ревью Codex редакции 2: 21 тест плиток распределён по владельцам, а не
+переносится целиком в `OfferComposition.test.tsx`; `breakdownModel.ts` — в Files задачи 5; подписи приведения
+панели — отдельным новым сценарием A5.4а, прежний A5.4 не меняется (задачи 5, 6).
+
 **Редакция 2, 13.12.2026** — по ревью Codex редакции 1:
 
 - пилюли «Параметров цен» — только на странице участника, вариантом `PriceControls`; экран этапа и файл КП
@@ -123,8 +127,20 @@ Vitest, Testing Library.
    из `index.css` и `package.json`.
 9. **Тесты плиток и полосы ₽/м² страницы** (`tile-*`, `per-sqm-strip`, `strip-*` в
    `OurPriceOfferPage.test.tsx`) переписываются на месте, на новые `data-testid` карточки, — сценарии
-   остаются тестами страницы, число их не меняется. `OfferTiles.test.tsx` (21 тест) переезжает в
-   `OfferComposition.test.tsx` один к одному: те же имена сценариев в том же порядке.
+   остаются тестами страницы, число их не меняется. `OfferTiles.test.tsx` (21 тест) удаляется, его проверки
+   расходятся по владельцам, ни одна не теряется:
+
+   | Сценарий `OfferTiles.test.tsx` | Тестов | Куда |
+   |---|---|---|
+   | «КП на м²» и плитки (цена за м² и фильтры вместе) | 1 | `OurPriceOfferPage.test.tsx` — совместный сценарий карточки и состава |
+   | щелчок по плитке свежих — фильтр, повторный — снятие | 1 | `OfferComposition.test.tsx` |
+   | покрытие свежих: функция подписи (`it.each`) | 4 | `ourPriceCopy.test.ts` |
+   | покрытие свежих: плитка (`it.each`) | 4 | `OfferComposition.test.tsx` |
+   | покрытие свежих: карточка участника (`it.each`) | 4 | `ParticipantCard.test.tsx` |
+   | ноль у непустого покрытия — нулём, пустое — прочерком | 1 | `OfferComposition.test.tsx` |
+   | фильтры строк по свежим расценкам (`matchesFilter`) | 4 | `offerFilter.test.ts` (новый) |
+   | подсказка «не разобраны» называет комплекты | 1 | `OfferComposition.test.tsx` |
+   | нейтральные подписи плиток | 1 | `OfferComposition.test.tsx` |
 10. **Возврат фокуса.** У строки таблицы и строки разбора — кнопка открытия в ячейке наименования
     (`data-line-open="<id>"`), клик по строке остаётся. Страница запоминает элемент, с которого открыта
     панель; `LineSheet` получает `returnFocus` и отдаёт его в `finalFocus` попапа Base UI (`SheetContent`
@@ -362,12 +378,14 @@ function placePoints(values: Array<{ id: string; value: number }>, kp: number | 
 **Files**
 - Create: `our-price/OfferComposition.tsx`
 - Edit: `OurPriceOfferPage.tsx`, `NotComparableBreakdown.tsx`, `OfferArticlesTable.tsx`, `OfferLinesTable.tsx`,
-  `OfferTree.tsx`, `LineParamsCell.tsx`, `LineStateText.tsx`, `ourPriceCopy.ts`
-- Delete: `OfferTiles.tsx` и `OfferTiles.test.tsx` (21 тест) — проверки переносятся в `OfferComposition.test.tsx`,
-  ни одна не теряется
-- Test: `OfferComposition.test.tsx` (новый: 21 перенесённый тест `OfferTiles` один к одному и 2 новых — фокус
-  после «Свернуть», суммы плашки «Разобрать по причинам»), `OurPriceOfferPage.test.tsx` (+2: строка в разборе
-  каталога у КП без базы — статус и прочерк цены; вилка итоговой строки при «Единой» и прочерк без неё),
+  `OfferTree.tsx`, `LineParamsCell.tsx`, `LineStateText.tsx`, `ourPriceCopy.ts`, `breakdownModel.ts` (экспорт
+  `addPairs`)
+- Delete: `OfferTiles.tsx` и `OfferTiles.test.tsx` (21 тест) — проверки расходятся по владельцам (решение 9)
+- Test: `OfferComposition.test.tsx` (новый: 8 перенесённых по решению 9 и 2 новых — фокус после «Свернуть»,
+  суммы плашки «Разобрать по причинам»), `offerFilter.test.ts` (новый: 4 перенесённых), `ourPriceCopy.test.ts`
+  (+4 перенесённых), `ParticipantCard.test.tsx` (+4 перенесённых), `OurPriceOfferPage.test.tsx` (+1 перенесённый
+  совместный сценарий и +2 новых: строка в разборе каталога у КП без базы — статус и прочерк цены; вилка
+  итоговой строки при «Единой» и прочерк без неё),
   `OfferLinesTable.test.tsx`, `OfferTree.test.tsx`, `NotComparableBreakdown.test.tsx` — переписываются на месте
 
 **Interfaces**
@@ -400,10 +418,11 @@ function placePoints(values: Array<{ id: string; value: number }>, kp: number | 
   `stripShareMode`, `groupShareMode`, `addPairs` (локальная), `OfferFilter`, `OurPriceOffer`, `VatView`.
 
 **Проверка**
-- `npx vitest run src/pages/tenders/our-price` — зелёная; до — 1384, после — 1388 (−21 `OfferTiles`,
-  +23 `OfferComposition`, +2 страницы).
-- `npx vitest list src/pages/tenders/our-price/OfferComposition.test.tsx` — первые 21 имя совпадают с
-  именами `OfferTiles.test.tsx` до задачи, в том же порядке.
+- `npx vitest run src/pages/tenders/our-price` — зелёная; до — 1384, после — 1388: −21 `OfferTiles`, +21
+  перенесённых по таблице решения 9 (8 + 4 + 4 + 4 + 1), +4 новых (2 `OfferComposition`, 2 страницы).
+- Перенос проверяется по таблице решения 9: у каждой строки таблицы в своём файле-владельце есть сценарий с
+  тем же смыслом и тем же числом случаев `it.each`; оркестратор сверяет `npx vitest list` пяти файлов с
+  таблицей.
 - Приёмка оркестратором: снимки стенда рядом с `page.html` той же ширины в обеих темах по основным
   состояниям.
 
@@ -430,9 +449,9 @@ function placePoints(values: Array<{ id: string; value: number }>, kp: number | 
 - Вывод: «+N % КП выше нашей самой низкой» из `to_lowest_pct`; `"0.0"` и `"-0.0"` — «0,0 %», «КП на уровне
   нашей самой низкой цены», без тона — и в выводе, и в сжатой шапке (спека §2.5).
 - Шапка закреплена; когда вывод ушёл за верх, в ней сжатый вывод; «Закрыть» видна всегда.
-- Подписи приведения над цифрами и в подвале — из `inflation` показанного ответа (`frame.data`); сценарий
-  A5.4 дополнен: пока номинальный ответ задержан, обе подписи называют ряд 1, как цифры; после отката
-  подписей нет (спека §2.3).
+- Подписи приведения над цифрами и в подвале — из `inflation` показанного ответа (`frame.data`); новый
+  сценарий A5.4а в той же обстановке, что A5.4 (ряд 1 → ряд 2, отказ, номинальный задержан): пока номинальный
+  ответ задержан, обе подписи называют ряд 1, как цифры; после отката подписей нет (спека §2.3).
 - «Параметры при подборе» — четыре колонки; галочка «Должен совпасть» вместо переключателя; у параметра без
   правила — недоступная галочка в положении каталога; у второстепенных — прочерк; «изменено вами» и «в
   каталоге: …»; «совпал» для обязательного с точными аналогами (дизайн §4.4).
@@ -457,10 +476,12 @@ function placePoints(values: Array<{ id: string; value: number }>, kp: number | 
 
 **Проверка**
 - `npx vitest run src/pages/tenders/our-price/LineSheet.test.tsx src/pages/tenders/our-price/AnalogsTable.test.tsx src/pages/tenders/our-price/WorkParamsSection.test.tsx src/pages/tenders/our-price/OurPriceOfferPage.test.tsx src/pages/tenders/our-price/PanelVerdict.test.tsx src/pages/tenders/our-price/PanelScale.test.tsx`
-  — зелёная; до — 264 теста (`LineSheet` 87, `AnalogsTable` 50, `WorkParamsSection` 21, `OurPriceOfferPage`
-  106 — 103 по `vitest list` плюс 1 задачи 4 и 2 задачи 5; новых файлов ещё нет), после — 280: `PanelVerdict.test.tsx` 5 (плюс, минус, `"0.0"`,
+  — зелёная; до — 265 тестов (`LineSheet` 87, `AnalogsTable` 50, `WorkParamsSection` 21, `OurPriceOfferPage`
+  107 — 103 по `vitest list` плюс 1 задачи 4, 1 перенесённый и 2 новых задачи 5; новых файлов ещё нет),
+  после — 281: `PanelVerdict.test.tsx` 5 (плюс, минус, `"0.0"`,
   `"-0.0"`, сжатая шапка), `PanelScale.test.tsx` 4 (один аналог = КП, все цены равны, система по `contracts`,
-  смена ступени системы), `LineSheet.test.tsx` +2 (A5.4 с подписями, сжатый вывод в шапке),
+  смена ступени системы), `LineSheet.test.tsx` +2 (новый сценарий A5.4а — подписи приведения при задержанном
+  номинальном ответе, прежний A5.4 не меняется; сжатый вывод в шапке),
   `WorkParamsSection.test.tsx` +1 («совпал»), `OurPriceOfferPage.test.tsx` +4 (фокус после «Закрыть», после
   Esc, из строки разбора, вход по `?line=`).
 - `npx tsc -b && npx eslint src/pages/tenders/our-price`.
