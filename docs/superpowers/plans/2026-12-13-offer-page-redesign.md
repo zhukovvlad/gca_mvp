@@ -8,6 +8,7 @@
 и макет `docs/superpowers/design/2026-12-13-offer-page-redesign/` (`page.html`, `panel.html`, `tokens.css`,
 `badges.css`, `badges.js`)
 **Ветка:** `feat/offer-page-redesign`, черновой PR #137
+**Гейт 3 одобрен пользователем 13.12.2026** после ревью Codex редакции 3 (замечаний нет).
 
 **Редакция 3, 13.12.2026** — по ревью Codex редакции 2: 21 тест плиток распределён по владельцам, а не
 переносится целиком в `OfferComposition.test.tsx`; `breakdownModel.ts` — в Files задачи 5; подписи приведения
