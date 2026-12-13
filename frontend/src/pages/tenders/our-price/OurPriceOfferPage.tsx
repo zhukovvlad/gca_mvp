@@ -18,8 +18,10 @@ import { CatalogProgressAlert } from "./CatalogProgressAlert";
 import { InflationRefusalSection } from "./InflationRefusalSection";
 import { LineSheet } from "./LineSheet";
 import { NotComparableBreakdown } from "./NotComparableBreakdown";
+import { useWhyState } from "./breakdownUi";
 import { OfferArticlesTable } from "./OfferArticlesTable";
-import { OfferTiles, type OfferFilter } from "./OfferTiles";
+import { OfferComposition } from "./OfferComposition";
+import { type OfferFilter } from "./offerFilter";
 import { PriceControls } from "./PriceControls";
 import { VatBaseDialog } from "./VatBaseDialog";
 import {
@@ -81,6 +83,7 @@ export default function OurPriceOfferPage() {
   const { frame, failure, refusalCode } = screen;
 
   const [filter, setFilter] = useState<OfferFilter>("all");
+  const why = useWhyState(filter, setFilter);
   const [allOpen, setAllOpen] = useState(false);
   const [, setSearchParams] = useSearchParams();
   const lineParam = parseId(searchParams.get("line"));
@@ -91,7 +94,7 @@ export default function OurPriceOfferPage() {
   const [stateOfOffer, setStateOfOffer] = useState(offerId);
   if (stateOfOffer !== offerId) {
     setStateOfOffer(offerId);
-    setFilter("all");
+    why.setFilter("all");
     setAllOpen(false);
     setEntryLine(lineParam);
   }
@@ -278,8 +281,20 @@ export default function OurPriceOfferPage() {
 
       <RecalcOverlay active={screen.recalculating} label={RECALC_LABEL}>
         <div className="space-y-4">
-          <VerdictCard offer={data} vat={view} allOpen={allOpen} onToggleAll={() => setAllOpen((open) => !open)} />
-          <OfferTiles offer={data} vat={view} filter={filter} onFilter={setFilter} withPerSqm={false} />
+          <div className="grid grid-cols-1 gap-4 min-[1101px]:grid-cols-2">
+            <VerdictCard offer={data} vat={view} allOpen={allOpen} onToggleAll={() => setAllOpen((open) => !open)} />
+            <OfferComposition
+              offer={data}
+              vat={view}
+              filter={filter}
+              onFilter={why.setFilter}
+              onOpenWhy={() => why.setFilter(filter === "not_comparable" ? "all" : "not_comparable")}
+              whyOpen={filter === "not_comparable" && participant.totals !== null}
+              highlight={why.why.highlight}
+              onHighlight={why.toggleHighlight}
+              onAsk={why.pickAsk}
+            />
+          </div>
           {filter === "not_comparable" && participant.totals !== null && (
             <NotComparableBreakdown
               key={`${offerId}:${filter}`}
@@ -287,6 +302,10 @@ export default function OurPriceOfferPage() {
               vat={view}
               canOpenCatalog={currentUser?.role === "admin"}
               onOpenLine={setOpenLine}
+              selected={why.why.reason}
+              highlight={why.why.highlight}
+              onSelect={why.pickReason}
+              onClose={() => why.setFilter("all")}
             />
           )}
           {allOpen && <AllContractsTable offer={data} vat={view} />}
@@ -299,6 +318,12 @@ export default function OurPriceOfferPage() {
             rateClass={tender.rate_class.title}
             canResolve={currentUser?.role === "admin"}
             onOpenLine={setOpenLine}
+            onFilter={why.setFilter}
+            onShowWhy={
+              participant.totals === null
+                ? undefined
+                : () => document.getElementById("why-block")?.scrollIntoView({ behavior: "smooth", block: "start" })
+            }
           />
         </div>
       </RecalcOverlay>

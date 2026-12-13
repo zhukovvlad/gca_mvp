@@ -60,7 +60,7 @@ const GROUP_REASONS: Array<{ key: GroupKey; reasons: ReasonKey[] }> = [
 const ZERO: MoneyPair = { net: "0", shown: "0" };
 
 /** Сумма пар: `net` и `shown` отдельно; `shown` неизвестен, если неизвестен у любого слагаемого. */
-function addPairs(left: MoneyPair, right: MoneyPair | null): MoneyPair {
+export function addPairs(left: MoneyPair, right: MoneyPair | null): MoneyPair {
   if (right === null) return left;
   const shown =
     left.shown === null || right.shown === null ? null : (addDecimalStrings(left.shown, right.shown) ?? null);

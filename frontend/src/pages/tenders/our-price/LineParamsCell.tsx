@@ -1,9 +1,9 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import type { LineParam, ParamsBasis } from "@/types/domain";
 
+import { FamilyLabel, ParamsList } from "./OfferMarks";
 import { PARAMS_COPY, paramText, paramWarn, tableNote } from "./paramsCopy";
 
 /** Сколько параметров видно до «подробнее» (спека параметров варианта §2.7). */
@@ -28,30 +28,28 @@ export function LineParamsCell({ family, params, basis }: LineParamsCellProps) {
   const shown = expanded ? params : params.slice(0, VISIBLE_PARAMS);
 
   return (
-    <div className="text-[0.6875rem] leading-snug text-fg-secondary">
+    <div className="mt-1 text-[11.5px] leading-[1.45] text-fg-secondary">
       {family !== null && (
         <span data-testid="params-family" className="block">
-          {family}
+          <FamilyLabel name={family} />
         </span>
       )}
-      {shown.map((param) => {
-        const note = tableNote(param, basis);
-        return (
-          <div key={param.name} data-testid="params-row">
-            <span>{param.name}:</span>{" "}
-            <span data-testid="params-value" className={cn("text-fg", paramWarn(param) && "text-warning")}>
-              {paramText(param)}
-            </span>
-            {note !== null && <span className="text-fg-muted"> {note}</span>}
-          </div>
-        );
-      })}
+      {shown.length > 0 && (
+        <ParamsList
+          params={shown.map((param) => ({
+            name: param.name,
+            value: paramText(param),
+            released: paramWarn(param),
+            note: tableNote(param, basis) ?? undefined,
+          }))}
+        />
+      )}
       {hidden > 0 && (
         <Button
           type="button"
           variant="link"
           size="xs"
-          className="h-auto px-0 text-[0.6875rem]"
+          className="mt-[3px] h-auto px-0 text-[11.5px] text-accent-text dark:text-accent"
           onClick={(event) => {
             event.stopPropagation();
             setExpanded((value) => !value);

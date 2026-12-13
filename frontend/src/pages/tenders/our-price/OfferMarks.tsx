@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { ChevronRight, Clock, Crosshair, ArrowDown, Diamond, Layers } from "lucide-react";
+import { AlertTriangle, ChevronRight, Clock, Crosshair, ArrowDown, Diamond, Layers } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { cn } from "@/lib/utils";
 
-import { FAMILY_LABEL_TITLE, paramsMoreLabel, TARGET_MARK_LABEL } from "./ourPriceCopy";
+import { FAMILY_LABEL_TITLE, PARAM_RELEASED_LABEL, paramsMoreLabel, TARGET_MARK_LABEL } from "./ourPriceCopy";
 
 /**
  * Пять форм меток редизайна (дизайн §4.2, макет `badges.css`): положение цены, почему строка не
@@ -153,12 +153,26 @@ export function ParamsList({
   return (
     <div className="mt-1 grid gap-px border-l-2 border-border-default pl-[9px] text-[11.5px] leading-[1.45] text-fg-secondary">
       {params.map((param) => (
-        <div key={`${param.name}:${param.value}`}>
+        <div key={`${param.name}:${param.value}`} data-testid="params-row">
           <span className="text-fg-tertiary">{param.name}: </span>
-          <span className={param.released ? "text-warning" : "text-fg"} data-released={param.released || undefined}>
+          <span
+            data-testid="params-value"
+            className={param.released ? "text-warning" : "text-fg"}
+            data-released={param.released || undefined}
+          >
             {param.value}
           </span>
           {param.note !== undefined && <span className="text-fg-tertiary"> {param.note}</span>}
+          {/* Цвет не единственный носитель: без пометки отпущенное значение несёт значок с подписью. */}
+          {param.released && param.note === undefined && (
+            <AlertTriangle
+              role="img"
+              aria-label={PARAM_RELEASED_LABEL}
+              className="ml-1 inline size-3 align-[-1px] text-warning"
+            >
+              <title>{PARAM_RELEASED_LABEL}</title>
+            </AlertTriangle>
+          )}
         </div>
       ))}
       {more !== undefined && more > 0 && <div className="text-fg-tertiary">{paramsMoreLabel(more)}</div>}

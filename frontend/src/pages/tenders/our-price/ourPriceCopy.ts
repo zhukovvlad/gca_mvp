@@ -1524,3 +1524,32 @@ export const FAMILY_LABEL_TITLE = "Семья каталога";
 export function paramsMoreLabel(n: number): string {
   return `ещё ${n}`;
 }
+
+/** Блок «Из чего состоит КП» и разбор «Почему не с чем сравнить» (макет page.html: `composition()`, `whyBlock()`). */
+export const COMPOSITION_TITLE = "Из чего состоит КП";
+export const COMPOSITION_STRIP_LABEL = "Доли частей суммы КП";
+export function compositionTotal(amount: string, lines: number): string {
+  return `Сумма КП ${amount} · ${linesCount(lines)}`;
+}
+export const COMPOSITION_COMPARED_NOTE = "Из них против наших расценок:";
+export const COMPOSITION_FILTER_ON = "фильтр включён";
+export const COMPOSITION_NO_FRESH_NOTE = "у сравнимых строк нет датированных расценок";
+export const WHY_CTA_CLOSED = "Разобрать по причинам";
+export const WHY_CTA_OPEN = "Разбор по причинам открыт ниже";
+export function whyCtaSummary(parts: { catalog: string; ask: string | null; object: string | null }): string {
+  return [
+    `${parts.catalog} может сдвинуть каталог`,
+    parts.ask === null ? null : `${parts.ask} — вопрос подрядчику`,
+    parts.object === null ? null : `${parts.object} — данные объекта`,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(", ");
+}
+export const WHY_CLOSE_LABEL = "Свернуть";
+export function whySummary(amount: string, lines: number): string {
+  return `Не с чем сравнить: ${amount} · ${linesCount(lines)} Нажмите причину — ниже откроются её строки.`;
+}
+export const WHY_BACK_TEXT = "Строки ниже — только «не с чем сравнить». Разбор по причинам — над статьями.";
+export const WHY_BACK_BUTTON = "Показать разбор ↑";
+export const ARTICLES_FILTER_LABEL = "Фильтр строк";
+export const PARAM_RELEASED_LABEL = "значение отпущено при подборе";

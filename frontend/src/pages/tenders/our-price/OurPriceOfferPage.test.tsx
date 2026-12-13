@@ -370,13 +370,11 @@ describe("плитки-фильтры", () => {
     const above = screen.getByTestId("tile-above_lowest");
     const all = screen.getByTestId("tile-all");
     expect(all).toHaveAttribute("aria-pressed", "true");
-    // Кнопка «Все строки» выбрана — залитая, не выбрана — контурная.
-    expect(all).toHaveClass("bg-primary");
+    // Вкладка «Все строки» выбрана — состояние несёт aria-pressed, вид — стиль нажатой вкладки.
     expect(above).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(above);
     expect(above).toHaveAttribute("aria-pressed", "true");
     expect(all).toHaveAttribute("aria-pressed", "false");
-    expect(all).not.toHaveClass("bg-primary");
     fireEvent.click(screen.getByTestId("tile-below_lowest"));
     expect(above).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(all);
@@ -1631,5 +1629,90 @@ describe("параметр line: открытая строка живёт в а�
     const href = within(analog).getByRole("link", { name: /Открыть в смете/ }).getAttribute("href");
     // Показаны номинальные цифры: ряда в запросе страницы строки нет; выбор «Привести» с рядом 3 для возврата остаётся.
     expect(href).toBe("/contracts/14/lines/8001?vat_mode=net&panel_vat=net&panel_series=3&panel_inflation=3&kp_line=5001");
+  });
+});
+
+describe("КП без базы НДС: строки и итоговая вилка статей (спека §2.6)", () => {
+  /** Участник без базы: итогов нет, у каждой строки нет цены; статус у строк — свой (`in_progress` ядро проверяет раньше НДС). */
+  const noBaseOffer = (): OurPriceOffer => {
+    const base = filterOffer();
+    const lines = base.lines.map((l, index) => ({
+      ...l,
+      state: index === 0 ? ("in_progress" as const) : ("unknown_vat_base" as const),
+      position: null,
+      kp: { unit_price: null, total: null },
+      range: null,
+      lowest: null,
+      to_lowest: null,
+      over_lowest: null,
+      below: null,
+    }));
+    return {
+      ...base,
+      lines,
+      participants: [
+        { ...base.participants[0], state: "unknown_vat_base", vat_rate: null, per_sqm: null, per_sqm_reason: "unknown_vat_base", class_median_pct: null, totals: null },
+      ],
+    };
+  };
+
+  it("строка в разборе каталога — статус «каталог ещё разбирает» и прочерк цены КП; остальные — «база НДС КП неизвестна» и тоже прочерк", async () => {
+    const offer = noBaseOffer();
+    serve(offer);
+    renderPage("?article=11");
+    await loaded();
+    const [inProgress, unknown] = offer.lines;
+    const idA = inProgress.position_item_id;
+    const idB = unknown.position_item_id;
+    expect(screen.getByTestId(`to-ours-${idA}`)).toHaveTextContent(LINE_STATE_LABEL.in_progress);
+    expect(screen.getByTestId(`to-ours-${idA}`)).not.toHaveTextContent(LINE_STATE_LABEL.unknown_vat_base);
+    expect(screen.getByTestId(`kp-${idA}`)).toHaveTextContent(/^—$/);
+    expect(screen.getByTestId(`to-ours-${idB}`)).toHaveTextContent(LINE_STATE_LABEL.unknown_vat_base);
+    expect(screen.getByTestId(`kp-${idB}`)).toHaveTextContent(/^—$/);
+    // Строки такого КП — все «не с чем сравнить»: фильтр работает, разбора нет (итогов нет).
+    fireEvent.click(screen.getByTestId("tile-not_comparable"));
+    expect(lineRows()).toHaveLength(offer.lines.length);
+    expect(screen.queryByTestId("breakdown")).not.toBeInTheDocument();
+  });
+
+  it("итоговая строка статей: при «Единой» — вилка класса из ответа, колонки КП и суммы — прочерки; без неё — прочерк", async () => {
+    server.use(
+      http.get(OFFER_PATH, ({ request }) => {
+        const rate = new URL(request.url).searchParams.get("single_rate");
+        const base = noBaseOffer();
+        const classPair = { net: "118072.57", shown: rate === null ? null : "141687.08" };
+        const fork = rate === null ? null : { min: classPair, max: classPair };
+        return HttpResponse.json({
+          ...base,
+          articles: base.articles.map((a) => ({ ...a, ours_class_per_sqm: fork })),
+          total: { ...base.total, per_sqm: null, whole: null, ours_class_per_sqm: fork },
+        });
+      })
+    );
+    renderPage("?vat_mode=single&single_rate=20");
+    await waitFor(() => expect(screen.getByTestId("art-fork-total")).toHaveTextContent("141 687,08 – 141 687,08"));
+    for (const id of ["art-persqm-total", "art-whole-total", "art-above-total", "art-below-total", "art-none-total"]) {
+      expect(screen.getByTestId(id)).toHaveTextContent(/^—/);
+    }
+    const menu = await openMenu("vat");
+    fireEvent.click(within(menu).getByRole("button", { name: "Без НДС" }));
+    await waitFor(() => expect(screen.getByTestId("art-fork-total")).toHaveTextContent(/^—$/));
+  });
+});
+
+describe("Новый облик: «КП на м²» и состав КП вместе", () => {
+  it("цена за м² в карточке вывода и фильтры состава — одна страница: карточка есть, у состава пять фильтров со счётчиками", async () => {
+    serve(filterOffer());
+    renderPage("?article=11");
+    await loaded();
+    expect(screen.getByTestId("verdict-card")).toBeInTheDocument();
+    expect(screen.getByTestId("verdict-kp")).toHaveTextContent("110 000,00");
+    for (const key of ["above_lowest", "above_freshest", "below_lowest", "unit_mismatch", "not_comparable"] as const) {
+      expect(screen.getByTestId(`tile-${key}`)).toHaveTextContent(FILTER_LABEL[key]);
+    }
+    expect(screen.getByTestId("tile-above_lowest")).toHaveTextContent("+120 000,00");
+    expect(screen.getByTestId("tile-above_freshest")).toHaveTextContent("+90 000,00");
+    expect(screen.getByTestId("tile-below_lowest")).toHaveTextContent("Ниже самой низкой расценки");
+    expect(screen.getByTestId("tile-unit_mismatch")).toHaveTextContent("Разные единицы");
   });
 });

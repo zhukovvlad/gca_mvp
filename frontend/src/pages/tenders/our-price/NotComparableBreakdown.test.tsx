@@ -1,4 +1,5 @@
 import { fireEvent, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { ourPriceLineFixture, ourPriceOfferFixture, ourPriceParamFixture } from "@/test/fixtures";
@@ -6,7 +7,10 @@ import { renderWithProviders } from "@/test/utils";
 import type { MoneyPair, NoHistoryReason, OurPriceLine, OurPriceLineState, OurPriceOffer, OurPriceTotals } from "@/types/domain";
 
 import { NotComparableBreakdown } from "./NotComparableBreakdown";
-import { BREAKDOWN_COPY } from "./ourPriceCopy";
+import { useWhyState } from "./breakdownUi";
+import { OfferComposition } from "./OfferComposition";
+import type { OfferFilter } from "./offerFilter";
+import { BREAKDOWN_COPY, COMPOSITION_TITLE } from "./ourPriceCopy";
 import type { VatView } from "./money";
 
 /** Пара денег: «в ставке КП» — нетто × 1,2, чтобы переключение вида меняло суммы. */
@@ -80,6 +84,52 @@ function lineOf(id: number, reason: string, net: string | null, overrides: Parti
   });
 }
 
+/**
+ * Блок целиком, как на странице: «Из чего состоит КП» (полоса и части) и разбор «Почему не с чем сравнить» с
+ * общим состоянием причины и подсветки. Полоса живёт в составе КП, а разбор — отдельный блок.
+ */
+function Block({
+  offer,
+  vat,
+  canOpenCatalog,
+  onOpenLine,
+}: {
+  offer: OurPriceOffer;
+  vat: VatView;
+  canOpenCatalog: boolean;
+  onOpenLine: (id: number) => void;
+}) {
+  const [filter, setFilter] = useState<OfferFilter>("not_comparable");
+  const why = useWhyState(filter, setFilter);
+  return (
+    <>
+      <OfferComposition
+        offer={offer}
+        vat={vat}
+        filter={filter}
+        onFilter={why.setFilter}
+        onOpenWhy={() => why.setFilter(filter === "not_comparable" ? "all" : "not_comparable")}
+        whyOpen={filter === "not_comparable"}
+        highlight={why.why.highlight}
+        onHighlight={why.toggleHighlight}
+        onAsk={why.pickAsk}
+      />
+      {filter === "not_comparable" && (
+        <NotComparableBreakdown
+          offer={offer}
+          vat={vat}
+          canOpenCatalog={canOpenCatalog}
+          onOpenLine={onOpenLine}
+          selected={why.why.reason}
+          highlight={why.why.highlight}
+          onSelect={why.pickReason}
+          onClose={() => why.setFilter("all")}
+        />
+      )}
+    </>
+  );
+}
+
 function renderBlock(
   offer: OurPriceOffer,
   opts: { vat?: VatView; admin?: boolean; onOpenLine?: (id: number) => void } = {}
@@ -90,11 +140,10 @@ function renderBlock(
     canOpenCatalog: opts.admin ?? false,
     onOpenLine: opts.onOpenLine ?? (() => undefined),
   });
-  const view = renderWithProviders(<NotComparableBreakdown {...props(offer, opts.vat)} />);
+  const view = renderWithProviders(<Block {...props(offer, opts.vat)} />);
   return {
     ...view,
-    update: (next: OurPriceOffer, vat?: VatView) =>
-      view.rerender(<NotComparableBreakdown {...props(next, vat ?? opts.vat)} />),
+    update: (next: OurPriceOffer, vat?: VatView) => view.rerender(<Block {...props(next, vat ?? opts.vat)} />),
   };
 }
 
@@ -132,7 +181,7 @@ describe("NotComparableBreakdown", () => {
 
   it("полоса: ширины частей — доли суммы КП, подсегменты внутри «пока не умеет», подписи долей", () => {
     renderBlock(offerOf(typicalTotals()));
-    expect(screen.getByText(BREAKDOWN_COPY.stripTitle)).toBeInTheDocument();
+    expect(screen.getByText(COMPOSITION_TITLE)).toBeInTheDocument();
     expect(screen.getByTestId("strip-total")).toHaveTextContent(/Сумма КП\s+10\s?000,00/);
     expect(widthOf("seg-compared")).toBeCloseTo(50);
     expect(widthOf("seg-cannot")).toBeCloseTo(30);
@@ -203,10 +252,11 @@ describe("NotComparableBreakdown", () => {
     expect(screen.getByTestId("part-compared")).toBeInTheDocument();
   });
 
-  it("kp_total = null: ни полосы, ни частей, группы есть", () => {
+  it("kp_total = null: ни полосы, ни частей «пока не умеет» и «спросить», группы есть", () => {
     renderBlock(offerOf(totalsOf({ kp: null, compared: "100.00", reasons: { in_progress: [1, "50.00"] } })));
     expect(screen.queryByTestId("breakdown-strip")).toBeNull();
-    expect(screen.queryByTestId("part-compared")).toBeNull();
+    expect(screen.queryByTestId("part-cannot")).toBeNull();
+    expect(screen.queryByTestId("part-ask")).toBeNull();
     expect(screen.getByTestId("group-waiting")).toBeInTheDocument();
   });
 
@@ -526,7 +576,7 @@ describe("NotComparableBreakdown", () => {
     update(offer, "shown");
     expect(ids.map(widthOf)).toEqual(widthsBefore);
     expect(widthOf("seg-unit_mismatch")).toBeCloseTo(5);
-    expect(screen.getByTestId("part-unit_mismatch")).toHaveTextContent("5,0 % суммы КП");
+    expect(screen.getByTestId("tile-unit_mismatch")).toHaveTextContent("5,0 % суммы КП");
     expect(screen.getByTestId("part-compared").textContent).not.toBe(amountBefore);
     expect(screen.getByTestId("part-compared")).toHaveTextContent("6 000,00");
     expect(screen.getByTestId("group-waiting").textContent).not.toBe(groupBefore);

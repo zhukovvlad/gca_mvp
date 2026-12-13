@@ -64,16 +64,26 @@ function shiftLeft(value: Decimal, places: number): Decimal {
  * округление строкой. Ноль — «0 ₽»; меньше миллиона — рублями, чтобы не печатать «0,00 млн» у ненулевой суммы.
  */
 export function formatWholeSigned(value: Decimal): string {
+  return compactMoney(value, true);
+}
+
+/** Та же печать без знака «+» (суммы частей и групп): отрицательное по-прежнему с «−», ноль — «0 ₽». */
+export function formatCompact(value: Decimal): string {
+  return compactMoney(value, false);
+}
+
+function compactMoney(value: Decimal, plus: boolean): string {
   const sign = pctSign(value);
   if (sign === 0) return `0${NBSP}₽`;
+  const mark = sign > 0 ? (plus ? "+" : "") : "−";
   const magnitude = absDecimal(value.trim());
   if (compareDecimalStrings(magnitude, "1000000000") !== -1) {
-    return `${signMark(sign)}${formatDecimalMoney(shiftLeft(magnitude, 9), "", 2)}${NBSP}млрд${NBSP}₽`;
+    return `${mark}${formatDecimalMoney(shiftLeft(magnitude, 9), "", 2)}${NBSP}млрд${NBSP}₽`;
   }
   if (compareDecimalStrings(magnitude, "1000000") !== -1) {
-    return `${signMark(sign)}${formatDecimalMoney(shiftLeft(magnitude, 6), "", 2)}${NBSP}млн${NBSP}₽`;
+    return `${mark}${formatDecimalMoney(shiftLeft(magnitude, 6), "", 2)}${NBSP}млн${NBSP}₽`;
   }
-  return `${signMark(sign)}${formatMoney(magnitude)}`;
+  return `${mark}${formatMoney(magnitude)}`;
 }
 
 /** Цена, округлённая до рубля, с неразрывными разрядами: подпись на шкале («144 049»). */

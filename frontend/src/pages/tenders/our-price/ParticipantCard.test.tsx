@@ -2,9 +2,9 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { ParticipantCard } from "./ParticipantCard";
-import { ourPriceRoundFixture } from "@/test/fixtures";
+import { ourPriceOfferFixture, ourPriceRoundFixture } from "@/test/fixtures";
 import { renderWithProviders } from "@/test/utils";
-import type { OurPriceParticipant } from "@/types/domain";
+import type { MoneyPair, OurPriceOffer, OurPriceParticipant, OurPriceTotals } from "@/types/domain";
 
 import {
   CARD_LABEL,
@@ -191,5 +191,55 @@ describe("ParticipantCard", () => {
 
     renderCard({ ...OK, sent_files_count: 3 });
     expect(screen.queryByRole("link", { name: /Отправленные файлы/ })).not.toBeInTheDocument();
+  });
+});
+
+const pair = (net: string, shown: string | null = net): MoneyPair => ({ net, shown });
+
+function offerWith(totals: Partial<OurPriceTotals>): OurPriceOffer {
+  const offer = ourPriceOfferFixture();
+  const participant = { ...offer.participants[0], totals: { ...offer.participants[0].totals!, ...totals } };
+  return { ...offer, participants: [participant] };
+}
+
+/** Покрытие самых свежих (спека §2.12) в карточке участника: пусто, нет датированных, часть, все. */
+describe("покрытие самых свежих расценок (§2.12): карточка участника", () => {
+  const CASES = [
+    {
+      name: "нет сравнимых строк: «—» без подписи",
+      totals: { comparable_lines: 0, freshest_lines: 0, over_freshest: null },
+      money: "—",
+      note: null,
+    },
+    {
+      name: "сравнимые есть, датированных нет: «—» и «нет датированных расценок»",
+      totals: { comparable_lines: 4, freshest_lines: 0, over_freshest: null },
+      money: "—",
+      note: "у сравнимых строк нет датированных расценок",
+    },
+    {
+      name: "часть: сумма и «по 3 из 4 строк»",
+      totals: { comparable_lines: 4, freshest_lines: 3, over_freshest: pair("7000.00", "8540.00") },
+      money: "+7 000,00",
+      note: "по 3 из 4 строк",
+    },
+    {
+      name: "все: сумма без подписи",
+      totals: { comparable_lines: 4, freshest_lines: 4, over_freshest: pair("9000.00", "10980.00") },
+      money: "+9 000,00",
+      note: null,
+    },
+  ] as const;
+
+  it.each(CASES)("карточка участника: $name", ({ totals, money, note }) => {
+    const offer = offerWith(totals);
+    renderWithProviders(
+      <ParticipantCard tenderId={1} roundId={2} participant={offer.participants[0]} view="net" cheapest={false} href={null} />
+    );
+    const card = screen.getByTestId(`card-${offer.participants[0].offer_id}`);
+    expect(card).toHaveTextContent(CARD_LABEL.overFreshest);
+    expect(card).toHaveTextContent(money.replace("+", ""));
+    if (note === null) expect(screen.queryByTestId("freshest-coverage")).not.toBeInTheDocument();
+    else expect(screen.getByTestId("freshest-coverage")).toHaveTextContent(note);
   });
 });

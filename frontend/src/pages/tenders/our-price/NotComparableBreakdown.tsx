@@ -1,8 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { compareDecimalStrings } from "@/lib/decimal";
 import { cn } from "@/lib/utils";
 import type { MoneyPair, OurPriceLine, OurPriceOffer } from "@/types/domain";
@@ -15,53 +14,21 @@ import {
   groupShareMode,
   rowNeedsParams,
   shareOf,
-  stripParts,
-  stripShareMode,
   type BreakdownGroup,
   type BreakdownReason,
   type FamilyNode,
-  type GroupKey,
   type ReasonKey,
-  type ShareMode,
-  type StripPart,
-  type StripPartKey,
   type VariantNode,
 } from "./breakdownModel";
+import { ASK_REASONS, GROUP_BG, widthPct } from "./breakdownUi";
 import { LineParamsCell } from "./LineParamsCell";
-import { formatMoney, formatQuantity, formatSigned, pick, type VatView } from "./money";
-import { BREAKDOWN_COPY, linesCount } from "./ourPriceCopy";
-
-export interface NotComparableBreakdownProps {
-  offer: OurPriceOffer;
-  vat: VatView;
-  canOpenCatalog: boolean;
-  onOpenLine: (positionItemId: number) => void;
-}
+import { formatMoney, formatQuantity, pick, type VatView } from "./money";
+import { BREAKDOWN_COPY, linesCount, WHY_CLOSE_LABEL, whySummary } from "./ourPriceCopy";
+import { formatCompact, formatWholeSigned } from "./verdictModel";
 
 /** Порог «Показать ещё» (спека А13 §4.4): семей и строк варианта или плоского списка. */
 const FAMILY_PAGE = 30;
 const LINE_PAGE = 50;
-
-/** Цвета групп и частей полосы — токены проекта, как в макете. */
-const GROUP_BG: Record<GroupKey, string> = {
-  waiting: "bg-catalog-wait",
-  catalog: "bg-warning",
-  contractor: "bg-mark-contractor",
-  object: "bg-object-data",
-  no_analog: "bg-neutral-dot",
-};
-const HATCH_UNITS =
-  "bg-[repeating-linear-gradient(45deg,var(--neutral-border),var(--neutral-border)_4px,var(--neutral-soft)_4px,var(--neutral-soft)_8px)]";
-const HATCH_OUTSIDE =
-  "bg-[repeating-linear-gradient(-45deg,var(--neutral-dot),var(--neutral-dot)_1px,var(--neutral-soft)_1px,var(--neutral-soft)_5px)]";
-
-const ASK_REASONS: ReadonlySet<ReasonKey> = new Set<ReasonKey>(["lump_sum", "no_price", "unknown_vat_base"]);
-
-/** Ширина сегмента в процентах: только конечное число из `[0, 100]`, `NaN` и минус в стиль не попадают. */
-function widthPct(percent: number): string {
-  const value = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
-  return `${value}%`;
-}
 
 /** Нетто пары равно нулю точно. */
 function isZero(pair: MoneyPair | null): boolean {
@@ -72,293 +39,136 @@ function queueHref(zones: boolean): string {
   return zones ? "/families?tab=suggestions&queue=zones" : "/families?tab=suggestions";
 }
 
-function Dot({ className }: { className: string }) {
+export function Dot({ className }: { className: string }) {
   return <i className={cn("inline-block size-2.5 shrink-0 rounded-[3px]", className)} aria-hidden />;
 }
 
+export interface NotComparableBreakdownProps {
+  offer: OurPriceOffer;
+  vat: VatView;
+  canOpenCatalog: boolean;
+  onOpenLine: (positionItemId: number) => void;
+  selected: ReasonKey | null;
+  highlight: boolean;
+  onSelect: (key: ReasonKey | null) => void;
+  onClose: () => void;
+}
+
 /**
- * Блок «Почему не с чем сравнить» (спека А13 §3, §4): полоса «что система сравнила и что нет», группы причин и
- * список строк выбранной причины. Состояние — выбранная причина и подсветка четырёх групп; смену фильтра и оффера
- * страница отдаёт ключом. Выбранная причина, которой нет в новых данных, снимается.
+ * Разбор «Почему не с чем сравнить» (спека А13 §3, §4; дизайн §4.3): группы причин и список строк выбранной
+ * причины; полоса долей и части суммы КП теперь в блоке «Из чего состоит КП». Выбранная причина, которой нет в
+ * новых данных, снимается. Смену фильтра и оффера страница отдаёт ключом.
  */
-export function NotComparableBreakdown({ offer, vat, canOpenCatalog, onOpenLine }: NotComparableBreakdownProps) {
-  const [selected, setSelected] = useState<ReasonKey | null>(null);
-  const [highlight, setHighlight] = useState(false);
+export function NotComparableBreakdown({
+  offer,
+  vat,
+  canOpenCatalog,
+  onOpenLine,
+  selected,
+  highlight,
+  onSelect,
+  onClose,
+}: NotComparableBreakdownProps) {
   const totals = offer.participants[0].totals;
+  const groups = totals === null ? [] : breakdownGroups(totals);
+  const present = selected !== null && groups.some((g) => g.reasons.some((r) => r.key === selected));
+  const stale = selected !== null && !present;
+  useEffect(() => {
+    if (stale) onSelect(null);
+  }, [stale, onSelect]);
   if (totals === null) return null;
 
-  const groups = breakdownGroups(totals);
-  const present = selected !== null && groups.some((g) => g.reasons.some((r) => r.key === selected));
-  if (selected !== null && !present) setSelected(null);
   const activeKey = present ? selected : null;
   const activeGroup = groups.find((g) => g.reasons.some((r) => r.key === activeKey)) ?? null;
   const activeReason = activeGroup?.reasons.find((r) => r.key === activeKey) ?? null;
 
-  const kp = totals.kp_total;
-  const parts = stripParts(totals, groups);
-  const stripMode: ShareMode | null = kp === null ? null : stripShareMode(kp, parts, groups);
   const tile: MoneyPair = totals.not_comparable.total ?? { net: "0", shown: null };
   const groupMode = groupShareMode(tile, groups);
+  const tileLines = groups.reduce((sum, g) => sum + g.lines, 0);
 
-  const money = (pair: MoneyPair | null): string => formatMoney(pick(pair, vat));
+  const money = (pair: MoneyPair | null): string => {
+    const value = pick(pair, vat);
+    return value === null ? "—" : formatCompact(value);
+  };
   const signed = (pair: MoneyPair | null): string => {
     const value = pick(pair, vat);
-    return value === null ? "—" : formatSigned(value);
+    return value === null ? "—" : formatWholeSigned(value);
   };
 
-  const pickReason = (key: ReasonKey) => {
-    setSelected((current) => (current === key ? null : key));
-    setHighlight(false);
+  const full = (pair: MoneyPair | null): string => {
+    const value = pick(pair, vat);
+    return value === null ? "—" : formatMoney(value);
   };
-  const pickAsk = () => {
-    const ask = groups.find((g) => g.key === "contractor");
-    if (ask !== undefined) setSelected(ask.reasons[0].key);
-    setHighlight(false);
-  };
-  const toggleHighlight = () => setHighlight((value) => !value);
-
-  const onPart = (key: StripPartKey): (() => void) | null =>
-    key === "cannot" ? toggleHighlight : key === "ask" ? pickAsk : null;
+  const pickReason = (key: ReasonKey) => onSelect(selected === key ? null : key);
 
   return (
-    <div data-testid="breakdown" className="space-y-4">
-      {kp !== null && stripMode !== null && (
-        <StripCard
-          kp={kp}
-          parts={parts}
-          groups={groups}
-          mode={stripMode}
-          highlight={highlight}
+    <section
+      id="why-block"
+      data-testid="breakdown"
+      aria-label={BREAKDOWN_COPY.groupsTitle}
+      className="space-y-4 rounded-2xl border border-info-border bg-surface px-[22px] py-5 max-sm:min-w-0 max-sm:overflow-x-auto max-sm:p-4"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+        <h2 className="text-base font-semibold">{BREAKDOWN_COPY.groupsTitle}</h2>
+        <span data-testid="why-summary" className="text-xs text-fg-secondary tabular-nums">
+          {whySummary(money(tile), tileLines)}
+        </span>
+        <Button type="button" variant="outline" size="sm" data-testid="why-close" onClick={onClose}>
+          {WHY_CLOSE_LABEL}
+        </Button>
+      </div>
+      {groupMode.kind === "list" && (
+        <p
+          data-testid="groups-plaque"
+          className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning-text"
+        >
+          {/* `zero_total` у групп — плитка не положительна, а не сумма КП ноль. */}
+          {groupMode.why === "zero_total" ? BREAKDOWN_COPY.plaque.tile : BREAKDOWN_COPY.plaque.negative}
+        </p>
+      )}
+      <div
+        data-testid="breakdown-groups"
+        style={{ "--n": groups.length } as CSSProperties}
+        className="grid grid-cols-1 border-t border-border-subtle min-[640px]:grid-cols-2 min-[1100px]:grid-cols-[repeat(var(--n),minmax(0,1fr))]"
+      >
+        {groups.map((group) => (
+          <GroupCard
+            key={group.key}
+            group={group}
+            tile={tile}
+            shares={groupMode.kind === "shares"}
+            highlighted={highlight && group.key !== "contractor"}
+            selected={activeKey}
+            canOpenCatalog={canOpenCatalog}
+            money={money}
+            signed={signed}
+            onReason={pickReason}
+          />
+        ))}
+      </div>
+      {activeKey !== null && activeGroup !== null && activeReason !== null && (
+        <ReasonList
+          key={activeKey}
+          reasonKey={activeKey}
+          reason={activeReason}
+          inCatalogGroup={activeGroup.key === "catalog"}
+          lines={offer.lines}
+          canOpenCatalog={canOpenCatalog}
           money={money}
-          signed={signed}
-          onPart={onPart}
-          totalText={BREAKDOWN_COPY.stripTotal(money(kp))}
+          full={full}
+          amountText={groupMode.kind === "shares" ? money(activeReason.amount) : signed(activeReason.amount)}
+          onOpenLine={onOpenLine}
         />
       )}
-      <Card data-testid="breakdown-groups">
-        <CardHeader>
-          <CardTitle>{BREAKDOWN_COPY.groupsTitle}</CardTitle>
-          {groupMode.kind === "list" && (
-            <p
-              data-testid="groups-plaque"
-              className="rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning-text"
-            >
-              {/* `zero_total` у групп — плитка не положительна, а не сумма КП ноль. */}
-              {groupMode.why === "zero_total" ? BREAKDOWN_COPY.plaque.tile : BREAKDOWN_COPY.plaque.negative}
-            </p>
-          )}
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-            {groups.map((group) => (
-              <GroupCard
-                key={group.key}
-                group={group}
-                tile={tile}
-                shares={groupMode.kind === "shares"}
-                highlighted={highlight && group.key !== "contractor"}
-                selected={activeKey}
-                canOpenCatalog={canOpenCatalog}
-                money={money}
-                signed={signed}
-                onReason={pickReason}
-              />
-            ))}
-          </div>
-          {activeKey !== null && activeGroup !== null && activeReason !== null && (
-            <ReasonList
-              key={activeKey}
-              reasonKey={activeKey}
-              reason={activeReason}
-              inCatalogGroup={activeGroup.key === "catalog"}
-              lines={offer.lines}
-              canOpenCatalog={canOpenCatalog}
-              money={money}
-              amountText={groupMode.kind === "shares" ? money(activeReason.amount) : signed(activeReason.amount)}
-              onOpenLine={onOpenLine}
-            />
-          )}
-        </CardContent>
-      </Card>
-    </div>
+    </section>
   );
 }
 
 interface MoneyProps {
+  /** Суммы групп, причин, семей и вариантов: «млн / млрд». */
   money: (pair: MoneyPair | null) => string;
-}
-
-function StripCard({
-  kp,
-  parts,
-  groups,
-  mode,
-  highlight,
-  money,
-  signed,
-  onPart,
-  totalText,
-}: MoneyProps & {
-  kp: MoneyPair;
-  parts: StripPart[];
-  groups: BreakdownGroup[];
-  mode: ShareMode;
-  highlight: boolean;
-  signed: (pair: MoneyPair | null) => string;
-  onPart: (key: StripPartKey) => (() => void) | null;
-  totalText: string;
-}) {
-  const shares = mode.kind === "shares";
-  const cannotGroups = groups.filter((g) => g.key !== "contractor");
-  const cannot = parts.find((p) => p.key === "cannot");
-
-  const segmentClass = (key: StripPartKey): string => {
-    switch (key) {
-      case "compared":
-        return "bg-accent";
-      case "ask":
-        return "bg-mark-contractor";
-      case "unit_mismatch":
-        return HATCH_UNITS;
-      case "outside":
-        return HATCH_OUTSIDE;
-      default:
-        return "";
-    }
-  };
-
-  return (
-    <Card data-testid="breakdown-strip">
-      <CardHeader>
-        <CardTitle>{BREAKDOWN_COPY.stripTitle}</CardTitle>
-        <p data-testid="strip-total" className="text-sm text-fg-secondary">
-          {totalText}
-        </p>
-        {mode.kind === "list" && (
-          <p
-            data-testid="strip-plaque"
-            className="rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning-text"
-          >
-            {BREAKDOWN_COPY.plaque[mode.why]}
-          </p>
-        )}
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {shares && (
-          <div data-testid="strip-bar" className="flex h-5 gap-0.5 overflow-hidden rounded-lg bg-neutral-soft">
-            {parts.map((part) => {
-              const style = { width: widthPct(shareOf(part.amount, kp)) };
-              // Сегмент нулевой ширины не виден — в порядок Tab не входит; действие остаётся у карточки части.
-              const tabIndex = style.width === "0%" ? -1 : undefined;
-              const handler = onPart(part.key);
-              const label = BREAKDOWN_COPY.parts[part.key];
-              if (part.key === "cannot") {
-                return (
-                  <button
-                    key={part.key}
-                    type="button"
-                    data-testid="seg-cannot"
-                    tabIndex={tabIndex}
-                    aria-pressed={highlight}
-                    aria-label={label}
-                    title={label}
-                    style={style}
-                    onClick={handler ?? undefined}
-                    className={cn("flex h-full min-w-0 gap-px", highlight && "outline-2 -outline-offset-2 outline-fg")}
-                  >
-                    {cannotGroups.map((group) => (
-                      <i
-                        key={group.key}
-                        data-testid={`sub-${group.key}`}
-                        title={BREAKDOWN_COPY.groups[group.key]}
-                        style={{ width: widthPct(cannot === undefined ? 0 : shareOf(group.amount, cannot.amount)) }}
-                        className={cn("block h-full", GROUP_BG[group.key])}
-                      />
-                    ))}
-                  </button>
-                );
-              }
-              if (handler !== null) {
-                return (
-                  <button
-                    key={part.key}
-                    type="button"
-                    data-testid={`seg-${part.key}`}
-                    tabIndex={tabIndex}
-                    aria-label={label}
-                    title={label}
-                    style={style}
-                    onClick={handler}
-                    className={cn("h-full min-w-0", segmentClass(part.key))}
-                  />
-                );
-              }
-              return (
-                <span
-                  key={part.key}
-                  data-testid={`seg-${part.key}`}
-                  title={label}
-                  style={style}
-                  className={cn("block h-full min-w-0", segmentClass(part.key))}
-                />
-              );
-            })}
-          </div>
-        )}
-        <div
-          className={cn("grid gap-2 sm:grid-cols-2", parts.length >= 5 ? "lg:grid-cols-5" : "lg:grid-cols-4")}
-        >
-          {parts.map((part) => {
-            const handler = shares ? null : onPart(part.key);
-            const body = (
-              <>
-                <span className="flex items-center gap-1.5 text-xs text-fg-secondary">
-                  {part.key === "compared" && <Dot className="bg-accent" />}
-                  {part.key === "ask" && <Dot className="bg-mark-contractor" />}
-                  {BREAKDOWN_COPY.parts[part.key]}
-                </span>
-                <span className="block text-base tabular-nums">
-                  {shares ? money(part.amount) : signed(part.amount)}
-                </span>
-                {shares && (
-                  <span className="block text-xs text-fg-secondary">{BREAKDOWN_COPY.shareOfKp(shareOf(part.amount, kp))}</span>
-                )}
-                {part.lines !== null && <span className="block text-xs text-fg-secondary">{linesCount(part.lines)}</span>}
-                {part.key === "cannot" && cannotGroups.length > 0 && (
-                  <span data-testid="cannot-caption" className="mt-1 block text-2xs text-fg-tertiary">
-                    {BREAKDOWN_COPY.caption.prefix}
-                    {cannotGroups.map((group, index) => (
-                      <span key={group.key}>
-                        {index > 0 && BREAKDOWN_COPY.caption.join}
-                        <Dot className={GROUP_BG[group.key]} /> {BREAKDOWN_COPY.groupsShort[group.key]}
-                      </span>
-                    ))}
-                  </span>
-                )}
-              </>
-            );
-            const base = "rounded-lg border border-border-subtle bg-surface-hover p-2.5 text-left text-sm";
-            return handler === null ? (
-              <div key={part.key} data-testid={`part-${part.key}`} className={base}>
-                {body}
-              </div>
-            ) : (
-              <button
-                key={part.key}
-                type="button"
-                data-testid={`part-${part.key}`}
-                aria-pressed={part.key === "cannot" ? highlight : undefined}
-                onClick={handler}
-                className={cn(base, "transition-colors hover:bg-surface-sunken")}
-              >
-                {body}
-              </button>
-            );
-          })}
-        </div>
-      </CardContent>
-    </Card>
-  );
+  /** Сумма строки целиком, как в смете. */
+  full: (pair: MoneyPair | null) => string;
 }
 
 function GroupCard({
@@ -371,7 +181,7 @@ function GroupCard({
   money,
   signed,
   onReason,
-}: MoneyProps & {
+}: Pick<MoneyProps, "money"> & {
   group: BreakdownGroup;
   tile: MoneyPair;
   shares: boolean;
@@ -387,18 +197,18 @@ function GroupCard({
       data-testid={`group-${group.key}`}
       data-highlighted={highlighted}
       className={cn(
-        "flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-surface-hover p-2.5",
-        highlighted && "border-fg ring-1 ring-fg"
+        "flex min-w-0 flex-col gap-1.5 px-3.5 pt-3.5 pb-1 first:pl-0 last:pr-0 min-[1100px]:border-r min-[1100px]:border-border-subtle min-[1100px]:last:border-r-0",
+        highlighted && "bg-surface-sunken shadow-[inset_0_2px_0_var(--text-primary)]"
       )}
     >
-      <div className="flex items-center gap-1.5 text-sm font-semibold">
+      <div className="flex items-center gap-2 text-sm font-semibold">
         <Dot className={GROUP_BG[group.key]} />
         {BREAKDOWN_COPY.groups[group.key]}
       </div>
-      <div className="text-xs text-fg-secondary">{BREAKDOWN_COPY.mover[group.key]}</div>
-      <div className="text-lg tabular-nums">{amount}</div>
+      <div className="min-h-[2.8em] text-xs text-fg-secondary">{BREAKDOWN_COPY.mover[group.key]}</div>
+      <div className="text-xl font-semibold tracking-[-0.01em] tabular-nums">{amount}</div>
       {shares && (
-        <div className="h-1.5 overflow-hidden rounded-sm bg-neutral-soft">
+        <div className="h-[5px] overflow-hidden rounded-[3px] bg-track">
           <i
             data-testid={`group-bar-${group.key}`}
             style={{ width: widthPct(shareOf(group.amount, tile)) }}
@@ -429,7 +239,7 @@ function GroupCard({
         <span className="text-xs text-fg-tertiary">{BREAKDOWN_COPY.actions.contractorComment}</span>
       )}
       {group.key === "object" && <span className="text-xs text-fg-tertiary">{BREAKDOWN_COPY.actions.fillArea}</span>}
-      <div className="mt-1 flex flex-col gap-1 border-t border-border-subtle pt-1.5">
+      <div className="mt-1 flex flex-col gap-1 border-t border-border-subtle pt-2">
         {group.reasons.map((reason) => (
           <div key={reason.key} className="space-y-1">
             <button
@@ -438,8 +248,8 @@ function GroupCard({
               aria-pressed={selected === reason.key}
               onClick={() => onReason(reason.key)}
               className={cn(
-                "block w-full rounded-lg border border-border-subtle bg-surface px-2 py-1.5 text-left transition-colors hover:bg-surface-sunken",
-                selected === reason.key && "border-fg bg-surface-sunken ring-1 ring-fg"
+                "block w-full rounded-md border border-border-subtle bg-surface px-[9px] py-1.5 text-left transition-colors hover:bg-surface-hover",
+                selected === reason.key && "border-fg bg-surface-sunken ring-1 ring-inset ring-fg"
               )}
             >
               <span className="block text-sm">{breakdownReasonLabel(reason.key)}</span>
@@ -474,9 +284,9 @@ function GroupCard({
 function LineRow({
   line,
   variant,
-  money,
+  full,
   onOpenLine,
-}: MoneyProps & { line: OurPriceLine; variant: VariantNode | null; onOpenLine: (id: number) => void }) {
+}: Pick<MoneyProps, "full"> & { line: OurPriceLine; variant: VariantNode | null; onOpenLine: (id: number) => void }) {
   return (
     <div
       data-testid={`bline-${line.position_item_id}`}
@@ -502,7 +312,7 @@ function LineRow({
       <span className="text-right tabular-nums">
         {line.quantity === null ? "—" : formatQuantity(line.quantity)}
       </span>
-      <span className="text-right tabular-nums">{line.kp.total === null ? "—" : money(line.kp.total)}</span>
+      <span className="text-right tabular-nums">{line.kp.total === null ? "—" : full(line.kp.total)}</span>
     </div>
   );
 }
@@ -547,6 +357,7 @@ function ReasonList({
   lines,
   canOpenCatalog,
   money,
+  full,
   amountText,
   onOpenLine,
 }: MoneyProps & {
@@ -593,7 +404,7 @@ function ReasonList({
         {header}
         <LineHeader />
         {rows.slice(0, limit).map((line) => (
-          <LineRow key={line.position_item_id} line={line} variant={null} money={money} onOpenLine={onOpenLine} />
+          <LineRow key={line.position_item_id} line={line} variant={null} full={full} onOpenLine={onOpenLine} />
         ))}
         {rows.length > limit && <MoreButton testId="more-lines" onClick={() => more("flat")} />}
       </div>
@@ -614,6 +425,7 @@ function ReasonList({
           more={more}
           catalogLinks={canOpenCatalog && inCatalogGroup}
           money={money}
+          full={full}
           onOpenLine={onOpenLine}
         />
       ))}
@@ -635,6 +447,7 @@ function FamilyRow({
   more,
   catalogLinks,
   money,
+  full,
   onOpenLine,
 }: MoneyProps & {
   family: FamilyNode;
@@ -700,7 +513,7 @@ function FamilyRow({
                         key={line.position_item_id}
                         line={line}
                         variant={variant}
-                        money={money}
+                        full={full}
                         onOpenLine={onOpenLine}
                       />
                     ))}
