@@ -44,10 +44,10 @@ const LINE_PAGE = 50;
 
 /** Цвета групп и частей полосы — токены проекта, как в макете. */
 const GROUP_BG: Record<GroupKey, string> = {
-  waiting: "bg-info",
+  waiting: "bg-catalog-wait",
   catalog: "bg-warning",
   contractor: "bg-mark-contractor",
-  object: "bg-mark-freshest",
+  object: "bg-object-data",
   no_analog: "bg-neutral-dot",
 };
 const HATCH_UNITS =

@@ -60,8 +60,8 @@ type SortKey = "article" | "fork" | number;
 type Tone = "dear" | "cheap";
 
 const TONE_CLASS: Record<Tone, string> = {
-  dear: "bg-warning-soft text-warning-text",
-  cheap: "bg-info-soft text-info-text",
+  dear: "bg-delta-up-soft text-delta-up",
+  cheap: "bg-delta-down-soft text-delta-down",
 };
 
 function compareOrder(a: number | null, b: number | null, dir: SortDir): number {
@@ -245,8 +245,8 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
       <CardHeader>
         <CardTitle>{ARTICLES_TITLE}</CardTitle>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-fg-secondary">
-          <span className="rounded-md bg-warning-soft px-1.5 text-warning-text">{LEGEND_DEAR}</span>
-          <span className="rounded-md bg-info-soft px-1.5 text-info-text">{LEGEND_CHEAP}</span>
+          <span className="rounded-md bg-delta-up-soft px-1.5 text-delta-up">{LEGEND_DEAR}</span>
+          <span className="rounded-md bg-delta-down-soft px-1.5 text-delta-down">{LEGEND_CHEAP}</span>
           <span>{LEGEND_BEST}</span>
           <span>{LEGEND_MISMATCH}</span>
         </div>

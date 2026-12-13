@@ -14,6 +14,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { roundDecimalPercent } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { linkRefusalText } from "@/pages/families/labels";
 import {
   apiErrorContext,
@@ -328,7 +329,14 @@ function DialogBody({
               <p data-testid="reference-dialog-kp-price" className="tabular-nums">
                 <span className="font-sans text-fg-secondary">{REF_DIALOG.priceInKp}: </span>
                 {formatUnitPrice(inKp)} {priceUnitLabel(kpUnit)}
-                {deviation !== null && <span className="ml-2 text-danger-text">{refDeviation(deviation.text)}</span>}
+                {deviation !== null && (
+                  <span
+                    data-testid="reference-dialog-deviation"
+                    className={cn("ml-2", deviation.sign > 0 && "text-delta-up", deviation.sign < 0 && "text-delta-down")}
+                  >
+                    {refDeviation(deviation.text)}
+                  </span>
+                )}
               </p>
             )}
             {!synced && (

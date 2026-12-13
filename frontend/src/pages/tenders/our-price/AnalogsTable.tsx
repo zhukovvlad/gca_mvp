@@ -128,7 +128,7 @@ function AnalogHint({ analog, suspicion, canAct, disabled, onPriceError, onTende
       className={cn(
         "grid min-w-0 gap-1.5 rounded-[10px] border p-2.5",
         suspicion.facts[0]?.kind === "twin"
-          ? "border-mark-contractor bg-mark-contractor-soft"
+          ? "border-suspect-twin bg-suspect-twin-soft"
           : "border-warning-border bg-warning-soft"
       )}
     >
@@ -145,7 +145,7 @@ function AnalogHint({ analog, suspicion, canAct, disabled, onPriceError, onTende
           <span
             className={cn(
               "min-w-0 text-xs break-words",
-              fact.kind === "outlier" ? "text-warning-text" : "text-mark-contractor"
+              fact.kind === "outlier" ? "text-warning-text" : "text-suspect-twin"
             )}
           >
             <b>{fact.kind === "outlier" ? HINT_TITLE : `${HINT_TITLE} — ${HINT_TWIN_TITLE}`}</b>

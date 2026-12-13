@@ -181,6 +181,20 @@ describe("пункты «Не разобраны»", () => {
     expect(within(item).getByTestId("block-neighbors-6001")).toBeInTheDocument();
   });
 
+  it("тон двойника — suspect-twin: метка, рамка строки, пара и выделенная единица; выброс остаётся warning", async () => {
+    installServer();
+    renderTab();
+    const item = await screen.findByTestId("suspect-6001");
+    expect(item).toHaveClass("border-l-suspect-twin");
+    expect(within(item).getByTestId("kind-twin")).toHaveClass("border-suspect-twin", "bg-suspect-twin-soft", "text-suspect-twin");
+    expect(within(item).getByTestId("twin-self")).toHaveClass("border-suspect-twin", "bg-suspect-twin-soft");
+    for (const unit of within(item).getAllByTestId("twin-unit")) expect(unit).toHaveClass("text-suspect-twin");
+    expect(item.innerHTML).not.toContain("mark-contractor");
+    const outlier = await screen.findByTestId("suspect-5001");
+    expect(outlier).toHaveClass("border-l-warning");
+    expect(within(outlier).getByTestId("kind-outlier")).toHaveClass("text-warning-text");
+  });
+
   it("два Collapsible раскрываются щелчком: соседи с выделенной строкой и цены договоров с «своим»", async () => {
     installServer();
     renderTab();

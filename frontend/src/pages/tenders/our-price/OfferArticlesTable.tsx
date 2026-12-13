@@ -175,22 +175,22 @@ export function OfferArticlesTable({
               <div className="flex w-28 items-center">
                 <div className="flex flex-1 justify-end">
                   {belowValue !== null && (
-                    <Bar testId={`art-bar-below-${key}`} value={belowValue} max={scale} tone="bg-info-text" />
+                    <Bar testId={`art-bar-below-${key}`} value={belowValue} max={scale} tone="bg-delta-down-bar" />
                   )}
                 </div>
                 <div className="h-3 w-px bg-border" />
                 <div className="flex-1">
                   {above !== null && (
-                    <Bar testId={`art-bar-above-${key}`} value={above.net} max={scale} tone="bg-warning-text" />
+                    <Bar testId={`art-bar-above-${key}`} value={above.net} max={scale} tone="bg-delta-up-bar" />
                   )}
                 </div>
               </div>
             )}
           </TableCell>
-          <TableCell data-testid={`art-above-${key}`} className="text-right tabular-nums text-warning-text">
+          <TableCell data-testid={`art-above-${key}`} className="text-right tabular-nums text-delta-up">
             {aboveLines === 0 ? DASH : money(above, vat, formatSigned)}
           </TableCell>
-          <TableCell data-testid={`art-below-${key}`} className="text-right tabular-nums text-info-text">
+          <TableCell data-testid={`art-below-${key}`} className="text-right tabular-nums text-delta-down">
             {belowLines === 0 ? DASH : money(below, vat, formatBelow)}
           </TableCell>
           <TableCell data-testid={`art-none-${key}`} className="text-right text-xs tabular-nums">

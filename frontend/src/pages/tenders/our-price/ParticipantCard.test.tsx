@@ -7,6 +7,7 @@ import { renderWithProviders } from "@/test/utils";
 import type { OurPriceParticipant } from "@/types/domain";
 
 import {
+  CARD_LABEL,
   CHEAPEST_PER_SQM_LABEL,
   kpFileSentLink,
   PER_SQM_REASON_LABEL,
@@ -66,6 +67,26 @@ describe("ParticipantCard", () => {
     renderCard({ ...OK, class_median_pct: "0.0" });
     expect(screen.getByTestId("card-7001")).toHaveTextContent("0,0 % к медиане наших");
     expect(screen.getByTestId("card-7001")).not.toHaveTextContent("+0,0");
+  });
+
+  it("тона сумм: «выше» — delta-up, «ниже» — delta-down, без warning и info", () => {
+    renderCard(OK);
+    const valueOf = (label: string) => screen.getByText(label).nextElementSibling as HTMLElement;
+    for (const label of [CARD_LABEL.overLowest, CARD_LABEL.overFreshest]) {
+      expect(valueOf(label)).toHaveClass("text-delta-up");
+      expect(valueOf(label)).not.toHaveClass("text-warning-text");
+    }
+    expect(valueOf(CARD_LABEL.below)).toHaveClass("text-delta-down");
+    expect(valueOf(CARD_LABEL.below)).not.toHaveClass("text-info-text");
+    expect(valueOf(CARD_LABEL.unitMismatch).className).not.toMatch(/delta/);
+  });
+
+  it("тон медианы: плюс — delta-up, минус — delta-down", () => {
+    const { unmount } = renderCard({ ...OK, class_median_pct: "7.5" });
+    expect(screen.getByText("+7,5 % к медиане наших")).toHaveClass("text-delta-up");
+    unmount();
+    renderCard({ ...OK, class_median_pct: "-5.5" });
+    expect(screen.getByText("-5,5 % к медиане наших")).toHaveClass("text-delta-down");
   });
 
   it.each([

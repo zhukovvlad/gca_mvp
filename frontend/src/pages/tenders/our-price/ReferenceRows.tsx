@@ -229,7 +229,11 @@ function ReferenceRowCard({
           {deviation !== null && (
             <span
               data-testid={`${testId}-deviation`}
-              className={cn("text-xs tabular-nums", deviation.sign > 0 && "text-danger-text")}
+              className={cn(
+                "text-xs tabular-nums",
+                deviation.sign > 0 && "text-delta-up",
+                deviation.sign < 0 && "text-delta-down"
+              )}
             >
               {refDeviation(deviation.text)}
             </span>

@@ -282,6 +282,20 @@ describe("блок Г: семья по связи", () => {
     expect(within(row).getByTestId("ref-row-link-41-9101-price")).toHaveTextContent("1 107,24 ₽/м2");
   });
 
+  it("отклонение справочной строки: минус — delta-down, плюс — delta-up", async () => {
+    serve(() =>
+      referenceLineViewFixture({
+        zones: [],
+        links: [referenceLinkGroupFixture({ rows: [refLinkRowFixture({ deviation_pct: "-30.4" })] })],
+      })
+    );
+    renderSheet();
+    const deviation = await screen.findByTestId("ref-row-link-41-9101-deviation");
+    expect(deviation).toHaveTextContent("КП -30 %");
+    expect(deviation).toHaveClass("text-delta-down");
+    expect(deviation.className).not.toMatch(/danger|delta-up/);
+  });
+
   it("пять строк и «ещё N» — как у блока А", async () => {
     const rows = Array.from({ length: 6 }, (_, i) => refLinkRowFixture({ analog_id: 9100 + i, ids: [9100 + i] }));
     serve(() => referenceLineViewFixture({ zones: [], links: [referenceLinkGroupFixture({ rows })] }));

@@ -136,6 +136,22 @@ describe("ArticlesMatrix", () => {
     expect(screen.getByTestId("cell-11-7001")).not.toHaveAttribute("data-tone");
   });
 
+  it("тона ячеек: дороже — delta-up, дешевле — delta-down, без warning и info", () => {
+    renderMatrix(roundWith([article(11, 1, [pair("200.01", "1"), pair("99.99", "1")])]));
+    const dear = screen.getByTestId("cell-11-7001");
+    const cheap = screen.getByTestId("cell-11-7002");
+    expect(dear).toHaveClass("bg-delta-up-soft", "text-delta-up");
+    expect(dear.className).not.toMatch(/warning/);
+    expect(cheap).toHaveClass("bg-delta-down-soft", "text-delta-down");
+    expect(cheap.className).not.toMatch(/info/);
+  });
+
+  it("тона легенды совпадают с тонами ячеек", () => {
+    renderMatrix(roundWith([article(11, 1, [pair("150", "183")])]));
+    expect(screen.getByText("выше наших договоров")).toHaveClass("bg-delta-up-soft", "text-delta-up");
+    expect(screen.getByText("ниже наших договоров")).toHaveClass("bg-delta-down-soft", "text-delta-down");
+  });
+
   it("самая дешёвая по статье подчёркнута, остальные и пустые — нет", () => {
     renderMatrix(roundWith([article(11, 1, [pair("9", "1"), pair("10", "1")])]));
     expect(screen.getByTestId("cell-11-7001")).toHaveAttribute("data-cheapest", "true");

@@ -65,6 +65,14 @@ describe("диалог пересчёта: по связи", () => {
     expect(within(dialog).getByTestId("reference-dialog-kp-price")).toHaveTextContent("11 072,40 ₽/м3");
   });
 
+  it("тон отклонения в диалоге: минус — delta-down, а не danger", async () => {
+    const dialog = await openDialog(refLinkRowFixture({ deviation_pct: "-30.4" }));
+    const deviation = within(dialog).getByTestId("reference-dialog-deviation");
+    expect(deviation).toHaveTextContent("-30 %");
+    expect(deviation).toHaveClass("text-delta-down");
+    expect(deviation.className).not.toMatch(/danger|delta-up/);
+  });
+
   it("PUT уходит с N и основанием строки без преобразования: «0.100» остаётся «0.100»", async () => {
     const dialog = await openDialog();
     await userEvent.click(within(dialog).getByTestId("reference-dialog-submit"));

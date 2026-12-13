@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
@@ -300,6 +300,25 @@ describe("карточки цели: цифры (вид «КП выше / ниж
     renderCards(workLineFixture({ to_lowest: pair("0.00") }));
     expect(card("lowest")).toHaveTextContent("КП на уровне расценки");
     expect(card("lowest")).not.toHaveTextContent("+0,00");
+  });
+
+  it("тон разницы: выше — delta-up, ниже — delta-down", () => {
+    renderCards(workLineFixture({ to_lowest: pair("-300.00"), position: "below" }));
+    const below = screen.getByTestId("figure-lowest-diff");
+    expect(below).toHaveClass("text-delta-down");
+    expect(below.className).not.toMatch(/info/);
+    cleanup();
+    renderCards(workLineFixture());
+    const above = screen.getByTestId("figure-lowest-diff");
+    expect(above).toHaveClass("text-delta-up");
+    expect(above.className).not.toMatch(/warning/);
+  });
+
+  it("тон нулевой разницы: без delta-тона", () => {
+    renderCards(workLineFixture({ to_lowest: pair("0.00") }));
+    const diff = screen.getByTestId("figure-lowest-diff");
+    expect(diff.className).not.toMatch(/delta-/);
+    expect(diff).toHaveClass("text-fg-secondary");
   });
 
   it("разницы нет (null): прочерк, а не «+0,00»", () => {

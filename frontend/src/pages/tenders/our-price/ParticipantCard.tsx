@@ -62,8 +62,8 @@ function Row({
       <dd
         className={cn(
           "text-right tabular-nums",
-          tone === "dear" && "text-warning-text",
-          tone === "cheap" && "text-info-text"
+          tone === "dear" && "text-delta-up",
+          tone === "cheap" && "text-delta-down"
         )}
       >
         {value}
@@ -132,7 +132,7 @@ export function ParticipantCard({
                 <span
                   className={cn(
                     "ml-2 tabular-nums text-xs",
-                    participant.class_median_pct.startsWith("-") ? "text-info-text" : "text-warning-text"
+                    participant.class_median_pct.startsWith("-") ? "text-delta-down" : "text-delta-up"
                   )}
                 >
                   {medianCaption(participant.class_median_pct)}

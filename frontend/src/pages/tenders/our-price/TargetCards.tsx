@@ -103,9 +103,9 @@ function Diff({ testId, unit, vat, total, perUnit }: {
       data-testid={testId}
       className={
         sign === 1
-          ? "block text-xs text-warning-text"
+          ? "block text-xs text-delta-up"
           : sign === -1
-            ? "block text-xs text-info-text"
+            ? "block text-xs text-delta-down"
             : "block text-xs text-fg-secondary"
       }
     >
@@ -370,7 +370,11 @@ export function ReferenceTargetCard({ line, vat, canEdit, busy = false, onReset 
             {deviation !== null && (
               <span
                 data-testid="reference-target-deviation"
-                className={cn("text-xs tabular-nums", deviation.sign > 0 && "text-danger-text")}
+                className={cn(
+                  "text-xs tabular-nums",
+                  deviation.sign > 0 && "text-delta-up",
+                  deviation.sign < 0 && "text-delta-down"
+                )}
               >
                 {refDeviation(deviation.text)}
               </span>

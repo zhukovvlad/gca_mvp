@@ -400,18 +400,18 @@ describe("плитки-фильтры", () => {
     await waitFor(() => expect(screen.getByTestId("tile-per_sqm")).toHaveTextContent("134 200,00"));
   });
 
-  it("отклонение от медианы: плюс — «warning», минус — «info»; нет отклонения — подписи нет", async () => {
+  it("отклонение от медианы: плюс — «delta-up», минус — «delta-down»; нет отклонения — подписи нет", async () => {
     const base = ourPriceOfferFixture();
     const withMedian = (pct: string | null) => ({ ...base, participants: [{ ...base.participants[0], class_median_pct: pct }] });
     serve(withMedian("-5.0"));
     const first = renderPage();
     await loaded();
-    expect(screen.getByText("-5,0 % к медиане наших")).toHaveClass("text-info-text");
+    expect(screen.getByText("-5,0 % к медиане наших")).toHaveClass("text-delta-down");
     first.unmount();
     serve(withMedian("5.0"));
     const second = renderPage();
     await loaded();
-    expect(screen.getByText("+5,0 % к медиане наших")).toHaveClass("text-warning-text");
+    expect(screen.getByText("+5,0 % к медиане наших")).toHaveClass("text-delta-up");
     second.unmount();
     serve(withMedian(null));
     renderPage();

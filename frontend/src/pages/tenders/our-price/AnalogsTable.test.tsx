@@ -467,7 +467,7 @@ describe("подсказка «подозрительная цена» у ана
     expect(order.indexOf("analog-released-9304")).toBeGreaterThan(title + 1);
   });
 
-  it("тон: выброс — тёплый (warning), двойник — тон пары двойника (mark-contractor)", () => {
+  it("тон: выброс — тёплый (warning), двойник — тон двойника (suspect-twin)", () => {
     renderTable({ analogs: [hinted()] });
     expect(hintOf()).toHaveClass("bg-warning-soft", "border-warning-border");
   });
@@ -500,7 +500,7 @@ describe("подсказка «подозрительная цена» у ана
     const hint = hintOf();
     expect(hint).toHaveTextContent("Подозрительная цена — та же цена, другая единица");
     expect(within(hint).queryByTestId("analog-hint-factor")).not.toBeInTheDocument();
-    expect(hint).toHaveClass("bg-mark-contractor-soft", "border-mark-contractor");
+    expect(hint).toHaveClass("bg-suspect-twin-soft", "border-suspect-twin");
     expect(hint).toHaveTextContent("но там за м, а здесь за м²");
     expect(within(hint).queryByTestId("price-strip")).not.toBeInTheDocument();
   });

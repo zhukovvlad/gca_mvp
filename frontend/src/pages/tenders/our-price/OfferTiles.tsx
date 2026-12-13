@@ -37,9 +37,9 @@ const FILTER_TILES: FilterTile[] = [
 ];
 
 const TONE_CLASS: Partial<Record<FilterTile, string>> = {
-  above_lowest: "text-warning-text",
-  above_freshest: "text-warning-text",
-  below_lowest: "text-info-text",
+  above_lowest: "text-delta-up",
+  above_freshest: "text-delta-up",
+  below_lowest: "text-delta-down",
 };
 
 /**
@@ -96,7 +96,7 @@ export function OfferTiles({ offer, vat, filter, onFilter }: OfferTilesProps) {
                   <span
                     className={cn(
                       "ml-2 tabular-nums text-xs",
-                      participant.class_median_pct.startsWith("-") ? "text-info-text" : "text-warning-text"
+                      participant.class_median_pct.startsWith("-") ? "text-delta-down" : "text-delta-up"
                     )}
                   >
                     {medianCaption(participant.class_median_pct)}

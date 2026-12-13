@@ -171,6 +171,31 @@ describe("NotComparableBreakdown", () => {
     expect(screen.getByTestId("part-compared")).toHaveTextContent("3,3 % суммы КП");
   });
 
+  it("тона групп: «Данные объекта» — object-data, «Ждёт разбора» — catalog-wait; каталог и подрядчик — прежние", () => {
+    renderBlock(
+      offerOf(
+        totalsOf({
+          kp: "30000.00",
+          compared: "1000.00",
+          reasons: {
+            in_progress: [1, "1000.00"],
+            "no_history:no_params": [1, "1000.00"],
+            lump_sum: [1, "1000.00"],
+            no_area: [1, "1000.00"],
+          },
+        })
+      )
+    );
+    expect(screen.getByTestId("group-bar-object")).toHaveClass("bg-object-data");
+    expect(screen.getByTestId("group-bar-waiting")).toHaveClass("bg-catalog-wait");
+    expect(screen.getByTestId("group-bar-waiting").className).not.toContain("bg-info");
+    expect(screen.getByTestId("group-bar-object").className).not.toContain("mark-freshest");
+    expect(screen.getByTestId("group-bar-catalog")).toHaveClass("bg-warning");
+    expect(screen.getByTestId("group-bar-contractor")).toHaveClass("bg-mark-contractor");
+    expect(screen.getByTestId("sub-object")).toHaveClass("bg-object-data");
+    expect(screen.getByTestId("sub-waiting")).toHaveClass("bg-catalog-wait");
+  });
+
   it("часть «вне строк» есть, только если доп. работы не ноль", () => {
     const totals = typicalTotals();
     renderBlock(offerOf({ ...totals, outside_lines: pair("0.00") }));
