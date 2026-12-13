@@ -211,7 +211,7 @@ describe("пункты «Не разобраны»", () => {
       expect(table).toHaveClass("min-w-[760px]");
       expect(table.closest("[data-slot='table-container']")).toHaveClass("overflow-x-auto");
     }
-    const money = within(item).getByTestId("neighbor-5001").querySelectorAll("td.font-mono");
+    const money = within(item).getByTestId("neighbor-5001").querySelectorAll("td.tabular-nums");
     expect(money.length).toBeGreaterThanOrEqual(5);
     for (const cell of money) expect(cell).toHaveClass("whitespace-nowrap");
     expect(within(item).getByTestId("line-price").parentElement).toHaveClass("whitespace-nowrap");

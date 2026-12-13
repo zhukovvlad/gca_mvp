@@ -83,7 +83,7 @@ function SheetHeader({ header }: { header: KpFileHeader }) {
                       </span>
                     )}
                   </TableCell>
-                  <TableCell className="text-right font-mono tabular-nums">{year.coefficient}</TableCell>
+                  <TableCell className="text-right tabular-nums">{year.coefficient}</TableCell>
                   <TableCell>{year.source}</TableCell>
                 </TableRow>
               ))}

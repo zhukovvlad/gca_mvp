@@ -27,7 +27,7 @@ function Card({ row, caption, mine }: { row: NeighborRow; caption: string; mine:
       </div>
       <div className="break-words">{row.title}</div>
       <div className="text-[15px]">
-        <b className="font-mono text-lg whitespace-nowrap">{formatMoney(row.unit_price, "")}</b> ₽ за{" "}
+        <b className="tabular-nums text-lg whitespace-nowrap">{formatMoney(row.unit_price, "")}</b> ₽ за{" "}
         <span
           data-testid="twin-unit"
           className="border-b-2 border-mark-contractor px-0.5 text-base font-bold text-mark-contractor"
@@ -35,7 +35,7 @@ function Card({ row, caption, mine }: { row: NeighborRow; caption: string; mine:
           {row.unit ?? "—"}
         </span>
       </div>
-      <div className="font-mono text-2xs whitespace-nowrap text-fg-secondary">
+      <div className="tabular-nums text-2xs whitespace-nowrap text-fg-secondary">
         мат. {formatMoney(row.materials, "")} · раб. {formatMoney(row.works, "")}
       </div>
     </div>

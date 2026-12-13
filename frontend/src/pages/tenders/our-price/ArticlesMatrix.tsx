@@ -190,13 +190,13 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
         >
           <span
             className={cn(
-              "font-mono tabular-nums",
+              "tabular-nums",
               cheapest && "underline decoration-2 underline-offset-4"
             )}
           >
             {formatMoney(value, "")}
           </span>
-          <span className="block whitespace-normal font-mono text-xs text-fg-secondary">
+          <span className="block whitespace-normal tabular-nums text-xs text-fg-secondary">
             {whole !== null && formatSigned(whole)}
             {cell.unit_mismatch_lines > 0 && (
               <span className="text-warning-text">
@@ -230,7 +230,7 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
           )}
           {article.title}
         </TableCell>
-        <TableCell data-testid={`fork-${rowKey}`} className="text-right font-mono tabular-nums">
+        <TableCell data-testid={`fork-${rowKey}`} className="text-right tabular-nums">
           {min !== null && max !== null
             ? `${formatMoney(min, "")} – ${formatMoney(max, "")}`
             : "—"}

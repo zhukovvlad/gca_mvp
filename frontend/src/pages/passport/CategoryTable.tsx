@@ -872,7 +872,7 @@ export function CategoryTable({
 
           <TableRow data-testid="row-grand-total" data-print="row" className="border-t-2 border-fg">
             <TableCell />
-            <TableCell className="font-serif text-base font-semibold text-fg">
+            <TableCell className="text-base font-semibold text-fg">
               Итого по договору
             </TableCell>
             <TableCell className="text-right">

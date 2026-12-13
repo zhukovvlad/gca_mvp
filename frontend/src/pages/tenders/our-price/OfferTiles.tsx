@@ -90,12 +90,12 @@ export function OfferTiles({ offer, vat, filter, onFilter }: OfferTilesProps) {
               <p className="text-fg-secondary">{reason === null ? "—" : EMPTY_REASON_LABEL[reason]}</p>
             ) : (
               <p>
-                <span className="font-mono text-xl tabular-nums">{formatMoney(perSqm, "")}</span>
+                <span className="text-xl tabular-nums">{formatMoney(perSqm, "")}</span>
                 <span className="text-xs text-fg-secondary"> {PER_SQM_UNIT}</span>
                 {participant.class_median_pct !== null && (
                   <span
                     className={cn(
-                      "ml-2 font-mono text-xs",
+                      "ml-2 tabular-nums text-xs",
                       participant.class_median_pct.startsWith("-") ? "text-info-text" : "text-warning-text"
                     )}
                   >
@@ -123,7 +123,7 @@ export function OfferTiles({ offer, vat, filter, onFilter }: OfferTilesProps) {
               )}
             >
               <span className="block text-xs text-fg-secondary">{FILTER_LABEL[key]}</span>
-              <span className={cn("block font-mono text-lg tabular-nums", TONE_CLASS[key])}>{money(key)}</span>
+              <span className={cn("block text-lg tabular-nums", TONE_CLASS[key])}>{money(key)}</span>
               <span className="block text-xs text-fg-secondary">
                 {FILTER_HINT[key] === undefined ? linesCount(n) : `${linesCount(n)} · ${FILTER_HINT[key]}`}
               </span>

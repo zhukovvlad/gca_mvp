@@ -180,12 +180,12 @@ function ReferenceRowCard({
         <div className="shrink-0 text-right">
           <span
             data-testid={`${testId}-price`}
-            className="font-mono font-semibold tabular-nums"
+            className="font-semibold tabular-nums"
             title={nominal !== null && nominal !== price ? `номинал: ${formatUnitPrice(nominal)}` : undefined}
           >
             {price === null ? DASH : `${formatUnitPrice(price)} ${priceUnitLabel(row.unit)}`}
           </span>{" "}
-          <span className="font-mono text-xs text-fg-secondary tabular-nums">{periodRu(row.period)}</span>
+          <span className="text-xs text-fg-secondary tabular-nums">{periodRu(row.period)}</span>
         </div>
       </div>
       <p data-testid={`${testId}-title`} className="break-words text-fg-secondary" title={row.title}>
@@ -222,14 +222,14 @@ function ReferenceRowCard({
       {(inKp !== null || deviation !== null || outlier) && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {inKp !== null && row.conversion !== null && (
-            <span data-testid={`${testId}-kp-price`} className="font-mono text-xs tabular-nums">
+            <span data-testid={`${testId}-kp-price`} className="text-xs tabular-nums">
               {formatUnitPrice(inKp)} {priceUnitLabel(kpUnit)}
             </span>
           )}
           {deviation !== null && (
             <span
               data-testid={`${testId}-deviation`}
-              className={cn("font-mono text-xs tabular-nums", deviation.sign > 0 && "text-danger-text")}
+              className={cn("text-xs tabular-nums", deviation.sign > 0 && "text-danger-text")}
             >
               {refDeviation(deviation.text)}
             </span>

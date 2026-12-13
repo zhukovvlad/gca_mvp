@@ -317,7 +317,7 @@ function StripCard({
                   {part.key === "ask" && <Dot className="bg-mark-contractor" />}
                   {BREAKDOWN_COPY.parts[part.key]}
                 </span>
-                <span className="block font-mono text-base tabular-nums">
+                <span className="block text-base tabular-nums">
                   {shares ? money(part.amount) : signed(part.amount)}
                 </span>
                 {shares && (
@@ -396,7 +396,7 @@ function GroupCard({
         {BREAKDOWN_COPY.groups[group.key]}
       </div>
       <div className="text-xs text-fg-secondary">{BREAKDOWN_COPY.mover[group.key]}</div>
-      <div className="font-mono text-lg tabular-nums">{amount}</div>
+      <div className="text-lg tabular-nums">{amount}</div>
       {shares && (
         <div className="h-1.5 overflow-hidden rounded-sm bg-neutral-soft">
           <i
@@ -444,7 +444,7 @@ function GroupCard({
             >
               <span className="block text-sm">{breakdownReasonLabel(reason.key)}</span>
               <span className="mt-0.5 flex justify-between gap-2 text-xs text-fg-secondary">
-                <span className="font-mono text-fg">{shares ? money(reason.amount) : signed(reason.amount)}</span>
+                <span className="tabular-nums text-fg">{shares ? money(reason.amount) : signed(reason.amount)}</span>
                 <span>
                   {shares && reason.amount !== null
                     ? `${isZero(reason.amount) ? BREAKDOWN_COPY.noShare : BREAKDOWN_COPY.shareOfTile(shareOf(reason.amount, tile))} · `
@@ -499,10 +499,10 @@ function LineRow({
         )}
       </div>
       <span className="text-right">{line.unit ?? ""}</span>
-      <span className="text-right font-mono tabular-nums">
+      <span className="text-right tabular-nums">
         {line.quantity === null ? "—" : formatQuantity(line.quantity)}
       </span>
-      <span className="text-right font-mono tabular-nums">{line.kp.total === null ? "—" : money(line.kp.total)}</span>
+      <span className="text-right tabular-nums">{line.kp.total === null ? "—" : money(line.kp.total)}</span>
     </div>
   );
 }
@@ -658,7 +658,7 @@ function FamilyRow({
       >
         <span className="text-2xs text-fg-tertiary">{expanded ? "▼" : "▶"}</span>
         <span>{family.title ?? BREAKDOWN_COPY.nodes.noFamily}</span>
-        <span className="text-right font-mono tabular-nums">{money(family.amount)}</span>
+        <span className="text-right tabular-nums">{money(family.amount)}</span>
         <span className="text-right text-xs text-fg-secondary">{linesCount(family.lines)}</span>
       </button>
       {expanded && (
@@ -679,7 +679,7 @@ function FamilyRow({
                   >
                     <span className="text-2xs text-fg-tertiary">{variantOpen ? "▼" : "▶"}</span>
                     <span>{variantLabel(variant)}</span>
-                    <span className="text-right font-mono tabular-nums">{money(variant.amount)}</span>
+                    <span className="text-right tabular-nums">{money(variant.amount)}</span>
                     <span className="text-right text-xs text-fg-secondary">{linesCount(variant.rows.length)}</span>
                   </button>
                   {catalogLinks && variant.contextId !== null && (

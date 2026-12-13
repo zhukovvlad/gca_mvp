@@ -95,10 +95,10 @@ export function ExcludedAnalogs({ items, workRung, vat, canEdit, ids, family = n
             </span>
           </div>
           <div className="shrink-0 text-right">
-            <span data-testid={`excluded-price-${item.analog_id}`} className="font-mono font-semibold tabular-nums">
+            <span data-testid={`excluded-price-${item.analog_id}`} className="font-semibold tabular-nums">
               {price === null ? DASH : formatUnitPrice(price)}
             </span>{" "}
-            <span className="font-mono text-xs text-fg-secondary tabular-nums">{periodRu(item.period)}</span>
+            <span className="text-xs text-fg-secondary tabular-nums">{periodRu(item.period)}</span>
           </div>
         </div>
         <p className="break-words text-fg-secondary" title={item.title}>

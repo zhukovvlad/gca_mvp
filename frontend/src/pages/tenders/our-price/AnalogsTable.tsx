@@ -300,7 +300,7 @@ export function AnalogsTable({
                 <div className="shrink-0 text-right">
                   <span
                     data-testid={`analog-price-${a.analog_id}`}
-                    className="font-mono font-semibold tabular-nums"
+                    className="font-semibold tabular-nums"
                     title={
                       nominal !== null && price !== nominal
                         ? `${ANALOGS_NOMINAL_TITLE}: ${formatMoney(nominal, "")}`
@@ -309,7 +309,7 @@ export function AnalogsTable({
                   >
                     {price === null ? DASH : formatUnitPrice(price)}
                   </span>{" "}
-                  <span data-testid={`analog-date-${a.analog_id}`} className="font-mono text-xs text-fg-secondary tabular-nums">
+                  <span data-testid={`analog-date-${a.analog_id}`} className="text-xs text-fg-secondary tabular-nums">
                     {periodRu(a.period)}
                   </span>
                   {canLump && (

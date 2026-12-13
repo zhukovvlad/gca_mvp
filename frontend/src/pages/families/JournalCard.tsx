@@ -424,7 +424,7 @@ function CardBody({ item }: { item: JournalItemDetail }) {
         <span>система</span>
       </div>
 
-      <h3 className="font-serif text-xl leading-tight font-semibold text-fg">{heading}</h3>
+      <h3 className="text-xl leading-tight font-semibold text-fg">{heading}</h3>
 
       <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1 text-sm">
         <dt className="text-fg-tertiary">{item.parameter ? "Семья · параметр" : "Семья"}</dt>

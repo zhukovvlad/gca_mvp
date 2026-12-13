@@ -36,7 +36,7 @@ export function CounterCell({ label, value }: { label: string; value: number }) 
   return (
     <div>
       <dt className="text-xs text-fg-tertiary">{label}</dt>
-      <dd className="font-mono tabular-nums text-fg">{value}</dd>
+      <dd className="tabular-nums text-fg">{value}</dd>
     </div>
   );
 }

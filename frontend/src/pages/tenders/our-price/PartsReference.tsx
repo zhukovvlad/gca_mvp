@@ -41,7 +41,7 @@ function Part({ part, vat, unit }: { part: OurPricePartReference; vat: VatView; 
           </span>
         </span>
         {range !== null && (
-          <span className="font-mono tabular-nums">
+          <span className="tabular-nums">
             <span className="font-semibold">{range}</span> <span className="text-xs text-fg-secondary">{unit}</span>
           </span>
         )}
@@ -50,7 +50,7 @@ function Part({ part, vat, unit }: { part: OurPricePartReference; vat: VatView; 
       {part.lowest !== null && (
         <p className="text-xs text-fg-secondary">
           {PARTS_LOWEST}{" "}
-          <span className="font-mono tabular-nums">{lowest === null ? DASH : formatUnitPrice(lowest)}</span> —{" "}
+          <span className="tabular-nums">{lowest === null ? DASH : formatUnitPrice(lowest)}</span> —{" "}
           {part.lowest.object_title} · дог. {part.lowest.contract_number}
           {part.lowest.period !== null && ` · ${periodRu(part.lowest.period)}`}
         </p>

@@ -38,7 +38,7 @@ export function ValueChip({ text, rows, extension = false, composite = null, chi
       {isNew ? (
         <span className="text-[11px] opacity-80">новое</span>
       ) : (
-        <span className="font-mono text-[11px] opacity-70">{rows.toLocaleString("ru-RU")}</span>
+        <span className="tabular-nums text-[11px] opacity-70">{rows.toLocaleString("ru-RU")}</span>
       )}
       {extension && <span className="text-[11px]">дописано моделью</span>}
       {composite !== null && (

@@ -39,7 +39,7 @@ import {
 } from "./suspiciousCopy";
 import { TwinPair } from "./TwinPair";
 
-const NUM = "text-right font-mono whitespace-nowrap";
+const NUM = "text-right tabular-nums whitespace-nowrap";
 
 export function KindBadge({ kind }: { kind: FactView["kind"] }) {
   return (
@@ -222,7 +222,7 @@ export function SuspectItem({ item, focused, onChanged }: SuspectItemProps) {
           {item.unit !== null && <span className="text-2xs text-fg-secondary"> · {item.unit}</span>}
         </div>
         <div className="whitespace-nowrap">
-          <b data-testid="line-price" className="font-mono text-[17px]">
+          <b data-testid="line-price" className="tabular-nums text-[17px]">
             {formatMoney(item.net, "")}
           </b>{" "}
           <span className="text-2xs text-fg-secondary">{priceSuffix(item.unit)}</span>

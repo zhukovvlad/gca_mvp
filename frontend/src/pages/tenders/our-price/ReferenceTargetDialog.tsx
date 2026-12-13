@@ -252,7 +252,7 @@ function DialogBody({
             {row.contract.object_title} · дог. {row.contract.number} · {row.contract.year}
           </p>
           <p className="break-words">{row.title}</p>
-          <p className="font-mono tabular-nums">
+          <p className="tabular-nums">
             {price === null ? "—" : `${formatUnitPrice(price)} ${priceUnitLabel(row.unit)}`}
           </p>
         </div>
@@ -263,7 +263,7 @@ function DialogBody({
                 <p className="text-xs text-fg-secondary">{REF_DIALOG.linkNote}</p>
                 <p>
                   <span className="text-fg-secondary">1 {row.unit ?? "ед."} = </span>
-                  <span data-testid="reference-dialog-factor" className="font-mono tabular-nums">
+                  <span data-testid="reference-dialog-factor" className="tabular-nums">
                     {shown.factorShown}
                   </span>
                   <span className="text-fg-secondary"> {kpUnit ?? "ед."}</span>
@@ -325,7 +325,7 @@ function DialogBody({
               </p>
             )}
             {link !== null && inKp !== null && synced && (
-              <p data-testid="reference-dialog-kp-price" className="font-mono tabular-nums">
+              <p data-testid="reference-dialog-kp-price" className="tabular-nums">
                 <span className="font-sans text-fg-secondary">{REF_DIALOG.priceInKp}: </span>
                 {formatUnitPrice(inKp)} {priceUnitLabel(kpUnit)}
                 {deviation !== null && <span className="ml-2 text-danger-text">{refDeviation(deviation.text)}</span>}

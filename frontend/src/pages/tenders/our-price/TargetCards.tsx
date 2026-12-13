@@ -109,7 +109,7 @@ function Diff({ testId, unit, vat, total, perUnit }: {
             : "block text-xs text-fg-secondary"
       }
     >
-      <span className="font-mono tabular-nums">
+      <span className="tabular-nums">
         {delta === null
           ? "—"
           : sign === 0
@@ -239,7 +239,7 @@ export function TargetCards({ line, analogs, vat, canEdit, busy = false, onChoos
                   <span className="block text-fg-secondary">{FIGURE_NONE}</span>
                 ) : (
                   <>
-                    <span className="block font-mono text-xl font-semibold tabular-nums">
+                    <span className="block text-xl font-semibold tabular-nums">
                       {formatUnitPrice(value)}{" "}
                       <span className="text-xs font-normal text-fg-secondary">{priceUnitLabel(line.unit)}</span>
                     </span>
@@ -364,13 +364,13 @@ export function ReferenceTargetCard({ line, vat, canEdit, busy = false, onReset 
             {where}
           </p>
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span data-testid="reference-target-price" className="font-mono text-lg font-semibold tabular-nums">
+            <span data-testid="reference-target-price" className="text-lg font-semibold tabular-nums">
               {target === null ? FIGURE_NONE : `${formatUnitPrice(target)} ${priceUnitLabel(line.unit)}`}
             </span>
             {deviation !== null && (
               <span
                 data-testid="reference-target-deviation"
-                className={cn("font-mono text-xs tabular-nums", deviation.sign > 0 && "text-danger-text")}
+                className={cn("text-xs tabular-nums", deviation.sign > 0 && "text-danger-text")}
               >
                 {refDeviation(deviation.text)}
               </span>
@@ -393,7 +393,7 @@ export function ReferenceTargetCard({ line, vat, canEdit, busy = false, onReset 
                 </Badge>
                 {refTargetConversionLine(row.unit, line.unit, conversion.factor_shown, conversion.basis)}
               </p>
-              <p className="font-mono tabular-nums">
+              <p className="tabular-nums">
                 {REF_TARGET.sourcePrice}: {source === null ? FIGURE_NONE : `${formatUnitPrice(source)} ${priceUnitLabel(row.unit)}`}
                 {" · "}
                 {REF_TARGET.convertedPrice}: {target === null ? FIGURE_NONE : `${formatUnitPrice(target)} ${priceUnitLabel(line.unit)}`}

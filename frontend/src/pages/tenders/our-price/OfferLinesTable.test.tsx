@@ -805,7 +805,7 @@ describe("строка, похожая на комплект", () => {
   it("подпись состояния берётся из LINE_STATE_LABEL, число на ней приглушено как у «разных единиц»", () => {
     renderTable([lumpLineFixture({ position_item_id: 3 })]);
     expect(screen.getByTestId("to-ours-3")).toHaveTextContent(LINE_STATE_LABEL.lump_sum);
-    expect(screen.getByTestId("to-ours-3").querySelector("span.font-mono")).toHaveClass("text-fg-muted");
+    expect(screen.getByTestId("to-ours-3").querySelector("span.tabular-nums")).toHaveClass("text-fg-muted");
   });
 
   it("у сравнимой строки с lump метки и подписи комплекта нет; у lump: null тоже", () => {

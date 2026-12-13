@@ -33,7 +33,7 @@ export function MoneyCell({ value, currency, maxFractionDigits, className }: Mon
 
   return (
     <span
-      className={cn("font-mono tabular-nums", className)}
+      className={cn("tabular-nums", className)}
       // Подсказка только если округление действительно что-то изменило: иначе она
       // повторяла бы видимое и лишь мешала.
       title={exact !== undefined && exact !== shown ? `Точное значение: ${exact}` : undefined}

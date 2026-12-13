@@ -136,7 +136,7 @@ export function ObjectRanking({
             className="relative px-4 py-3"
           >
             <div className="flex flex-wrap items-start gap-3">
-              <span className="font-mono text-sm text-fg-tertiary">{index + 1}</span>
+              <span className="tabular-nums text-sm text-fg-tertiary">{index + 1}</span>
               <div className="min-w-0 flex-1">
                 <h3 className="truncate text-sm font-medium text-fg">
                   <Link to={`/objects/${card.object_id}`} className="hover:underline">
@@ -145,7 +145,7 @@ export function ObjectRanking({
                 </h3>
                 <div className="mt-0.5 flex flex-wrap items-center gap-2 text-2xs text-fg-tertiary">
                   {card.rate_class_title && <span>{card.rate_class_title}</span>}
-                  <span className="font-mono">
+                  <span className="tabular-nums">
                     {card.area_total_sp === null
                       ? "площадь не заведена"
                       : `${formatDecimalMoney(card.area_total_sp, "", 0)} м²`}

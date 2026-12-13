@@ -192,7 +192,7 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
         id: "quantity",
         header: LINE_COLUMN.quantity,
         cell: ({ row }) => (
-          <span data-testid={`qty-${row.original.position_item_id}`} className="font-mono tabular-nums">
+          <span data-testid={`qty-${row.original.position_item_id}`} className="tabular-nums">
             {row.original.quantity === null ? DASH : formatMoney(row.original.quantity, "")}
           </span>
         ),
@@ -203,7 +203,7 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
         cell: ({ row }) => {
           const price = comparedKpPrice(row.original, vat);
           return (
-            <span data-testid={`kp-${row.original.position_item_id}`} className="font-mono tabular-nums">
+            <span data-testid={`kp-${row.original.position_item_id}`} className="tabular-nums">
               {price === null ? (
                 DASH
               ) : (
@@ -228,7 +228,7 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
             .join(" · ");
           return (
             <div>
-              <span data-testid={`fork-${line.position_item_id}`} className="font-mono tabular-nums">
+              <span data-testid={`fork-${line.position_item_id}`} className="tabular-nums">
                 {min !== null && max !== null ? `${formatUnitPrice(min)} – ${formatUnitPrice(max)}` : DASH}
                 {line.kind === "system" && min !== null && max !== null && (
                   <span className="block text-[0.6875rem] text-fg-secondary">{comparedUnit(line)}</span>
@@ -257,7 +257,7 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
           const agreed = line.agreed === null ? null : pick(line.agreed, vat);
           return (
             <span data-testid={`ours-${line.position_item_id}`}>
-              <span className="font-mono tabular-nums">{value === null ? DASH : formatUnitPrice(value)}</span>
+              <span className="tabular-nums">{value === null ? DASH : formatUnitPrice(value)}</span>
               {line.kind === "system" && value !== null && (
                 <span className="block text-[0.6875rem] text-fg-secondary">{comparedUnit(line)}</span>
               )}
@@ -297,7 +297,7 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
             <div data-testid={`to-ours-${line.position_item_id}`}>
               <span
                 className={cn(
-                  "font-mono tabular-nums",
+                  "tabular-nums",
                   (line.state === "unit_mismatch" || line.state === "lump_sum") && "text-fg-muted"
                 )}
               >

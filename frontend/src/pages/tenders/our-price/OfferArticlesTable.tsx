@@ -116,13 +116,13 @@ export function OfferArticlesTable({
     const max = pick(row.ours_class_per_sqm?.max ?? null, vat);
     return (
       <>
-        <TableCell data-testid={`art-persqm-${key}`} className="text-right font-mono tabular-nums">
+        <TableCell data-testid={`art-persqm-${key}`} className="text-right tabular-nums">
           {money(row.per_sqm, vat, (v) => formatMoney(v, ""))}
         </TableCell>
-        <TableCell data-testid={`art-fork-${key}`} className="text-right font-mono tabular-nums">
+        <TableCell data-testid={`art-fork-${key}`} className="text-right tabular-nums">
           {min !== null && max !== null ? `${formatMoney(min, "")} – ${formatMoney(max, "")}` : DASH}
         </TableCell>
-        <TableCell data-testid={`art-whole-${key}`} className="text-right font-mono tabular-nums">
+        <TableCell data-testid={`art-whole-${key}`} className="text-right tabular-nums">
           {money(row.whole, vat, formatSigned)}
         </TableCell>
       </>
@@ -187,13 +187,13 @@ export function OfferArticlesTable({
               </div>
             )}
           </TableCell>
-          <TableCell data-testid={`art-above-${key}`} className="text-right font-mono tabular-nums text-warning-text">
+          <TableCell data-testid={`art-above-${key}`} className="text-right tabular-nums text-warning-text">
             {aboveLines === 0 ? DASH : money(above, vat, formatSigned)}
           </TableCell>
-          <TableCell data-testid={`art-below-${key}`} className="text-right font-mono tabular-nums text-info-text">
+          <TableCell data-testid={`art-below-${key}`} className="text-right tabular-nums text-info-text">
             {belowLines === 0 ? DASH : money(below, vat, formatBelow)}
           </TableCell>
-          <TableCell data-testid={`art-none-${key}`} className="text-right font-mono text-xs tabular-nums">
+          <TableCell data-testid={`art-none-${key}`} className="text-right text-xs tabular-nums">
             {money(totals?.not_comparable.total ?? null, vat, (v) => formatMoney(v, ""))}
             {mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
           </TableCell>

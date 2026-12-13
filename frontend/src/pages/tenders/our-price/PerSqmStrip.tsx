@@ -133,7 +133,7 @@ export function PerSqmStrip({ offer, vat }: PerSqmStripProps) {
                 point.sameClass ? "bg-surface-sunken" : "text-fg-secondary"
               )}
             >
-              {point.label}: <b className="font-mono">{formatMoney(point.value, "")}</b>
+              {point.label}: <b className="tabular-nums">{formatMoney(point.value, "")}</b>
             </span>
           ))}
         </div>

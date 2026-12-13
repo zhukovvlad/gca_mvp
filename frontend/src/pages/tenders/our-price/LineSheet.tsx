@@ -641,19 +641,19 @@ function Prices({
       <p className="text-sm font-medium">{priceBasisLabel(vat, vatRate, single)}</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-fg-secondary">{SHEET_FIELD.kpPrice}</dt>
-        <dd data-testid="sheet-kp-price" className="font-mono tabular-nums">
+        <dd data-testid="sheet-kp-price" className="tabular-nums">
           {unitPrice === null ? DASH : `${formatUnitPrice(unitPrice)} ${priceUnit}`}
         </dd>
         {system && (
           <>
             <dt className="text-fg-secondary">{SHEET_FIELD.kpTotal}</dt>
-            <dd data-testid="sheet-kp-total" className="font-mono tabular-nums">
+            <dd data-testid="sheet-kp-total" className="tabular-nums">
               {total === null ? DASH : formatMoney(total)}
             </dd>
           </>
         )}
         <dt className="text-fg-secondary">{SHEET_FIELD.quantity}</dt>
-        <dd data-testid="sheet-quantity" className="font-mono tabular-nums">
+        <dd data-testid="sheet-quantity" className="tabular-nums">
           {line.quantity === null ? DASH : `${formatMoney(line.quantity, "")}${unit}`}
         </dd>
         {!onLadder && (
@@ -661,13 +661,13 @@ function Prices({
             {!hideToOurs && (
               <>
                 <dt className="text-fg-secondary">{SHEET_FIELD.toOurs}</dt>
-                <dd data-testid="sheet-to-ours" className="font-mono tabular-nums">
+                <dd data-testid="sheet-to-ours" className="tabular-nums">
                   {toOurs === null ? DASH : formatSigned(toOurs)}
                 </dd>
               </>
             )}
             <dt className="text-fg-secondary">{SHEET_FIELD.ours}</dt>
-            <dd data-testid="sheet-ours" className="font-mono tabular-nums">
+            <dd data-testid="sheet-ours" className="tabular-nums">
               {ours === null ? DASH : `${formatUnitPrice(ours)} ${priceUnit}`}
               {line.lowest?.from_all_classes === true && (
                 <span className="ml-2 text-xs text-fg-secondary">{ALL_CLASSES_LABEL}</span>
@@ -900,7 +900,7 @@ function Ladder({
                 {RUNG_LEVEL_LABEL[r.level]} · {RUNG_SCOPE_LABEL[r.scope]}
                 {sameRung(autoRung, r) && <span className="text-xs opacity-70"> · {effectiveTag}</span>}
               </span>
-              <span className="font-mono text-xs">{contractsShort(r.contracts)}</span>
+              <span className="tabular-nums text-xs">{contractsShort(r.contracts)}</span>
             </Button>
           );
         })}
@@ -952,7 +952,7 @@ function Family({ line, groupLines, vat }: { line: OurPriceLine; groupLines: Our
                   {member.group === null ? GROUP_OUTSIDE : groupMembership(member.group.lines)}
                 </span>
               </span>
-              <span className="font-mono tabular-nums">{total === null ? DASH : formatMoney(total, "")}</span>
+              <span className="tabular-nums">{total === null ? DASH : formatMoney(total, "")}</span>
             </li>
           );
         })}
@@ -991,7 +991,7 @@ function Contracts({ contracts, vat }: { contracts: OurPriceLineView["contracts"
                 )}
                 {c.ratio !== null && <span className="block text-xs text-warning-text">{ratioNote(c.ratio)}</span>}
               </span>
-              <span className="font-mono tabular-nums">{rate === null ? DASH : formatUnitPrice(rate)}</span>
+              <span className="tabular-nums">{rate === null ? DASH : formatUnitPrice(rate)}</span>
             </li>
           );
         })}

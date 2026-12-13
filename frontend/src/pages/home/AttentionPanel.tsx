@@ -122,7 +122,7 @@ export function AttentionPanel({ data }: { data: DashboardAttention }) {
             <div className="text-sm text-fg">{row.title}</div>
             <div className="mt-0.5 text-xs text-fg-tertiary">{row.detail}</div>
           </div>
-          <span className="font-mono text-lg text-fg">{data[row.key]}</span>
+          <span className="tabular-nums text-lg text-fg">{data[row.key]}</span>
         </div>
       ))}
     </div>

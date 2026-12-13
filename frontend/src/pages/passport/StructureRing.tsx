@@ -330,7 +330,7 @@ export function StructureRing({ passport }: { passport: ProjectPassport }) {
               {slice.shareText && (
                 <span
                   data-testid={`legend-share-${slice.key}`}
-                  className="ml-auto font-mono text-fg-secondary tabular-nums"
+                  className="ml-auto text-fg-secondary tabular-nums"
                 >
                   {slice.shareText}
                 </span>

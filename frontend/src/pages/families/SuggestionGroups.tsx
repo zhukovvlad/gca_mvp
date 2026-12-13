@@ -287,7 +287,7 @@ function GroupCard({ group, unitLabel, defaultOpen, mode, highlightContextId }: 
                 />
                 <div
                   className={cn(
-                    "w-11 flex-none pt-px font-mono text-[13px] tabular-nums",
+                    "w-11 flex-none pt-px text-[13px] tabular-nums",
                     CONFIDENCE_TEXT[group.band]
                   )}
                 >

@@ -91,7 +91,7 @@ function GroupRow({ node, testKey, open, vat, colSpan, onToggle }: GroupRowProps
               </span>
             )}
             <span data-testid={`node-lines-${testKey}`}>{rowsLabel(totals.lines)}</span>
-            <span data-testid={`node-kp-${testKey}`} className="font-mono tabular-nums">
+            <span data-testid={`node-kp-${testKey}`} className="tabular-nums">
               {nodeKpLabel(kp === null ? "—" : formatMoney(kp))}
             </span>
           </span>
