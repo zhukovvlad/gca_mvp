@@ -70,6 +70,8 @@ B.I.ruler = '<svg class="b-i" width="12" height="12" viewBox="0 0 12 12" fill="n
   .tip:hover > .tip-body, .tip:focus-within > .tip-body, .tip.pinned > .tip-body { opacity: 1; }
   .tip.below > .tip-body { bottom: auto; top: calc(100% + 8px); }
   .tip.right > .tip-body { bottom: auto; left: calc(100% + 10px); top: 50%; transform: translateY(-50%); }
+  /* узкий экран: подсказка справа не помещается — встаёт под элемент, от его левого края */
+  @media (max-width: 639px) { .tip > .tip-body { max-width: min(260px, calc(100vw - 48px)); } .tip.right > .tip-body { left: 0; top: calc(100% + 8px); transform: none; } }
 
   /* ---------- шапка ---------- */
   .crumbs-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; min-height: 34px; }
@@ -99,7 +101,7 @@ B.I.ruler = '<svg class="b-i" width="12" height="12" viewBox="0 0 12 12" fill="n
   .caption { flex: 1; min-width: 0; height: 20px; line-height: 20px; font-size: 13px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left: 6px; }
   .caption b { color: var(--text-primary); font-weight: 500; }
   .pop-anchor { position: relative; }
-  .menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 380px; padding: 14px; border-radius: var(--radius-lg); border: 1px solid var(--border-default); background: var(--bg-surface); box-shadow: var(--shadow-modal); display: none; }
+  .menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: min(380px, calc(100vw - 24px)); padding: 14px; border-radius: var(--radius-lg); border: 1px solid var(--border-default); background: var(--bg-surface); box-shadow: var(--shadow-modal); display: none; }
   .menu.open { display: block; }
   .menu h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
   .field { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; }
@@ -452,6 +454,20 @@ B.I.ruler = '<svg class="b-i" width="12" height="12" viewBox="0 0 12 12" fill="n
   .group .mover { min-height: 2.8em; }
   .bl .b-params { margin-top: 2px; }
   @media (max-width: 1100px) { .top { grid-template-columns: 1fr; } .groups { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  /* узкий экран: карточки в одну колонку без прокрутки вбок, переключатель участников прокручивается в себе */
+  @media (max-width: 639px) {
+    .switcher { min-width: 0; max-width: 100%; overflow-x: auto; }
+    .verdict, .compo { padding-left: 16px; padding-right: 16px; min-width: 0; }
+    .v-main { flex-wrap: wrap; gap: 10px 16px; min-height: 0; }
+    .v-big { font-size: 64px; }
+    .groups { grid-template-columns: minmax(0, 1fr); }
+    .v-pair { flex-wrap: wrap; gap: 12px 24px; }
+    .kid { grid-template-columns: minmax(0, 1fr) auto; }
+    .kid .v { grid-column: 2; }
+    .why { padding: 16px; min-width: 0; overflow-x: auto; }
+    /* шапка приложения вне редизайна; в макете на узком экране она лишь прокручивается в себе */
+    .appnav-in { padding: 0 16px; overflow-x: auto; }
+  }
   :root { --dot-other: #BDB9AE; } [data-theme="dark"] { --dot-other: #626670; }
 </style>
 </head>
@@ -521,7 +537,7 @@ const D = {
   participants: ["АО «Вектор Строй»", "АО «Опора»", "ООО «Северстрой»", "ООО «Каскад»"],
   series: ["Росстат, ИПЦ, дек. к дек.", "Фактическая инфляция", "Прогноз Минэкономразвития"],
   targetMonth: "Сентябрь 2026",
-  perSqm: 177243.49, oursMin: 118072.57, oursMax: 118072.57, medianPct: 50.1, wholeMln: 8391.21,
+  perSqm: 177243.49, medianPct: 50.1, wholeMln: 8391.21,
   kpTotalMlrd: 25.14, linesTotal: 2160,
   parts: { compared: [17.27, 68.7, 840], cannot: [4.12, 16.4, 742], ask: [1.91, 7.6, 396], units: [1.38, 5.5, 182], outside: [0.46, 1.8, null] },
   filters: {
@@ -721,7 +737,8 @@ const RARE = [
   ["nobases", "нет баз НДС", "Ни у одного участника база НДС не известна: «Своя ставка» и «Единая» заперты, подсказка HINT_NO_BASES. Итогов у участника нет — как в «база НДС неизвестна»."],
   ["nohist", "нет истории договоров", "В истории нет договоров этого вида работ: шкала только с КП, медианы и процента нет."],
   ["nocls", "нет медианы класса", "Договоры есть, но не класса объекта: точки светлые, медианы и процента нет."],
-  ["below", "КП ниже медианы", "КП ниже медианы класса: процент со знаком минус. Сумма на весь объект — к нижней границе класса, её знак свой (в режиме «50» — плюс)."],
+  ["below", "КП ниже медианы", "КП ниже медианы класса: процент со знаком минус. Сумма на весь объект — к нижней границе класса, её знак свой; здесь КП ниже и самого дешёвого договора класса, поэтому минус и у неё (в режиме «50» — −100,74 млн ₽)."],
+  ["between", "КП между границей и медианой", "КП ниже медианы, но дороже самого дешёвого договора класса: процент с минусом, сумма на весь объект — с плюсом. Включает режим «50»: в режиме «8» у класса один договор, граница и медиана совпадают."],
   ["eqmed", "КП = медиане класса", "КП совпало с медианой класса: «0,0 %» без знака и цвета, «КП на уровне медианы». Сумма на весь объект — к нижней границе, со своим знаком; в режиме «8» она тоже ноль."],
   ["eqmin", "КП = самому дешёвому", "КП совпало с самым дешёвым договором страницы: в ранге «вровень с 1», а не «ниже всех»; на шкале — общая отметка точки и КП."],
   ["nototals", "итогов участника нет", "Итогов нет (totals = null): плитки с прочерками, блок «Почему не с чем сравнить» не строится."],
@@ -766,6 +783,7 @@ function applyState(name) {
   if (name === "nohist") S.hist = "none";
   if (name === "nocls") S.hist = "nocls";
   if (name === "below") S.hist = "below";
+  if (name === "between") { S.hist = "between"; S.many = true; }
   if (name === "eqmed") S.hist = "eqmed";
   if (name === "eqmin") S.hist = "eqmin";
   if (name === "nototals") { S.noTotals = true; S.noPerSqm = "no_estimate"; }
@@ -891,7 +909,16 @@ function render() {
   const at = document.getElementById("allToggle");
   if (at) at.onclick = (e) => { e.stopPropagation(); S.allOpen = !S.allOpen; render(); };
   syncSvc();
+  clampMenus();
   restoreFocus(fk);
+}
+/* открытое меню не выходит за край экрана: сдвигается влево ровно настолько, насколько вылезло */
+function clampMenus() {
+  document.querySelectorAll(".menu.open").forEach((m) => {
+    m.style.left = "0";
+    const r = m.getBoundingClientRect(), over = r.right - (document.documentElement.clientWidth - 12);
+    if (over > 0) m.style.left = -Math.max(0, Math.min(over, r.left - 12)) + "px";
+  });
 }
 
 function header() {
@@ -941,7 +968,7 @@ function prices() {
         (S.noBases ? "" : '<span class="hint">Ставки этапа: 20 %, 22 %.</span>') + '</div>' +
     '</div>';
   const inflMenu =
-    '<div class="menu' + (S.menu === "infl" ? " open" : "") + '" id="menuInfl" role="dialog" aria-label="Поправка на инфляцию" style="width:400px">' +
+    '<div class="menu' + (S.menu === "infl" ? " open" : "") + '" id="menuInfl" role="dialog" aria-label="Поправка на инфляцию" style="width:min(400px, calc(100vw - 24px))">' +
       '<h3>Поправка на инфляцию</h3>' +
       '<div class="field"><span class="lbl">Режим</span><div class="seg" role="group" aria-label="Режим приведения">' +
         '<button type="button" data-adj="0" aria-pressed="' + (!S.adjust) + '">Номинал</button>' +
@@ -1020,9 +1047,10 @@ function medianOf(H) {
   return c.length % 2 ? c[m] : (c[m - 1] + c[m]) / 2;
 }
 function clsMinOf(H) { const c = H.filter((h) => h.cls); return c.length ? Math.min(...c.map((h) => h.v)) : null; }
-/* КП на м²: обычное; «КП ниже медианы»; «КП = медиане класса»; «КП = самому дешёвому договору страницы» */
+/* КП на м²: обычное; «КП ниже медианы»; «КП между нижней границей и медианой»; «КП = медиане класса»; «КП = самому дешёвому договору страницы» */
 function kpSqm() {
   if (S.hist === "below") return 103500.00;
+  if (S.hist === "between") return 115000.00;
   if (S.hist === "eqmed") return medianOf(history());
   if (S.hist === "eqmin") return Math.min(...history().map((h) => h.v));
   return D.perSqm;
@@ -1306,10 +1334,13 @@ function articlesTable() {
   const bars = (a, b) => '<div class="twobar" aria-hidden="true"><div class="half l">' + (b ? '<i class="down-bg" style="width:' + (Math.abs(b) / scale * 100).toFixed(1) + '%"></i>' : "") + '</div><span class="axis"></span><div class="half">' + (a ? '<i class="up-bg" style="width:' + (a / scale * 100).toFixed(1) + '%"></i>' : "") + '</div></div>';
   const fork = (mn, mx) => mn === null ? "—" : mn === mx ? num(mn) : num(mn) + " – " + num(mx);
   const T = D.totals, nt = S.noTotals, W = wholeNow();
+  // вилка класса — из той же истории, что карточка вывода: нижняя граница здесь = база суммы «на весь объект»
+  const clsV = history().filter((x) => x.cls).map((x) => x.v);
+  const clsLo = clsV.length ? Math.min(...clsV) : null, clsHi = clsV.length ? Math.max(...clsV) : null;
   let h = '<table class="arts"><thead><tr>' +
     '<th style="width:26%">Статья</th><th class="r">КП, ₽/м²</th><th class="r">Наши договоры класса, ₽/м²</th><th class="r">Статья целиком</th>' +
     '<th>По строкам: ← ниже · дороже →</th><th class="r">Дороже расценки</th><th class="r">Ниже платили</th><th class="r">Не с чем / разные ед.</th></tr></thead><tbody>';
-  h += '<tr class="total" data-testid="article-total"><td>Итого на м² объекта</td><td class="r num">' + (no ? "—" : num(kpSqm())) + '</td><td class="r num">' + fork(D.oursMin, D.oursMax) + '</td>' +
+  h += '<tr class="total" data-testid="article-total"><td>Итого на м² объекта</td><td class="r num">' + (no ? "—" : num(kpSqm())) + '</td><td class="r num">' + fork(clsLo, clsHi) + '</td>' +
     '<td class="r num ' + (no || W === null ? "" : TONE[signShown(W, 2)]) + '">' + (no || W === null ? "—" : signShown(W, 2) === 0 ? "0" : smln(W)) + '</td><td></td>' +
     '<td class="r num up">' + (nt ? "—" : smln(T.above)) + '</td><td class="r num down">' + (nt ? "—" : smln(T.below)) + '</td><td class="r num">' + (nt ? "—" : mln(T.none) + '<span class="warnc">⚠ ' + T.mismatch + '</span>') + '</td></tr>';
   D.articles.forEach((a) => {
@@ -1559,7 +1590,12 @@ function openWhy(scroll) {
   if (scroll && el && el.getBoundingClientRect().top > innerHeight * 0.6) requestAnimationFrame(scrollToWhy);
 }
 function closeWhy() {
-  const done = () => { S.filter = "all"; S.reason = null; S.highlight = false; render(); };
+  // «Свернуть» исчезает вместе с разбором — фокус возвращается на кнопку, которая разбор раскрывает
+  const done = () => {
+    const back = document.activeElement && document.activeElement.closest && document.activeElement.closest("#whyWrap");
+    S.filter = "all"; S.reason = null; S.highlight = false; render();
+    if (back) { const w = document.querySelector("[data-why]"); if (w) w.focus(); }
+  };
   const el = document.getElementById("whyWrap");
   if (!el || reduced()) return done();
   el.classList.remove("opening"); el.classList.add("closing"); el.addEventListener("animationend", (e) => { if (e.target === el) done(); }, { once: true });
@@ -1598,7 +1634,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.menu) 
 /* служебная полоса */
 document.body.insertAdjacentHTML("beforeend", '<div class="ctip" id="ctip"></div>');
 document.querySelectorAll("[data-many]").forEach((b) => b.onclick = () => { S.many = b.dataset.many === "1"; render(); });
-let rsz; addEventListener("resize", () => { clearTimeout(rsz); rsz = setTimeout(drawScale, 60); });
+let rsz; addEventListener("resize", () => { clearTimeout(rsz); rsz = setTimeout(() => { drawScale(); clampMenus(); }, 60); });
 const sv = document.getElementById("svcStates");
 STATES.forEach(([k, t]) => { const b = document.createElement("button"); b.type = "button"; b.dataset.state = k; b.textContent = t; b.onclick = () => applyState(k); sv.appendChild(b); });
 RARE.forEach(([k, t]) => { const b = document.createElement("button"); b.type = "button"; b.dataset.state = k; b.textContent = t; b.onclick = () => applyState(k); document.getElementById("svcRare").appendChild(b); });

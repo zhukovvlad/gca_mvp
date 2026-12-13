@@ -62,6 +62,14 @@
   .sheet { width: 100%; flex: 1 1 auto; border-left: 0; }
 }
 .tscroll { overflow-x: auto; }
+/* Панель закрыта: затемнения нет, видна строка, открывшая панель, — фокус возвращается на неё */
+.scrim .opener { display: none; }
+.stage.closed .sheet { display: none; }
+.stage.closed .scrim { display: block; min-height: calc(100vh - 46px); }
+.stage.closed .scrim::after { display: none; }
+.stage.closed .scrim .opener { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.stage.closed .scrim .opener:hover { background: var(--bg-surface-hover); }
+.stage.closed .scrim .opener:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 .tscroll table.params { min-width: 520px; }
 
 /* ---------- общие элементы панели ---------- */
@@ -417,7 +425,7 @@ button.strat-choose { background: none; border: 0; padding: 0; font-size: 12.5px
 
 <div class="stage">
   <div class="scrim" aria-hidden="true">
-    <div class="ghost"><i class="h1"></i><i style="width:38%"></i><i class="card"></i><i class="row"></i><i class="row"></i><i class="row"></i><i class="row"></i><i class="row"></i></div>
+    <div class="ghost"><i class="h1"></i><i style="width:38%"></i><i class="card"></i><i class="row"></i><button type="button" class="opener" id="opener" tabindex="-1">Строка КП, открывшая панель — Enter откроет её снова</button><i class="row"></i><i class="row"></i><i class="row"></i></div>
   </div>
   <aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"></aside>
 </div>
@@ -1517,10 +1525,30 @@ function syncStick() {
   st.classList.toggle("stuck", hd.getBoundingClientRect().bottom < st.getBoundingClientRect().bottom + 8);
 }
 sheet.addEventListener("scroll", syncStick, { passive: true });
+/* Закрытие панели: «Закрыть» или Esc; фокус возвращается к строке, которая её открыла.
+   Повторное открытие — с той строки; фокус встаёт на «Закрыть», как в Sheet. */
+const stage = document.querySelector(".stage"), scrim = document.querySelector(".scrim"), opener = document.getElementById("opener");
+function closePanel() {
+  stage.classList.add("closed"); scrim.removeAttribute("aria-hidden"); opener.tabIndex = 0; opener.focus();
+}
+function openPanel() {
+  stage.classList.remove("closed"); scrim.setAttribute("aria-hidden", "true"); opener.tabIndex = -1;
+  draw(); const c = sheet.querySelector(".close"); if (c) c.focus();
+}
+opener.addEventListener("click", openPanel);
+/* Esc: сначала закрывает открытое меню «⋯» (фокус — на его кнопку), следующим нажатием — панель */
+sheet.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const menu = sheet.querySelector(".menu");
+  if (!menu) return closePanel();
+  const trg = menu.parentElement.querySelector("[data-menu]");
+  menu.remove(); if (trg) { trg.setAttribute("aria-expanded", "false"); trg.focus(); }
+});
 window.addEventListener("scroll", syncStick, { passive: true });
 [stateSeg, rareSeg].forEach(seg => seg.addEventListener("click", (e) => {
   const b = e.target.closest("[data-state]"); if (!b) return;
-  cur = b.dataset.state; draw();
+  cur = b.dataset.state;
+  if (stage.classList.contains("closed")) openPanel(); else draw();
 }));
 document.getElementById("theme-seg").addEventListener("click", (e) => {
   const b = e.target.closest("[data-theme-set]"); if (!b) return;
@@ -1530,6 +1558,7 @@ document.getElementById("theme-seg").addEventListener("click", (e) => {
 });
 /* мелкая жизнь внутри панели: «ещё N», меню «⋯», переключатели */
 sheet.addEventListener("click", (e) => {
+  if (e.target.closest(".close")) { closePanel(); return; }
   const more = e.target.closest("[data-more-toggle]");
   if (more) {
     const items = sheet.querySelectorAll("[data-more]");
