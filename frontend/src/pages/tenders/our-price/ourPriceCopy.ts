@@ -285,10 +285,106 @@ export const FILTER_HINT: Partial<Record<Exclude<OfferFilter, "all">, string>> =
 export const PER_SQM_TILE_LABEL = "КП на м² объекта";
 export const PER_SQM_UNIT = "₽/м²";
 
-export const STRIP_TITLE = "Цена на м² объекта против наших договоров, ₽";
-export const STRIP_LEGEND_CLASS = "тёмные — договоры класса объекта";
-export const STRIP_LEGEND_OTHER = "светлые — другие классы";
-export const STRIP_THIS_OFFER = "это КП";
+/** Карточка вывода страницы участника (макет page.html: `verdict()`, `drawScale()`, `allContracts()`). */
+const NBSP = "\u00A0";
+export const VERDICT_LABEL = "Вывод";
+export function verdictLead(rateClass: string): string {
+  return `КП на м² объекта против наших договоров класса «${rateClass}»`;
+}
+export const VERDICT_KP_WORD = "КП на м² объекта";
+export const VERDICT_NO_HISTORY = "в истории нет договоров этого вида работ";
+export const VERDICT_NO_CLASS = "у класса объекта нет договоров — медианы нет";
+export const VERDICT_NO_PCT = "процент к медиане не считается: медиана наших договоров класса не больше нуля";
+export const VERDICT_ABOVE = "КП дороже";
+export const VERDICT_BELOW = "КП ниже";
+export const VERDICT_LEVEL = "КП на уровне медианы";
+export function verdictMedianBase(median: string): string {
+  return `к медиане наших договоров класса · ${median}${NBSP}${PER_SQM_UNIT}`;
+}
+export const VERDICT_PAIR_KP = "КП";
+export const VERDICT_PAIR_ONE = "Наш договор класса";
+export const VERDICT_PAIR_MEDIAN = "Наши договоры класса, медиана";
+
+export const NOTE_NO_PER_SQM =
+  "На весь объект — не посчитать, пока у КП нет цены за м². Наши договоры видны на шкале для ориентира.";
+export const NOTE_WHOLE_LEAD = "На весь объект это";
+export const NOTE_NO_MEDIAN = "К медиане класса не с чем сравнить — процент и сумма на весь объект не считаются.";
+export const NOTE_WHOLE_UNAVAILABLE = "На весь объект — не посчитать.";
+/** Хвост «самому дешёвому из них, N ₽/м²» опускается при одном договоре класса (дизайн §4.3). */
+export function noteWholeBase(lowest: string | null, oneContract: boolean): string {
+  const base = "к нижней границе наших договоров класса";
+  if (oneContract || lowest === null) return base;
+  return `${base} — самому дешёвому из них, ${lowest}${NBSP}${PER_SQM_UNIT}`;
+}
+export function noteWholeZero(lowest: string | null, oneContract: boolean): string {
+  const tail = oneContract || lowest === null ? "" : ` — самым дешёвым из них, ${lowest}${NBSP}${PER_SQM_UNIT}`;
+  return `На весь объект КП вровень с нижней границей наших договоров класса${tail}: разница 0${NBSP}₽.`;
+}
+export function noteOneContract(title: string, year: number): string {
+  return `В классе один договор — ${title}, ${year}: и медиана, и нижняя граница — одна точка.`;
+}
+
+export const SCALE_LABEL = "Шкала цены за м²: КП среди наших договоров";
+export const SCALE_TITLE = "Наши договоры этого вида работ, ₽ за м²";
+export const SCALE_LEGEND_CLASS = "класс объекта";
+export const SCALE_LEGEND_OTHER = "другие классы";
+export const SCALE_FLAG_KP = "Это КП";
+export const SCALE_FLAG_MEDIAN = "медиана класса";
+export const SCALE_FLAG_ONE = "наш договор класса";
+export const SCALE_TIP_CLASS = "класс объекта";
+export function scaleFlagEqual(n: number): string {
+  return `вровень с ${n} ${pluralForm(n, "договором", "договорами", "договорами")}`;
+}
+export function scaleTick(value: number): string {
+  return value >= 1000 ? `${String(value / 1000).replace(".", ",")}${NBSP}тыс` : String(value);
+}
+
+export const RANK_NONE = "Наших договоров этого вида работ в истории нет";
+export const RANK_TOGGLE = "Все договоры по цене за м²";
+export function contractsOfKind(n: number): string {
+  return `наших ${pluralForm(n, "договора", "договоров", "договоров")} этого вида работ`;
+}
+export const RANK_NO_KP = "Наших договоров этого вида работ:";
+
+export const ALL_TITLE = "Наши договоры по цене за м²";
+export function allCount(n: number): string {
+  return `${n} ${pluralForm(n, "договор", "договора", "договоров")} этого вида работ · КП на своём месте`;
+}
+export const ALL_COLUMNS = { object: "Объект", year: "Год", rateClass: "Класс", price: PER_SQM_UNIT };
+export function allMeRow(contractor: string): string {
+  return `Это КП · ${contractor}`;
+}
+
+/** «Параметры цен» пилюлями (макет: `prices()`). */
+export const PILL_VAT: Record<"own" | "net", string> = { own: "НДС: своя ставка", net: "Без НДС" };
+export function pillVatSingle(rate: string | null): string {
+  return rate === null ? "НДС: единая ставка" : `НДС: единая ${rateText(rate)}${NBSP}%`;
+}
+export const PILL_INFL_REFUSED_KEY = "Приведение";
+export const PILL_INFL_REFUSED = "не выполнено";
+export const PILL_INFL_NOMINAL = "Номинал";
+export const PILL_INFL_NOMINAL_TAIL = "· без приведения";
+const MONTH_DATIVE = [
+  "январю",
+  "февралю",
+  "марту",
+  "апрелю",
+  "маю",
+  "июню",
+  "июлю",
+  "августу",
+  "сентябрю",
+  "октябрю",
+  "ноябрю",
+  "декабрю",
+];
+/** «2026-03» → «Приведено к марту 2026»; месяц не разобран — просто «Приведено». */
+export function pillInflAdjusted(targetMonth: string | null | undefined): string {
+  const parsed = /^(\d{4})-(0[1-9]|1[0-2])/.exec(targetMonth ?? "");
+  return parsed === null ? "Приведено" : `Приведено к ${MONTH_DATIVE[Number(parsed[2]) - 1]} ${parsed[1]}`;
+}
+export const PILL_VAT_LABEL = "НДС";
+export const PILL_INFL_LABEL = "Поправка на инфляцию";
 
 export const OFFER_ARTICLES_TITLE = "Статьи: где дороже и где ниже";
 export const OFFER_COLUMN = {
@@ -1410,3 +1506,21 @@ export const BREAKDOWN_COPY = {
     "no_history:excluded": "аналоги исключены вручную — вернуть их можно в панели строки",
   } satisfies Record<ReasonKey, string>,
 } as const;
+
+/** Метки цели (макет badges.js: `MARK`) и положения цены (`POS`). */
+export const TARGET_MARK_LABEL: Record<"lowest" | "freshest" | "contractor" | "target" | "pinned", string> = {
+  lowest: "самая низкая",
+  freshest: "самая свежая",
+  contractor: "с этим подрядчиком",
+  target: "цель",
+  pinned: "выбранный аналог",
+};
+export const POSITION_MARK_LABEL: Record<"above" | "inside" | "below", string> = {
+  above: "выше всего, что платили",
+  inside: "в нашей вилке",
+  below: "ниже всего, что платили",
+};
+export const FAMILY_LABEL_TITLE = "Семья каталога";
+export function paramsMoreLabel(n: number): string {
+  return `ещё ${n}`;
+}

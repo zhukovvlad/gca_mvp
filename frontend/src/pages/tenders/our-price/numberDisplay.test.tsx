@@ -127,7 +127,7 @@ describe("разбор участника: числа с длинной дроб
       }
     );
     await screen.findByTestId("line-5001");
-    expect(text("tile-per_sqm")).toContain(perSqm);
+    expect(text("verdict-kp")).toContain(perSqm);
     expect(text("kp-5001")).toBe(`${kp}₽/м2`);
     expect(text("fork-5001")).toBe(fork);
     expect(text("ours-5001")).toContain(ours);

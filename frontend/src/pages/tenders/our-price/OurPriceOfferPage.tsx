@@ -13,6 +13,7 @@ import { apiErrorDetail, useOurPriceOffer, useTender } from "@/services/queries"
 import type { OurPriceOffer } from "@/types/domain";
 import { qk } from "@/services/queryKeys";
 
+import { AllContractsTable } from "./AllContractsTable";
 import { CatalogProgressAlert } from "./CatalogProgressAlert";
 import { InflationRefusalSection } from "./InflationRefusalSection";
 import { LineSheet } from "./LineSheet";
@@ -46,12 +47,12 @@ import {
   useTenderPriceUrl,
   vatViewOf,
 } from "./ourPriceScreen";
-import { PerSqmStrip } from "./PerSqmStrip";
 import { RecalcOverlay } from "./RecalcOverlay";
+import { VerdictCard } from "./VerdictCard";
 
 /**
  * Разбор участника «Против нашей цены» (спека 4а §2.14): путь и переключатель
- * участников, плитки-фильтры, полоса ₽/м², статьи с раскрытием по строкам. Состояние —
+ * участников, карточка вывода с шкалой ₽/м², плитки-фильтры, статьи с раскрытием по строкам. Состояние —
  * в адресе: `vat_mode`, `single_rate`, `series`, `inflation=adjust` (как на экране этапа,
  * спека tender-controls §3.1), `?article=` — статья,
  * раскрытая при входе, и `?line=` — открытая панель строки (без `?article=` при входе
@@ -80,6 +81,7 @@ export default function OurPriceOfferPage() {
   const { frame, failure, refusalCode } = screen;
 
   const [filter, setFilter] = useState<OfferFilter>("all");
+  const [allOpen, setAllOpen] = useState(false);
   const [, setSearchParams] = useSearchParams();
   const lineParam = parseId(searchParams.get("line"));
   // Строка, с которой экран открыли: от неё зависит статья, раскрытая при входе; клики по строкам её не меняют.
@@ -90,6 +92,7 @@ export default function OurPriceOfferPage() {
   if (stateOfOffer !== offerId) {
     setStateOfOffer(offerId);
     setFilter("all");
+    setAllOpen(false);
     setEntryLine(lineParam);
   }
 
@@ -169,38 +172,51 @@ export default function OurPriceOfferPage() {
       data-open-line={openLine ?? undefined}
       className="container-wide space-y-4 py-8"
     >
-      <Breadcrumbs
-        items={[
-          { label: BREADCRUMB_TENDERS, to: "/tenders" },
-          { label: tender.title, to: `/tenders/${tender.id}` },
-          { label: offerCrumbStage(round.stage_no), to: stageHref },
-          { label: participant.contractor.title },
-        ]}
-      />
-      {switcher.length > 1 && (
-        <div data-testid="participant-switcher" className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-fg-secondary">{OFFER_SWITCHER_LABEL}</span>
-          {switcher.map((item) =>
-            item.offerId === offerId ? (
-              <Button key={item.offerId} type="button" size="sm" aria-current="true">
-                {item.title}
-              </Button>
-            ) : (
-              <Link
-                key={item.offerId}
-                to={offerHref(item.offerId)}
-                className={buttonVariants({ variant: "outline", size: "sm" })}
-              >
-                {item.title}
-              </Link>
-            )
-          )}
-        </div>
-      )}
+      <div className="flex min-h-[34px] flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+        <Breadcrumbs
+          items={[
+            { label: BREADCRUMB_TENDERS, to: "/tenders" },
+            { label: tender.title, to: `/tenders/${tender.id}` },
+            { label: offerCrumbStage(round.stage_no), to: stageHref },
+            { label: participant.contractor.title },
+          ]}
+        />
+        {switcher.length > 1 && (
+          <div
+            data-testid="participant-switcher"
+            className="flex max-w-full min-w-0 items-center gap-x-3 gap-y-2 overflow-x-auto text-xs text-fg-secondary"
+          >
+            <span className="shrink-0">{OFFER_SWITCHER_LABEL}</span>
+            <div className="inline-flex shrink-0 gap-0.5 rounded-md border border-border-subtle bg-surface-sunken p-[3px]">
+              {switcher.map((item) => {
+                const seg = "rounded-[6px] px-2.5 py-1 text-xs leading-[18px] font-medium whitespace-nowrap";
+                return item.offerId === offerId ? (
+                  <button
+                    key={item.offerId}
+                    type="button"
+                    aria-current="true"
+                    className={`${seg} bg-surface text-fg shadow-[0_0_0_1px_var(--border-default)]`}
+                  >
+                    {item.title}
+                  </button>
+                ) : (
+                  <Link
+                    key={item.offerId}
+                    to={offerHref(item.offerId)}
+                    className={`${seg} text-fg-secondary hover:bg-surface-hover hover:text-fg`}
+                  >
+                    {item.title}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
       <div data-testid="round-header" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="font-serif text-3xl font-medium tracking-tight text-fg">
+            <h1 className="font-serif text-[40px] leading-[1.1] font-medium tracking-[-0.005em] text-fg">
               {offerTitle(participant.contractor.title)}
             </h1>
             <p className="mt-1 text-sm text-fg-secondary">{subtitle}</p>
@@ -222,6 +238,9 @@ export default function OurPriceOfferPage() {
           )}
         </div>
         <PriceControls
+          variant="menus"
+          inflationRefused={shown.refused}
+          adjustedMonth={shown.inflation?.target_month ?? null}
           position={screen.position}
           rateOptions={data.vat_options.rates}
           unavailable={frame.unavailable}
@@ -259,7 +278,8 @@ export default function OurPriceOfferPage() {
 
       <RecalcOverlay active={screen.recalculating} label={RECALC_LABEL}>
         <div className="space-y-4">
-          <OfferTiles offer={data} vat={view} filter={filter} onFilter={setFilter} />
+          <VerdictCard offer={data} vat={view} allOpen={allOpen} onToggleAll={() => setAllOpen((open) => !open)} />
+          <OfferTiles offer={data} vat={view} filter={filter} onFilter={setFilter} withPerSqm={false} />
           {filter === "not_comparable" && participant.totals !== null && (
             <NotComparableBreakdown
               key={`${offerId}:${filter}`}
@@ -269,7 +289,7 @@ export default function OurPriceOfferPage() {
               onOpenLine={setOpenLine}
             />
           )}
-          <PerSqmStrip offer={data} vat={view} />
+          {allOpen && <AllContractsTable offer={data} vat={view} />}
           <OfferArticlesTable
             key={`${offerId}:${searchParams.get("article") ?? ""}`}
             offer={data}

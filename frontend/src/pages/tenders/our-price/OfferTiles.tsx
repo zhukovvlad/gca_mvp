@@ -25,6 +25,8 @@ export interface OfferTilesProps {
   vat: VatView;
   filter: OfferFilter;
   onFilter: (f: OfferFilter) => void;
+  /** Плитка «КП на м²» — на странице участника её место заняла карточка вывода (`VerdictCard`). */
+  withPerSqm?: boolean;
 }
 
 type FilterTile = Exclude<OfferFilter, "all">;
@@ -48,7 +50,7 @@ const TONE_CLASS: Partial<Record<FilterTile, string>> = {
  * фильтр, поэтому оно всегда равно числу строк под фильтром. Повторный щелчок по
  * нажатой плитке и «Все строки» снимают фильтр.
  */
-export function OfferTiles({ offer, vat, filter, onFilter }: OfferTilesProps) {
+export function OfferTiles({ offer, vat, filter, onFilter, withPerSqm = true }: OfferTilesProps) {
   const participant = offer.participants[0];
   const totals = participant.totals;
   const perSqm = pick(participant.per_sqm, vat);
@@ -82,30 +84,37 @@ export function OfferTiles({ offer, vat, filter, onFilter }: OfferTilesProps) {
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-[minmax(0,1.3fr)_repeat(5,minmax(0,1fr))]">
-        <Card size="sm" data-testid="tile-per_sqm" className="col-span-2 lg:col-span-1">
-          <CardContent className="space-y-1 text-sm">
-            <p className="text-xs text-fg-secondary">{PER_SQM_TILE_LABEL}</p>
-            {perSqm === null ? (
-              <p className="text-fg-secondary">{reason === null ? "—" : EMPTY_REASON_LABEL[reason]}</p>
-            ) : (
-              <p>
-                <span className="text-xl tabular-nums">{formatMoney(perSqm, "")}</span>
-                <span className="text-xs text-fg-secondary"> {PER_SQM_UNIT}</span>
-                {participant.class_median_pct !== null && (
-                  <span
-                    className={cn(
-                      "ml-2 tabular-nums text-xs",
-                      participant.class_median_pct.startsWith("-") ? "text-delta-down" : "text-delta-up"
-                    )}
-                  >
-                    {medianCaption(participant.class_median_pct)}
-                  </span>
-                )}
-              </p>
-            )}
-          </CardContent>
-        </Card>
+      <div
+        className={cn(
+          "grid grid-cols-2 gap-3",
+          withPerSqm ? "lg:grid-cols-[minmax(0,1.3fr)_repeat(5,minmax(0,1fr))]" : "lg:grid-cols-5"
+        )}
+      >
+        {withPerSqm && (
+          <Card size="sm" data-testid="tile-per_sqm" className="col-span-2 lg:col-span-1">
+            <CardContent className="space-y-1 text-sm">
+              <p className="text-xs text-fg-secondary">{PER_SQM_TILE_LABEL}</p>
+              {perSqm === null ? (
+                <p className="text-fg-secondary">{reason === null ? "—" : EMPTY_REASON_LABEL[reason]}</p>
+              ) : (
+                <p>
+                  <span className="text-xl tabular-nums">{formatMoney(perSqm, "")}</span>
+                  <span className="text-xs text-fg-secondary"> {PER_SQM_UNIT}</span>
+                  {participant.class_median_pct !== null && (
+                    <span
+                      className={cn(
+                        "ml-2 tabular-nums text-xs",
+                        participant.class_median_pct.startsWith("-") ? "text-delta-down" : "text-delta-up"
+                      )}
+                    >
+                      {medianCaption(participant.class_median_pct)}
+                    </span>
+                  )}
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        )}
         {FILTER_TILES.map((key) => {
           const pressed = filter === key;
           const n = count(key);

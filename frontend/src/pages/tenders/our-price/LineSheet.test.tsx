@@ -813,7 +813,7 @@ describe("в составе страницы разбора", () => {
 
   it("щелчок по строке открывает панель этой строки; закрытие снимает её", async () => {
     renderPage();
-    await screen.findByTestId("tile-per_sqm");
+    await screen.findByTestId("verdict-card");
     fireEvent.click(screen.getByTestId(`line-${OUR_PRICE_LINE_ID}`));
     await screen.findByTestId("line-sheet");
     expect(new URL(requestsOf("line")[0].url).pathname).toContain(`/lines/${OUR_PRICE_LINE_ID}`);
@@ -824,8 +824,8 @@ describe("в составе страницы разбора", () => {
 
   it("предпросмотр ступени не меняет цифры страницы разбора и не повторяет её запрос", async () => {
     renderPage();
-    await screen.findByTestId("tile-per_sqm");
-    const tiles = ["tile-per_sqm", "tile-above_lowest", "tile-below_lowest"].map((id) => screen.getByTestId(id).textContent);
+    await screen.findByTestId("verdict-card");
+    const tiles = ["verdict-card", "tile-above_lowest", "tile-below_lowest"].map((id) => screen.getByTestId(id).textContent);
     const toOurs = screen.getByTestId(`to-ours-${OUR_PRICE_LINE_ID}`).textContent;
     const offerCalls = requestsOf("offer").length;
 
@@ -837,14 +837,14 @@ describe("в составе страницы разбора", () => {
 
     const preview = requestsOf("line").map((r) => new URL(r.url).searchParams.get("level"));
     expect(preview).toContain("f");
-    expect(["tile-per_sqm", "tile-above_lowest", "tile-below_lowest"].map((id) => screen.getByTestId(id).textContent)).toEqual(tiles);
+    expect(["verdict-card", "tile-above_lowest", "tile-below_lowest"].map((id) => screen.getByTestId(id).textContent)).toEqual(tiles);
     expect(screen.getByTestId(`to-ours-${OUR_PRICE_LINE_ID}`).textContent).toBe(toOurs);
     expect(requestsOf("offer")).toHaveLength(offerCalls);
   });
 
   it("с рядом ИПЦ панель запрашивается за тем же рядом", async () => {
     renderPage("?inflation=3&article=11");
-    await screen.findByTestId("tile-per_sqm");
+    await screen.findByTestId("verdict-card");
     fireEvent.click(screen.getByTestId(`line-${OUR_PRICE_LINE_ID}`));
     await screen.findByTestId("sheet-prices");
     expect(requestsOf("line").map((r) => new URL(r.url).searchParams.get("inflation_series_id"))).toEqual(["3"]);
@@ -857,7 +857,7 @@ describe("в составе страницы разбора", () => {
       analogs: [ourPriceAnalogFixture({ analog_id: 8001, contract_id: 14 })],
     }));
     renderPage("?vat_mode=single&single_rate=20&series=1&inflation=adjust&article=11");
-    await screen.findByTestId("tile-per_sqm");
+    await screen.findByTestId("verdict-card");
     fireEvent.click(screen.getByTestId(`line-${OUR_PRICE_LINE_ID}`));
     const analog = await screen.findByTestId("analog-8001");
     expect(asked.length).toBeGreaterThan(0);
@@ -881,7 +881,7 @@ describe("в составе страницы разбора", () => {
       analogs: [ourPriceAnalogFixture({ analog_id: 8001, contract_id: 14 })],
     }));
     renderPage("?vat_mode=net&single_rate=20&article=11");
-    await screen.findByTestId("tile-per_sqm");
+    await screen.findByTestId("verdict-card");
     fireEvent.click(screen.getByTestId(`line-${OUR_PRICE_LINE_ID}`));
     const analog = await screen.findByTestId("analog-8001");
     const params = new URL(
@@ -897,7 +897,7 @@ describe("в составе страницы разбора", () => {
   it("при отказе ИПЦ панель получает свой отказ и сама откатывается на номинал: запрос с рядом, затем без него", async () => {
     handlerState.ourPriceRefusal = "amendment_date_missing";
     renderPage("?inflation=3&article=11");
-    await screen.findByTestId("tile-per_sqm");
+    await screen.findByTestId("verdict-card");
     fireEvent.click(screen.getByTestId(`line-${OUR_PRICE_LINE_ID}`));
     expect(await screen.findByTestId("sheet-prices")).toBeInTheDocument();
     expect(screen.queryByText(SHEET_ERROR_LABEL)).not.toBeInTheDocument();
@@ -908,7 +908,7 @@ describe("в составе страницы разбора", () => {
 
   it("вид НДС и ставка участника доходят до панели: «с НДС» — цифры и подпись в ставке КП", async () => {
     renderPage("?vat=shown&article=11");
-    await screen.findByTestId("tile-per_sqm");
+    await screen.findByTestId("verdict-card");
     fireEvent.click(screen.getByTestId(`line-${OUR_PRICE_LINE_ID}`));
     expect(await screen.findByTestId("sheet-prices")).toHaveTextContent("(договоры — по ставке КП)");
     expect(screen.getByTestId("sheet-kp-price")).toHaveTextContent("1 464,00");
@@ -1203,7 +1203,7 @@ describe("LineSheet: подпись «ждёт решения администр
       </Routes>,
       { initialRoute: `${ROUTE}?article=11`, initialUser: { id: 1, email: "u@example.com", role } }
     );
-    await screen.findByTestId("tile-per_sqm");
+    await screen.findByTestId("verdict-card");
     fireEvent.click(screen.getByTestId(`line-${OUR_PRICE_LINE_ID}`));
 
     const state = await screen.findByTestId("sheet-state");

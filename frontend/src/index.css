@@ -115,6 +115,7 @@
   --delta-down-bar:  #5A8AB5;
   --delta-down-soft: #E4EEF6;
   --track:           #EFEEE6;
+  --dot-other:       #BDB9AE;
 }
 
 [data-theme="dark"] {
@@ -204,6 +205,7 @@
   --delta-down-bar:  #6E9CC4;
   --delta-down-soft: #26313C;
   --track:           #2A2D33;
+  --dot-other:       #626670;
 
 }
 
@@ -294,6 +296,7 @@
   --color-delta-down-bar: var(--delta-down-bar);
   --color-delta-down-soft: var(--delta-down-soft);
   --color-track: var(--track);
+  --color-dot-other: var(--dot-other);
   --color-object-data: var(--object-data);
   --color-object-data-soft: var(--object-data-soft);
   --color-suspect-twin: var(--suspect-twin);
