@@ -56,6 +56,13 @@
   box-shadow: var(--shadow-modal);
 }
 .full .sheet { max-height: none; position: relative; }
+/* Узкий экран: панель — во всю ширину, как Sheet (w-full, sm:max-w-[680px]); широкие таблицы прокручиваются в себе */
+@media (max-width: 639px) {
+  .scrim { display: none; }
+  .sheet { width: 100%; flex: 1 1 auto; border-left: 0; }
+}
+.tscroll { overflow-x: auto; }
+.tscroll table.params { min-width: 520px; }
 
 /* ---------- общие элементы панели ---------- */
 .sheet h3, .sheet h4, .sheet p { margin: 0; }
@@ -164,6 +171,8 @@ label.lbl { font-size: 13px; font-weight: 500; color: var(--text-primary); }
 .verdict.up { background: var(--delta-up-soft); border-color: color-mix(in srgb, var(--delta-up) 28%, transparent); }
 .verdict.down { background: var(--delta-down-soft); border-color: color-mix(in srgb, var(--delta-down) 28%, transparent); }
 .verdict.neutral { background: var(--bg-surface-sunken); border-color: var(--border-default); }
+/* КП совпало с ценой, до копейки: «0,0 %» без знака и цвета разницы */
+.verdict.eq { background: var(--bg-surface-sunken); border-color: var(--border-default); }
 .v-main { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .v-pct { font-size: 34px; line-height: 1.05; font-weight: 650; letter-spacing: -0.02em; }
 .verdict.up .v-pct { color: var(--delta-up); }
@@ -245,6 +254,7 @@ table.params td.out .changed .was { color: var(--text-tertiary); font-size: 12px
 .scale .dot.freshest { background: var(--mark-freshest); }
 .scale .dot.contractor { background: var(--mark-contractor); }
 .scale .dot.target { box-shadow: 0 0 0 2px var(--action-primary); }
+.scale .dot.same { box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--text-primary); }
 .scale .kp { position: absolute; top: 24px; width: 4px; height: 38px; margin-left: -2px; border-radius: 2px; background: var(--text-primary); }
 .scale .kp.up { background: var(--delta-up-bar); }
 .scale .kp.down { background: var(--delta-down-bar); }
@@ -262,6 +272,7 @@ table.params td.out .changed .was { color: var(--text-tertiary); font-size: 12px
 .legend i.contractor { background: var(--mark-contractor); }
 .legend i.kp { width: 3px; height: 12px; border-radius: 1px; vertical-align: -2px; background: var(--delta-up-bar); }
 .legend i.kp.down { background: var(--delta-down-bar); }
+.legend i.kp.eq { background: var(--text-primary); }
 .legend i.med { width: 2px; height: 12px; border-radius: 1px; vertical-align: -2px; }
 .rungline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; }
 
@@ -438,6 +449,7 @@ const RARE_STATES = [
   ["search-empty", "Поиск: ничего"],
   ["search-trunc", "Поиск: первые 50"],
   ["sheet-error", "Не удалось открыть строку"],
+  ["scale-equal", "Один аналог = КП"],
 ];
 
 const ART_KP = [
@@ -574,6 +586,22 @@ S["rule-preview"] = Object.assign({}, workBase, {
   ],
   analogs: [["a1", ["lowest", "freshest"], true], ["a3", ["contractor"]], ["a4", []], ["a5", []], ["a7", []]],
   analogsFirst: 5, analogsTotal: 5,
+  excluded: null,
+});
+
+/* Один аналог, и его цена равна КП: шкала не делит на ноль, точка и КП — общей отметкой, вывод нейтральный. */
+S["scale-equal"] = Object.assign({}, workBase, {
+  admin: true,
+  verdict: { dir: "eq", pct: "0,0 %", text: "КП на уровне нашей самой низкой цены", total: "0,00 ₽", volume: "182,30 м³", unitDiff: "0,00 ₽", position: "в нашей вилке" },
+  figs: [["Цена КП", "63 442,53", "₽/м³"], ["Самая низкая (справкой)", "63 442,53", "₽/м³"], ["Объём", "182,30", "м³"]],
+  rung: { label: "тот же вариант", count: "1 аналог в 1 договоре", zone: "надземная часть" },
+  scale: { dir: "eq", kp: 63442.53, kpText: "63 442,53", raw: [[63442.53, "lowest", true]], min: [63442.53, "63 442,53", "самая низкая"], max: [63442.53, "63 442,53", "верх вилки"], median: [63442.53, "медиана"] },
+  notes: [],
+  cards: [
+    { kind: "lowest", label: "самая низкая", price: "63 442,53", where: "Башня Восход · дог. Д-2026-11408 · 06.2026", diff: "КП вровень · 0,00 ₽", dir: "eq", sel: true, foot: "цель · авто" },
+  ],
+  analogs: [["a1", ["lowest", "freshest"], true]],
+  analogsFirst: 5, analogsTotal: 1,
   excluded: null,
 });
 
@@ -967,10 +995,12 @@ function where(s) {
 function zoneBlock(s) {
   const z = s.zone;
   if (z.noChain) return `<p class="zone undecided small" style="color:var(--warning-text)">Зона места · не определена — строка стоит вне разделов сметы, зону назначить некуда</p>`;
-  const stale = s.admin && z.stale
+  // В режиме «Своё правило» зона видна, но правки нет — как у не-админа (LineSheet: canAct = canEdit && !ruleMode).
+  const canAct = s.admin && !s.preview;
+  const stale = canAct && z.stale
     ? `<div class="row"><p class="small" style="color:var(--warning-text);flex:1 1 280px">Панель не обновилась: зона на экране может быть устаревшей. Обновите панель, прежде чем менять зону.</p><button type="button" class="btn sm">Обновить</button></div>` : "";
   const zones = ["Подземная", "Надземная", "Территория", "Весь объект"];
-  const controls = s.admin
+  const controls = canAct
     ? `<div class="row"><span class="tg" role="group" aria-label="Зона цепочки">${zones.map(n => `<button type="button" aria-pressed="${n === z.pressed}">${n}</button>`).join("")}</span>
        <a href="#" class="small" style="color:var(--info-text)">открыть в очереди «Зоны» →</a></div>`
     : `<p class="xs tert">Зону раздела меняет администратор.</p>`;
@@ -1053,11 +1083,11 @@ function params(s) {
   const hasPath = s.params.some(p => p.src === "из разделов смет");
   return `<section class="sec">
     <div class="sec-h"><h3>Параметры при подборе</h3></div>
-    <table class="params">
+    <div class="tscroll"><table class="params">
       <colgroup><col style="width:37%"><col style="width:19%"><col style="width:15%"><col style="width:29%"></colgroup>
       <thead><tr><th>Параметр</th><th>В строке КП</th><th>Должен совпасть</th><th>${outHead}${catHint}</th></tr></thead>
       <tbody>${rows}</tbody>
-    </table>
+    </table></div>
     ${hasPath ? `<p class="xs muted">Значение «из разделов смет» общее для строк каталога с этим наименованием; они бывают из разных разделов и смет, какой раздел дал значение — не хранится.</p>` : ""}
   </section>`;
 }
@@ -1094,11 +1124,17 @@ function scaleHtml(sc) {
   const vals = pts.map(p => p.v).concat([sc.kp]);
   const has = (k) => pts.some(p => p.k === k);
   let lo = Math.min(...vals), hi = Math.max(...vals);
-  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  // Все цены совпали (один аналог, равный КП): шкале нужна ширина, иначе деление на ноль.
+  const span = hi - lo > Math.abs(hi) * 1e-9 ? hi - lo : Math.max(Math.abs(hi) * 0.1, 1);
+  const pad = span * (hi - lo === span ? 0.08 : 0.5); lo -= pad; hi += pad;
+  // Совпало до копейки — общая отметка: точка аналога в кольце цвета КП, черта КП через неё.
+  const same = (v) => Math.round(v * 100) === Math.round(sc.kp * 100);
+  const nSame = pts.filter(p => same(p.v)).length;
   const P = (v) => pct(v, lo, hi).toFixed(2) + "%";
   const kpPos = pct(sc.kp, lo, hi);
   const kpAnchor = kpPos < 12 ? "translateX(-15%)" : kpPos > 88 ? "translateX(-85%)" : "translateX(-50%)";
-  const dots = pts.map(p => `<span class="dot ${p.k} ${p.t ? "target" : ""}" style="left:${P(p.v)}"></span>`).join("");
+  const dots = pts.map(p => `<span class="dot ${p.k} ${p.t ? "target" : ""} ${same(p.v) ? "same" : ""}" style="left:${P(p.v)}"></span>`).join("");
+  const one = Math.round(sc.min[0] * 100) === Math.round(sc.max[0] * 100);
   const minP = pct(sc.min[0], lo, hi), maxP = pct(sc.max[0], lo, hi);
   return `<div class="scale" role="img" aria-label="КП ${sc.kpText}; наши цены от ${sc.min[1]} до ${sc.max[1]}">
     <span class="track"></span>
@@ -1106,9 +1142,9 @@ function scaleHtml(sc) {
     <span class="med" style="left:${P(sc.median[0])}" title="${sc.median[1]}"></span>
     ${dots}
     <span class="kp ${sc.dir}" style="left:${kpPos}%"></span>
-    <span class="kpl num ${sc.dir}" style="left:${kpPos}%;transform:${kpAnchor}">КП ${sc.kpText}</span>
-    <span class="lab num" style="left:${minP}%;transform:translateX(-${minP < 8 ? 10 : 50}%)">${sc.min[1]}<span>${sc.min[2]}</span></span>
-    <span class="lab num" style="left:${maxP}%;transform:translateX(-${maxP > 92 ? 90 : 50}%);text-align:right">${sc.max[1]}<span>${sc.max[2]}</span></span>
+    <span class="kpl num ${sc.dir}" style="left:${kpPos}%;transform:${kpAnchor}">КП ${sc.kpText}${nSame ? ` · вровень с ${nSame === 1 ? "аналогом" : nSame + " аналогами"}` : ""}</span>
+    <span class="lab num" style="left:${minP}%;transform:translateX(-${minP < 8 ? 10 : 50}%)">${sc.min[1]}<span>${one ? "единственная цена" : sc.min[2]}</span></span>
+    ${one ? "" : `<span class="lab num" style="left:${maxP}%;transform:translateX(-${maxP > 92 ? 90 : 50}%);text-align:right">${sc.max[1]}<span>${sc.max[2]}</span></span>`}
   </div>
   <p class="legend">
     <span><i class="lowest"></i>${sc.legendSystem ? "нижняя граница" : "самая низкая"}</span>

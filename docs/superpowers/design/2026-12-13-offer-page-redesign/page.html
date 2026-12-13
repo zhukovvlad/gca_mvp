@@ -210,6 +210,12 @@ B.I.ruler = '<svg class="b-i" width="12" height="12" viewBox="0 0 12 12" fill="n
   .v-scale .dot.hl { stroke: var(--text-primary); stroke-width: 2; }
   .v-scale .hit { fill: transparent; }
   .v-scale .kpl { stroke: var(--delta-up); stroke-width: 2; }
+  .v-scale .kpl.down { stroke: var(--delta-down); }
+  .v-scale .kpl.eq { stroke: var(--text-primary); }
+  .v-scale .fl.kp.down { background: var(--delta-down); }
+  .v-scale .fl.kp.eq { background: var(--text-primary); }
+  /* КП совпало с договором: общая отметка — точка договора в кольце цвета КП, линия КП проходит через неё */
+  .v-scale .dot.eqkp { stroke: var(--text-primary); stroke-width: 2.5; }
   .v-scale .mdl { stroke: var(--accent-primary); stroke-width: 1.5; stroke-dasharray: 3 3; }
   .v-rank { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); margin-top: 6px; }
   .v-rank b { color: var(--text-primary); font-weight: 600; }
@@ -475,7 +481,6 @@ B.I.ruler = '<svg class="b-i" width="12" height="12" viewBox="0 0 12 12" fill="n
       <span class="svc-note">Причина:</span>
       <select id="reasonSel" aria-label="Причина, по которой ₽/м² не посчитать">
         <option value="no_area">нет площади</option>
-        <option value="unknown_vat_base">база НДС неизвестна</option>
       </select>
     </span>
     <span class="svc-group svc-rare" id="svcRare" aria-label="Редкие состояния"><span class="svc-note"><b>Редкие:</b></span></span>
@@ -713,16 +718,17 @@ const RARE = [
   ["errgen", "ошибка: общая", "Экран не построен: любая другая ошибка."],
   ["errseries", "ошибка: ряд (404)", "Экран не построен: 404 при выбранном ряде — печатается сообщение сервера (текст сообщения в макете придуман)."],
   ["refusal2", "отказ: нет даты ДС", "Код amendment_date_missing: кнопки «Заполнить недостающие годы» и фразы «Выбран ряд…» нет (текст сообщения сервера придуман). Первый вариант отказа — в основных состояниях."],
-  ["nobases", "нет баз НДС", "Ни у одного участника база НДС не известна: «Своя ставка» и «Единая» заперты, подсказка HINT_NO_BASES."],
+  ["nobases", "нет баз НДС", "Ни у одного участника база НДС не известна: «Своя ставка» и «Единая» заперты, подсказка HINT_NO_BASES. Итогов у участника нет — как в «база НДС неизвестна»."],
   ["nohist", "нет истории договоров", "В истории нет договоров этого вида работ: шкала только с КП, медианы и процента нет."],
   ["nocls", "нет медианы класса", "Договоры есть, но не класса объекта: точки светлые, медианы и процента нет."],
-  ["below", "КП ниже медианы", "КП ниже медианы класса: процент со знаком минус."],
+  ["below", "КП ниже медианы", "КП ниже медианы класса: процент со знаком минус. Сумма на весь объект — к нижней границе класса, её знак свой (в режиме «50» — плюс)."],
+  ["eqmed", "КП = медиане класса", "КП совпало с медианой класса: «0,0 %» без знака и цвета, «КП на уровне медианы». Сумма на весь объект — к нижней границе, со своим знаком; в режиме «8» она тоже ноль."],
+  ["eqmin", "КП = самому дешёвому", "КП совпало с самым дешёвым договором страницы: в ранге «вровень с 1», а не «ниже всех»; на шкале — общая отметка точки и КП."],
   ["nototals", "итогов участника нет", "Итогов нет (totals = null): плитки с прочерками, блок «Почему не с чем сравнить» не строится."],
   ["noshare", "без долей: отрицательные", "Есть отрицательные суммы: полоса без долей, у частей и групп суммы со знаком, плашки «Доли не показываются…»."],
   ["noshare2", "без долей: плитка ≤ 0", "Сумма плитки не положительна: у групп плашка про плитку, доли не показываются."],
   ["flatlump", "список: комплект", "Плоский список причины «Похоже на комплект»: без семей, по убыванию суммы; внизу «Показать ещё» (в макете порог снижен до 6 строк)."],
   ["flatnoprice", "список: нет цены", "Плоский список причины «в КП нет цены»."],
-  ["flatvat", "список: база НДС", "Причина «база НДС КП неизвестна» в группе «Вопрос подрядчику», плоский список."],
   ["single", "один участник", "КП в этапе одно: переключателя участников нет."],
   ["nofresh", "нет свежих расценок", "«КП выше самых свежих расценок» без датированных расценок: прочерк и пояснение."],
 ];
@@ -745,7 +751,9 @@ function applyState(name) {
   if (name === "sort") { S.userSorted = true; S.sort = { key: "kp", dir: "asc" }; }
   if (name === "vatmenu") S.menu = "vat";
   if (name === "inflmenu") S.menu = "infl";
-  if (name === "vatunknown") { S.baseUnknown = true; S.noPerSqm = "unknown_vat_base"; S.filter = "not_comparable"; }
+  // База НДС КП неизвестна: итогов нет (totals = null) — суммы прочерками, разбора причин нет, выгрузка заперта;
+  // история договоров видна в выбранном виде НДС; строки — в состоянии «база НДС КП неизвестна».
+  if (name === "vatunknown") { S.baseUnknown = true; S.noTotals = true; S.noPerSqm = "unknown_vat_base"; }
   if (name === "noarea") { S.noPerSqm = document.getElementById("reasonSel").value; S.filter = "not_comparable"; }
   if (name === "refusal") S.refusal = "missing";
   if (name === "refusal2") S.refusal = "date";
@@ -754,16 +762,17 @@ function applyState(name) {
   if (name === "err404") S.err = "404";
   if (name === "errgen") S.err = "gen";
   if (name === "errseries") S.err = "series";
-  if (name === "nobases") { S.baseUnknown = true; S.noBases = true; S.menu = "vat"; S.noPerSqm = "unknown_vat_base"; }
+  if (name === "nobases") { S.baseUnknown = true; S.noTotals = true; S.noBases = true; S.menu = "vat"; S.noPerSqm = "unknown_vat_base"; }
   if (name === "nohist") S.hist = "none";
   if (name === "nocls") S.hist = "nocls";
   if (name === "below") S.hist = "below";
+  if (name === "eqmed") S.hist = "eqmed";
+  if (name === "eqmin") S.hist = "eqmin";
   if (name === "nototals") { S.noTotals = true; S.noPerSqm = "no_estimate"; }
   if (name === "noshare") { S.noshare = "neg"; S.filter = "not_comparable"; }
   if (name === "noshare2") { S.noshare = "tile"; S.filter = "not_comparable"; }
   if (name === "flatlump") { S.filter = "not_comparable"; S.reason = "lump_sum"; }
   if (name === "flatnoprice") { S.filter = "not_comparable"; S.reason = "no_price"; }
-  if (name === "flatvat") { S.filter = "not_comparable"; S.reason = "unknown_vat_base"; S.baseUnknown = true; S.noPerSqm = "unknown_vat_base"; }
   if (name === "single") S.single = true;
   if (name === "nofresh") { S.nofresh = true; S.filter = "above_freshest"; }
   document.getElementById("svcReason").hidden = name !== "noarea";
@@ -792,10 +801,8 @@ function groupsNow() {
     G.splice(at, 0, { key: "object", title: "Данные объекта", mover: "Сдвигает: заполнение карточки объекта", act: "fill",
       reasons: [["no_area", "у объекта нет площади", 1.37, 0, 175, "заполнить площадь объекта"]] });
   }
-  if (S.baseUnknown && S.noPerSqm !== "no_area") {
-    set("contractor", "lump_sum", 1.21, 102);
-    gr("contractor").reasons.push(["unknown_vat_base", "база НДС КП неизвестна", 0.70, 0, 53, "уточнить у подрядчика базу НДС"]);
-  }
+  /* Причины «база НДС КП неизвестна» в разборе нет: такая строка бывает только у КП с неизвестной базой,
+     а у него итогов нет и разбор не строится (crud/our_price.py: _participant_view; OurPriceOfferPage.tsx). */
   if (S.noshare === "neg") {
     gr("no_analog").reasons = [
       ["no_family", "в договорах нет работ этой семьи", -0.52, 0, 196, "нужен новый договор"],
@@ -852,13 +859,30 @@ function errorScreen() {
     : "Не удалось построить экран «Против нашей цены»";
   return '<div class="empty" role="alert"><h3>Экран не построен</h3><p>' + text + '</p><a class="btn" href="#" onclick="return false">К карточке тендера</a></div>';
 }
+/* Фокус переживает перерисовку: кнопка, которую нажали с клавиатуры, остаётся в фокусе
+   (в React узел и так сохраняется; в макете innerHTML пересоздаёт его). */
+const FOCUS_ATTRS = ["data-why", "data-filter", "data-art", "data-node", "data-sort", "data-more", "data-np", "data-reason", "data-fam", "data-cannot", "data-ask", "data-restore", "id"];
+function focusKey(el) {
+  if (!el || el === document.body || !document.getElementById("page").contains(el)) return null;
+  const a = FOCUS_ATTRS.find((k) => el.hasAttribute(k));
+  if (!a) return null;
+  const sel = a === "id" ? "#" + el.id : "[" + a + (el.getAttribute(a) ? '="' + el.getAttribute(a) + '"' : "") + "]";
+  return { sel, i: [...document.querySelectorAll(sel)].indexOf(el) };
+}
+function restoreFocus(k) {
+  if (!k) return;
+  const all = document.querySelectorAll(k.sel);
+  const el = all[Math.min(k.i, all.length - 1)];
+  if (el) el.focus({ preventScroll: true });
+}
 function render() {
   const p = document.getElementById("page");
+  const fk = focusKey(document.activeElement);
   if (S.err) { p.innerHTML = errorScreen(); syncSvc(); return; }
   p.innerHTML = header() + prices() + alerts() +
     '<div class="blocks" id="blocks" aria-busy="' + (S.recalc ? "true" : "false") + '">' +
       '<div class="top">' + verdict() + composition() + '</div>' +
-      (S.filter === "not_comparable" ? '<div class="why-wrap' + (S.whyAnim === "open" ? " opening" : "") + '" id="whyWrap">' + whyBlock() + '</div>' : "") +
+      (S.filter === "not_comparable" && !S.noTotals ? '<div class="why-wrap' + (S.whyAnim === "open" ? " opening" : "") + '" id="whyWrap">' + whyBlock() + '</div>' : "") +
       allContracts() + articlesSection() +
       '<div class="recalc' + (S.recalc ? " on" : "") + '" role="status" aria-live="polite"><div class="chip"><span class="spinner" style="margin-top:0"></span>Пересчитываем цены…</div></div>' +
     '</div>';
@@ -867,6 +891,7 @@ function render() {
   const at = document.getElementById("allToggle");
   if (at) at.onclick = (e) => { e.stopPropagation(); S.allOpen = !S.allOpen; render(); };
   syncSvc();
+  restoreFocus(fk);
 }
 
 function header() {
@@ -984,11 +1009,29 @@ function whyCta(cat, askSum, objSum) {
       ICON_CHEV + '</button>';
 }
 
-/* КП на м² и разница на весь объект: «КП ниже медианы» — отдельное редкое состояние */
-const MED_CLASS = 118072.57;
-function kpSqm() { return S.hist === "below" ? 103500.00 : D.perSqm; }
-function wholeNow() { return S.hist === "below" ? (kpSqm() - MED_CLASS) * D.area / 1e6 : D.wholeMln; }
-function medianOf(H) { const c = H.filter((h) => h.cls); return c.length ? c[Math.floor((c.length - 1) / 2)].v : null; }
+/* Два ориентира карточки вывода — разные числа сервера (§5.1, §5.3 дизайна):
+   процент — к медиане договоров класса (`class_median_pct`; при чётном числе — среднее двух средних, как `_median`),
+   «на весь объект» — к нижней границе класса, т. е. к самому дешёвому договору класса (`total.whole`, `_whole`).
+   Знак и цвет у каждого числа свои. Расчёт здесь — только чтобы макет показывал правдоподобные числа. */
+function medianOf(H) {
+  const c = H.filter((h) => h.cls).map((h) => h.v).sort((a, b) => a - b);
+  if (!c.length) return null;
+  const m = c.length >> 1;
+  return c.length % 2 ? c[m] : (c[m - 1] + c[m]) / 2;
+}
+function clsMinOf(H) { const c = H.filter((h) => h.cls); return c.length ? Math.min(...c.map((h) => h.v)) : null; }
+/* КП на м²: обычное; «КП ниже медианы»; «КП = медиане класса»; «КП = самому дешёвому договору страницы» */
+function kpSqm() {
+  if (S.hist === "below") return 103500.00;
+  if (S.hist === "eqmed") return medianOf(history());
+  if (S.hist === "eqmin") return Math.min(...history().map((h) => h.v));
+  return D.perSqm;
+}
+/** total.whole сервера, млн ₽: (КП − нижняя граница класса) × площадь; без договоров класса — null. */
+function wholeNow() { const lo = clsMinOf(history()); return lo === null ? null : (kpSqm() - lo) * D.area / 1e6; }
+/** Знак числа так, как оно будет напечатано: совпадение после округления — ноль, без знака и цвета. */
+function signShown(x, digits) { const r = Number(x.toFixed(digits)); return r > 0 ? 1 : r < 0 ? -1 : 0; }
+const TONE = { 1: "up", "-1": "down", 0: "" };
 
 function verdict() {
   const no = S.noPerSqm;
@@ -997,32 +1040,45 @@ function verdict() {
   const oneContract = cls.length === 1;
   const med = medianOf(H);
   const hasMed = med !== null;
+  const lo = clsMinOf(H);
   const kp = kpSqm();
   const dp = hasMed ? (kp / med - 1) * 100 : null;
-  const tone = dp !== null && dp < 0 ? "down" : "up";
+  // Процент: знак и цвет — по напечатанному значению; «0,0 %» — нейтрально, «КП на уровне медианы».
+  const ps = dp === null ? 0 : signShown(dp, 1);
   const main = no
     ? '<div class="v-main"><span class="v-reason" data-testid="verdict-reason">' + PER_SQM_REASON[no].replace(/^./, (c) => c.toUpperCase()) + '</span></div>'
     : !hasMed
       ? '<div class="v-main"><span class="v-big mid num">' + num(kp) + '<span class="pct">₽/м²</span></span>' +
           '<span class="v-word"><strong>КП на м² объекта</strong><span>' + (H.length === 0 ? "в истории нет договоров этого вида работ" : "у класса объекта нет договоров — медианы нет") + '</span></span></div>'
-      : '<div class="v-main"><span class="v-big num ' + tone + '">' + (dp >= 0 ? "+" : "−") + num(Math.abs(dp), 1) + '<span class="pct">%</span></span>' +
-          '<span class="v-word"><strong>' + (dp >= 0 ? "КП дороже" : "КП ниже") + '</strong><span>к медиане наших договоров класса</span></span></div>';
+      : '<div class="v-main"><span class="v-big num ' + TONE[ps] + '">' + (ps > 0 ? "+" : ps < 0 ? "−" : "") + num(Math.abs(dp), 1) + '<span class="pct">%</span></span>' +
+          '<span class="v-word"><strong>' + (ps > 0 ? "КП дороже" : ps < 0 ? "КП ниже" : "КП на уровне медианы") + '</strong><span>к медиане наших договоров класса · ' + num(med) + NB + '₽/м²</span></span></div>';
+  // Сумма на весь объект — своё число сервера (total.whole), своя база, свой знак и цвет.
   const wh = wholeNow();
+  const ws = wh === null ? 0 : signShown(wh, 2);
+  const whText = ws === 0 ? "0" + NB + "₽" : (ws > 0 ? "+" : "−") + (Math.abs(wh) >= 1000 ? num(Math.abs(wh) / 1000, 2) + NB + "млрд" : num(Math.abs(wh), 2) + NB + "млн") + NB + "₽";
   const note = no
     ? 'На весь объект — не посчитать, пока у КП нет цены за м². Наши договоры видны на шкале для ориентира.'
     : !hasMed
       ? 'К медиане класса не с чем сравнить — процент и сумма на весь объект не считаются.'
-      : 'На весь объект это <b class="num ' + tone + '">' + (wh > 0 ? "+" : "−") + num(Math.abs(wh) / 1000, 2) + NB + 'млрд' + NB + '₽</b> к нижней границе наших договоров класса.' +
-        (oneContract ? ' В классе один договор — МИРА, 2025: это не медиана, а одна точка.' : '');
+      : (ws === 0
+          ? 'На весь объект КП вровень с нижней границей наших договоров класса' + (oneContract ? '' : ' — самым дешёвым из них, <span class="num">' + num(lo) + NB + '₽/м²</span>') + ': разница 0' + NB + '₽.'
+          : 'На весь объект это <b class="num ' + TONE[ws] + '">' + whText + '</b> к нижней границе наших договоров класса' + (oneContract ? '' : ' — самому дешёвому из них, <span class="num">' + num(lo) + NB + '₽/м²</span>') + '.') +
+        (oneContract ? ' В классе один договор — МИРА, 2025: и медиана, и нижняя граница — одна точка.' : '');
   const pair = '<div class="v-pair">' +
       '<div><span class="k">КП</span><span class="v num">' + (no ? "—" : num(kp) + '<small>₽/м²</small>') + '</span></div>' +
       '<div class="ours"><span class="k">' + (oneContract ? "Наш договор класса" : "Наши договоры класса, медиана") + '</span><span class="v num">' + (hasMed ? num(med) + '<small>₽/м²</small>' : "—") + '</span></div>' +
     '</div>';
-  const n = no ? null : H.filter((h) => h.v < kp).length;
-  const rankText = H.length === 0 ? 'Наших договоров этого вида работ в истории нет'
-    : no ? 'Наших договоров этого вида работ: <b>' + H.length + '</b>'
-    : n === 0 ? 'КП ниже <b>всех ' + H.length + '</b> наших ' + plural(H.length, "договора", "договоров", "договоров") + ' этого вида работ'
-    : 'КП дороже <b>' + (n === H.length ? "всех " + H.length : n + " из " + H.length) + '</b> наших ' + plural(H.length, "договора", "договоров", "договоров") + ' этого вида работ';
+  // Ранг: строго дешевле КП, вровень (до копейки) и дороже — отдельно; ни одного «ниже всех» при равенстве.
+  const eq = (v) => Math.round(v * 100) === Math.round(kp * 100);
+  const nLess = no ? null : H.filter((h) => !eq(h.v) && h.v < kp).length;
+  const nEq = no ? null : H.filter((h) => eq(h.v)).length;
+  const N = H.length, ofN = ' наших ' + plural(N, "договора", "договоров", "договоров") + ' этого вида работ';
+  const rankText = N === 0 ? 'Наших договоров этого вида работ в истории нет'
+    : no ? 'Наших договоров этого вида работ: <b>' + N + '</b>'
+    : nEq > 0 ? 'КП ' + [nLess ? 'дороже <b>' + nLess + '</b>' : '', 'вровень с <b>' + nEq + '</b>', N - nLess - nEq ? 'дешевле <b>' + (N - nLess - nEq) + '</b>' : '']
+        .filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' и $1') + ' из ' + N + ofN
+    : nLess === 0 ? 'КП ниже <b>всех ' + N + '</b>' + ofN
+    : 'КП дороже <b>' + (nLess === N ? "всех " + N : nLess + " из " + N) + '</b>' + ofN;
   return '<section class="surface verdict" aria-label="Вывод">' +
       '<p class="lead">КП на м² объекта против наших договоров класса «' + D.rateClass + '»</p>' + main +
       '<div>' + pair +
@@ -1059,6 +1115,9 @@ function drawScale() {
   const top = 44, maxLv = Math.max(0, ...placed.map((p) => p.lv));
   const base = top + (maxLv + 1) * (D0 + gap) + 6, Ht = base + 20;
   const kx = kp === null ? null : x(kp), mx = med === null ? null : x(med);
+  const kTone = kp === null || med === null ? "" : { 1: "", "-1": "down", 0: "eq" }[signShown((kp / med - 1) * 100, 1)];
+  const same = (v) => kp !== null && Math.round(v * 100) === Math.round(kp * 100);
+  const nSame = H.filter((h) => same(h.v)).length;
   const close = kx !== null && mx !== null && Math.abs(kx - mx) < 200;
   let away = kx !== null && mx !== null && mx < kx ? "left" : "right";
   if (mx !== null) { if (away === "left" && mx < 200) away = "right"; if (away === "right" && w - mx < 200) away = "left"; }
@@ -1067,15 +1126,16 @@ function drawScale() {
     '<text class="tk" x="' + x(t) + '" y="' + (base + 15) + '" text-anchor="middle">' + (t / 1000) + NB + 'тыс</text>').join("");
   g += '<line class="ax" x1="0" x2="' + w + '" y1="' + base + '" y2="' + base + '"/>';
   if (mx !== null) g += '<line class="mdl" x1="' + mx + '" x2="' + mx + '" y1="' + (medY + 2) + '" y2="' + base + '"/>';
-  if (kx !== null) g += '<line class="kpl" x1="' + kx + '" x2="' + kx + '" y1="18" y2="' + base + '"/>';
+  if (kx !== null) g += '<line class="kpl ' + kTone + '" x1="' + kx + '" x2="' + kx + '" y1="18" y2="' + base + '"/>';
   g += placed.map((p) => { const cy = base - D0 / 2 - 3 - p.lv * (D0 + gap);
-    return '<circle class="dot ' + (p.cls ? "cls" : "oth") + '" data-id="' + p.id + '" cx="' + p.px + '" cy="' + cy + '" r="' + D0 / 2 + '"/>' +
+    return '<circle class="dot ' + (p.cls ? "cls" : "oth") + (same(p.v) ? " eqkp" : "") + '" data-id="' + p.id + '" cx="' + p.px + '" cy="' + cy + '" r="' + D0 / 2 + '"/>' +
       '<circle class="hit" data-id="' + p.id + '" cx="' + p.px + '" cy="' + cy + '" r="' + (D0 / 2 + 4) + '"/>'; }).join("");
   const r0 = (v) => grp(String(Math.round(v)));
   const clamp = (v, half) => Math.min(Math.max(v, half), w - half);
   let fl = mx === null ? "" : '<span class="fl med" style="left:' + mx + 'px;top:' + medY + 'px;transform:' + (away === "left" ? "translateX(calc(-100% - 6px))" : "translateX(6px)") + '">' +
     (cls.length === 1 ? "наш договор класса" : "медиана класса") + ' <span class="num">' + r0(med) + '</span></span>';
-  if (kx !== null) fl += '<span class="fl kp" style="left:' + clamp(kx, 58) + 'px;top:0">Это КП <span class="num">' + r0(kp) + '</span></span>';
+  if (kx !== null) fl += '<span class="fl kp ' + kTone + '" style="left:' + clamp(kx, nSame ? 110 : 58) + 'px;top:0">Это КП <span class="num">' + r0(kp) + '</span>' +
+    (nSame ? ' · вровень с ' + nSame + ' ' + plural(nSame, "договором", "договорами", "договорами") : '') + '</span>';
   box.style.height = Ht + "px";
   box.innerHTML = '<svg width="' + w + '" height="' + Ht + '">' + g + '</svg>' + fl;
   const tip = document.getElementById("ctip"), byId = new Map(H.map((h) => [String(h.id), h]));
@@ -1095,7 +1155,8 @@ function allContracts() {
   if (!H.length) return "";
   const rows = [...H]; if (!no) rows.push({ me: true, v: kpSqm() }); rows.sort((a, b) => a.v - b.v);
   const tr = rows.map((r) => {
-    if (r.me) return '<tr class="me"><td>Это КП · ' + D.contractor + '</td><td>2026</td><td>' + D.rateClass + '</td><td class="r num ' + (S.hist === "below" ? "down" : "up") + '">' + num(r.v) + '</td></tr>';
+    if (r.me) { const m = medianOf(H); const t = m === null ? "" : TONE[signShown((r.v / m - 1) * 100, 1)];
+      return '<tr class="me"><td>Это КП · ' + D.contractor + '</td><td>2026</td><td>' + D.rateClass + '</td><td class="r num ' + t + '">' + num(r.v) + '</td></tr>'; }
     const [o, y, c] = r.t.split(" · ");
     return '<tr data-id="' + r.id + '"><td><i class="sw ' + (r.cls ? "cls" : "oth") + '"></i>' + esc(o) + '</td><td>' + y + '</td><td>' + esc(c) + '</td><td class="r num">' + num(r.v) + '</td></tr>';
   }).join("");
@@ -1178,7 +1239,10 @@ function compositionEmpty() {
         '<div class="part"><span class="sw c-compared"></span><span class="t">Система сравнила</span><span class="v num">' + D0 + '</span><span class="m">Из них против наших расценок:</span></div>' +
         '<div class="kids">' + kid("above_lowest") + kid("above_freshest") + kid("below_lowest") + '</div>' +
         '<div class="part"><span class="sw c-units"></span><span class="t">' + F.unit_mismatch.label + '</span><span class="v num">' + D0 + '</span><span class="m">0 стр. · ' + F.unit_mismatch.hint + '</span></div>' +
-        '<div class="part"><span class="sw" style="background:var(--text-muted)"></span><span class="t">' + F.not_comparable.label + '</span><span class="v num">' + D0 + '</span><span class="m">0 стр. · ' + F.not_comparable.hint + '</span></div>' +
+        (vatGone()
+          // База НДС неизвестна: строки есть и все «не с чем сравнить» — плитка остаётся фильтром, сумма прочерком.
+          ? filterBtn("not_comparable", "part", '<span class="sw" style="background:var(--text-muted)"></span><span class="t">' + F.not_comparable.label + '</span><span class="v num">' + D0 + '</span><span class="m">' + grp(String(D.linesTotal)) + ' стр. · база НДС КП неизвестна — сравнение недоступно</span>')
+          : '<div class="part"><span class="sw" style="background:var(--text-muted)"></span><span class="t">' + F.not_comparable.label + '</span><span class="v num">' + D0 + '</span><span class="m">0 стр. · ' + F.not_comparable.hint + '</span></div>') +
       '</div>' +
     '</section>';
 }
@@ -1222,7 +1286,7 @@ function articlesSection() {
   const tab = (key, label, n, tone) => '<button type="button" data-filter="' + key + '" aria-pressed="' + (S.filter === key) + '"><span class="' + (tone ? "tone-" + tone : "") + '">' + label + '</span><span class="n num">' + grp(String(n)) + '</span></button>';
   const tabs = '<div class="tabs" role="group" aria-label="Фильтр строк">' +
     tab("all", "Все строки", D.linesTotal) +
-    Object.entries(F).map(([k, f]) => tab(k, f.label, k === "above_freshest" && S.nofresh ? 0 : f.n, f.tone)).join("") + '</div>';
+    Object.entries(F).map(([k, f]) => tab(k, f.label, vatGone() ? (k === "not_comparable" ? D.linesTotal : 0) : k === "above_freshest" && S.nofresh ? 0 : f.n, f.tone)).join("") + '</div>';
   const modes = { show: "показывать", hide: "скрыть", only: "только они" };
   const np = '<span>Строки без цены в КП · <b class="num">' + D.noPrice + '</b>:</span>' +
     '<div class="seg" role="group" aria-label="Строки без цены в КП">' + Object.entries(modes).map(([k, t]) => '<button type="button" data-np="' + k + '" aria-pressed="' + (S.noPriceMode === k) + '">' + t + '</button>').join("") + '</div>' +
@@ -1231,7 +1295,7 @@ function articlesSection() {
       '<div class="arts-head"><h2>Статьи: где дороже и где ниже</h2></div>' +
       tabs +
       '<div class="toolbar">' + np + '<span class="sp"></span><span class="muted" style="font-size:12px"><span class="warn-text">⚠</span> — строки в разных единицах</span></div>' +
-      (S.filter === "not_comparable" ? '<div class="why-back"><span>Строки ниже — только «не с чем сравнить». Разбор по причинам — над статьями.</span><button type="button" class="linkbtn" data-why-up>Показать разбор ↑</button></div>' : "") +
+      (S.filter === "not_comparable" && !S.noTotals ? '<div class="why-back"><span>Строки ниже — только «не с чем сравнить». Разбор по причинам — над статьями.</span><button type="button" class="linkbtn" data-why-up>Показать разбор ↑</button></div>' : "") +
       '<div class="surface tablebox">' + articlesTable() + '</div>' +
     '</section>';
 }
@@ -1241,18 +1305,18 @@ function articlesTable() {
   const scale = 930.27;
   const bars = (a, b) => '<div class="twobar" aria-hidden="true"><div class="half l">' + (b ? '<i class="down-bg" style="width:' + (Math.abs(b) / scale * 100).toFixed(1) + '%"></i>' : "") + '</div><span class="axis"></span><div class="half">' + (a ? '<i class="up-bg" style="width:' + (a / scale * 100).toFixed(1) + '%"></i>' : "") + '</div></div>';
   const fork = (mn, mx) => mn === null ? "—" : mn === mx ? num(mn) : num(mn) + " – " + num(mx);
-  const T = D.totals, nt = S.noTotals, HM = medianOf(history()) !== null, W = wholeNow();
+  const T = D.totals, nt = S.noTotals, W = wholeNow();
   let h = '<table class="arts"><thead><tr>' +
     '<th style="width:26%">Статья</th><th class="r">КП, ₽/м²</th><th class="r">Наши договоры класса, ₽/м²</th><th class="r">Статья целиком</th>' +
     '<th>По строкам: ← ниже · дороже →</th><th class="r">Дороже расценки</th><th class="r">Ниже платили</th><th class="r">Не с чем / разные ед.</th></tr></thead><tbody>';
   h += '<tr class="total" data-testid="article-total"><td>Итого на м² объекта</td><td class="r num">' + (no ? "—" : num(kpSqm())) + '</td><td class="r num">' + fork(D.oursMin, D.oursMax) + '</td>' +
-    '<td class="r num ' + (no || !HM ? "" : W < 0 ? "down" : "up") + '">' + (no || !HM ? "—" : smln(W)) + '</td><td></td>' +
+    '<td class="r num ' + (no || W === null ? "" : TONE[signShown(W, 2)]) + '">' + (no || W === null ? "—" : signShown(W, 2) === 0 ? "0" : smln(W)) + '</td><td></td>' +
     '<td class="r num up">' + (nt ? "—" : smln(T.above)) + '</td><td class="r num down">' + (nt ? "—" : smln(T.below)) + '</td><td class="r num">' + (nt ? "—" : mln(T.none) + '<span class="warnc">⚠ ' + T.mismatch + '</span>') + '</td></tr>';
   D.articles.forEach((a) => {
     let [code, title, kp, mn, mx, whole, above, below, none, warn] = a;
     if (nt) { whole = above = below = none = null; warn = 0; }
     const key = code || "unallocated";
-    const open = !nt && (S.noPriceMode === "only" || S.openArts.has(key));
+    const open = (!nt || vatGone()) && (S.noPriceMode === "only" || S.openArts.has(key));
     const wtone = whole === null ? "" : whole > 0 ? "up" : "down";
     h += '<tr class="art' + (open ? " open" : "") + '"><td><button type="button" class="arttog" data-art="' + key + '" aria-expanded="' + open + '">' + ICON_R +
         '<span>' + (code ? '<span class="code">' + code + '</span> ' : "") + title + '</span></button></td>' +
@@ -1271,7 +1335,10 @@ function articlesTable() {
 }
 
 /* ---------- строки статьи ---------- */
+/** База НДС КП неизвестна: итогов нет, все строки — «не с чем сравнить» (вопрос подрядчику). */
+function vatGone() { return S.baseUnknown && S.noTotals; }
 function lineVisible(l) {
+  if (vatGone()) l = { ...l, f: ["not_comparable"] };
   if (l.only === "noarea" && S.noPerSqm !== "no_area") return false;
   if (l.only === "vatunknown" && !S.baseUnknown) return false;
   if (l.only === "progress" && !S.progress) return false;
@@ -1284,7 +1351,7 @@ function lineVisible(l) {
 function nodeVisible(n) {
   if (typeof n === "string") return lineVisible(L[n]);
   if (n.kids) return n.kids.some(nodeVisible);
-  const has = n.has || [];
+  const has = vatGone() ? ["not_comparable", "noprice"] : n.has || [];
   if (S.noPriceMode === "only") return has.includes("noprice") && (S.filter === "all" || has.includes(S.filter));
   return S.filter === "all" || has.includes(S.filter);
 }
@@ -1342,6 +1409,9 @@ function sortVal(l) {
 }
 const refc = (c, t) => '<span class="b-ref" style="--c:' + c + '">' + t + '</span>';
 function lineRow(l, depth, path, scale) {
+  // База НДС КП неизвестна: каждая строка — в этом состоянии, без вилки, расценки и разницы (services/our_price.py).
+  if (vatGone()) l = { ...l, fork: null, rung: null, low: null, diff: null, target: null, agreed: null, allCls: false, manual: null, muted: false,
+    pos: null, waiting: false, lump: null, st: "база НДС КП неизвестна", tag: ["con", "bubble", "база НДС КП неизвестна"] };
   const pad = depth ? "padding-left:" + (depth * 18 + 10) + "px" : "";
   const open = S.parOpen.has(l.id);
   const plist = l.params.concat(open && l.extra ? l.extra : []);
@@ -1389,7 +1459,7 @@ function lineRow(l, depth, path, scale) {
 }
 
 /* ---------- почему не с чем сравнить ---------- */
-/* Строки плоских списков причин (у «комплекта», «нет цены», «база НДС»): без семей, по убыванию суммы. */
+/* Строки плоских списков причин (у «комплекта», «нет цены»): без семей, по убыванию суммы. */
 const FLAT_ROWS = {
   lump_sum: [
     ["Монолитные работы подземной части (комплекс)", "компл", "1", "182" + NB + "450" + NB + "000,00"],
@@ -1406,14 +1476,6 @@ const FLAT_ROWS = {
     ["Ограждение лестничных маршей", "м", "412", "—"],
     ["Герметизация деформационных швов", "м", "—", "—"],
     ["Вывоз строительного мусора", "т", "86", "—"],
-  ],
-  unknown_vat_base: [
-    ["Монолитные работы фундаментной плиты, корпус 5 B35", "м³", "2" + NB + "104,5", "131" + NB + "340" + NB + "000,00"],
-    ["Гидроизоляция фундаментной плиты, корпус 5", "м²", "6" + NB + "820", "28" + NB + "570" + NB + "400,00"],
-    ["Устройство бетонной подготовки, корпус 5", "м³", "410", "14" + NB + "880" + NB + "000,00"],
-    ["Армирование плиты А500С, корпус 5", "т", "186,3", "11" + NB + "250" + NB + "300,00"],
-    ["Обратная засыпка пазух, корпус 5", "м³", "3" + NB + "200", "4" + NB + "960" + NB + "000,00"],
-    ["Водопонижение на период работ", "мес", "6", "3" + NB + "120" + NB + "000,00"],
   ],
 };
 
@@ -1441,7 +1503,7 @@ function whyBlock() {
   const found = S.reason ? G.map((g) => g.reasons.map((r) => [g, r])).flat().find(([, r]) => r[0] === S.reason) : null;
   if (found) {
     const [rg, r] = found;
-    const flat = ["lump_sum", "no_price", "unknown_vat_base"].includes(S.reason);
+    const flat = ["lump_sum", "no_price"].includes(S.reason);
     const famOpen = (k) => S.famOpen.has(k);
     const goPanel = "onclick=\"location.href='panel.html'\"";
     const bl = (t, u, q, s, prm) => '<div class="bl" role="button" tabindex="0" ' + goPanel + '><span>' + t + (prm ? '<div class="params">' + prm + '</div>' : "") + '</span><span class="r">' + u + '</span><span class="r num">' + q + '</span><span class="r num">' + s + '</span></div>';
