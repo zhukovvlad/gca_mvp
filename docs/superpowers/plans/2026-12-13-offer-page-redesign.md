@@ -9,6 +9,19 @@
 `badges.css`, `badges.js`)
 **Ветка:** `feat/offer-page-redesign`, черновой PR #137
 
+**Редакция 2, 13.12.2026** — по ревью Codex редакции 1:
+
+- пилюли «Параметров цен» — только на странице участника, вариантом `PriceControls`; экран этапа и файл КП
+  не меняются; `collisionPadding` проходит через обёртку `popover.tsx` в `Positioner` (задача 4);
+- шкала панели получает и аналоги работы, и ставки договоров ступени системы из показанного ответа
+  (задача 6);
+- карточка без ₽/м² и без причины — прочерк; сценарий «Единая → Без НДС» остаётся тестом страницы
+  (задача 4);
+- возврат фокуса — у источников открытия панели (строка таблицы, строка разбора) и запасная точка при
+  входе по `?line=`, тестом настоящей страницы (задача 6);
+- «Проверка» каждой задачи — точные числа до и после для команды целиком; перенос 21 теста плиток —
+  один к одному; строки процента сервера — без знака плюс (задачи 1, 3–6).
+
 **Редакция 1, 13.12.2026.**
 
 **Goal:** страница разбора участника и панель строки — в облике макета на новых токенах всего приложения;
@@ -99,12 +112,24 @@ Vitest, Testing Library.
    экранов — `scaleGeometry.ts` (вырожденный диапазон, совпавшие точки, ось «N тыс»). Обе шкалы рисуются
    SVG без библиотеки графиков: точки, пунктир медианы, черта КП.
 6. **«Параметры цен» — две пилюли с `Popover`** shadcn, внутри — нынешние `VatModeControls` и
-   `InflationControls` без правки; у `PopoverContent` — `collisionPadding={12}` (дизайн §4.3, меню на
-   узком экране).
+   `InflationControls` без правки — **только на странице участника**: `PriceControls` получает вариант
+   `variant="menus"`, по умолчанию `"inline"` — нынешний вид, его и оставляют экран этапа и файл КП
+   (спека §1.3). Обёртка `components/ui/popover.tsx` пропускает `collisionPadding` в
+   `PopoverPrimitive.Positioner` (сейчас `PopoverContent` его не принимает — TS2322); меню вызывают её с
+   `collisionPadding={12}`.
 7. **Сжатая шапка панели** — `IntersectionObserver` на блоке вывода панели: вывод ушёл за верх — в шапке
    появляется сжатый вывод.
 8. **Шрифт** — пакет `@fontsource-variable/inter` (кириллица входит); `@fontsource-variable/geist` убирается
    из `index.css` и `package.json`.
+9. **Тесты плиток и полосы ₽/м² страницы** (`tile-*`, `per-sqm-strip`, `strip-*` в
+   `OurPriceOfferPage.test.tsx`) переписываются на месте, на новые `data-testid` карточки, — сценарии
+   остаются тестами страницы, число их не меняется. `OfferTiles.test.tsx` (21 тест) переезжает в
+   `OfferComposition.test.tsx` один к одному: те же имена сценариев в том же порядке.
+10. **Возврат фокуса.** У строки таблицы и строки разбора — кнопка открытия в ячейке наименования
+    (`data-line-open="<id>"`), клик по строке остаётся. Страница запоминает элемент, с которого открыта
+    панель; `LineSheet` получает `returnFocus` и отдаёт его в `finalFocus` попапа Base UI (`SheetContent`
+    пропускает свойства в `Popup`). Запасная точка — кнопка открытия этой строки, если она на экране, иначе
+    заголовок H1 (`tabIndex={-1}`) — при прямом входе по `?line=`.
 
 ## Задачи
 
@@ -135,8 +160,9 @@ interface OurPriceLineView { inflation?: OurPriceInflation }               // н
 - Участник `unknown_vat_base`: без `single_rate` — `net` есть, `shown` пуст; с `single_rate` — `shown` в ней.
 - Объект без площади: `class_median_per_sqm` есть, `class_median_pct` — `null`.
 - Нет договоров класса — `class_median_per_sqm` `null`.
-- `to_lowest_pct` — работа дороже самой низкой — со знаком плюс, дешевле — минус; цена равна — `"0.0"`;
-  разница −0,04 % — `"-0.0"` (не нормализуется) (спека §2.2).
+- `to_lowest_pct` — строка `pct_str` без знака плюс: КП 120 при самой низкой 100 — `"20.0"`, КП 80 —
+  `"-20.0"`; цена равна — `"0.0"`; разница −0,04 % — `"-0.0"` (не нормализуется); знак «+» добавляет
+  интерфейс (спека §2.2).
 - Система со ставками класса на ступени — процент к минимуму класса; без них — к минимуму всех ставок
   ступени; ответ панели с другими `level`/`scope` — процент к самой низкой новой ступени.
 - `to_lowest_pct` — `null` у строки `unit_mismatch` и у строки без аналогов; одинаков без `single_rate` и
@@ -152,8 +178,11 @@ interface OurPriceLineView { inflation?: OurPriceInflation }               // н
 
 **Проверка**
 - `cd backend && uv run pytest tests/integration/test_our_price_offer_api.py tests/integration/test_our_price_round_api.py tests/integration/test_our_price_inflation.py tests/integration/test_our_price_single_rate.py -n 0`
-  — зелёная; до задачи выбирает 292 теста (159 + 84 + 26 + 23), после — не меньше 310: новые тесты
-  утверждений лежат в `test_our_price_offer_api.py` и попадают в выбор.
+  — зелёная; до задачи выбирает 292 теста (159 + 84 + 26 + 23), после — 310: 18 новых тестов в
+  `test_our_price_offer_api.py` — 7 на `class_median_per_sqm` (нечётный пул, чётный пул и согласие с
+  процентом, `single_rate`, без базы без ставки, без базы со ставкой, нет площади, нет договоров класса),
+  10 на `to_lowest_pct` (плюс, минус, `"0.0"`, `"-0.0"`, система по классу, система по всей ступени, смена
+  ступени, разные единицы, нет аналогов, независимость от ставки), 1 на `inflation` с рядом.
 - `cd C:/Users/zhukov_v/Projects/GCA_MVP/frontend && npx tsc -b` — зелёная (типы и фикстуры).
 - `just check-agents-index` — 18 из 18.
 
@@ -201,8 +230,11 @@ interface OurPriceLineView { inflation?: OurPriceInflation }               // н
 **Files**
 - Edit: `our-price/{OfferTiles,OfferArticlesTable,ParticipantCard,ArticlesMatrix,TargetCards,ReferenceRows,ReferenceTargetDialog,AnalogsTable,NotComparableBreakdown}.tsx`,
   `pages/contracts/{SuspectItem,TwinPair}.tsx`
-- Test: `our-price/{AnalogsTable,LineSheet,OfferTree,OurPriceOfferPage}.test.tsx`; новые случаи — в
-  `ParticipantCard.test.tsx`, `ArticlesMatrix.test.tsx` и `pages/contracts/SuspiciousTab.test.tsx`
+- Test: `our-price/{AnalogsTable,LineSheet,OfferTree,OurPriceOfferPage}.test.tsx` — переписываются на
+  месте; новые случаи — `ParticipantCard.test.tsx` (2), `ArticlesMatrix.test.tsx` (2), `TargetCards.test.tsx`
+  (2: минус, ноль), `ReferenceBlocks.test.tsx` (1: минус у справочной строки), `ReferenceTargetDialog.test.tsx`
+  (1: минус), `NotComparableBreakdown.test.tsx` (1: тона групп «Данные объекта» и «Ждёт разбора»),
+  `pages/contracts/SuspiciousTab.test.tsx` (1: двойник)
 
 **Interfaces**
 - Потребляет: Tailwind-имена токенов задачи 2.
@@ -228,9 +260,8 @@ interface OurPriceLineView { inflation?: OurPriceInflation }               // н
 
 **Проверка**
 - `npx vitest run src/pages/tenders/our-price src/pages/contracts src/pages/tenders/summary src/pages/compare`
-  — зелёная; `our-price` до — 1346 тестов, после — больше на новые случаи тонов в `ParticipantCard.test.tsx`
-  (20) и `ArticlesMatrix.test.tsx` (27); число тестов `summary` (`PositionCell` 17, `StageSummaryTable` 72) и
-  `ContractCostChart` (48) не меняется.
+  — зелёная; до — 1834 теста (`our-price` 1346, `contracts` 186, `summary` 147, `compare` 155), после — 1844:
+  `our-price` 1355, `contracts` 187, `summary` 147 и `compare` 155 без изменений.
 
 ### Task 4: общие метки и карточка вывода
 
@@ -238,9 +269,11 @@ interface OurPriceLineView { inflation?: OurPriceInflation }               // н
 - Create: `our-price/OfferMarks.tsx`, `our-price/verdictModel.ts`, `our-price/scaleGeometry.ts`,
   `our-price/VerdictCard.tsx`, `our-price/AllContractsTable.tsx`
 - Edit: `OurPriceOfferPage.tsx` (заголовок, `VerdictCard` на месте `PerSqmStrip`), `PriceControls.tsx`
-  (пилюли с `Popover`), `ourPriceCopy.ts`
-- Delete: `PerSqmStrip.tsx`; его проверки в `OurPriceOfferPage.test.tsx` переносятся в `VerdictCard.test.tsx`
-- Test: `verdictModel.test.ts`, `scaleGeometry.test.ts`, `VerdictCard.test.tsx`, `OfferMarks.test.tsx`
+  (вариант `"menus"`), `frontend/src/components/ui/popover.tsx` (`collisionPadding` в `Positioner`),
+  `ourPriceCopy.ts`
+- Delete: `PerSqmStrip.tsx`; его проверки в `OurPriceOfferPage.test.tsx` переписываются на месте (решение 9)
+- Test: `verdictModel.test.ts`, `scaleGeometry.test.ts`, `VerdictCard.test.tsx`, `OfferMarks.test.tsx` (новые);
+  `OurPriceOfferPage.test.tsx`, `OurPriceRoundPage.test.tsx`, `KpFilePage.test.tsx`
 
 **Interfaces**
 - Потребляет: поля задачи 1; `compareDecimalStrings`, `vatViewOf`, `VatView` (`money.ts`), `PER_SQM_REASON_LABEL`
@@ -265,10 +298,15 @@ function pctSign(text: string): PctSign;                       // "-0.0" и "0.0
 type VerdictKind =
   | { kind: "pct"; pct: string; sign: PctSign }                // есть per_sqm, медиана, процент
   | { kind: "no_pct"; reason: "median_not_positive" }         // есть per_sqm и медиана, процента нет
-  | { kind: "no_per_sqm"; reason: "no_area" | "unknown_vat_base" | "no_estimate" }
+  | { kind: "no_per_sqm"; reason: "no_area" | "unknown_vat_base" | "no_estimate" | null }  // null — прочерк
   | { kind: "no_median"; why: "no_history" | "no_class" };
 function verdictKind(participant: OurPriceParticipant, historyCount: number): VerdictKind;
 function rankCounts(kp: Decimal, history: Decimal[]): { less: number; equal: number; more: number };
+
+// PriceControls.tsx — новый проп, по умолчанию прежний вид
+interface PriceControlsProps { variant?: "inline" | "menus" }
+// components/ui/popover.tsx — PopoverContent дополнительно принимает
+//   Pick<PopoverPrimitive.Positioner.Props, "collisionPadding">
 
 // scaleGeometry.ts — только геометрия, деньги не печатает
 interface ScalePoint { id: string; x: number; coincidesWithKp: boolean }
@@ -295,8 +333,15 @@ function placePoints(values: Array<{ id: string; value: number }>, kp: number | 
   `coincidesWithKp`; ни одна координата не `NaN`.
 - КП без базы НДС при `single_rate`: медиана, шкала и таблица «Все договоры» печатают `shown` того же ответа,
   что итоговая вилка статей — одно число договора класса (спека §2.6).
-- Меню НДС и приведения — `Popover` с `collisionPadding={12}`; содержимое меню — нынешние
-  `VatModeControls`, `InflationControls`, без потери отказов и блокировок.
+- Нет `per_sqm` и нет `per_sqm_reason` — `no_per_sqm` с `reason: null`, в карточке прочерк, не пустое место
+  (действующий тест «нет ₽/м² и нет причины» переписан на карточку).
+- Сценарий страницы для участника без базы: «Единая 20 %», затем «Без НДС» — после каждой стадии
+  запрос несёт или не несёт `single_rate`, а карточка, шкала, таблица «Все договоры» и итоговая вилка
+  статей печатают одно число договора класса из показанного ответа (`shown` при «Единой», прочерк вилки
+  при «Без НДС»); маркера КП на шкале нет (действующий тест `single_rate` расширен).
+- Меню НДС и приведения — `Popover` с `collisionPadding={12}` только при `variant="menus"`; содержимое —
+  нынешние `VatModeControls`, `InflationControls`, без потери отказов и блокировок. Экран этапа и файл КП
+  рисуют `PriceControls` без варианта — прежней строкой, их тесты зелёные без правки.
 - `OfferMarks`: у каждой метки есть текст или значок с подписью (антицель «цвет — единственный носитель»).
 
 **Имена**
@@ -305,8 +350,11 @@ function placePoints(values: Array<{ id: string; value: number }>, kp: number | 
   `InflationControls`, `compareDecimalStrings`, `vatViewOf`, `PER_SQM_REASON_LABEL`.
 
 **Проверка**
-- `npx vitest run src/pages/tenders/our-price` — зелёная; до — 1346 тестов плюс прирост задачи 3; после —
-  больше на тесты четырёх новых файлов (перенесённые проверки `PerSqmStrip` не теряются).
+- `npx vitest run src/pages/tenders/our-price` — зелёная; до — 1355 тестов (после задачи 3), после — 1384:
+  `verdictModel.test.ts` 11 (`pctSign` 4, `verdictKind` 5 — четыре вида и прочерк без причины, `rankCounts`
+  2), `scaleGeometry.test.ts` 4, `VerdictCard.test.tsx` 8, `OfferMarks.test.tsx` 5, `OurPriceOfferPage.test.tsx`
+  +1 (пилюли только на странице участника); тесты плиток и полосы переписаны на месте, их число прежнее.
+- Приёмка оркестратором: оба меню на 390 px целиком на экране; экран этапа и файл КП — прежний вид.
 - `npx tsc -b && npx eslint src/pages/tenders/our-price`.
 
 ### Task 5: состав КП, разбор, статьи и строки
@@ -317,8 +365,10 @@ function placePoints(values: Array<{ id: string; value: number }>, kp: number | 
   `OfferTree.tsx`, `LineParamsCell.tsx`, `LineStateText.tsx`, `ourPriceCopy.ts`
 - Delete: `OfferTiles.tsx` и `OfferTiles.test.tsx` (21 тест) — проверки переносятся в `OfferComposition.test.tsx`,
   ни одна не теряется
-- Test: `OfferComposition.test.tsx` (новый), `OurPriceOfferPage.test.tsx` (он же проверяет статьи),
-  `OfferLinesTable.test.tsx`, `OfferTree.test.tsx`, `NotComparableBreakdown.test.tsx`
+- Test: `OfferComposition.test.tsx` (новый: 21 перенесённый тест `OfferTiles` один к одному и 2 новых — фокус
+  после «Свернуть», суммы плашки «Разобрать по причинам»), `OurPriceOfferPage.test.tsx` (+2: строка в разборе
+  каталога у КП без базы — статус и прочерк цены; вилка итоговой строки при «Единой» и прочерк без неё),
+  `OfferLinesTable.test.tsx`, `OfferTree.test.tsx`, `NotComparableBreakdown.test.tsx` — переписываются на месте
 
 **Interfaces**
 - Потребляет: метки задачи 4; `breakdownGroups`, `stripParts`, `stripShareMode`, `groupShareMode`
@@ -350,8 +400,10 @@ function placePoints(values: Array<{ id: string; value: number }>, kp: number | 
   `stripShareMode`, `groupShareMode`, `addPairs` (локальная), `OfferFilter`, `OurPriceOffer`, `VatView`.
 
 **Проверка**
-- `npx vitest run src/pages/tenders/our-price` — зелёная; после — не меньше, чем после задачи 4: 21 тест
-  `OfferTiles` уходит, `OfferComposition.test.tsx` приносит не меньше.
+- `npx vitest run src/pages/tenders/our-price` — зелёная; до — 1384, после — 1388 (−21 `OfferTiles`,
+  +23 `OfferComposition`, +2 страницы).
+- `npx vitest list src/pages/tenders/our-price/OfferComposition.test.tsx` — первые 21 имя совпадают с
+  именами `OfferTiles.test.tsx` до задачи, в том же порядке.
 - Приёмка оркестратором: снимки стенда рядом с `page.html` той же ширины в обеих темах по основным
   состояниям.
 
@@ -360,15 +412,19 @@ function placePoints(values: Array<{ id: string; value: number }>, kp: number | 
 **Files**
 - Create: `our-price/PanelVerdict.tsx`, `our-price/PanelScale.tsx`
 - Edit: `LineSheet.tsx`, `WorkParamsSection.tsx`, `AnalogsTable.tsx`, `TargetCards.tsx`, `ExcludedAnalogs.tsx`,
-  `paramsCopy.ts`, `ourPriceCopy.ts`
-- Test: `LineSheet.test.tsx`, `WorkParamsSection.test.tsx`, `AnalogsTable.test.tsx`, `PanelVerdict.test.tsx`,
-  `PanelScale.test.tsx`
+  `paramsCopy.ts`, `ourPriceCopy.ts`; источники открытия панели — `OurPriceOfferPage.tsx`, `OfferLinesTable.tsx`,
+  `NotComparableBreakdown.tsx` (решение 10)
+- Test: `PanelVerdict.test.tsx`, `PanelScale.test.tsx` (новые); `LineSheet.test.tsx`, `WorkParamsSection.test.tsx`,
+  `AnalogsTable.test.tsx`, `OurPriceOfferPage.test.tsx`
 
 **Interfaces**
 - Потребляет: `to_lowest_pct`, `inflation` панели (задача 1); `pctSign`, `scaleRange`, `placePoints`
   (задача 4); метки задачи 4; `useShownFrame` (существует).
 - Производит: `function PanelVerdict(props: { line: OurPriceLine; vat: VatView; compact: boolean }): JSX.Element`;
-  `function PanelScale(props: { line: OurPriceLine; analogs: OurPriceAnalog[]; vat: VatView }): JSX.Element`.
+  `function PanelScale(props: { line: OurPriceLine; analogs: OurPriceAnalog[]; contracts: OurPriceRungContract[]; vat: VatView }): JSX.Element`
+  — у работы точки из `analogs`, у системы — из `contracts` (ставка `rate` за м²), КП системы — `line.group.kp_per_sqm`;
+  оба массива — из показанного ответа (`frame.data`);
+  `LineSheetProps.returnFocus: () => HTMLElement | null` — для `finalFocus` попапа.
 
 **Утверждения**
 - Вывод: «+N % КП выше нашей самой низкой» из `to_lowest_pct`; `"0.0"` и `"-0.0"` — «0,0 %», «КП на уровне
@@ -383,20 +439,30 @@ function placePoints(values: Array<{ id: string; value: number }>, kp: number | 
 - Аналоги — карточкой на аналог; цель — полоса слева; выброс — `warning`; двойник — `suspect-twin`;
   исключённые — отдельной группой.
 - Шкала: один аналог, равный КП, — без `NaN`, одна отметка «вровень с аналогом», «единственная цена».
+- Шкала системы: точки — ставки договоров ступени из `contracts`, КП — `group.kp_per_sqm`; ручная ступень
+  меняет набор договоров — меняется и набор точек; шкала не пропадает, когда `analogs` пуст.
 - Режим «Своё правило» — границы дизайна §4.4 дословно: у администратора у зоны нет переключателей, ссылки
   в очередь и «Обновить»; скрытое — скрыто, в том числе пока грузится ответ просмотра.
-- 390 px: панель во всю ширину, таблица параметров прокручивается в себе; закрытие панели возвращает фокус
-  к строке, которая её открыла.
+- 390 px: панель во всю ширину, таблица параметров прокручивается в себе.
+- Фокус на настоящей странице: строка открыта с клавиатуры (`data-line-open`, Enter) — после «Закрыть» и после
+  Esc фокус на той же кнопке; открыта из строки разбора — на ней; прямой вход по `?line=` — на кнопке
+  открытия этой строки, а если её нет на экране — на заголовке H1.
 
 **Имена**
 - Заводятся: `PanelVerdict`, `PanelScale`.
+- Заводятся также: `returnFocus`, атрибут `data-line-open`.
 - Существуют, проверено `grep`-ом: `LineSheet`, `LineSheetBody`, `PanelContent`, `Prices`, `WorkParamsSection`,
-  `AnalogsTable`, `TargetCards`, `ExcludedAnalogs`, `useShownFrame`, `OurPriceAnalog`, `ZONE_READONLY`.
+  `AnalogsTable`, `TargetCards`, `ExcludedAnalogs`, `useShownFrame`, `OurPriceAnalog`, `OurPriceRungContract`,
+  `ZONE_READONLY`, `SheetContent`, `onOpenLine`.
 
 **Проверка**
-- `npx vitest run src/pages/tenders/our-price/LineSheet.test.tsx src/pages/tenders/our-price/AnalogsTable.test.tsx src/pages/tenders/our-price/WorkParamsSection.test.tsx src/pages/tenders/our-price/PanelVerdict.test.tsx src/pages/tenders/our-price/PanelScale.test.tsx`
-  — зелёная; до — 158 тестов (`LineSheet` 87, `AnalogsTable` 50, `WorkParamsSection` 21; два новых файла
-  ещё не существуют), после — больше на тесты новых файлов и случаи A5.4.
+- `npx vitest run src/pages/tenders/our-price/LineSheet.test.tsx src/pages/tenders/our-price/AnalogsTable.test.tsx src/pages/tenders/our-price/WorkParamsSection.test.tsx src/pages/tenders/our-price/OurPriceOfferPage.test.tsx src/pages/tenders/our-price/PanelVerdict.test.tsx src/pages/tenders/our-price/PanelScale.test.tsx`
+  — зелёная; до — 264 теста (`LineSheet` 87, `AnalogsTable` 50, `WorkParamsSection` 21, `OurPriceOfferPage`
+  106 — 103 по `vitest list` плюс 1 задачи 4 и 2 задачи 5; новых файлов ещё нет), после — 280: `PanelVerdict.test.tsx` 5 (плюс, минус, `"0.0"`,
+  `"-0.0"`, сжатая шапка), `PanelScale.test.tsx` 4 (один аналог = КП, все цены равны, система по `contracts`,
+  смена ступени системы), `LineSheet.test.tsx` +2 (A5.4 с подписями, сжатый вывод в шапке),
+  `WorkParamsSection.test.tsx` +1 («совпал»), `OurPriceOfferPage.test.tsx` +4 (фокус после «Закрыть», после
+  Esc, из строки разбора, вход по `?line=`).
 - `npx tsc -b && npx eslint src/pages/tenders/our-price`.
 
 ### Task 7: приёмка и финал (оркестратор)
