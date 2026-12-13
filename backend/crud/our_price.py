@@ -105,6 +105,7 @@ from services.our_price import (
     RungChoice,
     SavedRungs,
     SavedTarget,
+    _median,
     available_rungs,
     evaluate_offer,
     kp_work_of,
@@ -593,11 +594,16 @@ def _participant_view(
         "per_sqm": None,
         "per_sqm_reason": None,
         "class_median_pct": None,
+        "class_median_per_sqm": None,
         "ours_with_contractor": sum(1 for c in scene.contracts if c.contractor_id == participant.contractor_id),
         "totals": None,
         "sent_files_count": scene.sent_files.get(participant.offer_id, 0),
     }
     kp_value = None
+    # медиана класса — свойство истории договоров, а не КП: считается при любом состоянии участника
+    class_pool = [v for contract_id, v in scene.history.total.items() if contract_id in scene.class_contracts]
+    if class_pool:
+        view["class_median_per_sqm"] = money_pair(_median(class_pool), show_rate(participant, single_rate), unit=True)
     if participant.state == "ok":
         sums = scene.roots_by_estimate.get(participant.estimate_id, {})
         kp_value = per_sqm(estimate_net_total(sums), area)
@@ -606,7 +612,6 @@ def _participant_view(
         view["per_sqm"] = money_pair(kp_value, rate, unit=True)
         if not is_price(area):
             view["per_sqm_reason"] = "no_area"
-        class_pool = [v for contract_id, v in scene.history.total.items() if contract_id in scene.class_contracts]
         view["class_median_pct"] = pct_str(pct_to_median(kp_value, class_pool))
         totals = offer_totals(evaluation)
         view["totals"] = _totals_view(totals, rate, estimate_net_total(sums))
@@ -1131,6 +1136,16 @@ def _line_view(
     )
     waiting_admin = _waiting_admin(line, result)
     params_basis, params = _params_view(row, result, families, catalog_families)
+    # процент к самой низкой — отношение нетто к нетто, от ставки показа не зависит; знак «+» ставит интерфейс
+    to_lowest_pct = None
+    if (
+        result.state is LineState.comparable
+        and result.to_ours_unit is not None
+        and result.ours is not None
+        and result.ours > 0
+    ):
+        with localcontext(_CONTEXT):
+            to_lowest_pct = pct_str(result.to_ours_unit / result.ours * 100)
     return {
         "position_item_id": line.position_item_id,
         "context_id": row.context_id,
@@ -1201,6 +1216,7 @@ def _line_view(
         "to_lowest": money_pair(result.to_ours, rate, unit=False),
         "to_freshest": money_pair(result.to_freshest, rate, unit=False),
         "to_lowest_unit": money_pair(result.to_ours_unit, rate, unit=True),
+        "to_lowest_pct": to_lowest_pct,
         "to_freshest_unit": money_pair(result.to_freshest_unit, rate, unit=True),
         "to_contractor": money_pair(result.to_contractor, rate, unit=False),
         "to_contractor_unit": money_pair(result.to_contractor_unit, rate, unit=True),
@@ -2674,7 +2690,7 @@ def build_line_view(
         "article": article_ref(tree, row.category_id),
         **_other_zones_field(other_zones(shown_reference.zones)),
     }
-    return {
+    panel = {
         "line": line,
         "group_lines": group_lines,
         "contracts": contracts,
@@ -2700,6 +2716,10 @@ def build_line_view(
         "rule": None if info is None else _rule_view(info, ignored),
         "single_rate": None if single_rate is None else str(single_rate),
     }
+    # приведение по ИПЦ — тот же блок, что у страницы; без ряда ключа нет (номинал)
+    if scene.plan is not None:
+        panel["inflation"] = _inflation_view(scene.plan)
+    return panel
 
 
 @dataclass(frozen=True)
