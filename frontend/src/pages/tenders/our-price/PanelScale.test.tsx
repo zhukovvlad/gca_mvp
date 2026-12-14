@@ -130,3 +130,40 @@ describe("PanelScale: система", () => {
     expect(screen.getByTestId("panel-scale-kp-label")).toHaveTextContent("КП 6 412,80");
   });
 });
+
+describe("PanelScale: выброс не растягивает шкалу", () => {
+  const withRange = {
+    ...system("6412.80"),
+    // Серверная вилка считана по всем договорам ступени, выброс включён; медиана тоже серверная.
+    range: { min: pair("5870.15"), max: pair("58910.00"), median: pair("6447.70") },
+  };
+  const contracts = [
+    contract(1, "5870.15", { is_lower_bound: true }),
+    contract(2, "6240.00", { with_this_contractor: true }),
+    contract(3, "6655.40"),
+    contract(4, "58910.00", { ratio: "9.8" }),
+  ];
+  const leftOf = (el: HTMLElement) => Number(/left:\s*([\d.]+)%/.exec(el.getAttribute("style") ?? "")?.[1]);
+
+  it("верх вилки — наибольшая обычная ставка, не выброс; выброс назван «правее шкалы», обычные точки разнесены по ширине", () => {
+    render(<PanelScale line={withRange} analogs={[]} contracts={contracts} vat="net" />);
+    expect(screen.getByTestId("panel-scale-max")).toHaveTextContent("6 655,40");
+    expect(screen.getByTestId("panel-scale-max")).not.toHaveTextContent("58 910,00");
+    expect(screen.getByTestId("panel-scale-min")).toHaveTextContent("5 870,15");
+    expect(screen.getByTestId("panel-scale-outlier")).toHaveTextContent("договор ×9,8 правее шкалы");
+    const xs = dots().map(leftOf);
+    expect(xs).toHaveLength(3);
+    // Края оси — по обычным точкам (поля 4 %): без этого три точки сжимались бы в первые 4 % ширины.
+    expect(Math.min(...xs)).toBeLessThan(8);
+    expect(Math.max(...xs)).toBeGreaterThan(92);
+    expect(leftOf(screen.getByTestId("panel-scale-band"))).toBeLessThan(8);
+  });
+
+  it("серверная медиана внутри видимых краёв остаётся чертой, выпавшая за верх — не рисуется", () => {
+    const { rerender } = render(<PanelScale line={withRange} analogs={[]} contracts={contracts} vat="net" />);
+    expect(screen.getByTestId("panel-scale-median")).toBeInTheDocument();
+    const dragged = { ...withRange, range: { ...withRange.range, median: pair("30000.00") } };
+    rerender(<PanelScale line={dragged} analogs={[]} contracts={contracts} vat="net" />);
+    expect(screen.queryByTestId("panel-scale-median")).not.toBeInTheDocument();
+  });
+});

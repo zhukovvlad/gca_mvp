@@ -27,6 +27,7 @@ import {
   WHY_BACK_TEXT,
 } from "./ourPriceCopy";
 import { articleKey } from "./ourPriceScreen";
+import { pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
 
 export interface OfferArticlesTableProps {
   offer: OurPriceOffer;
@@ -124,6 +125,9 @@ export function OfferArticlesTable({
   function headCells(row: OurPriceOfferArticle | OurPriceOffer["total"], key: string) {
     const min = pick(row.ours_class_per_sqm?.min ?? null, vat);
     const max = pick(row.ours_class_per_sqm?.max ?? null, vat);
+    // Цвет итоговой ячейки — по знаку её собственной суммы (дизайн §4.3), как у «на весь объект» карточки вывода.
+    const whole = pick(row.whole, vat);
+    const wholeSign = whole === null ? 0 : pctSign(whole);
     return (
       <>
         <TableCell data-testid={`art-persqm-${key}`} className="text-right tabular-nums">
@@ -132,7 +136,11 @@ export function OfferArticlesTable({
         <TableCell data-testid={`art-fork-${key}`} className="text-right tabular-nums">
           {min !== null && max !== null ? `${formatMoney(min, "")} – ${formatMoney(max, "")}` : DASH}
         </TableCell>
-        <TableCell data-testid={`art-whole-${key}`} className="text-right tabular-nums">
+        <TableCell
+          data-testid={`art-whole-${key}`}
+          data-sign={wholeSign}
+          className={cn("text-right tabular-nums", SIGN_TEXT_CLASS[wholeSign])}
+        >
           {money(row.whole, vat, formatSigned)}
         </TableCell>
       </>

@@ -93,6 +93,9 @@ function pointsOf(
  * Все цены совпали (один аналог, равный КП) — шкала получает ширину вокруг цены, точка и КП стоят общей отметкой
  * «вровень с аналогом», под шкалой одна подпись «единственная цена». Аналогов нет, а вилка есть — шкала остаётся
  * по вилке и КП; нет и её — одна черта КП.
+ * Выброс (точка с `outlier`, у системы и у работы одинаково) на оси не рисуется, а серверная вилка его включает:
+ * пока выбросы есть, края шкалы и их подписи — наименьшая и наибольшая из точек на оси, а выброс называется
+ * только подписью «правее шкалы». Серверная медиана, выпавшая за эти края, черты не получает.
  */
 export function PanelScale({ line, analogs, contracts, vat }: PanelScaleProps) {
   const system = line.kind === "system";
@@ -102,10 +105,21 @@ export function PanelScale({ line, analogs, contracts, vat }: PanelScaleProps) {
   const outliers = all.filter((p) => p.outlier !== null);
   const rangeMin = pick(line.range?.min ?? null, vat);
   const rangeMax = pick(line.range?.max ?? null, vat);
-  const median = pick(line.range?.median ?? null, vat);
+  const serverMedian = pick(line.range?.median ?? null, vat);
   const ownValues = onAxis.map((p) => p.value);
-  const min = rangeMin ?? lowest(ownValues);
-  const max = rangeMax ?? highest(ownValues);
+  // Серверный диапазон считан и по выбросу: при выбросах края шкалы — по точкам на оси, выброс только называется.
+  const trimmed = outliers.length > 0 && ownValues.length > 0;
+  const min = trimmed ? lowest(ownValues) : (rangeMin ?? lowest(ownValues));
+  const max = trimmed ? highest(ownValues) : (rangeMax ?? highest(ownValues));
+  // Серверная медиана вне видимых краёв (её тянет выброс) черты не получает: медиану на клиенте не считаем.
+  const median =
+    serverMedian !== null &&
+    trimmed &&
+    min !== null &&
+    max !== null &&
+    ((compareDecimalStrings(serverMedian, min) ?? 0) < 0 || (compareDecimalStrings(serverMedian, max) ?? 0) > 0)
+      ? null
+      : serverMedian;
   const sign = line.to_lowest_pct === null ? 0 : pctSign(line.to_lowest_pct);
   const tone = sign > 0 ? "up" : sign < 0 ? "down" : "eq";
   const unitLabel = system ? PANEL_SCALE.unitSystem : line.unit === null ? null : PANEL_SCALE.unitWork(line.unit);

@@ -55,6 +55,7 @@ import {
   signMark,
   verdictKind,
   type HistoryPoint,
+  SIGN_TEXT_CLASS,
   type PctSign,
 } from "./verdictModel";
 
@@ -67,8 +68,6 @@ export interface VerdictCardProps {
 }
 
 type Tone = "up" | "down" | "eq";
-
-const SIGN_TEXT_CLASS: Record<PctSign, string> = { 1: "text-delta-up", [-1]: "text-delta-down", 0: "" };
 
 /** Ширина элемента в пикселях: шкала SVG строится по ней; без измерения (jsdom) — запасная. */
 function useElementWidth(ref: RefObject<HTMLElement | null>): number {

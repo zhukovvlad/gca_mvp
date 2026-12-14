@@ -24,6 +24,15 @@ import {
 } from "./ourPriceCopy";
 import type { Position, UnavailableModes } from "./ourPriceScreen";
 
+/** Режим цифр, которые сейчас на экране (показанный кадр), а не запрошенного положения. */
+export interface ShownPricesMode {
+  vatMode: ComparisonVatMode;
+  /** Единая ставка показанного ответа как есть; `null`, когда режим не единый. */
+  singleRate: string | null;
+  /** Показанные цифры приведены к месяцу (ряд показанного ответа задан). */
+  adjusted: boolean;
+}
+
 export interface PriceControlsProps {
   /**
    * `inline` — прежний блок: карточка с рядом «НДС» и рамкой приведения (экран этапа, файл подрядчику);
@@ -34,6 +43,12 @@ export interface PriceControlsProps {
   inflationRefused?: boolean;
   /** Только `menus`: месяц приведения ответа (`inflation.target_month`) для пилюли «Приведено к …». */
   adjustedMonth?: string | null;
+  /**
+   * Только `menus`: режим показанных цифр. Текст пилюли НДС и тон пилюли приведения называют его (спека
+   * tender-controls §3.1а: утверждение о видимых ценах — по показанному кадру); состояние выбора внутри меню
+   * по-прежнему по `position`. Не задан — пилюли берут запрошенное положение.
+   */
+  shown?: ShownPricesMode;
   /** Выбранное положение: режим уже с поправкой на недоступность, ставка и ряд — действующие. */
   position: Position;
   /** `vat_options.rates` ответа; на файле подрядчику пусто. */
@@ -77,6 +92,7 @@ export function PriceControls({
   variant = "inline",
   inflationRefused = false,
   adjustedMonth = null,
+  shown,
   position,
   rateOptions,
   unavailable,
@@ -134,13 +150,18 @@ export function PriceControls({
   );
 
   if (variant === "menus") {
+    const pill = shown ?? { vatMode: position.vatMode, singleRate: position.singleRate, adjusted: position.adjust };
+    const pillListed =
+      pill.singleRate === null
+        ? undefined
+        : rateOptions.find((rate) => compareDecimalStrings(rate, pill.singleRate as string) === 0);
     const vatText =
-      position.vatMode === "own"
+      pill.vatMode === "own"
         ? PILL_VAT.own
-        : position.vatMode === "single"
-          ? pillVatSingle(listed ?? position.singleRate)
+        : pill.vatMode === "single"
+          ? pillVatSingle(pillListed ?? pill.singleRate)
           : PILL_VAT.net;
-    const tone = inflationRefused ? "refused" : position.adjust ? "adjusted" : "plain";
+    const tone = inflationRefused ? "refused" : pill.adjusted ? "adjusted" : "plain";
     return (
       <div role="region" aria-label={PRICE_CONTROLS_LABEL} className="flex min-h-8 flex-wrap items-center gap-2">
         <Popover>
@@ -169,7 +190,7 @@ export function PriceControls({
               <>
                 <span className="font-normal opacity-80">{PILL_INFL_REFUSED_KEY}</span> {PILL_INFL_REFUSED}
               </>
-            ) : position.adjust ? (
+            ) : pill.adjusted ? (
               pillInflAdjusted(adjustedMonth)
             ) : (
               <>

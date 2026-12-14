@@ -277,6 +277,7 @@ export default function OurPriceOfferPage() {
           variant="menus"
           inflationRefused={shown.refused}
           adjustedMonth={shown.inflation?.target_month ?? null}
+          shown={{ vatMode: shown.view, singleRate: shown.rate, adjusted: shown.seriesId !== null }}
           position={screen.position}
           rateOptions={data.vat_options.rates}
           unavailable={frame.unavailable}

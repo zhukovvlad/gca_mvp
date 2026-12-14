@@ -45,6 +45,9 @@ export function pctDigits(text: string): string {
   return fraction === undefined ? grouped : `${grouped},${fraction}`;
 }
 
+/** Тон текста по знаку собственной суммы: плюс — рост, минус — снижение, ноль — без тона. Единое место для карточки и таблицы. */
+export const SIGN_TEXT_CLASS: Record<PctSign, string> = { 1: "text-delta-up", [-1]: "text-delta-down", 0: "" };
+
 /** Знак числа так, как его печатает карточка: плюс и минус (U+2212), ноль — без знака. */
 export function signMark(sign: PctSign): string {
   return sign > 0 ? "+" : sign < 0 ? "−" : "";

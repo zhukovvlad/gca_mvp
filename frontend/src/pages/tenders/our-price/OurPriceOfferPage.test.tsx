@@ -862,6 +862,52 @@ describe("таблица статей", () => {
     expect(screen.getByTestId("art-below-unallocated")).toHaveTextContent("—");
   });
 
+  it("«статья целиком»: тон и data-sign — по знаку собственной суммы ячейки; ноль и прочерк — без тона", async () => {
+    const base = ourPriceOfferFixture();
+    const head = base.articles[0];
+    const article = (id: number, whole: MoneyPair | null) => ({ ...head, work_category_id: id, title: `Статья ${id}`, whole });
+    serve(
+      offerWith([line(1, 11), line(2, 12), line(3, 13), line(4, 14)], {
+        total: { ...base.total, whole: pair("-700.00", "-854.00") },
+        articles: [
+          article(11, pair("500000.00", "610000.00")),
+          article(12, pair("-500000.00", "-610000.00")),
+          article(13, pair("0.00", "0.00")),
+          article(14, null),
+        ],
+      })
+    );
+    renderPage();
+    await loaded();
+    const cell = (key: string) => screen.getByTestId(`art-whole-${key}`);
+    expect(cell("11")).toHaveAttribute("data-sign", "1");
+    expect(cell("11")).toHaveClass("text-delta-up");
+    expect(cell("12")).toHaveAttribute("data-sign", "-1");
+    expect(cell("12")).toHaveClass("text-delta-down");
+    for (const key of ["13", "14"]) {
+      expect(cell(key)).toHaveAttribute("data-sign", "0");
+      expect(cell(key)).not.toHaveClass("text-delta-up");
+      expect(cell(key)).not.toHaveClass("text-delta-down");
+    }
+    // Итоговая строка — по своей сумме, у неё общая ячейка с таблицей статей.
+    expect(cell("total")).toHaveAttribute("data-sign", "-1");
+    expect(cell("total")).toHaveClass("text-delta-down");
+  });
+
+  it("процент к медиане отрицательный, сумма на весь объект положительная: у суммы и итоговой ячейки свой знак, у процента свой", async () => {
+    const base = ourPriceOfferFixture();
+    serve({ ...base, participants: [{ ...base.participants[0], class_median_pct: "-5.0" }] });
+    renderPage();
+    await loaded();
+    expect(screen.getByTestId("verdict-pct")).toHaveAttribute("data-sign", "-1");
+    expect(screen.getByTestId("verdict-pct")).toHaveClass("text-delta-down");
+    for (const el of [screen.getByTestId("verdict-whole"), screen.getByTestId("art-whole-total")]) {
+      expect(el).toHaveAttribute("data-sign", "1");
+      expect(el).toHaveClass("text-delta-up");
+      expect(el).not.toHaveClass("text-delta-down");
+    }
+  });
+
   it("нет строк в категории — прочерк, а не «0,00 ₽»; есть строки с нулевой суммой — ноль", async () => {
     const base = ourPriceOfferFixture();
     const head = base.articles[0];
@@ -1171,6 +1217,48 @@ describe("НДС и ИПЦ", () => {
     expect(screen.getByTestId("verdict-kp")).toHaveTextContent("110 000,00");
     hold.release();
     await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+  });
+});
+
+describe("пилюли «Параметров цен» называют показанные цифры", () => {
+  it("смена НДС: пока ответа нет, пилюля и подпись цен называют прежний режим, меню — уже новый; после ответа — новый везде", async () => {
+    renderPage("?vat_mode=own");
+    await loaded();
+    expect(screen.getByTestId("pill-vat")).toHaveTextContent("НДС: своя ставка");
+    expect(screen.getByTestId("prices-caption")).toHaveTextContent("Цены с НДС 22 % — ставка КП");
+    const menu = await openMenu("vat");
+    const hold = holdRequests("get", OFFER_PATH);
+    fireEvent.click(within(menu).getByRole("button", { name: "Единая" }));
+    expect(await screen.findByTestId("recalc-overlay")).toBeInTheDocument();
+    // Запрошено новое, показано прежнее: пилюля не расходится с подписью и таблицей под слоем.
+    expect(screen.getByTestId("pill-vat")).toHaveTextContent("НДС: своя ставка");
+    expect(screen.getByTestId("prices-caption")).toHaveTextContent("ставка КП");
+    // Внутри меню выбор уже новый.
+    expect(within(menu).getByRole("button", { name: "Единая" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(menu).getByRole("button", { name: "Своя ставка" })).toHaveAttribute("aria-pressed", "false");
+    hold.release();
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+    expect(screen.getByTestId("pill-vat")).toHaveTextContent(/НДС: единая 22\s%/);
+    expect(screen.getByTestId("prices-caption")).toHaveTextContent("единая ставка");
+  });
+
+  it("смена приведения: пока ответа нет, пилюля остаётся «Номинал» и подпись «без приведения», меню — «Привести» нажато; после ответа — «Приведено»", async () => {
+    renderPage();
+    await loaded();
+    expect(screen.getByTestId("pill-inflation")).toHaveAttribute("data-tone", "plain");
+    const menu = await openMenu("inflation");
+    const toggle = within(menu).getByRole("button", { name: "Привести" });
+    await waitFor(() => expect(toggle).not.toBeDisabled());
+    const hold = holdRequests("get", OFFER_PATH);
+    fireEvent.click(toggle);
+    expect(await screen.findByTestId("recalc-overlay")).toBeInTheDocument();
+    expect(screen.getByTestId("pill-inflation")).toHaveAttribute("data-tone", "plain");
+    expect(screen.getByTestId("pill-inflation")).toHaveTextContent("Номинал");
+    expect(screen.getByTestId("prices-caption")).toHaveTextContent("без приведения");
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    hold.release();
+    await waitFor(() => expect(screen.getByTestId("pill-inflation")).toHaveAttribute("data-tone", "adjusted"));
+    expect(screen.getByTestId("pill-inflation")).toHaveTextContent("Приведено к марту 2026");
   });
 });
 
