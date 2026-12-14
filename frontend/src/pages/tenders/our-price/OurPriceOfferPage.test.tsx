@@ -1632,6 +1632,88 @@ describe("параметр line: открытая строка живёт в а�
   });
 });
 
+describe("возврат фокуса при закрытии панели строки (решение 10)", () => {
+  const opener = (id: string) => document.querySelector<HTMLElement>(`[data-line-open="${id}"]`) as HTMLElement;
+
+  async function openByKeyboard(id: string) {
+    const button = opener(id);
+    expect(button).not.toBeNull();
+    button.focus();
+    fireEvent.keyDown(button, { key: "Enter" });
+    fireEvent.click(button);
+    return button;
+  }
+
+  it("открыто с клавиатуры из таблицы, закрыто кнопкой «Закрыть»: фокус вернулся на кнопку строки", async () => {
+    renderPage("?article=11");
+    await loaded();
+    const button = await openByKeyboard("5001");
+    const sheet = await screen.findByTestId("line-sheet");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Закрыть" }));
+    await waitFor(() => expect(screen.queryByTestId("line-sheet")).toBeNull());
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it("закрыто клавишей Esc: фокус там же, на кнопке строки", async () => {
+    renderPage("?article=11");
+    await loaded();
+    const button = await openByKeyboard("5001");
+    const sheet = await screen.findByTestId("line-sheet");
+    fireEvent.keyDown(sheet, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("line-sheet")).toBeNull());
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it("открыто из строки блока «Почему не с чем сравнить»: фокус возвращается на её кнопку", async () => {
+    serve(filterOffer());
+    renderPage("?article=11", { role: "admin" });
+    await loaded();
+    fireEvent.click(screen.getByTestId("tile-not_comparable"));
+    fireEvent.click(screen.getByTestId("reason-no_variant"));
+    fireEvent.click(screen.getByTestId("family-none"));
+    fireEvent.click(screen.getByTestId("variant-none-none"));
+    const row = screen.getAllByTestId(/^bline-/)[0];
+    const button = row.querySelector<HTMLElement>("[data-line-open]") as HTMLElement;
+    expect(button).not.toBeNull();
+    button.focus();
+    fireEvent.click(button);
+    const sheet = await screen.findByTestId("line-sheet");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Закрыть" }));
+    await waitFor(() => expect(screen.queryByTestId("line-sheet")).toBeNull());
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it("вход по ?line= (источника нет): фокус — на кнопку строки, если она на экране, иначе на заголовок страницы", async () => {
+    renderPage("?article=11&line=5001");
+    await loaded();
+    const sheet = await screen.findByTestId("line-sheet");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Закрыть" }));
+    await waitFor(() => expect(screen.queryByTestId("line-sheet")).toBeNull());
+    await waitFor(() => expect(opener("5001")).toHaveFocus());
+  });
+
+  it("вход по ?line= строки, которой нет на экране: фокус — на заголовок страницы", async () => {
+    // Строка 5001 — в статье 11, раскрыта статья 12: кнопки открытия 5001 на экране нет, запасная точка — H1.
+    const head = ourPriceOfferFixture().articles[0];
+    serve(
+      offerWith([line(5001, 11), line(5002, 12)], {
+        articles: [
+          { ...head, work_category_id: 11, title: "Статья 1" },
+          { ...head, work_category_id: 12, title: "Статья 2" },
+        ],
+      })
+    );
+    renderPage("?article=12&line=5001");
+    await loaded();
+    const sheet = await screen.findByTestId("line-sheet");
+    expect(document.querySelector('[data-line-open="5002"]')).not.toBeNull();
+    expect(document.querySelector('[data-line-open="5001"]')).toBeNull();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Закрыть" }));
+    await waitFor(() => expect(screen.queryByTestId("line-sheet")).toBeNull());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveFocus());
+  });
+});
+
 describe("КП без базы НДС: строки и итоговая вилка статей (спека §2.6)", () => {
   /** Участник без базы: итогов нет, у каждой строки нет цены; статус у строк — свой (`in_progress` ядро проверяет раньше НДС). */
   const noBaseOffer = (): OurPriceOffer => {

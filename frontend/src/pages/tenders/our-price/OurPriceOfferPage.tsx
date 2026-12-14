@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -99,6 +99,28 @@ export default function OurPriceOfferPage() {
     setEntryLine(lineParam);
   }
 
+  // Возврат фокуса при закрытии панели (решение плана 10): элемент, с которого панель открыта; строка, которая
+  // была открыта последней (закрытие снимает `line` из адреса раньше, чем попап спрашивает, куда вернуть фокус);
+  // заголовок страницы — запасная точка, когда кнопки этой строки на экране нет.
+  const openerRef = useRef<HTMLElement | null>(null);
+  const lastLineRef = useRef<number | null>(null);
+  const h1Ref = useRef<HTMLHeadingElement>(null);
+
+  /** Открытие строки со страницы: запоминает кнопку открытия, если фокус на ней (клавиатура, щелчок по кнопке). */
+  function openLineFrom(id: number) {
+    const active = document.activeElement;
+    openerRef.current = active instanceof HTMLElement && active.dataset.lineOpen === String(id) ? active : null;
+    setOpenLine(id);
+  }
+
+  function returnFocus(): HTMLElement | null {
+    const opener = openerRef.current;
+    if (opener !== null && opener.isConnected) return opener;
+    const id = lastLineRef.current;
+    const button = id === null ? null : document.querySelector<HTMLElement>(`[data-line-open="${id}"]`);
+    return button ?? h1Ref.current;
+  }
+
   /** Открытая строка живёт в адресе: открытие пишет `line`, закрытие снимает (`replace`). */
   function setOpenLine(id: number | null) {
     const next = new URLSearchParams(searchParams);
@@ -135,6 +157,7 @@ export default function OurPriceOfferPage() {
   const participant = data.participants[0];
   // Строки нет среди строк разбора — экран без панели и без ошибки.
   const openLine = lineParam !== null && data.lines.some((l) => l.position_item_id === lineParam) ? lineParam : null;
+  if (openLine !== null) lastLineRef.current = openLine;
   const entryRow = entryLine === null ? undefined : data.lines.find((l) => l.position_item_id === entryLine);
   const initialArticle = searchParams.get("article") ?? (entryRow === undefined ? null : articleKey(entryRow.article_id));
   const view = vatViewOf(shown);
@@ -219,7 +242,11 @@ export default function OurPriceOfferPage() {
       <div data-testid="round-header" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="font-serif text-[40px] leading-[1.1] font-medium tracking-[-0.005em] text-fg">
+            <h1
+              ref={h1Ref}
+              tabIndex={-1}
+              className="font-serif text-[40px] leading-[1.1] font-medium tracking-[-0.005em] text-fg outline-none"
+            >
               {offerTitle(participant.contractor.title)}
             </h1>
             <p className="mt-1 text-sm text-fg-secondary">{subtitle}</p>
@@ -301,7 +328,7 @@ export default function OurPriceOfferPage() {
               offer={data}
               vat={view}
               canOpenCatalog={currentUser?.role === "admin"}
-              onOpenLine={setOpenLine}
+              onOpenLine={openLineFrom}
               selected={why.why.reason}
               highlight={why.why.highlight}
               onSelect={why.pickReason}
@@ -317,7 +344,7 @@ export default function OurPriceOfferPage() {
             initialOpen={initialArticle}
             rateClass={tender.rate_class.title}
             canResolve={currentUser?.role === "admin"}
-            onOpenLine={setOpenLine}
+            onOpenLine={openLineFrom}
             onFilter={why.setFilter}
             onShowWhy={
               participant.totals === null
@@ -340,6 +367,7 @@ export default function OurPriceOfferPage() {
         vatRate={participant.vat_rate}
         canResolve={currentUser?.role === "admin"}
         onClose={() => setOpenLine(null)}
+        returnFocus={returnFocus}
       />
     </div>
   );

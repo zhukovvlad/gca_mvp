@@ -1553,3 +1553,63 @@ export const WHY_BACK_TEXT = "Строки ниже — только «не с �
 export const WHY_BACK_BUTTON = "Показать разбор ↑";
 export const ARTICLES_FILTER_LABEL = "Фильтр строк";
 export const PARAM_RELEASED_LABEL = "значение отпущено при подборе";
+
+/** Панель строки в новом облике (макет `panel.html`): вывод, шкала, подвал. Подписи — дословно из макета. */
+export const PANEL_CLOSE_LABEL = "Закрыть";
+export const PANEL_VERDICT_LABEL = "Вывод по строке";
+export const PANEL_VERDICT_TEXT = {
+  up: "КП выше нашей самой низкой цены",
+  down: "КП ниже нашей самой низкой цены",
+  eq: "КП на уровне нашей самой низкой цены",
+} as const;
+/** Подпись сжатой шапки при ненулевом проценте (макет: «+8,2 % КП выше нашей самой низкой»). */
+export const PANEL_VERDICT_COMPACT_TEXT = {
+  up: "КП выше нашей самой низкой",
+  down: "КП ниже нашей самой низкой",
+  eq: PANEL_VERDICT_TEXT.eq,
+} as const;
+export const PANEL_DIFF_LEAD = "К самой низкой";
+export const PANEL_DIFF_SYSTEM_UNIT = "м² объекта";
+export function panelDiffVolume(volume: string, unit: string | null): string {
+  return `на объём ${volume}${unit === null ? "" : `${NBSP}${unit}`}`;
+}
+export function panelDiffUnit(unit: string): string {
+  return `за ${unit}`;
+}
+export const PANEL_PREVIEW_COMPACT = "Просмотр: ваше правило подбора";
+export const PANEL_BASIS_LEAD = "Цены";
+export function panelFootLine(no: number): string {
+  return `Строка ${no}`;
+}
+
+/** Шкала «Наши цены и КП» (макет `scaleHtml`). */
+export const PANEL_SCALE = {
+  title: "Наши цены и КП",
+  unitWork: (unit: string): string => `цены за ${unit}`,
+  unitSystem: "цены за м² объекта",
+  ariaEmpty: "Сравнивать не с чем",
+  lowest: "самая низкая",
+  lowerBound: "нижняя граница",
+  upper: "верх вилки",
+  single: "единственная цена",
+  kp: "КП",
+  median: "медиана",
+  freshest: "самая свежая",
+  contractor: "с этим подрядчиком",
+  contractorSystem: "договор с этим подрядчиком",
+  otherWork: "другие аналоги",
+  otherSystem: "другие договоры",
+  equalOneWork: "вровень с аналогом",
+  equalOneSystem: "вровень с договором",
+} as const;
+export function panelScaleEqualMany(n: number, system: boolean): string {
+  return system ? `вровень с ${n} договорами` : `вровень с ${n} аналогами`;
+}
+export function panelScaleAria(kp: string, min: string | null, max: string | null): string {
+  return min === null || max === null ? `КП ${kp}` : `КП ${kp}; наши цены от ${min} до ${max}`;
+}
+/** «выброс ×3,2 правее шкалы» — выброс остаётся вне оси, но не пропадает. */
+export function panelScaleOutlier(ratio: Decimal, system: boolean): string {
+  const { text, smaller } = ratioParts(ratio);
+  return `${system ? "договор" : "выброс"} ${smaller ? `в ${text} раз меньше` : `×${text}`} ${smaller ? "левее" : "правее"} шкалы`;
+}

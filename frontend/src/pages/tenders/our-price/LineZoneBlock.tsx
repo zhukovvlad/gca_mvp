@@ -112,7 +112,7 @@ function ChainZoneBlock({ chain, canEdit, answer }: { chain: ZoneChainInfo; canE
       <div
         data-testid="line-zone-block"
         className={cn(
-          "grid min-h-14 gap-1.5 rounded-[10px] border px-3 py-2.5",
+          "grid min-h-14 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-[10px] border px-3 py-2.5",
           undecided ? "border-warning-border bg-warning-soft" : "border-border bg-surface-sunken"
         )}
       >
@@ -172,14 +172,16 @@ function ChainZoneBlock({ chain, canEdit, answer }: { chain: ZoneChainInfo; canE
         )}
         {canEdit ? (
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <ZoneToggle
-              chain={chain}
-              busy={busy}
-              onDecide={(zone) => {
-                if (zoneNeedsConfirm(chain, zone)) setConfirm({ zone, open: true });
-                else decideNow(zone);
-              }}
-            />
+            <div className="max-w-full overflow-x-auto">
+              <ZoneToggle
+                chain={chain}
+                busy={busy}
+                onDecide={(zone) => {
+                  if (zoneNeedsConfirm(chain, zone)) setConfirm({ zone, open: true });
+                  else decideNow(zone);
+                }}
+              />
+            </div>
             <Link to={zoneQueueHref(chain.id)} className="text-[0.8125rem] text-info-text underline underline-offset-2">
               {ZONE_QUEUE_LINK}
             </Link>

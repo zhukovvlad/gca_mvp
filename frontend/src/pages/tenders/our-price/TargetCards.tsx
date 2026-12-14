@@ -1,11 +1,11 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { compareDecimalStrings } from "@/lib/decimal";
 import { formatDate, roundDecimalPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { MoneyPair, OurPriceAnalog, OurPriceLine } from "@/types/domain";
 
+import { TargetMark as OfferTargetMark } from "./OfferMarks";
 import { absDecimal, formatSigned, formatUnitPrice, pick, priceUnitLabel, type VatView } from "./money";
 import {
   analogOutlierNote,
@@ -28,35 +28,9 @@ import { selectedTarget, type TargetStrategy } from "./targetSelection";
 
 export type TargetMarkKind = TargetStrategy | "target";
 
-const MARK_ICON: Record<TargetMarkKind, string> = { lowest: "↓", freshest: "◷", contractor: "◆", target: "◎" };
-const MARK_LABEL: Record<TargetMarkKind, string> = {
-  lowest: TARGET_CARD.lowest,
-  freshest: TARGET_CARD.freshest,
-  contractor: TARGET_CARD.contractor,
-  target: TARGET_CARD.target,
-};
-/** Заливка метки: цвета из `index.css` парой светлая / тёмная; «цель» — цвет действия. */
-const MARK_CLASS: Record<TargetMarkKind, string> = {
-  lowest: "bg-mark-lowest text-mark-on",
-  freshest: "bg-mark-freshest text-mark-on",
-  contractor: "bg-mark-contractor text-mark-on",
-  target: "bg-action text-action-text",
-};
-const CARD_TOP: Record<TargetStrategy | "pinned", string> = {
-  lowest: "border-t-mark-lowest",
-  freshest: "border-t-mark-freshest",
-  contractor: "border-t-mark-contractor",
-  pinned: "border-t-action",
-};
-
-/** Цветная метка цели: один цвет на карточке цели и на аналоге, по нему видно, какой аналог за какой цифрой. */
-export function TargetMark({ kind, className }: { kind: TargetMarkKind; className?: string }) {
-  return (
-    <Badge className={cn("h-auto gap-1 py-1 font-semibold", MARK_CLASS[kind], className)}>
-      <span aria-hidden="true">{MARK_ICON[kind]}</span>
-      {MARK_LABEL[kind]}
-    </Badge>
-  );
+/** Цветная метка цели: один цвет на строке цели и на аналоге, по нему видно, какой аналог за какой цифрой. */
+export function TargetMark({ kind }: { kind: TargetMarkKind; className?: string }) {
+  return <OfferTargetMark kind={kind} />;
 }
 
 export interface TargetCardsProps {
@@ -199,7 +173,7 @@ export function TargetCards({ line, analogs, vat, canEdit, busy = false, onChoos
         </div>
       )}
       {specs.length > 0 && (
-        <div role="group" aria-label="Цель для выгрузки" className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2">
+        <div role="group" aria-label="Цель для выгрузки" className="overflow-hidden rounded-lg border border-border">
           {specs.map((spec, index) => {
             const isSelected = spec.kind === "pinned" || spec.kind === selected;
             const earlier =
@@ -224,12 +198,9 @@ export function TargetCards({ line, analogs, vat, canEdit, busy = false, onChoos
               <>
                 <span className="flex flex-wrap items-center gap-1.5">
                   {spec.kind === "pinned" ? (
-                    <Badge className="h-auto bg-action py-1 font-semibold text-action-text">
-                      <span aria-hidden="true">◎</span>
-                      {spec.label}
-                    </Badge>
+                    <OfferTargetMark kind="pinned" label={spec.label} />
                   ) : (
-                    <TargetMark kind={spec.kind} />
+                    <OfferTargetMark kind={spec.kind} />
                   )}
                   {earlier !== undefined && (
                     <span className="text-[0.6875rem] text-fg-tertiary">{targetSameContract(earlier.label)}</span>
@@ -239,7 +210,7 @@ export function TargetCards({ line, analogs, vat, canEdit, busy = false, onChoos
                   <span className="block text-fg-secondary">{FIGURE_NONE}</span>
                 ) : (
                   <>
-                    <span className="block text-xl font-semibold tabular-nums">
+                    <span className="block text-[17px] font-semibold tabular-nums">
                       {formatUnitPrice(value)}{" "}
                       <span className="text-xs font-normal text-fg-secondary">{priceUnitLabel(line.unit)}</span>
                     </span>
@@ -267,15 +238,14 @@ export function TargetCards({ line, analogs, vat, canEdit, busy = false, onChoos
               </>
             );
             return (
-              <Card
+              <div
                 key={spec.kind}
-                size="sm"
                 data-testid={spec.testId}
                 data-selected={String(isSelected)}
                 className={cn(
-                  "min-w-0 gap-0 border-t-4 py-0",
-                  CARD_TOP[spec.kind],
-                  isSelected ? "bg-surface-sunken ring-2 ring-action" : "bg-surface"
+                  "relative min-w-0 border-t border-border-subtle bg-surface first:border-t-0",
+                  isSelected &&
+                    "bg-surface-sunken before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-action before:content-['']"
                 )}
               >
                 {interactive && strategy !== null ? (
@@ -285,14 +255,14 @@ export function TargetCards({ line, analogs, vat, canEdit, busy = false, onChoos
                     aria-pressed={isSelected}
                     disabled={busy}
                     onClick={isSelected ? undefined : () => onChoose(strategy)}
-                    className="h-auto w-full flex-col items-stretch gap-1.5 whitespace-normal rounded-none p-3 text-left font-normal"
+                    className="h-auto w-full flex-col items-stretch gap-1 rounded-none py-3 pr-3.5 pl-4 text-left font-normal whitespace-normal"
                   >
                     {body}
                   </Button>
                 ) : (
-                  <div className="space-y-1.5 p-3">{body}</div>
+                  <div className="grid gap-1 py-3 pr-3.5 pl-4">{body}</div>
                 )}
-              </Card>
+              </div>
             );
           })}
         </div>

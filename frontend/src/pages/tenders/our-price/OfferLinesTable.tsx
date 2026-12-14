@@ -188,7 +188,13 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
           const line = row.original;
           return (
             <div data-testid={`work-${line.position_item_id}`}>
-              <button type="button" className="line-clamp-3 text-left font-semibold text-fg" title={line.title}>
+              {/* Кнопка открытия панели: Enter и пробел дают щелчок, он всплывает к строке; фокус вернётся на неё. */}
+              <button
+                type="button"
+                data-line-open={line.position_item_id}
+                className="line-clamp-3 text-left font-semibold text-fg"
+                title={line.title}
+              >
                 {line.title}
               </button>
               {paths?.has(line.position_item_id) && (

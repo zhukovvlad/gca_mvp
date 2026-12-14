@@ -18,6 +18,7 @@ import {
   ourPriceAnalogFixture,
   ourPriceLineFixture,
   ourPriceLineViewFixture,
+  ourPriceParamFixture,
   workLineFixture,
   zoneChainFixture,
   panelPosition,
@@ -1435,11 +1436,30 @@ describe("панель: единая ставка, свой показанный
   const single = (singleRate: string, over: Partial<Parameters<typeof panelPosition>[0]> = {}) =>
     panelPosition({ vatMode: "single", singleRate, ...over });
 
-  function workView(search: URLSearchParams): OurPriceLineView {
+  /** Приведение показанного ответа: ряд из запроса, имя «Ряд N» (нет ряда в запросе — ключа нет, номинал). */
+  function inflationOf(search: URLSearchParams): Pick<OurPriceLineView, "inflation"> {
+    const series = search.get("inflation_series_id");
+    if (series === null) return {};
+    return {
+      inflation: {
+        series_id: Number(series),
+        series_name: `Ряд ${series}`,
+        series_note: null,
+        series_updated_at: null,
+        target_month: "2026-03",
+        has_forecast: false,
+        used_years: [],
+        sentence: `Цены приведены к марту 2026 по ряду «Ряд ${series}».`,
+      },
+    };
+  }
+
+  function workView(search: URLSearchParams, withInflation = false): OurPriceLineView {
     const rate = search.get("single_rate");
     const shown = rate === null ? "1464" : (SHOWN_BY_RATE[rate] ?? "1");
     return {
       ...ourPriceLineViewFixture({ singleRate: rate }),
+      ...(withInflation ? inflationOf(search) : {}),
       line: workLineFixture({
         position_item_id: OUR_PRICE_LINE_ID,
         kp: { unit_price: pair("1000", shown), total: pair("100000.00", "146400.00") },
@@ -1461,7 +1481,11 @@ describe("панель: единая ставка, свой показанный
   };
 
   /** Запросы панели по порядку (адрес параметров); `hold` придерживает ответ на запрос, если вернёт промис. */
-  function serveWork(hold: (search: URLSearchParams) => Promise<void> | null = () => null, refuseSeries?: string) {
+  function serveWork(
+    hold: (search: URLSearchParams) => Promise<void> | null = () => null,
+    refuseSeries?: string,
+    withInflation = false
+  ) {
     const asked: URLSearchParams[] = [];
     server.use(
       http.get(LINE_PATH, async ({ request }) => {
@@ -1472,7 +1496,7 @@ describe("панель: единая ставка, свой показанный
         }
         const held = hold(search);
         if (held !== null) await held;
-        return HttpResponse.json(workView(search));
+        return HttpResponse.json(workView(search, withInflation));
       })
     );
     return asked;
@@ -1529,6 +1553,42 @@ describe("панель: единая ставка, свой показанный
     expect(linkParams().get("panel_inflation")).toBe("2");
     expect(linkParams().get("panel_series")).toBe("2");
     expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
+  });
+
+  it("A5.4а: та же обстановка (ряд 1 → ряд 2, отказ, номинальный задержан): обе подписи приведения называют ряд 1, как цифры; после отката подписей приведения нет", async () => {
+    const nominal = gateOf();
+    let holding = false;
+    const asked = serveWork(
+      (search) => (holding && search.get("inflation_series_id") === null ? nominal.promise : null),
+      "2",
+      true
+    );
+    const view = renderSheet({ position: single("20", { seriesId: 1, adjust: true }) });
+    await screen.findByTestId("analog-8001");
+    const caption = () => screen.getByTestId("panel-inflation-caption");
+    const foot = () => screen.getByTestId("panel-foot-prices");
+    expect(caption()).toHaveTextContent("приведены к марту 2026 по ряду «Ряд 1»");
+    expect(foot()).toHaveTextContent("приведены к марту 2026 по ряду «Ряд 1»");
+
+    holding = true;
+    view.rerender(<LineSheet {...baseProps} position={single("20", { seriesId: 2, adjust: true })} />);
+    await waitFor(() =>
+      expect(asked.filter((s) => s.get("inflation_series_id") === null && s.get("single_rate") === "20")).toHaveLength(1)
+    );
+    expect(screen.getByTestId("recalc-overlay")).toBeInTheDocument();
+    // Номинальный ответ задержан: цифры ряда 1 и обе подписи — ряда 1; ряд 2 нигде не назван.
+    expect(linkParams().get("inflation_series_id")).toBe("1");
+    expect(caption()).toHaveTextContent("«Ряд 1»");
+    expect(foot()).toHaveTextContent("«Ряд 1»");
+    expect(screen.getByTestId("line-sheet")).not.toHaveTextContent("Ряд 2");
+
+    nominal.release();
+    await waitFor(() => expect(linkParams().has("inflation_series_id")).toBe(false));
+    // Откат на номинал: цифры без приведения, подписи тоже.
+    expect(caption()).toHaveTextContent("без приведения");
+    expect(foot()).toHaveTextContent("без приведения");
+    expect(screen.getByTestId("line-sheet")).not.toHaveTextContent("Ряд");
+    expect(screen.queryByText("КП не приводится — он уже в ценах этапа")).not.toBeInTheDocument();
   });
 
   it("A5.5, критерий 5а: «Единая 20 %» → «Единая 22 %» (ответ задержан) → «Своя ставка» (задержан): под слоем прежние цифры с их подписью и ссылкой, и ни разу цифры одной ставки под подписью другой", async () => {
@@ -1610,3 +1670,93 @@ describe("панель: единая ставка, свой показанный
   });
 });
 
+
+describe("панель: закреплённая шапка со сжатым выводом", () => {
+  type Callback = (entries: Array<Partial<IntersectionObserverEntry>>) => void;
+
+  it("пока блок вывода виден — в шапке одно наименование и «Закрыть»; ушёл за верх — сжатый вывод; вернулся — исчез", async () => {
+    let notify: Callback | null = null;
+    class ObserverStub {
+      constructor(callback: Callback) {
+        notify = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("IntersectionObserver", ObserverStub);
+    try {
+      serveView(() => view({ to_lowest_pct: "8.2" }));
+      renderSheet();
+      await screen.findByTestId("panel-verdict");
+      const stick = screen.getByTestId("sheet-stick");
+      expect(within(stick).getByRole("button", { name: "Закрыть" })).toBeInTheDocument();
+      expect(screen.queryByTestId("sheet-stick-verdict")).not.toBeInTheDocument();
+
+      act(() => notify?.([{ isIntersecting: false, boundingClientRect: { top: -40 } as DOMRectReadOnly, rootBounds: null }]));
+      const compact = await screen.findByTestId("sheet-stick-verdict");
+      expect(compact).toHaveTextContent("+8,2 % КП выше нашей самой низкой");
+      expect(stick).toHaveAttribute("data-stuck", "true");
+      // «Закрыть» видна и у сжатой шапки.
+      expect(within(stick).getByRole("button", { name: "Закрыть" })).toBeInTheDocument();
+
+      act(() => notify?.([{ isIntersecting: true, boundingClientRect: { top: 80 } as DOMRectReadOnly, rootBounds: null }]));
+      await waitFor(() => expect(screen.queryByTestId("sheet-stick-verdict")).not.toBeInTheDocument());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("режим «Своё правило», ответ просмотра ещё грузится: сжатая шапка и полный вывод не показывают процент и сумму «к нашей цене»", async () => {
+    let notify: Callback | null = null;
+    class ObserverStub {
+      constructor(callback: Callback) {
+        notify = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("IntersectionObserver", ObserverStub);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      const asked: string[] = [];
+      server.use(
+        http.get(LINE_PATH, async ({ request }) => {
+          asked.push(request.url);
+          if (new URL(request.url).searchParams.has("ignore")) await gate;
+          return HttpResponse.json({
+            ...ourPriceLineViewFixture(),
+            line: ourPriceLineFixture({
+              to_lowest_pct: "8.2",
+              params: [ourPriceParamFixture({ parameter_id: 11, name: "Тип остекления", value: "двойное", match: "required" })],
+            }),
+            rule: { catalog_ignored: [], preview: null },
+          });
+        })
+      );
+      renderSheet({}, { id: 1, email: "admin@example.test", role: "admin" });
+      await screen.findByTestId("panel-verdict");
+      const section = await screen.findByTestId("sheet-work-params");
+      await userEvent.click(within(section).getByRole("checkbox"));
+      await waitFor(() => expect(asked.some((u) => new URL(u).searchParams.has("ignore"))).toBe(true));
+      expect(screen.queryByTestId("rule-preview-banner")).not.toBeInTheDocument();
+
+      act(() => notify?.([{ isIntersecting: false, boundingClientRect: { top: -40 } as DOMRectReadOnly, rootBounds: null }]));
+      const compact = await screen.findByTestId("sheet-stick-verdict");
+      expect(compact).not.toHaveTextContent("8,2");
+      expect(compact).not.toHaveTextContent("%");
+      expect(compact).not.toHaveTextContent("20 000");
+      expect(screen.queryByTestId("panel-verdict-compact")).not.toBeInTheDocument();
+      // Полный вывод в этом режиме тоже скрыт (дизайн §4.4): ни процента, ни «к нашей цене».
+      expect(screen.queryByTestId("panel-verdict")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("sheet-to-ours")).not.toBeInTheDocument();
+    } finally {
+      release();
+      vi.unstubAllGlobals();
+    }
+  });
+});

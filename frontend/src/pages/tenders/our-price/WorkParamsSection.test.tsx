@@ -28,35 +28,37 @@ describe("WorkParamsSection: состав раздела", () => {
   it("параметров нет — раздела нет", () => {
     renderSection([]);
     expect(screen.queryByTestId("sheet-work-params")).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Работа" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Параметры при подборе" })).not.toBeInTheDocument();
   });
 
-  it("заголовок «Работа» и колонки «Параметр | В строке КП | Откуда | При подборе»", () => {
+  it("заголовок «Параметры при подборе» и четыре колонки «Параметр | В строке КП | Должен совпасть | У аналогов»", () => {
     renderSection([ourPriceParamFixture()]);
     const section = screen.getByTestId("sheet-work-params");
-    expect(within(section).getByRole("heading", { name: "Работа" })).toBeInTheDocument();
+    expect(within(section).getByRole("heading", { name: "Параметры при подборе" })).toBeInTheDocument();
     const headers = within(section)
       .getAllByRole("columnheader")
       .map((h) => h.textContent);
-    expect(headers).toEqual(["Параметр", "В строке КП", "Откуда", "При подборе"]);
+    expect(headers).toEqual(["Параметр", "В строке КП", "Должен совпасть", "У аналогов"]);
+    // Таблица прокручивается в себе: узкая панель не растягивает страницу.
+    expect(screen.getByTestId("work-params-scroll").className).toContain("overflow-x-auto");
   });
 
-  it("строка: название, значение, откуда и правило подбора — по порядку params", () => {
+  it("строка: название с источником, значение, галочка и итог подбора — по порядку params", () => {
     renderSection([
       ourPriceParamFixture({ name: "Параметр А", value: "значение А", source: "name", match: "required" }),
       ourPriceParamFixture({ name: "Параметр Б", value: "значение Б", source: "manual", match: "same_set" }),
     ]);
     const [a, b] = rows();
     expect(within(a).getAllByRole("cell").map((c) => c.textContent)).toEqual([
-      "Параметр А",
+      "Параметр Аиз наименования",
       "значение А",
-      "из наименования",
-      "должен совпасть",
+      "",
+      "совпал",
     ]);
     expect(within(b).getAllByRole("cell").map((c) => c.textContent)).toEqual([
-      "Параметр Б",
+      "Параметр Бзадано вручную",
       "значение Б",
-      "задано вручную",
+      "",
       "нужен такой же набор",
     ]);
   });
@@ -67,8 +69,11 @@ describe("WorkParamsSection: состав раздела", () => {
       ourPriceParamFixture({ name: "Побочный", role: "secondary", match: "ignored" }),
     ]);
     const [main, secondary] = rows();
-    expect(within(main).queryByText("второстепенный")).not.toBeInTheDocument();
-    expect(within(secondary).getByText("второстепенный")).toBeInTheDocument();
+    expect(main).not.toHaveTextContent("второстепенный");
+    expect(secondary).toHaveTextContent("второстепенный · из наименования");
+    // У второстепенного вместо галочки — прочерк.
+    expect(within(secondary).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(within(secondary).getAllByRole("cell")[2]).toHaveTextContent("—");
   });
 
   it("колонка «При подборе»: «ближайшее: B40» и «совпал»", () => {
@@ -81,7 +86,7 @@ describe("WorkParamsSection: состав раздела", () => {
     expect(within(matched).getAllByRole("cell")[3]).toHaveTextContent("совпал");
   });
 
-  it("отпускаемый главный при rung: «совпал — отпускается, только когда точных нет»; неотпускаемый — «должен совпасть»", () => {
+  it("отпускаемый главный при rung: «совпал — отпускается, только когда точных нет»; неотпускаемый — «совпал»", () => {
     renderSection(
       [
         ourPriceParamFixture({ name: "Марка", match: "required", releasable: true }),
@@ -91,7 +96,7 @@ describe("WorkParamsSection: состав раздела", () => {
     );
     const [released, plain] = rows();
     expect(within(released).getAllByRole("cell")[3]).toHaveTextContent("совпал — отпускается, только когда точных нет");
-    expect(within(plain).getAllByRole("cell")[3]).toHaveTextContent("должен совпасть");
+    expect(within(plain).getAllByRole("cell")[3]).toHaveTextContent(/^совпал$/);
   });
 
   it("значение — по общим текстам: не уточнено, расходится по разделам, прежнее", () => {
@@ -105,7 +110,7 @@ describe("WorkParamsSection: состав раздела", () => {
     expect(within(none).getAllByRole("cell")[3]).toHaveTextContent("—");
     expect(within(conflict).getAllByRole("cell")[1]).toHaveTextContent("расходится по разделам");
     expect(within(stale).getAllByRole("cell")[1]).toHaveTextContent("W6 — прежнее");
-    expect(within(stale).getAllByRole("cell")[2]).toHaveTextContent("в каталоге уже: «W8»");
+    expect(within(stale).getAllByRole("cell")[0]).toHaveTextContent("в каталоге уже: «W8»");
   });
 
   it("предупреждающий цвет — только у значения, которому он положен", () => {
@@ -122,22 +127,21 @@ describe("WorkParamsSection: состав раздела", () => {
 describe("WorkParamsSection: основание подбора", () => {
   it("rung: заголовок без пояснения каталога, «не учитывается»", () => {
     renderSection([ourPriceParamFixture({ match: "ignored" })], { basis: "rung" });
-    expect(screen.getByRole("columnheader", { name: /При подборе/ })).not.toHaveTextContent("настройка каталога");
+    expect(screen.getByRole("columnheader", { name: /У аналогов/ })).not.toHaveTextContent("настройка каталога");
     expect(within(rows()[0]).getAllByRole("cell")[3]).toHaveTextContent(/^не учитывается$/);
   });
 
   it("catalog: в заголовке «(аналогов нет — настройка каталога)», «можно не учитывать»", () => {
     renderSection([ourPriceParamFixture({ match: "ignored" })], { basis: "catalog" });
-    expect(screen.getByRole("columnheader", { name: /При подборе/ })).toHaveTextContent(
+    expect(screen.getByRole("columnheader", { name: /У аналогов/ })).toHaveTextContent(
       "(аналогов нет — настройка каталога)"
     );
     expect(within(rows()[0]).getAllByRole("cell")[3]).toHaveTextContent(/^можно не учитывать$/);
   });
 
-  it("catalog: заголовок «При подборе» переносится, подсказка — отдельным блоком под ним", () => {
+  it("catalog: подсказка — отдельным блоком под заголовком «У аналогов»", () => {
     renderSection([ourPriceParamFixture({ match: "ignored" })], { basis: "catalog" });
-    const head = screen.getByRole("columnheader", { name: /При подборе/ });
-    expect(head.classList.contains("whitespace-normal")).toBe(true);
+    const head = screen.getByRole("columnheader", { name: /У аналогов/ });
     const hint = screen.getByText("(аналогов нет — настройка каталога)");
     expect(hint).not.toBe(head);
     expect(hint.classList.contains("block")).toBe(true);
@@ -146,21 +150,32 @@ describe("WorkParamsSection: основание подбора", () => {
   it("basis = null (система без ступени): правил нет, «—», пояснения каталога нет", () => {
     renderSection([ourPriceParamFixture({ match: null })], { basis: null, kind: "system" });
     expect(within(rows()[0]).getAllByRole("cell")[3]).toHaveTextContent(/^—$/);
-    expect(screen.getByRole("columnheader", { name: /При подборе/ })).not.toHaveTextContent("настройка каталога");
+    expect(screen.getByRole("columnheader", { name: /У аналогов/ })).not.toHaveTextContent("настройка каталога");
   });
 });
 
 describe("WorkParamsSection: подсказка и примечание", () => {
   it("подсказка заголовка «При подборе» — у работы, дословно §2.3", () => {
     renderSection([ourPriceParamFixture()], { kind: "work" });
-    const header = screen.getByRole("columnheader", { name: /При подборе/ });
+    const header = screen.getByRole("columnheader", { name: /У аналогов/ });
     expect(within(header).getByTitle(MATCH_HINT)).toBeInTheDocument();
   });
 
   it("у системы подсказки нет", () => {
     renderSection([ourPriceParamFixture()], { kind: "system" });
-    const header = screen.getByRole("columnheader", { name: /При подборе/ });
+    const header = screen.getByRole("columnheader", { name: /У аналогов/ });
     expect(within(header).queryByTitle(MATCH_HINT)).not.toBeInTheDocument();
+  });
+
+  it("обязательный параметр с точными аналогами: «У аналогов» называет итог — «совпал», требование — галочка", () => {
+    renderSection([ourPriceParamFixture({ name: "Класс", role: "main", match: "required" })], { basis: "rung" });
+    const row = rows()[0];
+    expect(within(row).getAllByRole("cell")[3]).toHaveTextContent(/^совпал$/);
+    expect(row).not.toHaveTextContent("должен совпасть");
+    // Правила нет — галочка недоступна и стоит в положении каталога.
+    const box = within(row).getByRole("checkbox", { name: "Класс: должен совпасть — настройка каталога" });
+    expect(box).toHaveAttribute("aria-disabled", "true");
+    expect(box).toHaveAttribute("aria-checked", "true");
   });
 
   it("есть параметр из разделов смет — под таблицей примечание, одно", () => {
@@ -181,7 +196,7 @@ describe("WorkParamsSection: подсказка и примечание", () => 
   });
 });
 
-describe("WorkParamsSection: переключатели правила (спека А12 §5)", () => {
+describe("WorkParamsSection: галочка «Должен совпасть» (спека А12 §5, дизайн §4.4)", () => {
   const rule: LineRule = { catalog_ignored: [2], preview: null };
   const main = (over: Partial<LineParam>) => ourPriceParamFixture({ role: "main", ...over });
   const render = (
@@ -198,42 +213,47 @@ describe("WorkParamsSection: переключатели правила (спек
         onToggle={over.onToggle}
       />
     );
+  const box = (row: HTMLElement) => within(row).getByRole("checkbox");
 
-  it("rule === null — переключателей нет, прежняя подпись", () => {
+  it("rule === null — галочка недоступна, стоит в положении каталога", () => {
     render([main({ parameter_id: 1, name: "П1", match: "required" })], { rule: null });
-    expect(screen.queryByRole("button", { name: "не учитывать" })).not.toBeInTheDocument();
-    expect(within(rows()[0]).getByText("должен совпасть")).toBeInTheDocument();
+    expect(box(rows()[0])).toHaveAttribute("aria-disabled", "true");
+    expect(box(rows()[0])).toHaveAttribute("aria-checked", "true");
   });
 
-  it("переключатель только у главного; положение — catalog_ignored, если набор не передан", () => {
+  it("галочка только у главного; положение — catalog_ignored, если набор не передан", () => {
     render([
       main({ parameter_id: 1, name: "П1" }),
       main({ parameter_id: 2, name: "П2", match: "ignored" }),
       ourPriceParamFixture({ parameter_id: 3, name: "П3", role: "secondary", match: "ignored" }),
     ]);
     const [a, b, c] = rows();
-    expect(within(a).getByRole("button", { name: "должен совпасть" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(b).getByRole("button", { name: "не учитывать" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(c).queryByRole("button")).not.toBeInTheDocument();
+    expect(box(a)).toHaveAttribute("aria-checked", "true");
+    expect(box(b)).toHaveAttribute("aria-checked", "false");
+    expect(within(c).queryByRole("checkbox")).not.toBeInTheDocument();
     expect(within(c).getByText("не учитывается")).toBeInTheDocument();
   });
 
-  it("выбор другого положения вызывает onToggle(id, ignored); выбранное — ничего", async () => {
+  it("снять галочку вызывает onToggle(id, true), поставить — onToggle(id, false)", async () => {
     const onToggle = vi.fn();
-    render([main({ parameter_id: 1, name: "П1" })], { onToggle });
-    const row = rows()[0];
-    await userEvent.click(within(row).getByRole("button", { name: "должен совпасть" }));
-    expect(onToggle).not.toHaveBeenCalled();
-    await userEvent.click(within(row).getByRole("button", { name: "не учитывать" }));
-    expect(onToggle).toHaveBeenCalledExactlyOnceWith(1, true);
+    render([main({ parameter_id: 1, name: "П1" }), main({ parameter_id: 2, name: "П2", match: "ignored" })], {
+      onToggle,
+    });
+    const [a, b] = rows();
+    await userEvent.click(box(a));
+    expect(onToggle).toHaveBeenLastCalledWith(1, true);
+    await userEvent.click(box(b));
+    expect(onToggle).toHaveBeenLastCalledWith(2, false);
+    expect(onToggle).toHaveBeenCalledTimes(2);
   });
 
-  it("подпись применения под переключателем и пометка изменённого", () => {
+  it("подпись применения под снятой галочкой и пометка изменённого с «в каталоге: …»", () => {
     render([main({ parameter_id: 1, name: "П1", match: "required" })], { ignored: [1, 2] });
     const row = rows()[0];
-    expect(within(row).getByRole("button", { name: "не учитывать" })).toHaveAttribute("aria-pressed", "true");
+    expect(box(row)).toHaveAttribute("aria-checked", "false");
     expect(row).toHaveTextContent("сейчас совпал: найдены точные аналоги");
-    expect(row).toHaveTextContent("изменено вами · в каталоге: должен совпасть");
+    expect(within(row).getByTestId("param-changed")).toHaveTextContent("изменено вами");
+    expect(within(row).getByTestId("param-changed")).toHaveTextContent("в каталоге: должен совпасть");
   });
 
   it("положение каталога — пометки нет", () => {

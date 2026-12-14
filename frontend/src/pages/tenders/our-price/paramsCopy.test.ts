@@ -328,12 +328,12 @@ describe("PARAMS_COPY: тексты раздела", () => {
   });
 
   it("заголовки раздела и колонок", () => {
-    expect(PARAMS_COPY.sectionTitle).toBe("Работа");
+    expect(PARAMS_COPY.sectionTitle).toBe("Параметры при подборе");
     expect(PARAMS_COPY.columns).toEqual({
       param: "Параметр",
       value: "В строке КП",
-      source: "Откуда",
-      match: "При подборе",
+      setting: "Должен совпасть",
+      match: "У аналогов",
     });
     expect(PARAMS_COPY.catalogHint).toBe("(аналогов нет — настройка каталога)");
   });

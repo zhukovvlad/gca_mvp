@@ -263,7 +263,7 @@ export function AnalogsTable({
   const hidden = list.length - ANALOG_FIRST;
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <div data-testid="analogs-table" className="space-y-3">
+      <div data-testid="analogs-table" className="grid gap-2.5">
         {shown.map((a) => {
           const price = pick(a.price, vat);
           const nominal = pick(a.nominal, vat);
@@ -276,12 +276,19 @@ export function AnalogsTable({
               data-testid={`analog-${a.analog_id}`}
               data-outlier={outlier ? "true" : undefined}
               className={cn(
-                "space-y-1.5 border-t border-border pt-3 text-sm",
-                outlier && "rounded-md bg-warning-soft px-2",
-                isTarget && "border-l-[3px] border-l-action pl-3"
+                "relative grid gap-2 rounded-lg border border-border bg-surface pb-3 text-[13.5px] [&>:not([data-an-top])]:mx-3.5",
+                outlier && "border-[color-mix(in_srgb,var(--warning)_40%,var(--border-default))]",
+                isTarget &&
+                  "border-[color-mix(in_srgb,var(--action-primary)_55%,var(--border-default))] before:absolute before:-top-px before:-bottom-px before:-left-px before:z-[1] before:w-1 before:rounded-l-lg before:bg-action before:content-['']"
               )}
             >
-              <div className="flex items-start justify-between gap-3">
+              <div
+                data-an-top
+                className={cn(
+                  "grid grid-cols-[1fr_auto] items-start gap-3 rounded-t-[calc(var(--radius-lg)-1px)] border-b border-border-subtle bg-surface-sunken py-[9px] pr-2.5 pl-3.5",
+                  outlier && "bg-warning-soft"
+                )}
+              >
                 <div className="min-w-0">
                   <b>{a.object_title}</b>
                   <span className="text-xs text-fg-secondary">
@@ -297,10 +304,10 @@ export function AnalogsTable({
                     </Badge>
                   )}
                 </div>
-                <div className="shrink-0 text-right">
+                <div className="flex shrink-0 items-center gap-2 text-right whitespace-nowrap">
                   <span
                     data-testid={`analog-price-${a.analog_id}`}
-                    className="font-semibold tabular-nums"
+                    className="text-[14.5px] font-semibold tabular-nums"
                     title={
                       nominal !== null && price !== nominal
                         ? `${ANALOGS_NOMINAL_TITLE}: ${formatMoney(nominal, "")}`
@@ -308,7 +315,7 @@ export function AnalogsTable({
                     }
                   >
                     {price === null ? DASH : formatUnitPrice(price)}
-                  </span>{" "}
+                  </span>
                   <span data-testid={`analog-date-${a.analog_id}`} className="text-xs text-fg-secondary tabular-nums">
                     {periodRu(a.period)}
                   </span>
@@ -320,7 +327,7 @@ export function AnalogsTable({
                             type="button"
                             size="icon-xs"
                             variant="ghost"
-                            className="ml-1 align-middle"
+                            className="align-middle"
                             data-testid={`analog-menu-${a.analog_id}`}
                             aria-label={MARK_MENU_TRIGGER}
                             disabled={setLump.isPending || setMark.isPending}
@@ -373,7 +380,7 @@ export function AnalogsTable({
               )}
               <p
                 data-testid={`analog-title-${a.analog_id}`}
-                className="break-words text-fg-secondary"
+                className="leading-[1.45] break-words text-fg before:text-fg-tertiary before:content-['«'] after:text-fg-tertiary after:content-['»']"
                 title={a.title}
               >
                 {a.title}

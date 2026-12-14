@@ -67,6 +67,24 @@ export function matchText(
   return basis === "catalog" ? "можно не учитывать" : "не учитывается";
 }
 
+/**
+ * Колонка «У аналогов» панели: итог подбора, а не требование (его показывает галочка «Должен совпасть»).
+ * Обязательный параметр при подборе по ступени называется «совпал» (точные аналоги найдены); при отпускаемом —
+ * «совпал — отпускается, только когда точных нет»; без ступени аналогов нет — прочерк. Остальные — как `matchText`.
+ */
+export function outcomeText(
+  match: ParamMatch | null,
+  basis: ParamsBasis | null,
+  nearest?: LineParam["nearest"],
+  releasable = false
+): string {
+  if (match === "required") {
+    if (basis !== "rung") return NO_MATCH;
+    return releasable ? "совпал — отпускается, только когда точных нет" : "совпал";
+  }
+  return matchText(match, basis, nearest, releasable);
+}
+
 /** «ближайшее: B40» / «ближайшие: W8, W12 и без значения» (спека А14 §4 п. 4). */
 function nearestMatchText(nearest: LineParam["nearest"]): string {
   if (nearest === null) return "ближайшее";
@@ -125,8 +143,14 @@ export const PARAMS_COPY = {
   more: (n: number): string => `подробнее · ещё ${n}`,
   collapse: "свернуть",
   secondaryRole: "второстепенный",
-  sectionTitle: "Работа",
-  columns: { param: "Параметр", value: "В строке КП", source: "Откуда", match: "При подборе" },
+  sectionTitle: "Параметры при подборе",
+  /** Четыре колонки макета: «Должен совпасть» — настройка (галочка), «У аналогов» — что вышло при подборе. */
+  columns: { param: "Параметр", value: "В строке КП", setting: "Должен совпасть", match: "У аналогов" },
+  /** Недоступная галочка: у параметра без правила она стоит в положении каталога. */
+  settingCatalogTitle: "настройка каталога",
+  secondaryDashTitle: "Второстепенный параметр не настраивается",
+  settingLabel: (name: string): string => `${name}: должен совпасть`,
+  settingCatalogLabel: (name: string): string => `${name}: должен совпасть — настройка каталога`,
   catalogHint: "(аналогов нет — настройка каталога)",
   matchHint:
     "Не учитывается — значение не сравнивается; сборные строки договоров при этом не берутся. Нужен такой же набор — строка договора должна быть сборной из тех же частей.",
@@ -138,6 +162,9 @@ export const PARAMS_COPY = {
     previewTitle: "Просмотр: ваше правило подбора",
     previewTail: "Цифры строки в таблице, итоги, цель и файл подрядчику не меняются.",
     reset: "Как считает система",
+    changedMark: "изменено вами",
+    catalogWas: (catalog: "required" | "ignored"): string =>
+      `в каталоге: ${catalog === "required" ? "должен совпасть" : "не учитывать"}`,
     changed: (catalog: "required" | "ignored"): string =>
       `изменено вами · в каталоге: ${catalog === "required" ? "должен совпасть" : "не учитывать"}`,
     ignoredLine: (items: Array<{ name: string; by: "user" | "catalog" }>): string =>

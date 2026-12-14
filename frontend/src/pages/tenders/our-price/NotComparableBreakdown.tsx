@@ -297,6 +297,7 @@ function LineRow({
         <button
           type="button"
           data-testid={`open-line-${line.position_item_id}`}
+          data-line-open={line.position_item_id}
           onClick={() => onOpenLine(line.position_item_id)}
           className="line-clamp-2 cursor-pointer text-left after:absolute after:inset-0 after:content-['']"
         >

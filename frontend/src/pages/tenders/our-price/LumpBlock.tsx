@@ -34,7 +34,7 @@ export function LumpBlock({ line, canEdit }: LumpBlockProps) {
   if (!canEdit && note === null) return null;
   const current: Choice = lump.override?.verdict ?? "rule";
   return (
-    <div data-testid="lump-block" className="space-y-1.5">
+    <div data-testid="lump-block" className="min-w-0 max-w-full space-y-1.5 overflow-x-auto">
       <p className="text-[11px] font-medium uppercase tracking-wide text-fg-tertiary">
         {LUMP_BLOCK_TITLE}
         {canEdit && " · только администратор"}
