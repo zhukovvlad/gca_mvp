@@ -268,7 +268,7 @@ function GroupCard({
               <Link
                 data-testid="link-queue-no_zone"
                 to={queueHref(true)}
-                className={buttonVariants({ variant: "outline", size: "xs" })}
+                className={cn(buttonVariants({ variant: "outline", size: "xs" }))}
               >
                 {BREAKDOWN_COPY.actions.openQueue}
               </Link>

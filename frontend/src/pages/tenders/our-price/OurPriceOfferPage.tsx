@@ -7,6 +7,7 @@ import { Breadcrumbs } from "@/components/ui-domain/Breadcrumbs";
 import { EmptyState } from "@/components/ui-domain/EmptyState";
 import { Skeleton } from "@/components/ui-domain/Skeleton";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { useCurrentUser } from "@/hooks/useAuth";
 import { parseId } from "@/lib/urlParams";
 import { apiErrorDetail, useOurPriceOffer, useTender } from "@/services/queries";
@@ -51,6 +52,11 @@ import {
 } from "./ourPriceScreen";
 import { RecalcOverlay } from "./RecalcOverlay";
 import { VerdictCard } from "./VerdictCard";
+
+/** Кнопка выгрузки по макету: рамка, фон поверхности; запертая — приглушённая, без полупрозрачности. */
+const EXPORT_CLASS = "bg-surface hover:bg-surface-hover dark:bg-surface dark:hover:bg-surface-hover";
+const EXPORT_LOCKED_CLASS =
+  "disabled:border-border-subtle disabled:bg-surface-sunken disabled:text-fg-tertiary disabled:opacity-100 dark:disabled:bg-surface-sunken";
 
 /**
  * Разбор участника «Против нашей цены» (спека 4а §2.14): путь и переключатель
@@ -253,7 +259,7 @@ export default function OurPriceOfferPage() {
           </div>
           {baseUnknown ? (
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" size="sm" disabled>
+              <Button type="button" variant="outline" size="sm" disabled className={EXPORT_LOCKED_CLASS}>
                 {KP_FILE_EXPORT_LABEL}
               </Button>
               <span className="text-xs text-fg-secondary">{KP_FILE_BLOCKED_NOTE}</span>
@@ -262,7 +268,7 @@ export default function OurPriceOfferPage() {
               )}
             </div>
           ) : (
-            <Link to={fileHref} className={buttonVariants({ variant: "outline", size: "sm" })}>
+            <Link to={fileHref} className={cn(buttonVariants({ variant: "outline", size: "sm" }), EXPORT_CLASS)}>
               {KP_FILE_EXPORT_LABEL}
             </Link>
           )}

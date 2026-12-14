@@ -348,7 +348,10 @@ export function VerdictCard({ offer, vat, allOpen, onToggleAll }: VerdictCardPro
   } else {
     main = (
       <>
-        <span data-testid="verdict-kp-big" className="text-[56px] leading-none font-semibold tracking-[-0.03em] tabular-nums">
+        <span
+          data-testid="verdict-kp-big"
+          className="text-[56px] leading-none font-semibold tracking-[-0.03em] whitespace-nowrap tabular-nums max-sm:text-[40px]"
+        >
           {kp === null ? "—" : formatMoney(kp, "")}
           {unitBig}
         </span>
