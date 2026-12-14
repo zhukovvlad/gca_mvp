@@ -159,6 +159,22 @@ describe("PanelScale: выброс не растягивает шкалу", () =
     expect(leftOf(screen.getByTestId("panel-scale-band"))).toBeLessThan(8);
   });
 
+  it("выбросами помечены все договоры ступени — шкала пустая: черта КП и подписи выбросов, без серверной вилки", () => {
+    // Ядро сравнивает каждый договор с остальными: из двух ставок 100 и 1 000 помечены обе (×0,1 и ×10).
+    const both = { ...system("500.00"), range: { min: pair("100.00"), max: pair("1000.00"), median: pair("550.00") } };
+    const marked = [contract(1, "100.00", { is_lower_bound: true, ratio: "0.1" }), contract(2, "1000.00", { ratio: "10" })];
+    render(<PanelScale line={both} analogs={[]} contracts={marked} vat="net" />);
+    expect(screen.getByTestId("panel-scale")).toHaveAttribute("data-empty", "true");
+    expect(dots()).toHaveLength(0);
+    expect(screen.queryByTestId("panel-scale-band")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("panel-scale-min")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("panel-scale-max")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("panel-scale-median")).not.toBeInTheDocument();
+    expect(screen.getByTestId("panel-scale-kp-label")).toHaveTextContent("КП 500,00");
+    const notes = screen.getAllByTestId("panel-scale-outlier").map((el) => el.textContent);
+    expect(notes).toEqual(["договор в 10 раз меньше левее шкалы", "договор ×10 правее шкалы"]);
+  });
+
   it("серверная медиана внутри видимых краёв остаётся чертой, выпавшая за верх — не рисуется", () => {
     const { rerender } = render(<PanelScale line={withRange} analogs={[]} contracts={contracts} vat="net" />);
     expect(screen.getByTestId("panel-scale-median")).toBeInTheDocument();

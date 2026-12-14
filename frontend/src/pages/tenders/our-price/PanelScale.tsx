@@ -95,7 +95,8 @@ function pointsOf(
  * по вилке и КП; нет и её — одна черта КП.
  * Выброс (точка с `outlier`, у системы и у работы одинаково) на оси не рисуется, а серверная вилка его включает:
  * пока выбросы есть, края шкалы и их подписи — наименьшая и наибольшая из точек на оси, а выброс называется
- * только подписью «правее шкалы». Серверная медиана, выпавшая за эти края, черты не получает.
+ * только подписью «правее шкалы». Серверная медиана, выпавшая за эти края, черты не получает. Выбросами помечены
+ * все точки — шкала пустая, как без аналогов: черта КП и под ней подписи выбросов, серверной вилки не рисуем.
  */
 export function PanelScale({ line, analogs, contracts, vat }: PanelScaleProps) {
   const system = line.kind === "system";
@@ -108,16 +109,18 @@ export function PanelScale({ line, analogs, contracts, vat }: PanelScaleProps) {
   const serverMedian = pick(line.range?.median ?? null, vat);
   const ownValues = onAxis.map((p) => p.value);
   // Серверный диапазон считан и по выбросу: при выбросах края шкалы — по точкам на оси, выброс только называется.
-  const trimmed = outliers.length > 0 && ownValues.length > 0;
+  // Выбросы все (ядро помечает оба договора из двух) — точек на оси нет, шкала пустая: КП и подписи выбросов.
+  const trimmed = outliers.length > 0;
   const min = trimmed ? lowest(ownValues) : (rangeMin ?? lowest(ownValues));
   const max = trimmed ? highest(ownValues) : (rangeMax ?? highest(ownValues));
   // Серверная медиана вне видимых краёв (её тянет выброс) черты не получает: медиану на клиенте не считаем.
   const median =
     serverMedian !== null &&
     trimmed &&
-    min !== null &&
-    max !== null &&
-    ((compareDecimalStrings(serverMedian, min) ?? 0) < 0 || (compareDecimalStrings(serverMedian, max) ?? 0) > 0)
+    (min === null ||
+      max === null ||
+      (compareDecimalStrings(serverMedian, min) ?? 0) < 0 ||
+      (compareDecimalStrings(serverMedian, max) ?? 0) > 0)
       ? null
       : serverMedian;
   const sign = line.to_lowest_pct === null ? 0 : pctSign(line.to_lowest_pct);
@@ -141,6 +144,15 @@ export function PanelScale({ line, analogs, contracts, vat }: PanelScaleProps) {
             {PANEL_SCALE.kp} {formatUnitPrice(kp)}
           </span>
         </div>
+        {outliers.length > 0 && (
+          <p className="flex flex-wrap gap-x-3.5 gap-y-1 text-xs text-fg-secondary">
+            {outliers.map((p) => (
+              <span key={p.id} data-testid="panel-scale-outlier">
+                {p.outlier === null ? "" : panelScaleOutlier(p.outlier, system)}
+              </span>
+            ))}
+          </p>
+        )}
       </section>
     );
   }
