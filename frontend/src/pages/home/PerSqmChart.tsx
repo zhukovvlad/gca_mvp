@@ -65,7 +65,7 @@ function Lane({
         */}
         <span className="min-w-0 text-xs text-fg">
           {lane.rate_class_title ?? "Без класса"}
-          <em className="mt-0.5 block font-mono text-2xs not-italic text-fg-secondary">
+          <em className="mt-0.5 block tabular-nums text-2xs not-italic text-fg-secondary">
             {lane.spread
               ? `${formatDecimalMoney(lane.spread.min, "", 0)}–${formatDecimalMoney(lane.spread.max, "", 0)}`
               : formatDecimalMoney(lane.points[0]?.per_sqm ?? null, "", 0)}

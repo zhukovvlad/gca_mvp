@@ -34,7 +34,7 @@ import type { LumpView, MoneyPair, OurPriceLine, OurPriceLineView, TargetChoice 
 
 import { LineSheet, type LineSheetProps } from "./LineSheet";
 import { PARAMS_COPY } from "./paramsCopy";
-import { REF_SEARCH, SAVING_LABEL, SHEET_SECTION, UNIT_WARN_ALL_OUTLIERS, zoneQueueHref } from "./ourPriceCopy";
+import { PANEL_SCALE, REF_SEARCH, SAVING_LABEL, SHEET_SECTION, UNIT_WARN_ALL_OUTLIERS, zoneQueueHref } from "./ourPriceCopy";
 
 const LINE_PATH = "/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId/lines/:positionItemId";
 const ADMIN = { id: 1, email: "admin@example.test", role: "admin" } as const;
@@ -422,14 +422,15 @@ describe("панель работы: ширина и порядок секций
       .getAllByRole("heading", { level: 4 })
       .map((h) => h.textContent);
 
-  it("работа: где строка, цены, работа, сравнение, аналоги, поиск по договорам, в файл подрядчику", async () => {
+  it("работа: цены (в шапке), где строка, параметры, шкала, сравнение, аналоги, поиск по договорам, в файл подрядчику", async () => {
     serve(() => workLineViewFixture());
     renderSheet();
     await screen.findByTestId("sheet-comparison");
     expect(titles()).toEqual([
-      SHEET_SECTION.where,
       SHEET_SECTION.prices,
+      SHEET_SECTION.where,
       PARAMS_COPY.sectionTitle,
+      PANEL_SCALE.title,
       SHEET_SECTION.comparison,
       SHEET_SECTION.analogs,
       REF_SEARCH.title,
@@ -437,14 +438,15 @@ describe("панель работы: ширина и порядок секций
     ]);
   });
 
-  it("сборная строка: где строка, цены, работа, сравнение, по частям, поиск по договорам, в файл подрядчику", async () => {
+  it("сборная строка: цены (в шапке), где строка, параметры, шкала, сравнение, по частям, поиск по договорам, в файл подрядчику", async () => {
     serve(() => compositeLineViewFixture());
     renderSheet();
     await screen.findByTestId("composite-no-target");
     expect(titles()).toEqual([
-      SHEET_SECTION.where,
       SHEET_SECTION.prices,
+      SHEET_SECTION.where,
       PARAMS_COPY.sectionTitle,
+      PANEL_SCALE.title,
       SHEET_SECTION.comparison,
       SHEET_SECTION.parts,
       REF_SEARCH.title,
@@ -869,12 +871,12 @@ describe("панель строки: параметры варианта", () =>
     expect(await screen.findByTestId("sheet-prices")).not.toHaveTextContent("Второстепенные");
   });
 
-  it("раздел «Работа» стоит сразу после «Цен», работа и система показывают его при непустом params", async () => {
+  it("раздел параметров стоит сразу после «Где строка», работа и система показывают его при непустом params", async () => {
     serve(() => withParams({ params: [ourPriceParamFixture({ name: "Параметр Т", value: "значение Т" })] }));
     renderSheet();
-    const prices = await screen.findByTestId("sheet-prices");
+    const where = await screen.findByTestId("sheet-where");
     const work = screen.getByTestId("sheet-work-params");
-    expect(prices.nextElementSibling).toBe(work);
+    expect(where.nextElementSibling).toBe(work);
     expect(work).toHaveTextContent("Параметр Т");
     expect(work).toHaveTextContent("значение Т");
   });

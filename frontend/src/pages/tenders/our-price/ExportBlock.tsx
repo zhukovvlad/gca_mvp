@@ -231,7 +231,7 @@ function ExportBlockBody({
     <div data-testid="export-block" className="space-y-4 text-sm">
       <div className="space-y-1.5">
         <p>
-          <span data-testid="export-ours" className="font-mono text-2xl font-semibold tabular-nums">
+          <span data-testid="export-ours" className="text-2xl font-semibold tabular-nums">
             {fileNumber === null ? DASH : formatUnitPrice(fileNumber)}
             <span className="ml-1.5 font-sans text-sm font-normal text-fg-secondary">{unit}</span>
             <span data-testid="export-ours-vat" className="ml-1.5 font-sans text-sm font-normal text-fg-secondary">
@@ -285,7 +285,7 @@ function ExportBlockBody({
         ) : (
           <>
             <p className="text-fg-secondary">{agreedCaption}</p>
-            <p data-testid="agreed-value" className="font-mono tabular-nums">
+            <p data-testid="agreed-value" className="tabular-nums">
               {agreedPrice === null ? AGREED_PLACEHOLDER : formatUnitPrice(agreedPrice)}
             </p>
           </>

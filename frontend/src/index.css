@@ -2,7 +2,7 @@
 @import "tw-animate-css";
 @import "@fontsource/cormorant-garamond/400.css";
 @import "@fontsource/cormorant-garamond/500.css";
-@import "@fontsource-variable/geist";
+@import "@fontsource-variable/inter";
 
 /* ============================================================================
    GCA — Design Tokens
@@ -22,7 +22,7 @@
 
   --text-primary:      #1F2128;
   --text-secondary:    #5A5D66;
-  --text-tertiary:     #8E8B82;
+  --text-tertiary:     #6E6B64;
   --text-muted:        #B5B2A8;
 
   --border-subtle:     rgba(0, 0, 0, 0.08);
@@ -100,6 +100,22 @@
   --mark-contractor:     #7A4FB5;
   --mark-contractor-soft: #EEE6F8;
   --mark-on:             #FFFFFF;
+
+  /* Тона редизайна «КП против нашей цены» (13.12): знак разницы — свои тона, warning/danger остаются
+     для проблем с данными; данные объекта, подозрение «та же цена, другая единица», группа «Ждёт разбора». */
+  --object-data:        #77680F;
+  --object-data-soft:   #F3F0DA;
+  --suspect-twin:       #A8327A;
+  --suspect-twin-soft:  #F8E4EF;
+  --catalog-wait:       #3C7BC0;
+  --delta-up:        #A8531F;
+  --delta-up-bar:    #D07A45;
+  --delta-up-soft:   #FBEEE4;
+  --delta-down:      #2F6590;
+  --delta-down-bar:  #5A8AB5;
+  --delta-down-soft: #E4EEF6;
+  --track:           #EFEEE6;
+  --dot-other:       #BDB9AE;
 }
 
 [data-theme="dark"] {
@@ -111,7 +127,7 @@
 
   --text-primary:      #EDEAE0;
   --text-secondary:    #B5B2A8;
-  --text-tertiary:     #8E8B82;
+  --text-tertiary:     #9C998F;
   --text-muted:        #6E6B65;
 
   --border-subtle:     #2D323D;
@@ -172,9 +188,25 @@
   /* Метки цели — тёмная половина пары (см. светлые значения выше). */
   --mark-lowest:         #6DA7EC;
   --mark-freshest:       #4FC3C1;
-  --mark-contractor:     #9085E9;
-  --mark-contractor-soft: #2E2A45;
+  --mark-contractor:     #A585E6;
+  --mark-contractor-soft: #33293F;
   --mark-on:             #1A1D24;
+
+  /* Тона редизайна «КП против нашей цены» (13.12): тёмная половина пар. */
+  --object-data:        #C9B85A;
+  --object-data-soft:   #33321F;
+  --suspect-twin:       #DA6FA8;
+  --suspect-twin-soft:  #3A2734;
+  --catalog-wait:       #3E9AD6;
+  --delta-up:        #E8A070;
+  --delta-up-bar:    #D08A5A;
+  --delta-up-soft:   #3A2F26;
+  --delta-down:      #7FB0D8;
+  --delta-down-bar:  #6E9CC4;
+  --delta-down-soft: #26313C;
+  --track:           #2A2D33;
+  --dot-other:       #626670;
+
 }
 
 :root {
@@ -184,13 +216,19 @@
   --radius-xl:   16px;
   --radius-full: 9999px;
 
-  --font-sans:  "Inter", "Manrope", "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans:  "Inter Variable", -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-serif: "Cormorant Garamond", "Source Serif Pro", Georgia, serif;
-  --font-mono:  "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --font-mono:  Consolas, Menlo, monospace;
 
   --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.08);
   --shadow-modal:   0 12px 32px rgba(0, 0, 0, 0.16);
   --shadow-focus:   0 0 0 3px rgba(95, 133, 104, 0.25);
+}
+
+/* Тени тёмной темы — после общего :root: у селекторов равная специфичность, решает порядок. */
+[data-theme="dark"] {
+  --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-modal:   0 12px 32px rgba(0, 0, 0, 0.5);
 }
 
 @theme inline {
@@ -251,6 +289,20 @@
   --color-mark-contractor-soft: var(--mark-contractor-soft);
   --color-mark-on:              var(--mark-on);
 
+  --color-delta-up: var(--delta-up);
+  --color-delta-up-bar: var(--delta-up-bar);
+  --color-delta-up-soft: var(--delta-up-soft);
+  --color-delta-down: var(--delta-down);
+  --color-delta-down-bar: var(--delta-down-bar);
+  --color-delta-down-soft: var(--delta-down-soft);
+  --color-track: var(--track);
+  --color-dot-other: var(--dot-other);
+  --color-object-data: var(--object-data);
+  --color-object-data-soft: var(--object-data-soft);
+  --color-suspect-twin: var(--suspect-twin);
+  --color-suspect-twin-soft: var(--suspect-twin-soft);
+  --color-catalog-wait: var(--catalog-wait);
+
   /* shadcn-совместимые алиасы — поддержать готовые примитивы из ui/ */
   --color-background:           var(--bg-page);
   --color-foreground:           var(--text-primary);
@@ -282,7 +334,7 @@
   --font-sans:    var(--font-sans);
   --font-serif:   var(--font-serif);
   --font-mono:    var(--font-mono);
-  --font-heading: var(--font-serif);
+  --font-heading: var(--font-sans);
 
   --text-2xs: 11px;
   --text-2xs--line-height: 1.4;

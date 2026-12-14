@@ -304,7 +304,7 @@ export default function ContractLinePage() {
           <Fact label="Подрядчик">{contract.contractor_title}</Fact>
           <Fact label="Класс объекта">{contract.rate_class_title ?? NO_VALUE}</Fact>
           <Fact label="Подписан">
-            <span className="font-mono tabular-nums">{formatDate(contract.signed_date)}</span>
+            <span className="tabular-nums">{formatDate(contract.signed_date)}</span>
           </Fact>
           <Fact label="Версия сметы">
             {estimate.amendment_no === null ? "Основная смета" : `ДС № ${estimate.amendment_no}`}
@@ -342,11 +342,11 @@ export default function ContractLinePage() {
         >
           <div className="min-w-0">
             <p className="text-xs text-accent-text">{ORIGIN_LEAD}</p>
-            <p className="mt-0.5 font-serif text-[25px] leading-[1.2] font-medium tracking-[-0.01em]">
+            <p className="mt-0.5 text-[25px] leading-[1.2] font-medium tracking-[-0.01em]">
               {origin.title}
             </p>
             <p className="mt-1 flex flex-wrap items-baseline gap-x-3.5 gap-y-0.5 text-[13px] text-accent-text">
-              <b className="font-mono text-[15px] font-semibold text-fg tabular-nums">
+              <b className="text-[15px] font-semibold text-fg tabular-nums">
                 {formatMoney(origin.price)}
                 {origin.unit ? ` / ${origin.unit}` : ""}
               </b>
@@ -499,7 +499,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const NUM_CELL = "text-right font-mono tabular-nums";
+const NUM_CELL = "text-right tabular-nums";
 /** Заголовок по макету: 12px, отступы 8px; у `TableHead` своя высота `h-10`, она снята. */
 const TH = "h-auto py-2 text-xs font-medium text-fg-secondary";
 

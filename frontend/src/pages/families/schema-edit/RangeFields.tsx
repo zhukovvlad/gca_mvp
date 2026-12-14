@@ -35,7 +35,7 @@ export function RangeFields({ range, onChange, saved, moves }: RangeFieldsProps)
         id="schema-edit-range-start"
         aria-label="Нижняя граница"
         inputMode="decimal"
-        className="w-20 font-mono"
+        className="w-20 tabular-nums"
         value={range.start}
         onChange={(e) => onChange({ ...range, start: e.target.value })}
       />
@@ -44,7 +44,7 @@ export function RangeFields({ range, onChange, saved, moves }: RangeFieldsProps)
         id="schema-edit-range-stop"
         aria-label="Верхняя граница"
         inputMode="decimal"
-        className="w-20 font-mono"
+        className="w-20 tabular-nums"
         value={range.stop}
         onChange={(e) => onChange({ ...range, stop: e.target.value })}
       />
@@ -53,7 +53,7 @@ export function RangeFields({ range, onChange, saved, moves }: RangeFieldsProps)
         id="schema-edit-range-step"
         aria-label="Шаг"
         inputMode="decimal"
-        className="w-20 font-mono"
+        className="w-20 tabular-nums"
         value={range.step}
         onChange={(e) => onChange({ ...range, step: e.target.value })}
       />
@@ -91,7 +91,7 @@ export function RangeFields({ range, onChange, saved, moves }: RangeFieldsProps)
           <ul className="grid gap-0.5 text-xs">
             {moves.map((move) => (
               <li key={`${move.from_value}→${move.to_value}`}>
-                <span className="font-mono">{move.from_value}</span>
+                <span className="tabular-nums">{move.from_value}</span>
                 {" → "}
                 <span>{move.to_value}</span>
                 <span className="text-fg-tertiary">

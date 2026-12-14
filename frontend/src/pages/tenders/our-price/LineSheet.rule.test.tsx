@@ -145,8 +145,8 @@ const rowOf = async (name: string) => {
   return row;
 };
 
-const toggle = (row: HTMLElement, name: "должен совпасть" | "не учитывать") =>
-  within(row).getByRole("button", { name });
+/** Галочка «Должен совпасть» строки: поставлена — «должен совпасть», снята — «не учитывать» (дизайн §4.4). */
+const toggle = (row: HTMLElement) => within(row).getByRole("checkbox");
 
 const BANNER = "rule-preview-banner";
 
@@ -157,28 +157,28 @@ describe("переключатели правила подбора", () => {
     const glass = await rowOf("Тип остекления/заполнения");
     const load = await rowOf("Разрывная нагрузка");
     const color = await rowOf("Цвет");
-    expect(toggle(glass, "должен совпасть")).toHaveAttribute("aria-pressed", "true");
-    expect(toggle(glass, "не учитывать")).toHaveAttribute("aria-pressed", "false");
-    expect(toggle(load, "не учитывать")).toHaveAttribute("aria-pressed", "true");
-    expect(toggle(load, "должен совпасть")).toHaveAttribute("aria-pressed", "false");
-    expect(within(color).queryByRole("button")).not.toBeInTheDocument();
+    expect(toggle(glass)).toHaveAttribute("aria-checked", "true");
+    expect(toggle(load)).toHaveAttribute("aria-checked", "false");
+    expect(toggle(glass)).not.toHaveAttribute("aria-disabled", "true");
+    expect(within(color).queryByRole("checkbox")).not.toBeInTheDocument();
     expect(within(color).getByText("не учитывается")).toBeInTheDocument();
     expect(screen.queryByTestId(BANNER)).not.toBeInTheDocument();
   });
 
-  it("rule === null: переключателей нет, прежняя подпись", async () => {
+  it("rule === null: галочка недоступна и стоит в положении каталога, итог — «совпал»", async () => {
     serve({ normal: () => normalView({ rule: null }) });
     renderSheet();
     const glass = await rowOf("Тип остекления/заполнения");
-    expect(within(glass).queryByRole("button")).not.toBeInTheDocument();
-    expect(within(glass).getByText("должен совпасть")).toBeInTheDocument();
+    expect(toggle(glass)).toHaveAttribute("aria-disabled", "true");
+    expect(toggle(glass)).toHaveAttribute("aria-checked", "true");
+    expect(within(glass).getByText("совпал")).toBeInTheDocument();
   });
 
   it("обычный пользователь тоже видит переключатели и получает просмотр", async () => {
     const asked = serve({});
     renderSheet({}, MEMBER);
     const glass = await rowOf("Тип остекления/заполнения");
-    await userEvent.click(toggle(glass, "не учитывать"));
+    await userEvent.click(toggle(glass));
     expect(await screen.findByTestId(BANNER)).toBeInTheDocument();
     expect(ignoreOf(asked[asked.length - 1])).toEqual([GLASS, LOAD]);
   });
@@ -186,7 +186,7 @@ describe("переключатели правила подбора", () => {
   it("переключение шлёт ignore строкой через запятую: снятые каталогом плюс выбранный", async () => {
     const asked = serve({});
     renderSheet();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     const last = asked[asked.length - 1];
     expect(new URL(last).searchParams.get("ignore")).toBe(`${GLASS},${LOAD}`);
@@ -195,7 +195,7 @@ describe("переключатели правила подбора", () => {
   it("«должен совпасть» у снятого каталогом: ignore пуст (все главные должны совпасть), параметр ignore есть", async () => {
     const asked = serve({ preview: (ignore) => previewView(ignore) });
     renderSheet();
-    await userEvent.click(toggle(await rowOf("Разрывная нагрузка"), "должен совпасть"));
+    await userEvent.click(toggle(await rowOf("Разрывная нагрузка")));
     await screen.findByTestId(BANNER);
     const last = new URL(asked[asked.length - 1]);
     expect(last.searchParams.has("ignore")).toBe(true);
@@ -205,24 +205,25 @@ describe("переключатели правила подбора", () => {
   it("возврат к набору каталога — обычный запрос: плашки нет, запроса с ignore больше не идёт", async () => {
     const asked = serve({});
     renderSheet();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     const before = asked.length;
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "должен совпасть"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await waitFor(() => expect(screen.queryByTestId(BANNER)).not.toBeInTheDocument());
     // Ключ равен обычному: ответ берётся из кэша, запроса с ignore нет.
     expect(asked.slice(before).filter((u) => ignoreOf(u) !== null)).toEqual([]);
-    expect(toggle(await rowOf("Тип остекления/заполнения"), "должен совпасть")).toHaveAttribute("aria-pressed", "true");
+    expect(toggle(await rowOf("Тип остекления/заполнения"))).toHaveAttribute("aria-checked", "true");
   });
 
-  it("нажатие на уже выбранное положение ничего не шлёт", async () => {
-    const asked = serve({});
+  it("нажатие на недоступную галочку (правила нет) ничего не шлёт", async () => {
+    const asked = serve({ normal: () => normalView({ rule: null }) });
     renderSheet();
     const glass = await rowOf("Тип остекления/заполнения");
     const count = asked.length;
-    await userEvent.click(toggle(glass, "должен совпасть"));
+    await userEvent.click(toggle(glass));
     expect(asked.length).toBe(count);
-    expect(toggle(glass, "должен совпасть")).toHaveAttribute("aria-pressed", "true");
+    expect(toggle(glass)).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByTestId(BANNER)).not.toBeInTheDocument();
   });
 });
 
@@ -230,7 +231,7 @@ describe("плашка просмотра", () => {
   const open = async (ignore?: (n: number[]) => OurPriceLineView | Response) => {
     const asked = serve(ignore === undefined ? {} : { preview: ignore });
     renderSheet();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     return { asked, banner: await screen.findByTestId(BANNER) };
   };
 
@@ -245,7 +246,7 @@ describe("плашка просмотра", () => {
   it("«Должен совпасть: … (вы)» — когда пользователь ужесточил правило", async () => {
     const asked = serve({});
     renderSheet();
-    await userEvent.click(toggle(await rowOf("Разрывная нагрузка"), "должен совпасть"));
+    await userEvent.click(toggle(await rowOf("Разрывная нагрузка")));
     const banner = await screen.findByTestId(BANNER);
     expect(banner).toHaveTextContent("Должен совпасть: разрывная нагрузка (вы)");
     expect(asked.length).toBeGreaterThan(1);
@@ -258,20 +259,21 @@ describe("плашка просмотра", () => {
     expect(banner.className).not.toMatch(/warning/);
   });
 
-  it("пометка «изменено вами · в каталоге: …» только у отличающихся от каталога", async () => {
+  it("пометка «изменено вами» и «в каталоге: …» только у отличающихся от каталога", async () => {
     await open();
     const glass = await rowOf("Тип остекления/заполнения");
     const load = await rowOf("Разрывная нагрузка");
-    expect(glass).toHaveTextContent("изменено вами · в каталоге: должен совпасть");
+    expect(glass).toHaveTextContent("изменено вами");
+    expect(glass).toHaveTextContent("в каталоге: должен совпасть");
     expect(load).not.toHaveTextContent("изменено вами");
   });
 
   it("пометка «… в каталоге: не учитывать» у параметра, возвращённого в «должен совпасть»", async () => {
     serve({});
     renderSheet();
-    await userEvent.click(toggle(await rowOf("Разрывная нагрузка"), "должен совпасть"));
+    await userEvent.click(toggle(await rowOf("Разрывная нагрузка")));
     await screen.findByTestId(BANNER);
-    expect(await rowOf("Разрывная нагрузка")).toHaveTextContent("изменено вами · в каталоге: не учитывать");
+    expect(await rowOf("Разрывная нагрузка")).toHaveTextContent("в каталоге: не учитывать");
   });
 
   it("в обычном ответе пометок нет", async () => {
@@ -288,7 +290,7 @@ describe("плашка просмотра", () => {
     await userEvent.click(screen.getByRole("button", { name: "Как считает система" }));
     await waitFor(() => expect(screen.queryByTestId(BANNER)).not.toBeInTheDocument());
     expect(asked.slice(count).filter((u) => ignoreOf(u) !== null)).toEqual([]);
-    expect(toggle(await rowOf("Тип остекления/заполнения"), "должен совпасть")).toHaveAttribute("aria-pressed", "true");
+    expect(toggle(await rowOf("Тип остекления/заполнения"))).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("figure-freshest")).toHaveAttribute("data-selected", "true");
   });
 
@@ -348,7 +350,7 @@ describe("просмотр: что скрыто и что не меняется"
   it("в просмотре скрыты экспорт, справочный поиск, «Вся семья», «По частям», поправка, «К самой низкой»", async () => {
     serve({ normal: withBlocks, preview: previewWithBlocks });
     renderSheet();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     await waitFor(() => expect(screen.queryByTestId("sheet-export")).not.toBeInTheDocument());
     expect(screen.queryByTestId("sheet-reference-search")).not.toBeInTheDocument();
@@ -361,7 +363,7 @@ describe("просмотр: что скрыто и что не меняется"
   it("в просмотре нет кнопок выбора цели, «комплект» и «не аналог»", async () => {
     serve({ normal: withBlocks, preview: previewWithBlocks });
     renderSheet();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     await waitFor(() => expect(screen.queryByTestId("analog-menu-8001")).not.toBeInTheDocument());
     expect(within(screen.getByTestId("figure-freshest")).queryByRole("button")).not.toBeInTheDocument();
@@ -374,7 +376,7 @@ describe("просмотр: что скрыто и что не меняется"
     const block = () => screen.getByTestId("sheet-where");
     await screen.findByRole("button", { name: "Подземная" });
     expect(within(block()).getByRole("button", { name: "Подземная" })).toBeInTheDocument();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     await waitFor(() => expect(within(block()).queryByRole("button", { name: "Подземная" })).not.toBeInTheDocument());
     expect(within(block()).getByTestId("zone-readonly")).toBeInTheDocument();
@@ -449,7 +451,7 @@ describe("запись закрыта, пока грузится просмот�
     renderSheet();
     const row = await rowOf("Тип остекления/заполнения");
     await waitForDialogFocus();
-    await userEvent.click(toggle(row, "не учитывать"));
+    await userEvent.click(toggle(row));
     await waitFor(() => expect(asked.some((u) => ignoreOf(u) !== null)).toBe(true));
     expect(screen.queryByTestId(BANNER)).not.toBeInTheDocument();
     const spy = watchWrites();
@@ -488,7 +490,7 @@ describe("просмотр: нет аналогов", () => {
   it("обычная фраза «По вашему правилу аналогов тоже нет.»", async () => {
     serve({ preview: noAnalogs() });
     renderSheet();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     expect(await screen.findByTestId("preview-no-analogs")).toHaveTextContent("По вашему правилу аналогов тоже нет.");
   });
@@ -496,7 +498,7 @@ describe("просмотр: нет аналогов", () => {
   it("сборное значение: фраза про такой же набор частей и «Как считает система»", async () => {
     serve({ preview: noAnalogs("composite") });
     renderSheet();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     const note = await screen.findByTestId("preview-no-analogs");
     expect(note).toHaveTextContent(
@@ -512,7 +514,7 @@ describe("просмотр: нет аналогов", () => {
     });
     renderSheet();
     expect(await screen.findByTestId("sheet-to-ours")).toBeInTheDocument();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     await waitFor(() => expect(screen.queryByTestId("sheet-to-ours")).not.toBeInTheDocument());
   });
@@ -549,7 +551,7 @@ describe("просмотр: «не аналог» и поправка без с�
     });
     renderSheet();
     expect(await screen.findByRole("button", { name: SNYAT })).toBeInTheDocument();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     await waitFor(() => expect(screen.queryByRole("button", { name: SNYAT })).not.toBeInTheDocument());
     expect(screen.getByTestId("excluded-mark-9001")).toBeInTheDocument();
@@ -569,7 +571,7 @@ describe("просмотр: «не аналог» и поправка без с�
     };
     await openList();
     expect(screen.getByRole("button", { name: SNYAT })).toBeInTheDocument();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
     await openList();
@@ -588,7 +590,7 @@ describe("просмотр: «не аналог» и поправка без с�
     });
     renderSheet();
     expect(await screen.findByTestId("lump-block")).toBeInTheDocument();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     await waitFor(() => expect(screen.queryByTestId("lump-block")).not.toBeInTheDocument());
     expect(screen.getByTestId("preview-no-analogs")).toBeInTheDocument();
@@ -599,15 +601,15 @@ describe("смена строки и отказ", () => {
   it("смена строки сбрасывает правило; повторное открытие той же строки — положение каталога", async () => {
     const asked = serve({});
     const view = renderSheet();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     view.rerender(<LineSheet {...baseProps} positionItemId={OUR_PRICE_LINE_ID + 1} />);
     await waitFor(() => expect(screen.queryByTestId(BANNER)).not.toBeInTheDocument());
-    expect(toggle(await rowOf("Тип остекления/заполнения"), "должен совпасть")).toHaveAttribute("aria-pressed", "true");
+    expect(toggle(await rowOf("Тип остекления/заполнения"))).toHaveAttribute("aria-checked", "true");
     const last = asked[asked.length - 1];
     expect(ignoreOf(last)).toBeNull();
     view.rerender(<LineSheet {...baseProps} positionItemId={OUR_PRICE_LINE_ID} />);
-    expect(toggle(await rowOf("Тип остекления/заполнения"), "должен совпасть")).toHaveAttribute("aria-pressed", "true");
+    expect(toggle(await rowOf("Тип остекления/заполнения"))).toHaveAttribute("aria-checked", "true");
     expect(screen.queryByTestId(BANNER)).not.toBeInTheDocument();
   });
 
@@ -618,12 +620,12 @@ describe("смена строки и отказ", () => {
         HttpResponse.json({ detail: { code: "rule_not_applicable", message } }, { status: 422 }),
     });
     renderSheet();
-    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения"), "не учитывать"));
+    await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     const refusal = await screen.findByTestId("rule-refusal");
     expect(refusal).toHaveTextContent(message);
     expect(screen.queryByTestId("sheet-work-params")).not.toBeInTheDocument();
     await userEvent.click(within(refusal).getByRole("button", { name: "Как считает система" }));
-    expect(toggle(await rowOf("Тип остекления/заполнения"), "должен совпасть")).toHaveAttribute("aria-pressed", "true");
+    expect(toggle(await rowOf("Тип остекления/заполнения"))).toHaveAttribute("aria-checked", "true");
     expect(screen.queryByTestId("rule-refusal")).not.toBeInTheDocument();
   });
 });

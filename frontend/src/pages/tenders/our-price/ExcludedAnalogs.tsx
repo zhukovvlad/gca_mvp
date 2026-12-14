@@ -84,9 +84,12 @@ export function ExcludedAnalogs({ items, workRung, vat, canEdit, ids, family = n
       <div
         key={item.analog_id}
         data-testid={`excluded-${item.analog_id}`}
-        className="space-y-1.5 border-t border-border pt-3 text-sm opacity-75"
+        className="relative grid gap-2 rounded-lg border border-border bg-surface pb-3 text-[13.5px] opacity-80 [&>:not([data-an-top])]:mx-3.5"
       >
-        <div className="flex items-start justify-between gap-3">
+        <div
+          data-an-top
+          className="grid grid-cols-[1fr_auto] items-start gap-3 rounded-t-[calc(var(--radius-lg)-1px)] border-b border-border-subtle bg-surface-sunken py-[9px] pr-2.5 pl-3.5"
+        >
           <div className="min-w-0">
             <b>{item.object_title}</b>
             <span className="text-xs text-fg-secondary">
@@ -94,14 +97,17 @@ export function ExcludedAnalogs({ items, workRung, vat, canEdit, ids, family = n
               · дог. {item.number} · {item.contractor_title}
             </span>
           </div>
-          <div className="shrink-0 text-right">
-            <span data-testid={`excluded-price-${item.analog_id}`} className="font-mono font-semibold tabular-nums">
+          <div className="flex shrink-0 items-center gap-2 text-right whitespace-nowrap">
+            <span data-testid={`excluded-price-${item.analog_id}`} className="text-[14.5px] font-semibold tabular-nums">
               {price === null ? DASH : formatUnitPrice(price)}
-            </span>{" "}
-            <span className="font-mono text-xs text-fg-secondary tabular-nums">{periodRu(item.period)}</span>
+            </span>
+            <span className="text-xs text-fg-secondary tabular-nums">{periodRu(item.period)}</span>
           </div>
         </div>
-        <p className="break-words text-fg-secondary" title={item.title}>
+        <p
+          className="leading-[1.45] break-words text-fg before:text-fg-tertiary before:content-['«'] after:text-fg-tertiary after:content-['»']"
+          title={item.title}
+        >
           {item.title}
         </p>
         <LineWhere
@@ -138,7 +144,7 @@ export function ExcludedAnalogs({ items, workRung, vat, canEdit, ids, family = n
     <Collapsible
       defaultOpen={workRung === null}
       data-testid="excluded-list"
-      className="space-y-3 rounded-lg border border-dashed border-border bg-surface-sunken px-3 py-2.5"
+      className="space-y-3 rounded-lg border border-dashed border-border-strong bg-surface-sunken px-3.5 py-2.5"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" className="-ml-2 font-semibold" />}>

@@ -3705,6 +3705,11 @@ export interface OurPriceParticipant {
   per_sqm: MoneyPair | null;
   per_sqm_reason: "no_area" | "unknown_vat_base" | null;
   class_median_pct: string | null;
+  /**
+   * Медиана ₽/м² договоров класса объекта числом (чётный пул - среднее двух средних); есть при любом `state`,
+   * в ставке показа участника (`shown` пуст при неизвестной базе без единой ставки); `null` - у класса нет договоров.
+   */
+  class_median_per_sqm: MoneyPair | null;
   ours_with_contractor: number;
   /** Сколько файлов подрядчику уже отправлено по офферу. */
   sent_files_count: number;
@@ -4109,6 +4114,11 @@ export interface OurPriceLine {
   to_freshest: MoneyPair | null;
   /** Разница цены КП за единицу к самой низкой / свежей (₽ за единицу строки, без округления). */
   to_lowest_unit: MoneyPair | null;
+  /**
+   * Процент к самой низкой расценке ступени (`pct_str`, один знак, без знака плюс; `"-0.0"` не нормализуется);
+   * `null` - строка не `comparable`, самой низкой нет или она не положительна. От ставки показа не зависит.
+   */
+  to_lowest_pct: string | null;
   to_freshest_unit: MoneyPair | null;
   /** То же к цифре подрядчика участника (`contractor`); `null` - цифры подрядчика нет. */
   to_contractor: MoneyPair | null;
@@ -4423,6 +4433,8 @@ export interface OurPriceVatDropped {
 
 /** Панель строки и предпросмотр ступени (`GET .../offers/:id/lines/:pid`). */
 export interface OurPriceLineView {
+  /** Приведение по ИПЦ, как у страницы участника; нет ключа - номинал. */
+  inflation?: OurPriceInflation;
   line: OurPriceLine;
   group_lines: OurPriceLine[];
   contracts: OurPriceRungContract[];

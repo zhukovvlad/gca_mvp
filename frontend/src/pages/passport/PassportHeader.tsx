@@ -135,7 +135,7 @@ function Metric({
   return (
     <div className="px-6 py-3">
       <dt className="text-2xs tracking-wider text-fg-tertiary uppercase">{label}</dt>
-      <dd data-testid={testId} className="mt-1 font-mono text-lg font-semibold tabular-nums text-fg">
+      <dd data-testid={testId} className="mt-1 text-lg font-semibold tabular-nums text-fg">
         {value}
       </dd>
       <p className="mt-0.5 text-xs text-fg-secondary">{caption}</p>
@@ -153,7 +153,7 @@ function Metric({
 function Term({ label, note }: { label: string; note: string | null }) {
   return (
     <div className="flex min-w-0 gap-2 text-xs text-fg-secondary">
-      <span className="shrink-0 font-mono font-semibold text-fg">{label}</span>
+      <span className="shrink-0 tabular-nums font-semibold text-fg">{label}</span>
       {note ? (
         <span data-print="clamp" className="line-clamp-2 min-w-0">
           {note}
@@ -367,7 +367,7 @@ export function PassportHeader({
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span>
             Сумма по статьям не сходится с ИТОГО сметы: расхождение{" "}
-            <span className="font-mono tabular-nums">
+            <span className="tabular-nums">
               {formatDecimalMoney(totals.delta_to_file_total)}
             </span>
             . Числа ниже показаны как есть; расхождение означает потерянные или задвоенные строки

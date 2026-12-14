@@ -155,7 +155,7 @@ export function PriceStrip({ prices, net, compact = false }: PriceStripProps) {
                         data-testid="price-strip-tooltip"
                         className="rounded-md border border-border-default bg-surface px-2 py-1 text-xs shadow-md"
                       >
-                        {dot.label}: <span className="font-mono">{formatMoney(dot.price)}</span>
+                        {dot.label}: <span className="tabular-nums">{formatMoney(dot.price)}</span>
                       </div>
                     );
                   }}

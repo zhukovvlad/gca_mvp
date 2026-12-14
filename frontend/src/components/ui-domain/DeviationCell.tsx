@@ -99,7 +99,7 @@ export function DeviationCell({ value, reason, variant = "full", className }: De
         : "text-fg-tertiary";
 
   return (
-    <span className={cn("font-mono tabular-nums font-medium", tone, className)}>
+    <span className={cn("tabular-nums font-medium", tone, className)}>
       {rounded.text}
     </span>
   );

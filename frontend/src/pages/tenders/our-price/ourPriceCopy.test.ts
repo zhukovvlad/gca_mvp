@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { lumpFixture, lumpLineFixture, ourPriceLineFixture } from "@/test/fixtures";
 import type { NearestParam, WorkRung } from "@/types/domain";
 
-import { formatRatio, linesCount, offerSubtitle, progressCaption, roundSubtitle, priceBasisLabel,VAT_NET_LABEL, VAT_UNKNOWN_LABEL, inflationCaptionOf, KP_NOT_ADJUSTED_NOTE, groupLinesCaption, ratioNote, unitWarnContracts, unitWarnKp, isWaitingAdminLine, LINE_STATE_LABEL, lineStateLabel, periodRu, targetInactiveNote, WAITING_ADMIN_LABEL, workRungCaption, workRungLabel, analogsMore, COMPOSITE_NO_TARGET, EXPORT_SOURCE, TARGET_CARD, TARGET_MARK, targetSameContract, otherZonesLabel, zoneScopeMark, otherZonesWhy, ANY_ZONE_WHY, analogZoneBadge, zoneRequiredNote, zoneRequiredNoZonePrefix, refLinkTitle, refSections, refTruncated, FILTER_HINT, lumpCaption, lumpOverrideNote, lumpUnitGenitive, lumpWhy, NO_HISTORY_REASON_LABEL, TARGET_RESET_REASON, MARK_ACTION, MARK_DIALOG_TITLE, MARK_KIND_LABEL, MARK_CLEAR, markFormLabel, markScopeText, excludedPairLabel, excludedWouldBe, excludedTitle, excludedMovedOn, nearestWhy, sideText, BREAKDOWN_COPY } from "./ourPriceCopy";
+import { freshestCoverageNote, formatRatio, linesCount, offerSubtitle, progressCaption, roundSubtitle, priceBasisLabel,VAT_NET_LABEL, VAT_UNKNOWN_LABEL, inflationCaptionOf, KP_NOT_ADJUSTED_NOTE, groupLinesCaption, ratioNote, unitWarnContracts, unitWarnKp, isWaitingAdminLine, LINE_STATE_LABEL, lineStateLabel, periodRu, targetInactiveNote, WAITING_ADMIN_LABEL, workRungCaption, workRungLabel, analogsMore, COMPOSITE_NO_TARGET, EXPORT_SOURCE, TARGET_CARD, TARGET_MARK, targetSameContract, otherZonesLabel, zoneScopeMark, otherZonesWhy, ANY_ZONE_WHY, analogZoneBadge, zoneRequiredNote, zoneRequiredNoZonePrefix, refLinkTitle, refSections, refTruncated, FILTER_HINT, lumpCaption, lumpOverrideNote, lumpUnitGenitive, lumpWhy, NO_HISTORY_REASON_LABEL, TARGET_RESET_REASON, MARK_ACTION, MARK_DIALOG_TITLE, MARK_KIND_LABEL, MARK_CLEAR, markFormLabel, markScopeText, excludedPairLabel, excludedWouldBe, excludedTitle, excludedMovedOn, nearestWhy, sideText, BREAKDOWN_COPY } from "./ourPriceCopy";
 
 describe("groupLinesCaption", () => {
   it.each([
@@ -728,5 +728,26 @@ describe("А13: BREAKDOWN_COPY дословно", () => {
       "no_history:none": "нужен новый договор",
       "no_history:excluded": "аналоги исключены вручную — вернуть их можно в панели строки",
     });
+  });
+});
+
+/**
+ * Подпись покрытия самых свежих по таблице спеки §2.12: «null — не 0». Четыре случая: пусто, нет датированных,
+ * часть, все (то же — у блока «Из чего состоит КП» и карточки участника).
+ */
+describe("покрытие самых свежих расценок (§2.12): функция подписи", () => {
+  const CASES = [
+    { name: "нет сравнимых строк: подписи нет", totals: { comparable_lines: 0, freshest_lines: 0 }, note: null },
+    {
+      name: "сравнимые есть, датированных нет: «нет датированных расценок»",
+      totals: { comparable_lines: 4, freshest_lines: 0 },
+      note: "у сравнимых строк нет датированных расценок",
+    },
+    { name: "часть: «по 3 из 4 строк»", totals: { comparable_lines: 4, freshest_lines: 3 }, note: "по 3 из 4 строк" },
+    { name: "все: подписи нет", totals: { comparable_lines: 4, freshest_lines: 4 }, note: null },
+  ] as const;
+
+  it.each(CASES)("функция подписи: $name", ({ totals, note }) => {
+    expect(freshestCoverageNote(totals)).toBe(note);
   });
 });

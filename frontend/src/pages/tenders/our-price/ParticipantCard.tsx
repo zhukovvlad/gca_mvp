@@ -61,9 +61,9 @@ function Row({
       <dt className="text-fg-secondary">{label}</dt>
       <dd
         className={cn(
-          "text-right font-mono tabular-nums",
-          tone === "dear" && "text-warning-text",
-          tone === "cheap" && "text-info-text"
+          "text-right tabular-nums",
+          tone === "dear" && "text-delta-up",
+          tone === "cheap" && "text-delta-down"
         )}
       >
         {value}
@@ -124,15 +124,15 @@ export function ParticipantCard({
         ) : (
           <>
             <p>
-              <span className="font-mono text-xl tabular-nums">
+              <span className="text-xl tabular-nums">
                 {perSqm === null ? "—" : formatMoney(perSqm, "")}
               </span>
               <span className="text-xs text-fg-secondary"> {PER_SQM_UNIT}</span>
               {participant.class_median_pct !== null && (
                 <span
                   className={cn(
-                    "ml-2 font-mono text-xs",
-                    participant.class_median_pct.startsWith("-") ? "text-info-text" : "text-warning-text"
+                    "ml-2 tabular-nums text-xs",
+                    participant.class_median_pct.startsWith("-") ? "text-delta-down" : "text-delta-up"
                   )}
                 >
                   {medianCaption(participant.class_median_pct)}

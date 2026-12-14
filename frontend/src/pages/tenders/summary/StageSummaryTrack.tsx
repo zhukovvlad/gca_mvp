@@ -52,7 +52,7 @@ const STAGE_LABEL_CLASS = cn(
   TRACK_TEXT_CLASS,
   "text-2xs font-semibold uppercase tracking-wider text-fg-tertiary"
 );
-const TRACK_AMOUNT_CLASS = cn(TRACK_TEXT_CLASS, "font-mono text-sm font-semibold text-fg");
+const TRACK_AMOUNT_CLASS = cn(TRACK_TEXT_CLASS, "tabular-nums text-sm font-semibold text-fg");
 
 /**
  * Столбик одной колонки. Высота — ЧИСЛОМ ИЗ `bar_height_pct` (только для CSS,

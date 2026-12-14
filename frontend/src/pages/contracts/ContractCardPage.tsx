@@ -623,7 +623,7 @@ function ImportHistory({
                     label={job.status}
                   />
                 </TableCell>
-                <TableCell className="whitespace-nowrap font-mono text-2xs tabular-nums text-fg-secondary">
+                <TableCell className="whitespace-nowrap text-2xs tabular-nums text-fg-secondary">
                   {job.status === "done" ? (
                     <>
                       всего {job.counters.positions_total} · кэш {job.counters.matched_cache} ·

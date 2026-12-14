@@ -35,12 +35,12 @@ export function KpiCard({ label, value, delta, suffix, caption, valueClassName, 
           {values.map((v) => (
             <div key={v.label} className="flex items-baseline justify-between gap-2 leading-snug">
               <span className="text-sm text-fg-secondary">{v.label}</span>
-              <span className="font-mono text-lg text-fg">{v.value}</span>
+              <span className="tabular-nums text-lg text-fg">{v.value}</span>
             </div>
           ))}
         </div>
       ) : (
-        <div className={cn("mt-2 font-mono text-2xl text-fg", valueClassName)}>
+        <div className={cn("mt-2 tabular-nums text-2xl text-fg", valueClassName)}>
           {value}
           {suffix && <span className="ml-1.5 text-sm font-normal text-fg-secondary">{suffix}</span>}
         </div>
@@ -59,12 +59,12 @@ export function KpiCard({ label, value, delta, suffix, caption, valueClassName, 
                 className="flex w-full items-center justify-between gap-2 text-xs text-accent-text hover:underline"
               >
                 <span>{b.label}</span>
-                <span className="font-mono">{b.value}</span>
+                <span className="tabular-nums">{b.value}</span>
               </button>
             ) : (
               <div key={b.label} className="flex items-center justify-between gap-2 text-xs text-fg-tertiary">
                 <span>{b.label}</span>
-                <span className="font-mono">{b.value}</span>
+                <span className="tabular-nums">{b.value}</span>
               </div>
             ),
           )}

@@ -41,7 +41,7 @@ function ResolvedPrice({ item }: { item: ResolvedView }) {
   if (item.net !== null) {
     return (
       <div className="whitespace-nowrap">
-        <b data-testid="line-price" className="font-mono text-[17px]">
+        <b data-testid="line-price" className="tabular-nums text-[17px]">
           {formatMoney(item.net, "")}
         </b>{" "}
         <span className="text-2xs text-fg-secondary">{priceSuffix(item.unit)}</span>
@@ -51,7 +51,7 @@ function ResolvedPrice({ item }: { item: ResolvedView }) {
   return (
     <div data-testid="line-price-note" className="text-right text-xs text-fg-secondary">
       {item.price_note === "vat_unknown" && item.gross !== null && (
-        <b className="font-mono text-[17px] whitespace-nowrap text-fg">{formatMoney(item.gross, "")} </b>
+        <b className="tabular-nums text-[17px] whitespace-nowrap text-fg">{formatMoney(item.gross, "")} </b>
       )}
       {item.price_note !== null && priceNoteText(item.price_note, item)}
     </div>

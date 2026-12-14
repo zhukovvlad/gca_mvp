@@ -1,0 +1,1589 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Макет: панель строки КП — новый облик, вариант 8</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="badges.css">
+<script src="badges.js"></script>
+<script>
+  // Тема: из адреса (#t=dark), иначе сохранённая, иначе тема системы.
+  (function () {
+    var m = /(?:^|[#&])t=(light|dark)/.exec(location.hash);
+    var saved = null;
+    try { saved = localStorage.getItem("gca-redesign-theme"); } catch (e) {}
+    var t = m ? m[1] : saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", t);
+  })();
+</script>
+<style>
+/* ---------- служебная полоса макета (не часть продукта) ---------- */
+.mock-bar {
+  position: relative; z-index: 30;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px;
+  padding: 10px 20px;
+  background: var(--bg-surface-sunken);
+  border-bottom: 2px dashed var(--border-strong);
+  font-size: 13px; color: var(--text-secondary);
+}
+.mock-bar .mock-name { font-weight: 600; color: var(--text-primary); }
+.mock-bar .mock-group { display: flex; align-items: center; gap: 8px; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; background: var(--bg-surface); }
+.seg button {
+  border: 0; background: transparent; padding: 4px 10px; font-size: 12.5px; line-height: 20px; cursor: pointer; color: var(--text-secondary);
+  border-right: 1px solid var(--border-subtle);
+}
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--action-primary); color: var(--action-primary-text); }
+
+/* ---------- сцена: затемнённая страница и панель справа ---------- */
+.stage { display: flex; align-items: flex-start; min-height: calc(100vh - 46px); position: relative; }
+.scrim { flex: 1; align-self: stretch; position: relative; background: var(--bg-page); overflow: hidden; min-width: 0; }
+.scrim .ghost { position: absolute; inset: 40px 48px auto 48px; display: grid; gap: 18px; }
+.scrim .ghost i { display: block; height: 14px; border-radius: 7px; background: var(--border-default); }
+.scrim .ghost i.h1 { height: 30px; width: 46%; }
+.scrim .ghost i.card { height: 220px; border-radius: var(--radius-lg); background: var(--bg-surface); }
+.scrim .ghost i.row { height: 40px; border-radius: 6px; background: var(--bg-surface); }
+.scrim::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, black 42%, transparent); }
+
+.sheet {
+  width: 680px; flex: none;
+  position: sticky; top: 0;
+  max-height: calc(100vh - 46px); overflow-y: auto;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border-default);
+  box-shadow: var(--shadow-modal);
+}
+.full .sheet { max-height: none; position: relative; }
+/* Узкий экран: панель — во всю ширину, как Sheet (w-full, sm:max-w-[680px]); широкие таблицы прокручиваются в себе */
+@media (max-width: 639px) {
+  .scrim { display: none; }
+  .sheet { width: 100%; flex: 1 1 auto; border-left: 0; }
+}
+.tscroll { overflow-x: auto; }
+/* Панель закрыта: затемнения нет, видна строка, открывшая панель, — фокус возвращается на неё */
+.scrim .opener { display: none; }
+.stage.closed .sheet { display: none; }
+.stage.closed .scrim { display: block; min-height: calc(100vh - 46px); }
+.stage.closed .scrim::after { display: none; }
+.stage.closed .scrim .opener { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.stage.closed .scrim .opener:hover { background: var(--bg-surface-hover); }
+.stage.closed .scrim .opener:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.tscroll table.params { min-width: 520px; }
+
+/* ---------- общие элементы панели ---------- */
+.sheet h3, .sheet h4, .sheet p { margin: 0; }
+.sec { padding: 20px 28px; border-top: 1px solid var(--border-subtle); display: grid; gap: 12px; }
+.sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.sec-h h3 { font-size: 15px; font-weight: 600; line-height: 1.35; color: var(--text-primary); }
+.sec-h .aside { font-size: 12.5px; color: var(--text-secondary); }
+.sub-h { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.muted { color: var(--text-secondary); }
+.tert { color: var(--text-tertiary); }
+.small { font-size: 12.5px; line-height: 1.5; }
+.xs { font-size: 12px; line-height: 1.45; }
+a, .link { color: var(--accent-primary-text); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
+[data-theme="dark"] a, [data-theme="dark"] .link { color: var(--accent-primary-text); }
+a:hover { text-decoration-color: currentColor; }
+.ext::after { content: " ↗"; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; padding: 0 12px; border-radius: var(--radius-md);
+  border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-primary);
+  font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap;
+}
+.btn:hover { background: var(--bg-surface-hover); }
+.btn.sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.btn.primary { background: var(--action-primary); border-color: var(--action-primary); color: var(--action-primary-text); }
+.btn.primary:hover { background: var(--action-primary-hover); }
+.btn.ghost { border-color: transparent; background: transparent; }
+.btn.ghost:hover { background: var(--bg-surface-hover); }
+.btn.icon { width: 28px; padding: 0; }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }
+.btn.dashed { border-style: dashed; width: 100%; color: var(--text-secondary); }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px; font-size: 12px; line-height: 18px; font-weight: 500;
+  background: var(--neutral-soft); color: var(--neutral-text); border: 1px solid transparent; white-space: nowrap;
+}
+.badge.outline { background: transparent; border-color: var(--border-default); color: var(--text-secondary); }
+.badge.wrap { white-space: normal; border-radius: 8px; }
+.badge.warn { background: var(--warning-soft); color: var(--warning-text); border-color: var(--warning-border); }
+.badge.contractor-soft { background: var(--mark-contractor-soft); color: var(--mark-contractor); }
+[data-theme="dark"] .badge.contractor-soft { color: var(--source-classifier-text); }
+.mark { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--mark-on); white-space: nowrap; }
+.mark.lowest { background: var(--mark-lowest); }
+.mark.freshest { background: var(--mark-freshest); }
+.mark.contractor { background: var(--mark-contractor); }
+.mark.target, .mark.pinned { background: var(--action-primary); color: var(--action-primary-text); }
+
+.note { border: 1px solid var(--border-subtle); background: var(--bg-surface-sunken); border-radius: var(--radius-md); padding: 8px 12px; font-size: 13px; line-height: 1.5; color: var(--text-primary); }
+.note.warn { background: var(--warning-soft); border-color: var(--warning-border); color: var(--warning-text); }
+.note.info { background: var(--info-soft); border-color: var(--info-border); color: var(--info-text); }
+
+.tg { display: inline-flex; border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; background: var(--bg-surface); }
+.tg button { border: 0; border-right: 1px solid var(--border-default); background: transparent; padding: 0 10px; height: 28px; font-size: 12.5px; color: var(--text-primary); cursor: pointer; white-space: nowrap; }
+.tg button:last-child { border-right: 0; }
+.tg button[aria-pressed="true"] { background: var(--action-primary); color: var(--action-primary-text); }
+.tg[aria-disabled="true"] { opacity: .5; }
+.tg.vertical { flex-direction: column; width: 100%; }
+/* чекбокс как у shadcn: 16 px, скруглённый квадрат, галочка цветом основной кнопки */
+.cb { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: var(--text-primary); line-height: 1.35; }
+.cb input { appearance: none; -webkit-appearance: none; margin: 0; width: 16px; height: 16px; flex: none; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--bg-surface); display: grid; place-content: center; cursor: pointer; transition: background-color .12s, border-color .12s; }
+.cb input::before { content: ""; width: 10px; height: 10px; background: var(--action-primary-text); clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%); transform: scale(0); transition: transform .12s; }
+.cb input:checked { background: var(--action-primary); border-color: var(--action-primary); }
+.cb input:checked::before { transform: scale(1); }
+.cb input:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.cb input:not(:checked) + span { color: var(--text-secondary); }
+@media (prefers-reduced-motion: reduce) { .cb input, .cb input::before { transition: none; } }
+.tg.vertical button { border-right: 0; border-bottom: 1px solid var(--border-default); text-align: left; height: auto; padding: 4px 8px; line-height: 1.35; }
+.tg.vertical button:last-child { border-bottom: 0; }
+
+.input { height: 34px; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-surface); padding: 0 10px; font-size: 14px; width: 100%; min-width: 0; }
+.input::placeholder, .textarea::placeholder { color: var(--text-tertiary); }
+.textarea { border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-surface); padding: 8px 10px; font-size: 14px; width: 100%; min-height: 72px; resize: vertical; line-height: 1.5; }
+.input[disabled], .textarea[disabled] { background: var(--bg-surface-sunken); color: var(--text-secondary); }
+label.lbl { font-size: 13px; font-weight: 500; color: var(--text-primary); }
+
+.qmark { display: inline-flex; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--text-secondary); color: var(--text-secondary); font-size: 10.5px; font-weight: 600; align-items: center; justify-content: center; cursor: help; background: transparent; padding: 0; position: relative; vertical-align: 1px; }
+.tip { position: relative; }
+.tip > .tip-body { display: none; position: absolute; z-index: 10; left: 0; top: calc(100% + 6px); width: 320px; background: var(--action-primary); color: var(--action-primary-text); font-size: 12px; line-height: 1.45; font-weight: 400; padding: 8px 10px; border-radius: var(--radius-md); box-shadow: var(--shadow-popover); text-transform: none; letter-spacing: 0; white-space: normal; text-align: left; }
+.tip:hover > .tip-body, .tip:focus-within > .tip-body { display: block; }
+
+/* ---------- шапка ---------- */
+.head { padding: 6px 28px 18px; display: grid; gap: 16px; }
+/* закреплённая шапка: наименование всегда видно; когда вывод уехал вверх — к нему добавляется сжатый вывод */
+.stick { position: sticky; top: 0; z-index: 6; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 22px 28px 0; background: var(--bg-surface); border-bottom: 1px solid transparent; transition: padding .18s ease, border-color .18s ease, box-shadow .18s ease; }
+.stick h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -0.005em; transition: font-size .18s ease; }
+.stick-v { display: none; margin-top: 2px; font-size: 12.5px; color: var(--text-secondary); }
+.stick-v b { font-weight: 650; } .stick-v b.up { color: var(--delta-up); } .stick-v b.down { color: var(--delta-down); }
+.stick.stuck { padding: 10px 28px 10px; border-bottom-color: var(--border-default); box-shadow: 0 8px 14px -12px rgba(0,0,0,.35); }
+.stick.stuck h2 { font-size: 15px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.stick.stuck .stick-v { display: block; animation: stickIn .18s ease; }
+.stick.stuck .close { width: 28px; height: 28px; }
+@keyframes stickIn { from { opacity: 0; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .stick, .stick h2 { transition: none; } .stick.stuck .stick-v { animation: none; } }
+.head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.head h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -0.005em; }
+.head .family { margin-top: 0; font-size: 13px; line-height: 1.45; color: var(--text-secondary); }
+.head .family .b-params { margin-top: 6px; }
+.head .article { margin-top: 8px; }
+.head .article { font-size: 12.5px; color: var(--text-tertiary); }
+.close { width: 32px; height: 32px; flex: none; border-radius: var(--radius-md); border: 1px solid var(--border-default); background: transparent; color: var(--text-secondary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+
+/* вывод — единственная выразительная деталь */
+.verdict { border-radius: var(--radius-lg); padding: 16px 18px 14px; display: grid; gap: 8px; min-height: 124px; border: 1px solid; }
+.verdict.up { background: var(--delta-up-soft); border-color: color-mix(in srgb, var(--delta-up) 28%, transparent); }
+.verdict.down { background: var(--delta-down-soft); border-color: color-mix(in srgb, var(--delta-down) 28%, transparent); }
+.verdict.neutral { background: var(--bg-surface-sunken); border-color: var(--border-default); }
+/* КП совпало с ценой, до копейки: «0,0 %» без знака и цвета разницы */
+.verdict.eq { background: var(--bg-surface-sunken); border-color: var(--border-default); }
+.v-main { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.v-pct { font-size: 34px; line-height: 1.05; font-weight: 650; letter-spacing: -0.02em; }
+.verdict.up .v-pct { color: var(--delta-up); }
+.verdict.down .v-pct { color: var(--delta-down); }
+.v-text { font-size: 15px; font-weight: 500; }
+.v-state { font-size: 20px; font-weight: 600; line-height: 1.25; }
+.v-state::first-letter { text-transform: uppercase; }
+.v-diff { font-size: 13px; color: var(--text-secondary); }
+.v-diff b { font-weight: 600; color: var(--text-primary); }
+.verdict.up .v-diff b { color: var(--delta-up); }
+.verdict.down .v-diff b { color: var(--delta-down); }
+.v-pos { display: flex; align-items: center; gap: 8px; font-size: 13px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--text-primary) 10%, transparent); color: var(--text-primary); }
+.v-pos .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-tertiary); flex: none; }
+.verdict.up { --b-ring: var(--delta-up-soft); } .verdict.down { --b-ring: var(--delta-down-soft); }
+.v-pos .b-pos { font-size: 13px; }
+.figs dd .b-ctx { margin-left: 6px; vertical-align: 1px; }
+.verdict.down .v-pos .dot { background: var(--delta-down-bar); }
+
+.preview-banner { border-radius: var(--radius-lg); padding: 14px 18px; display: grid; gap: 6px; min-height: 124px; background: var(--bg-surface-sunken); border: 1px dashed var(--border-strong); font-size: 13.5px; }
+.preview-banner .t { font-size: 15px; font-weight: 600; }
+.preview-banner .actions { padding-top: 4px; }
+
+.basis { font-size: 12.5px; color: var(--text-secondary); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.basis b { font-weight: 500; color: var(--text-primary); }
+.figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 20px; margin: 0; }
+.figs div { display: grid; gap: 2px; align-content: start; }
+.figs dt { font-size: 12.5px; color: var(--text-secondary); }
+.figs dd { margin: 0; font-size: 15px; font-weight: 600; }
+.figs dd .u { font-weight: 400; font-size: 13px; color: var(--text-secondary); }
+.figs dd .tag { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+
+/* ---------- где строка и зона ---------- */
+details.where > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+details.where > summary::-webkit-details-marker { display: none; }
+details.where > summary h3 { display: inline; font-size: 15px; font-weight: 600; }
+details.where > summary .chev { display: inline-block; margin-right: 8px; transition: transform .15s; color: var(--text-secondary); }
+details.where[open] > summary .chev { transform: rotate(90deg); }
+details.where > .body { display: grid; gap: 14px; margin-top: 12px; }
+.lbl-sm { font-size: 12px; color: var(--text-tertiary); margin-bottom: 4px; }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 12.5px; padding: 0; margin: 0; list-style: none; }
+.chain li + li::before { content: "›"; color: var(--text-tertiary); margin-right: 6px; }
+.chain li.last span { background: var(--accent-primary-soft); color: var(--accent-primary-text); padding: 1px 6px; border-radius: 6px; }
+.path { list-style: none; margin: 0; padding: 0; font-size: 12.5px; color: var(--text-secondary); display: grid; gap: 1px; }
+.path .no { color: var(--text-tertiary); }
+.zone { border-radius: 10px; border: 1px solid var(--border-subtle); background: var(--bg-surface-sunken); padding: 12px 14px; display: grid; gap: 8px; }
+.zone.undecided { background: var(--warning-soft); border-color: transparent; }
+.zone .zt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.zone .zname { font-weight: 600; }
+.zone.undecided .zname { color: var(--warning-text); }
+.zone .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+
+/* ---------- параметры ---------- */
+table.params { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+table.params th { text-align: left; font-weight: 500; font-size: 12px; color: var(--text-secondary); padding: 0 8px 8px 0; border-bottom: 1px solid var(--border-default); vertical-align: bottom; }
+table.params td { padding: 9px 8px 9px 0; border-bottom: 1px solid var(--border-subtle); vertical-align: top; line-height: 1.4; }
+table.params tr:last-child td { border-bottom: 0; }
+table.params td.val { font-weight: 600; }
+table.params td.val.warn { color: var(--warning); font-weight: 500; }
+table.params .role { display: block; font-size: 12px; color: var(--text-tertiary); font-weight: 400; }
+table.params .hint-u { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+.changed { display: block; font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
+table.params td.set { padding-top: 10px; }
+table.params .cb.solo { padding: 1px 0; }
+table.params .dash { color: var(--text-tertiary); }
+table.params .ro { color: var(--text-secondary); display: inline-flex; padding-top: 2px; }
+table.params td.out { color: var(--text-primary); }
+table.params td.out .changed { display: grid; gap: 1px; margin-top: 5px; }
+table.params td.out .changed .b-src { font-size: 12px; }
+table.params td.out .changed .was { color: var(--text-tertiary); font-size: 12px; }
+
+/* ---------- шкала ---------- */
+.scale { position: relative; height: 92px; margin: 2px 6px 0; }
+.scale.empty { height: 64px; }
+.scale .track { position: absolute; left: 0; right: 0; top: 40px; height: 6px; border-radius: 3px; background: var(--track); }
+.scale .band { position: absolute; top: 40px; height: 6px; border-radius: 3px; background: var(--neutral-border); }
+.scale .med { position: absolute; top: 34px; width: 2px; height: 18px; margin-left: -1px; background: var(--text-tertiary); border-radius: 1px; }
+.scale .dot { position: absolute; top: 36px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; border: 2px solid var(--bg-surface); background: var(--text-tertiary); }
+.scale .dot.lowest { background: var(--mark-lowest); }
+.scale .dot.freshest { background: var(--mark-freshest); }
+.scale .dot.contractor { background: var(--mark-contractor); }
+.scale .dot.target { box-shadow: 0 0 0 2px var(--action-primary); }
+.scale .dot.same { box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--text-primary); }
+.scale .kp { position: absolute; top: 24px; width: 4px; height: 38px; margin-left: -2px; border-radius: 2px; background: var(--text-primary); }
+.scale .kp.up { background: var(--delta-up-bar); }
+.scale .kp.down { background: var(--delta-down-bar); }
+.scale .kpl { position: absolute; top: 0; transform: translateX(-50%); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.scale .kpl.up { color: var(--delta-up); }
+.scale .kpl.down { color: var(--delta-down); }
+.scale .lab { position: absolute; top: 60px; font-size: 12px; line-height: 1.3; white-space: nowrap; color: var(--text-primary); }
+.scale .lab span { display: block; color: var(--text-secondary); font-size: 11.5px; }
+.scale .over { position: absolute; right: -6px; top: 34px; font-size: 11.5px; color: var(--text-secondary); transform: translateX(100%); white-space: nowrap; }
+.scale.empty .track { background: var(--track); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-secondary); }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: 0; background: var(--text-tertiary); }
+.legend i.lowest { background: var(--mark-lowest); }
+.legend i.freshest { background: var(--mark-freshest); }
+.legend i.contractor { background: var(--mark-contractor); }
+.legend i.kp { width: 3px; height: 12px; border-radius: 1px; vertical-align: -2px; background: var(--delta-up-bar); }
+.legend i.kp.down { background: var(--delta-down-bar); }
+.legend i.kp.eq { background: var(--text-primary); }
+.legend i.med { width: 2px; height: 12px; border-radius: 1px; vertical-align: -2px; }
+.rungline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; }
+
+/* ---------- цель: стратегии ---------- */
+.strategies { border: 1px solid var(--border-default); border-radius: var(--radius-lg); overflow: hidden; }
+.strat { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; padding: 12px 14px 12px 16px; border-top: 1px solid var(--border-subtle); position: relative; background: var(--bg-surface); }
+.strat:first-child { border-top: 0; }
+.strat.sel { background: var(--bg-surface-sunken); }
+.strat.sel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--action-primary); }
+.strat .s1 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.strat .price { font-size: 17px; font-weight: 600; }
+.strat .price .u { font-size: 12.5px; font-weight: 400; color: var(--text-secondary); }
+.strat .act { text-align: right; align-self: center; }
+.strat .act .cur { font-size: 12.5px; font-weight: 600; }
+.strat .where { font-size: 12.5px; color: var(--text-secondary); }
+.strat .diff { font-size: 12.5px; text-align: right; }
+.strat .same { font-size: 11.5px; color: var(--text-tertiary); }
+button.strat-choose { background: none; border: 0; padding: 0; font-size: 12.5px; color: var(--accent-primary-text); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+/* ---------- аналоги ---------- */
+.analogs { display: grid; gap: 10px; }
+/* каждый аналог — своя карточка: шапка-полоса с объектом и ценой, ниже строка договора, внизу — где она */
+.an { position: relative; display: grid; gap: 8px; padding-bottom: 12px; font-size: 13.5px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-surface); }
+.an > :not(.an-top) { margin-inline: 14px; }
+.an-top { padding: 9px 10px 9px 14px; background: var(--bg-surface-sunken); border-bottom: 1px solid var(--border-subtle); border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0; }
+.an.is-target { border-color: color-mix(in srgb, var(--action-primary) 55%, var(--border-default)); }
+.an.is-target::before { content: ""; position: absolute; z-index: 1; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--action-primary); border-radius: var(--radius-lg) 0 0 var(--radius-lg); }
+.an.outlier { border-color: color-mix(in srgb, var(--warning) 40%, var(--border-default)); }
+.an.outlier .an-top { background: var(--warning-soft); }
+.an-top { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: start; }
+.an-who b { font-weight: 600; }
+.an-who .meta { font-size: 12.5px; color: var(--text-secondary); }
+.an-price { text-align: right; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+.an-price .p { font-weight: 600; font-size: 14.5px; }
+.an-price .d { font-size: 12px; color: var(--text-secondary); }
+.an-title { color: var(--text-primary); line-height: 1.45; }
+.an-title::before { content: "«"; color: var(--text-tertiary); }
+.an-title::after { content: "»"; color: var(--text-tertiary); }
+.marks { display: flex; flex-wrap: wrap; gap: 6px; }
+.released { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; margin: 0; }
+.released div { display: flex; gap: 6px; }
+.released dt { color: var(--text-secondary); }
+.released dd { margin: 0; font-weight: 500; }
+.released dd.differs { background: var(--warning-soft); color: var(--warning-text); padding: 0 5px; border-radius: 4px; }
+.an-where { display: grid; gap: 3px; font-size: 12px; padding-top: 8px; border-top: 1px dashed var(--border-subtle); }
+.an-where .wl { display: flex; justify-content: space-between; gap: 10px; color: var(--text-tertiary); }
+.an-where .crumbs { color: var(--text-secondary); }
+.an-where .crumbs .no { color: var(--text-tertiary); }
+.an-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.checked { font-size: 11.5px; color: var(--text-tertiary); }
+.menu-wrap { position: relative; display: inline-block; }
+.menu { position: absolute; z-index: 20; right: 0; top: calc(100% + 4px); min-width: 300px; background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-md); box-shadow: var(--shadow-popover); padding: 4px; text-align: left; white-space: normal; }
+.menu .ml { font-size: 12px; color: var(--text-secondary); padding: 6px 8px 4px; font-weight: 500; }
+.menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 8px; border-radius: 6px; font-size: 13px; cursor: pointer; color: var(--text-primary); }
+.menu button:hover, .menu button:focus-visible { background: var(--bg-surface-hover); }
+.menu button.on::before { content: "● "; font-size: 9px; vertical-align: 2px; }
+.hint { border: 0; background: var(--warning-soft); border-radius: var(--radius-md); padding: 10px 12px; display: grid; gap: 8px; }
+.hint .f { display: flex; gap: 10px; align-items: flex-start; }
+.hint .factor { font-size: 30px; line-height: 1; font-weight: 650; color: var(--warning); white-space: nowrap; }
+.hint .txt { font-size: 12.5px; color: var(--warning-text); }
+.strip { position: relative; height: 40px; }
+.strip .ax { position: absolute; left: 0; right: 0; top: 22px; height: 1px; background: var(--border-default); }
+.strip .bd { position: absolute; top: 16px; height: 12px; background: var(--neutral-soft); border-radius: 2px; }
+.strip .us { position: absolute; top: 12px; height: 20px; border-left: 2px dashed var(--text-primary); }
+.strip .cd { position: absolute; top: 18px; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; background: var(--text-tertiary); }
+.strip .me { position: absolute; top: 15px; width: 15px; height: 15px; margin-left: -7.5px; border-radius: 50%; background: var(--warning); }
+.strip .tk { position: absolute; top: 30px; font-size: 10.5px; color: var(--text-secondary); transform: translateX(-50%); white-space: nowrap; }
+.excluded { border: 1px dashed var(--border-strong); background: var(--bg-surface-sunken); border-radius: var(--radius-lg); padding: 10px 14px; }
+.excluded > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.excluded > summary::-webkit-details-marker { display: none; }
+.excluded > summary b { font-weight: 600; font-size: 13.5px; }
+.excluded > div { display: grid; gap: 10px; margin-top: 10px; }
+.excluded > summary b::before { content: "▸ "; color: var(--text-secondary); }
+.excluded[open] > summary b::before { content: "▾ "; }
+.excluded .an { opacity: .8; }
+.pair { font-size: 12px; color: var(--text-tertiary); margin-top: 12px; }
+
+/* ---------- справочные блоки, система ---------- */
+.refgroup { border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); padding: 12px 14px; background: var(--bg-surface-sunken); display: grid; gap: 4px; }
+.refgroup .rg-h { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.refrow { padding: 10px 0 2px; border-top: 1px solid var(--border-subtle); display: grid; gap: 5px; font-size: 13.5px; }
+.refrow:first-of-type { border-top: 0; }
+.refrow .rr-extra { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 12.5px; }
+.search { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.search .input { flex: 1 1 240px; }
+.ladder { display: grid; gap: 4px; }
+.rung { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 7px 12px; border-radius: var(--radius-md); border: 1px solid var(--border-default); background: var(--bg-surface); font-size: 13.5px; color: var(--text-primary); text-align: left; cursor: pointer; }
+.rung .c { font-size: 12.5px; color: var(--text-secondary); }
+.rung .tag { font-size: 12px; color: var(--text-secondary); }
+.rung[aria-checked="true"] { background: var(--action-primary); border-color: var(--action-primary); color: var(--action-primary-text); }
+.rung[aria-checked="true"] .c, .rung[aria-checked="true"] .tag { color: var(--action-primary-text); opacity: .8; }
+.rung[disabled] { opacity: .45; cursor: not-allowed; }
+.list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.list li { display: grid; grid-template-columns: 1fr auto; gap: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 8px 12px; font-size: 13.5px; }
+.list li.this { background: var(--info-soft); border-color: var(--info-border); }
+.list li.lower { background: var(--info-soft); border-color: var(--info-border); }
+.list li.ratio { background: var(--warning-soft); border-color: var(--warning-border); }
+.list li .s { display: block; font-size: 12.5px; color: var(--text-secondary); }
+.list li .r { font-size: 12.5px; color: var(--warning-text); display: block; }
+.list li .v { font-weight: 600; }
+.part { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 10px 12px; display: grid; gap: 4px; font-size: 13.5px; }
+.part .ph { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; }
+
+/* ---------- в файл подрядчику ---------- */
+.export-num { font-size: 26px; font-weight: 650; letter-spacing: -0.01em; }
+.export-num .u { font-size: 14px; font-weight: 400; color: var(--text-secondary); margin-left: 6px; letter-spacing: 0; }
+.field { display: grid; gap: 6px; }
+.field .row { display: flex; gap: 8px; align-items: flex-start; }
+.field .row .input { max-width: 260px; }
+.dim { opacity: .55; }
+/* v8: недоступная настройка каталога, подсказка «та же цена, другая единица» */
+.cb input:disabled { cursor: not-allowed; opacity: .55; }
+.cb:has(input:disabled) { cursor: not-allowed; }
+.hint.twin { background: var(--suspect-twin-soft); }
+.hint.twin .txt { color: var(--suspect-twin); }
+.hint.twin .txt b { font-weight: 600; }
+.dim-note { font-size: 12.5px; color: var(--text-secondary); }
+
+.foot { padding: 16px 28px 22px; border-top: 1px solid var(--border-subtle); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; font-size: 12.5px; color: var(--text-secondary); }
+
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<div class="mock-bar" role="region" aria-label="Служебная полоса макета">
+  <span class="mock-name">Служебная полоса макета · панель строки КП</span>
+  <span class="mock-group">Тема
+    <span class="seg" id="theme-seg">
+      <button type="button" data-theme-set="light">Светлая</button>
+      <button type="button" data-theme-set="dark">Тёмная</button>
+    </span>
+  </span>
+  <span class="mock-group">Состояние
+    <span class="seg" id="state-seg"></span>
+  </span>
+  <span class="mock-group">Редкие
+    <span class="seg" id="rare-seg"></span>
+  </span>
+</div>
+
+<div class="stage">
+  <div class="scrim" aria-hidden="true">
+    <div class="ghost"><i class="h1"></i><i style="width:38%"></i><i class="card"></i><i class="row"></i><button type="button" class="opener" id="opener" tabindex="-1">Строка КП, открывшая панель — Enter откроет её снова</button><i class="row"></i><i class="row"></i><i class="row"></i></div>
+  </div>
+  <aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"></aside>
+</div>
+
+<script>
+/* ===================== данные ===================== */
+const STATES = [
+  ["work-admin", "Работа · админ"],
+  ["work-viewer", "Работа · не админ"],
+  ["rule-preview", "Своё правило"],
+  ["system", "Система с лестницей"],
+  ["lump", "Комплект"],
+  ["no-analogs", "Нет аналогов"],
+  ["composite", "Сборная: по частям"],
+  ["below", "КП ниже"],
+  ["target-inactive", "Цель не действует"],
+  ["no-zone", "Ждёт зоны"],
+];
+/* Редкие состояния — отдельная группа служебной полосы, чтобы основные не перегружать */
+const RARE_STATES = [
+  ["lump-returned", "Комплект возвращён в сравнение"],
+  ["rung-manual", "Ручная ступень не действует"],
+  ["pinned", "Целью выбран аналог"],
+  ["twin", "Та же цена, другая единица"],
+  ["zone-required", "Зона обязательна"],
+  ["no-chain", "Строка вне разделов сметы"],
+  ["zone-stale", "Ошибка обновления зоны"],
+  ["unit-warn", "Разные единицы учёта"],
+  ["search-empty", "Поиск: ничего"],
+  ["search-trunc", "Поиск: первые 50"],
+  ["sheet-error", "Не удалось открыть строку"],
+  ["scale-equal", "Один аналог = КП"],
+];
+
+const ART_KP = [
+  { code: "4", t: "Конструктивные решения" },
+  { code: "4.2", t: "Монолитные конструкции надземной части" },
+  { code: "4.2.2", t: "Вертикальные монолитные конструкции 1-го этажа" },
+];
+const PATH_KP = [
+  { n: "4", t: "Конструктивные решения" },
+  { n: "4.2", t: "Ж/Б конструкции надземной части" },
+  { n: "4.2.2", t: "Вертикальные конструкции 1-го этажа" },
+  { n: "4.2.2.3", t: "Стены и пилоны корпуса 6" },
+];
+const ART_AN = [{ code: "4.2", t: "Монолитные конструкции надземной части" }, { code: "4.2.2", t: "Вертикальные монолитные конструкции 1-го этажа" }];
+const PATH_AN1 = [{ n: "138", t: "Ж/Б надземной части" }, { n: "161", t: "Вертикальные 1-го этажа" }, { n: "162", t: "Стены" }];
+const PATH_AN2 = [{ n: "12", t: "Каркас корпуса 2" }, { n: "12.4", t: "Стены и пилоны" }];
+const PATH_AN3 = [{ n: "3", t: "Надземная часть" }, { n: "3.1", t: "Монолитные работы" }, { n: "3.1.2", t: "Стены" }];
+const PATH_AN4 = [{ n: "138", t: "Ж/Б надземной части" }, { n: "170", t: "Вертикальные надземные этажи (кроме 1-го)" }];
+const PATH_AN5 = [{ n: "7", t: "Монолит" }, { n: "7.2", t: "Стены надземной части" }];
+const PATH_UG = [{ n: "2", t: "Подземная часть" }, { n: "2.3", t: "Стены паркинга" }];
+
+/* Параметры строки-работы. main — главный (переключатель у правила), pos — положение переключателя, cat — положение каталога. */
+const WORK_PARAMS = [
+  { name: "Класс бетона по прочности", value: "B70", src: "из наименования", role: "main", match: "required", pos: "required", cat: "required" },
+  { name: "Марка бетона по водонепроницаемости", value: "W12", src: "из наименования", role: "main", match: "nearest", nearest: { values: ["W8", "W10"], without_value: false }, pos: "required", cat: "required" },
+  { name: "Марка бетона по морозостойкости", value: "F150", src: "из наименования", role: "main", match: "matched", pos: "ignored", cat: "ignored" },
+  { name: "Тип конструкции", value: "стены", src: "из разделов смет", role: "secondary", match: "ignored" },
+  { name: "Толщина стены", value: "200 мм", src: "из разделов смет", role: "secondary", match: "ignored" },
+  { name: "Класс арматуры", value: "А500С, А240", src: "из наименования", role: "secondary", match: "ignored" },
+  { name: "Коэффициент армирования", value: "не уточнено", warn: true, src: "нет ни в наименовании, ни в разделах", role: "secondary", match: "ignored" },
+];
+
+const CHECKED = "проверено, не ошибка — выброс в «Монолитные стены и пилоны», дороже обычного: «Высокая марка по водонепроницаемости, цена подтверждена сметой» · ivanova@gca.local · 28.11.2026";
+
+const AN = {
+  a1: { id: 1, object: "Башня Восход", number: "Д-2026-11408", contractor: "АО «Монолит-Инвест»", price: "63 442,53", nominal: "62 100,00", v: 63442.53, period: "06.2026",
+        title: "Устройство монолитных стен 1-го этажа из бетона B70 W8 F150, армирование А500С, А240", released: [["W8", "↓", true, "ниже, чем в КП"]], article: ART_AN, path: PATH_AN1 },
+  a2: { id: 2, object: "Северный квартал, корп. 2", number: "СК-2/114", contractor: "ООО «СтройМонолит»", price: "66 980,10", v: 66980.10, period: "09.2026",
+        title: "Стены монолитные B70 W10 F150 толщ. 250 мм с армированием", released: [["W10", "↓", true, "ниже, чем в КП"]], article: ART_AN, path: PATH_AN2, checked: CHECKED },
+  a3: { id: 3, object: "Квартал на Береговой", number: "0417/25", contractor: "ООО «Северстрой»", thisContractor: true, price: "67 210,40", nominal: "64 500,00", v: 67210.40, period: "11.2025",
+        title: "Монолитные стены B70 W12 F150 (арматура А500С, А240)", released: [["W12", "", false]], article: ART_AN, path: PATH_AN3 },
+  a4: { id: 4, object: "Башня Восход", number: "Д-2026-11408", contractor: "АО «Монолит-Инвест»", price: "70 035,22", v: 70035.22, period: "06.2026",
+        title: "Стены монолитные надземных этажей B70 W8, армирование А500С", released: [["W8", "↓", true, "ниже, чем в КП"]], article: ART_AN, path: PATH_AN4, selectable: true },
+  a5: { id: 5, object: "Дом на Прудах", number: "ДП-88/24", contractor: "ООО «Капитал Строй»", price: "214 880,00", v: 214880, period: "03.2025",
+        title: "Стены монолитные B70 W16 толщ. 300 мм — комплекс работ", released: [["W16", "↑", true, "выше, чем в КП"]], article: ART_AN, path: PATH_AN5, selectable: true,
+        outlier: "×3,2 к остальным — проверьте единицу учёта",
+        suspicion: { factor: "×3,4", text: "в 3,4 раза дороже обычного: эта строка 214 880,00 ₽ за м³, обычная цена «Монолитные стены и пилоны» — 63 120,00 ₽, середина цен 9 договоров." } },
+  a6: { id: 6, object: "Северный квартал, корп. 2", number: "СК-2/114", contractor: "ООО «СтройМонолит»", price: "71 250,00", v: 71250, period: "09.2026",
+        title: "Пилоны монолитные B70 W8 сечением 400×1200", released: [["W8", "↓", true, "ниже, чем в КП"]], article: ART_AN, path: PATH_AN2, selectable: true },
+  a7: { id: 7, object: "Квартал на Береговой", number: "0417/25", contractor: "ООО «Северстрой»", thisContractor: true, price: "72 118,00", v: 72118, period: "11.2025",
+        title: "Стены лестнично-лифтовых узлов B70 W12", released: [["W12", "", false]], article: ART_AN, path: PATH_AN3, selectable: true },
+};
+
+AN.a8 = { id: 8, object: "Остров, корп. 9", number: "ОС-9/03", contractor: "ООО «Гранит»", price: "66 000,00", v: 66000, period: "02.2026",
+  title: "Стены монолитные B70 W12 F150", released: [], article: ART_AN, path: [{ n: "9", t: "Надземная часть" }, { n: "9.1", t: "Стены" }], selectable: true,
+  suspicion: { twin: true, text: "Та же цена, что у соседней строки п. 9.1.4 «Стены монолитные B70 W12 F150 (за 1 м²)» — но там за м², а здесь за м³." } };
+
+const EXCL_1 = { object: "Парковая 7", number: "П7-12", contractor: "ООО «Монолит-Сервис»", price: "61 900,00", period: "05.2026",
+  title: "Стены монолитные B70 W12 в несъёмной опалубке", path: [{ n: "5", t: "Каркас" }, { n: "5.2", t: "Стены" }],
+  wouldBe: "был бы на ступени 1 · своя зона",
+  marks: [{ kind: "не аналог в этом тендере", reason: "Другая технология: несъёмная опалубка", by: "petrov@gca.local · 01.12.2026", clear: "Снять в этом тендере" }] };
+const EXCL_2 = { object: "Остров, корп. 9", number: "ОС-9/03", contractor: "ООО «Гранит»", price: "6 420,00", period: "02.2026",
+  title: "Стены монолитные B70 W12 F150 (за 1 м²)", path: [{ n: "9", t: "Надземная часть" }, { n: "9.1", t: "Стены" }],
+  marks: [{ kind: "ошибка в цене · во всех тендерах", reason: "Цена за м² поверхности, а не за м³", by: "ivanova@gca.local · 04.12.2026", clear: "Снять во всех тендерах…" }] };
+
+const ZONE_ABOVE = {
+  name: "Надземная часть", source: "по правилу",
+  scope: "Зона назначается строкам раздела во всех сметах: КП — 14, договоры — 37.",
+  scope2: "Строки договоров этого раздела (37) служат аналогами для строк других КП — в первую очередь той же зоны: решение меняет и их сравнение.",
+  model: "Модель предлагала: надземная часть · 92 % — «В пути сметы раздел „Ж/Б конструкции надземной части“»",
+  pressed: "Надземная",
+};
+
+const BASIS = { vat: "без НДС", infl: "приведены к сентябрю 2026 по ИПЦ", kpNote: "КП не приводится — он уже в ценах этапа" };
+
+const ref = {
+  zones: { rung: "тот же вариант", zone: "зона: Подземная", rows: [
+    { object: "Башня Восход", meta: "дог. Д-2026-11408 · 2026 · Жилые — бизнес-премиум · АО «Монолит-Инвест»", price: "58 210,00 ₽/м³", period: "06.2026", title: "Стены монолитные подземной части B70 W12 F150", path: "Ж/Б подземной части → Стены паркинга", dev: "КП +18 %", devUp: true },
+    { object: "Дом на Прудах", meta: "дог. ДП-88/24 · 2024 · Жилые — бизнес · ООО «Капитал Строй»", price: "61 040,50 ₽/м³", period: "03.2025", title: "Стены подземной части B70 W12", folded: "×3", path: "в 2 разделах: Подземная часть → Стены; Подземная часть → Стены рампы", dev: "КП +12 %", devUp: true },
+  ] },
+  link: { title: "Справочно: Стены из бетона B60–B80 · м² · пересчёт через толщину", rows: [
+    { object: "Северный квартал, корп. 2", meta: "дог. СК-2/114 · 2026 · Жилые — бизнес-премиум · ООО «СтройМонолит»", price: "12 400,00 ₽/м²", period: "04.2026", title: "Стены монолитные B60 толщ. 200 мм", path: "Каркас корпуса 2 → Стены и пилоны", conv: "1 м² = 0,2 м³ — толщина 200 мм", kp: "62 000,00 ₽/м³", dev: "КП +11 %", devUp: true },
+  ] },
+};
+
+/* ===================== состояния ===================== */
+const workBase = {
+  kind: "work",
+  no: "223693",
+  title: "Корпуса 6 B70 W12 F150 арматурой класса А500С, А240",
+  family: "Монолитные стены и пилоны",
+  article: "4.2.2 Вертикальные монолитные конструкции 1-го этажа",
+  zoneCaption: "надземная часть",
+  unit: "м³",
+  verdict: { dir: "up", pct: "+8,2 %", text: "КП выше нашей самой низкой цены", total: "+946 727,65 ₽", volume: "182,30 м³", unitDiff: "+5 193,24 ₽", position: "в нашей вилке" },
+  figs: [["Цена КП", "68 635,77", "₽/м³"], ["Самая низкая (справкой)", "63 442,53", "₽/м³"], ["Объём", "182,30", "м³"]],
+  zone: ZONE_ABOVE,
+  params: WORK_PARAMS, rule: true, basis: "rung",
+  rung: { label: "ближайшее: марка бетона по водонепроницаемости W8–W16 ↕ · другой класс", count: "7 аналогов в 4 договорах", zone: "надземная часть" },
+  scale: { dir: "up", kp: 68635.77, kpText: "68 635,77", items: ["a1", "a2", "a3", "a4", "a6", "a7"], min: [63442.53, "63 442,53", "самая низкая"], max: [72118, "72 118,00", "верх вилки"], median: [68622.81, "медиана"], over: "выброс ×3,2 правее шкалы" },
+  notes: [
+    "Марка бетона по водонепроницаемости W12 на этой ступени — только в 1 договоре, добавлено W8, W10, W16, выше и ниже, чем в КП. Цены аналогов не пересчитаны.",
+    "Ступень 2, своя зона: на ступени 1 своей зоны аналоги исключены вручную (1)",
+  ],
+  cards: [
+    { kind: "lowest", label: "самая низкая", price: "63 442,53", where: "Башня Восход · дог. Д-2026-11408 · 06.2026", diff: "КП выше на 5 193,24 за м³ · +946 727,65 ₽", sel: true, foot: "цель · авто" },
+    { kind: "freshest", label: "самая свежая", price: "66 980,10", where: "Северный квартал, корп. 2 · дог. СК-2/114 · 09.2026", diff: "КП выше на 1 655,67 за м³ · +301 828,64 ₽" },
+    { kind: "contractor", label: "с этим подрядчиком", price: "67 210,40", where: "Квартал на Береговой · дог. 0417/25 · 11.2025", diff: "КП выше на 1 425,37 за м³ · +259 844,95 ₽" },
+  ],
+  analogs: [["a1", ["lowest"], true], ["a2", ["freshest"]], ["a3", ["contractor"]], ["a4", [], false, true], ["a5", []], ["a6", []], ["a7", []]],
+  analogsFirst: 5, analogsTotal: 7,
+  excluded: { open: false, hint: true, groups: [[null, [EXCL_1]]] },
+  reference: true,
+  export: { num: "63 442,53", unit: "₽/м³", vat: "без НДС · в файле — с НДС 22 %", source: "наша расценка · цель: самая низкая", note: "считается из данных и следует за ними", agreedLabel: "Договорились, м³, без НДС", agreed: "", comment: "Просим подтвердить марку по водонепроницаемости: в наших договорах W8–W10 при той же цене.", commentTag: "свой текст", toTemplate: true },
+};
+
+const S = {};
+S["work-admin"] = Object.assign({}, workBase, { admin: true, menuOn: "a4" });
+S["work-viewer"] = Object.assign({}, workBase, { admin: false });
+S["rule-preview"] = Object.assign({}, workBase, {
+  admin: true, preview: {
+    ignored: "Не учитывается: класс бетона по прочности (вы)",
+    required: "Должен совпасть: марка бетона по морозостойкости (вы)",
+  },
+  params: WORK_PARAMS.map(p => p.name === "Класс бетона по прочности" ? Object.assign({}, p, { pos: "ignored" })
+    : p.name === "Марка бетона по морозостойкости" ? Object.assign({}, p, { pos: "required" }) : p),
+  rung: { label: "ближайшее: марка бетона по водонепроницаемости W8–W16 ↕ · без учёта: класс бетона по прочности · другой класс", count: "5 аналогов в 3 договорах", zone: "надземная часть" },
+  scale: { dir: "up", kp: 68635.77, kpText: "68 635,77", items: ["a1", "a3", "a4", "a7"], min: [63442.53, "63 442,53", "самая низкая"], max: [72118, "72 118,00", "верх вилки"], median: [68622.81, "медиана"], over: "выброс ×3,2 правее шкалы" },
+  notes: [],
+  cards: [
+    { kind: "lowest", label: "самая низкая", price: "63 442,53", where: "Башня Восход · дог. Д-2026-11408 · 06.2026", diff: "КП выше на 5 193,24 за м³ · +946 727,65 ₽", sel: true, foot: "цель · авто" },
+    { kind: "freshest", label: "самая свежая", price: "63 442,53", where: "Башня Восход · дог. Д-2026-11408 · 06.2026", same: "тот же договор, что «самая низкая»", diff: "КП выше на 5 193,24 за м³ · +946 727,65 ₽" },
+    { kind: "contractor", label: "с этим подрядчиком", price: "67 210,40", where: "Квартал на Береговой · дог. 0417/25 · 11.2025", diff: "КП выше на 1 425,37 за м³ · +259 844,95 ₽" },
+  ],
+  analogs: [["a1", ["lowest", "freshest"], true], ["a3", ["contractor"]], ["a4", []], ["a5", []], ["a7", []]],
+  analogsFirst: 5, analogsTotal: 5,
+  excluded: null,
+});
+
+/* Один аналог, и его цена равна КП: шкала не делит на ноль, точка и КП — общей отметкой, вывод нейтральный. */
+S["scale-equal"] = Object.assign({}, workBase, {
+  admin: true,
+  verdict: { dir: "eq", pct: "0,0 %", text: "КП на уровне нашей самой низкой цены", total: "0,00 ₽", volume: "182,30 м³", unitDiff: "0,00 ₽", position: "в нашей вилке" },
+  figs: [["Цена КП", "63 442,53", "₽/м³"], ["Самая низкая (справкой)", "63 442,53", "₽/м³"], ["Объём", "182,30", "м³"]],
+  rung: { label: "тот же вариант", count: "1 аналог в 1 договоре", zone: "надземная часть" },
+  scale: { dir: "eq", kp: 63442.53, kpText: "63 442,53", raw: [[63442.53, "lowest", true]], min: [63442.53, "63 442,53", "самая низкая"], max: [63442.53, "63 442,53", "верх вилки"], median: [63442.53, "медиана"] },
+  notes: [],
+  cards: [
+    { kind: "lowest", label: "самая низкая", price: "63 442,53", where: "Башня Восход · дог. Д-2026-11408 · 06.2026", diff: "КП вровень · 0,00 ₽", dir: "eq", sel: true, foot: "цель · авто" },
+  ],
+  analogs: [["a1", ["lowest", "freshest"], true]],
+  analogsFirst: 5, analogsTotal: 1,
+  excluded: null,
+});
+
+S["system"] = {
+  kind: "system", admin: true, no: "223812",
+  title: "Вентилируемый фасад с облицовкой керамогранитом 600×1200 на алюминиевой подсистеме",
+  family: "Навесные вентилируемые фасады",
+  article: "5.3 Фасадные системы", zoneCaption: null, unit: "м²",
+  artKp: [{ code: "5", t: "Фасады" }, { code: "5.3", t: "Фасадные системы" }],
+  pathKp: [{ n: "5", t: "Фасады" }, { n: "5.3", t: "Навесные вентилируемые фасады корпуса 6" }],
+  verdict: { dir: "up", pct: "+9,2 %", text: "КП выше нашей самой низкой цены", total: "+76 954 878,72 ₽", volume: null, unitDiff: "+542,65 ₽", unitWord: "за м² объекта", position: "в нашей вилке" },
+  figs: [["Цена КП", "6 412,80", "₽/м²"], ["Сумма строки в КП", "412 640 380,00", "₽"], ["Объём", "38 420,00", "м²"], ["Самая низкая (справкой)", "5 870,15", "₽/м²", "все кл."]],
+  zone: null,
+  params: [
+    { name: "Материал облицовки", value: "керамогранит", src: "из наименования", role: "main", match: "same_set" },
+    { name: "Материал подсистемы", value: "алюминий", src: "из разделов смет", role: "main", match: "required" },
+    { name: "Формат плиты", value: "600×1200", src: "из наименования", role: "secondary", match: "ignored" },
+  ], rule: false, basis: "rung",
+  ladder: [
+    ["вариант · класс объекта", "2 дог."],
+    ["вариант · все классы", "5 дог.", "ручная"],
+    ["по параметру · класс объекта", "0 дог.", null, "disabled"],
+    ["по параметру · все классы", "7 дог."],
+    ["вся семья · класс объекта", "3 дог.", null, "checked"],
+    ["вся семья · все классы", "11 дог."],
+  ],
+  scale: { dir: "up", kp: 6412.80, kpText: "6 412,80", raw: [[5870.15, "lowest"], [6240.00, "contractor"], [6655.40, "other"]], min: [5870.15, "5 870,15", "нижняя граница"], max: [6655.40, "6 655,40", "верх вилки"], median: [6240.00, "медиана"], over: "договор ×9,8 правее шкалы", legendSystem: true },
+  rungSystem: { label: "вся семья · класс объекта", count: "3 договора на ступени · ₽ за м² объекта" },
+  family_: {
+    caption: "3 строки КП вместе",
+    rows: [
+      ["Вентилируемый фасад с облицовкой керамогранитом 600×1200 на алюминиевой подсистеме", "эта строка · группа из 3 стр.", "412 640 380,00", true],
+      ["Подсистема НВФ: кронштейны и направляющие", "группа из 3 стр.", "188 220 410,50"],
+      ["Утеплитель минераловатный 150 мм для НВФ", "группа из 3 стр.", "308 562 424,10"],
+      ["Окраска откосов оконных проёмов", "вне группы", "4 120 800,00"],
+    ],
+  },
+  contracts: [
+    { t: "Башня Восход · 2026 · Жилые — бизнес-премиум", s: "договор Д-2026-11408 · АО «Монолит-Инвест»", badges: ["нижняя граница"], v: "5 870,15", cls: "lower" },
+    { t: "Квартал на Береговой · 2025 · Жилые — бизнес-премиум", s: "договор 0417/25 · ООО «Северстрой»", badges2: ["договор с этим подрядчиком"], v: "6 240,00" },
+    { t: "Северный квартал, корп. 2 · 2026 · Жилые — бизнес-премиум", s: "договор СК-2/114 · ООО «СтройМонолит»", v: "6 655,40" },
+    { t: "Дом на Прудах · 2024 · Жилые — бизнес", s: "договор ДП-88/24 · ООО «Капитал Строй»", ratio: "×9,8 к остальным договорам — проверьте единицу учёта", v: "58 910,00", cls: "ratio" },
+  ],
+  vatDropped: ["Парковая 7 · 2024 · договор П7-12"],
+  reference: false,
+  export: { num: "10 500,00", unit: "₽/м²", vat: "без НДС · в файле — с НДС 22 %", source: "договорились · перекрывает цель", note: "", agreedLabel: "Договорились, м², без НДС", agreed: "10 500.00", comment: "", commentTag: "шаблон", commentTemplate: "Цена выше наших договоров на сопоставимых объектах. Просим пересмотреть." },
+};
+
+S["lump"] = {
+  kind: "work", admin: true, no: "224017",
+  title: "Комплект закладных деталей лифтовых шахт, корпус 6",
+  family: "Закладные детали", article: "4.2.5 Закладные детали и металлоконструкции", zoneCaption: "надземная часть", unit: "шт",
+  artKp: [ART_KP[0], ART_KP[1], { code: "4.2.5", t: "Закладные детали и металлоконструкции" }],
+  pathKp: [PATH_KP[0], PATH_KP[1], { n: "4.2.5", t: "Закладные детали лифтовых шахт" }],
+  neutral: { state: "Похоже на комплект", sub: "цена в 16 988 раз выше обычной ставки семьи" },
+  figs: [["Цена КП", "1 284 600,00", "₽/шт"], ["Самая низкая (справкой)", "—", ""], ["Объём", "1", "шт"]],
+  toLowestDash: true,
+  zone: ZONE_ABOVE,
+  params: [
+    { name: "Назначение", value: "лифтовые шахты", src: "из наименования", role: "main", match: "required", pos: "required", cat: "required" },
+    { name: "Материал", value: "не уточнено", warn: true, src: "нет ни в наименовании, ни в разделах", role: "secondary", match: "ignored" },
+  ], rule: false, basis: "catalog",
+  emptyScale: { kp: "1 284 600,00", caption: "не сравнивается" },
+  lump: {
+    why: "В смете: 1 шт × 1 284 600,00 ₽ без НДС. Обычная ставка семьи «Закладные детали» — 75,62 ₽ за шт (медиана 41 строк с настоящим объёмом). Цена строки выше в 16 988 раз: похоже на цену комплекта, а не ставки за шт. Со ставками договоров её не сравнить.",
+  },
+  reference: true,
+  export: { num: "—", unit: "₽/шт", vat: "без НДС · в файле — с НДС 22 %", source: "в файл ничего не идёт", note: "число появится, если вписать «Договорились»", agreedLabel: "Договорились, шт, без НДС", agreed: "", comment: "", commentTag: "шаблон", commentTemplate: "" },
+};
+
+S["no-analogs"] = Object.assign({}, workBase, {
+  admin: true,
+  neutral: { state: "Аналоги исключены вручную" },
+  verdict: null,
+  figs: [["Цена КП", "68 635,77", "₽/м³"], ["Самая низкая (справкой)", "—", ""], ["Объём", "182,30", "м³"]],
+  toLowestDash: true,
+  basis: "catalog",
+  rung: null, scale: null,
+  emptyScale: { kp: "68 635,77", caption: "Найденные строки договоров отмечены «не аналог». Сравнить не с чем." },
+  notes: [], cards: null, analogs: null,
+  excludedNoCompare: true,
+  excluded: { open: true, hint: false, groups: [["ступень 1 · своя зона", [Object.assign({}, EXCL_1, { wouldBe: null })]], ["ступень 2 · другие зоны", [EXCL_2]]] },
+  refTarget: true,
+  export: { num: "62 000,00", unit: "₽/м³", vat: "без НДС · в файле — с НДС 22 %", source: "наша расценка · цель: справочная · из поиска", note: "считается из данных и следует за ними",
+    refSource: "Северный квартал, корп. 2, договор № СК-2/114, 2026 г.: сопоставимая работа (Каркас корпуса 2 → Стены и пилоны), 12 400,00 ₽ за м² без НДС; 1 м² = 0,2 м³ (толщина 200 мм): 62 000,00 ₽ за м³ без НДС",
+    agreedLabel: "Договорились, м³, без НДС", agreed: "", comment: "", commentTag: "шаблон", commentTemplate: "Цена выше справочной расценки наших договоров. Просим пояснить состав." },
+});
+
+S["composite"] = {
+  kind: "work", admin: true, no: "224105",
+  title: "Перегородки из газобетона D500, D600 толщ. 100 мм",
+  family: "Перегородки из газобетона", article: "6.1.1 Перегородки", zoneCaption: "надземная часть", unit: "м²",
+  artKp: [{ code: "6", t: "Внутренние стены и перегородки" }, { code: "6.1", t: "Перегородки и стены" }, { code: "6.1.1", t: "Перегородки" }],
+  pathKp: [{ n: "5", t: "Общестроительные работы — перегородки и стены" }, { n: "5.2", t: "Устройство перегородок и стен надземной части" }],
+  neutral: { state: "нет аналога: в строке несколько значений параметра «Марка по плотности»" },
+  figs: [["Цена КП", "3 751,85", "₽/м²"], ["Самая низкая (справкой)", "—", ""], ["Объём", "7 127,95", "м²"]],
+  toLowestDash: true,
+  zone: ZONE_ABOVE,
+  params: [
+    { name: "Марка по плотности", value: "D500, D600", src: "из наименования", role: "main", match: "same_set", pos: "required", cat: "required" },
+    { name: "Толщина", value: "100 мм", src: "из наименования", role: "main", match: "required", pos: "required", cat: "required" },
+    { name: "Материал", value: "газобетон", src: "из наименования", role: "secondary", match: "ignored" },
+  ], rule: true, basis: "rung",
+  emptyScale: { kp: "3 751,85", caption: "Цели нет: строка сборная" },
+  composite: "Цели нет: в строке несколько значений параметра «Марка по плотности», а строки с таким же набором одной ценой в наших договорах нет. Части — только справкой: в сборной строке своя доля каждой части, сравнивать с ценой одной из них нельзя.",
+  parts: {
+    param: "Марка по плотности",
+    rows: [
+      { v: "D500", meta: "6 аналогов в 4 договорах · тот же класс объекта", range: "3 210,00 – 3 980,50", lowest: "самая низкая <span class=\"num\">3 210,00</span> — Северный квартал, корп. 2 · дог. СК-2/114 · 04.2026" },
+      { v: "D600", meta: "3 аналога в 2 договорах · другой класс объекта · другая зона", norange: "вилки нет: аналоги расходятся между собой", lowest: "самая низкая <span class=\"num\">3 374,28</span> — Офисный центр «Линия» · дог. ДГП-7Л04 · 05.2024" },
+    ],
+  },
+  reference: true,
+  export: { num: "—", unit: "₽/м²", vat: "без НДС · в файле — с НДС 22 %", source: "в файл ничего не идёт", note: "число появится, если вписать «Договорились»", agreedLabel: "Договорились, м², без НДС", agreed: "", comment: "", commentTag: "шаблон", commentTemplate: "" },
+};
+
+S["below"] = {
+  kind: "work", admin: true, no: "223740",
+  title: "Перекрытия монолитные B40 толщ. 220 мм, армирование А500С",
+  family: "Монолитные перекрытия", article: "4.2.3 Горизонтальные монолитные конструкции", zoneCaption: "надземная часть", unit: "м³",
+  artKp: [ART_KP[0], ART_KP[1], { code: "4.2.3", t: "Горизонтальные монолитные конструкции" }],
+  pathKp: [PATH_KP[0], PATH_KP[1], { n: "4.2.3", t: "Перекрытия типовых этажей" }],
+  verdict: { dir: "down", pct: "−8,0 %", text: "КП ниже нашей самой низкой цены", total: "−2 365 120,80 ₽", volume: "1 264,50 м³", unitDiff: "−1 870,40 ₽", position: "ниже всего, что платили" },
+  figs: [["Цена КП", "21 480,00", "₽/м³"], ["Самая низкая (справкой)", "23 350,40", "₽/м³"], ["Объём", "1 264,50", "м³"]],
+  unitWarn: ["Наши договоры расходятся с остальными: ×9,8."],
+  zone: ZONE_ABOVE,
+  params: [
+    { name: "Класс бетона по прочности", value: "B40", src: "из наименования", role: "main", match: "required", pos: "required", cat: "required" },
+    { name: "Толщина плиты", value: "220 мм", src: "из наименования", role: "main", match: "required", pos: "required", cat: "required" },
+    { name: "Класс арматуры", value: "А500С", src: "из наименования", role: "secondary", match: "ignored" },
+  ], rule: true, basis: "rung",
+  rung: { label: "тот же вариант", count: "4 аналога в 3 договорах", zone: "надземная часть" },
+  scale: { dir: "down", kp: 21480, kpText: "21 480,00", raw: [[23350.40, "lowest", true], [24900.00, "freshest"], [25610.80, "other"], [26240.00, "other"]], min: [23350.40, "23 350,40", "самая низкая"], max: [26240, "26 240,00", "верх вилки"], median: [25255.40, "медиана"] },
+  notes: [],
+  cards: [
+    { kind: "lowest", label: "самая низкая", price: "23 350,40", where: "Башня Восход · дог. Д-2026-11408 · 06.2026", diff: "КП ниже на 1 870,40 за м³ · −2 365 120,80 ₽", dir: "down", sel: true, foot: "цель · авто" },
+    { kind: "freshest", label: "самая свежая", price: "24 900,00", where: "Северный квартал, корп. 2 · дог. СК-2/114 · 09.2026", diff: "КП ниже на 3 420,00 за м³ · −4 324 590,00 ₽", dir: "down" },
+  ],
+  analogsList: [
+    { o: { object: "Башня Восход", number: "Д-2026-11408", contractor: "АО «Монолит-Инвест»", price: "23 350,40", period: "06.2026", title: "Плита перекрытия монолитная B40 толщ. 220 мм", path: [{ n: "138", t: "Ж/Б надземной части" }, { n: "180", t: "Плиты перекрытий" }], article: [{ code: "4.2.3", t: "Горизонтальные монолитные конструкции" }] }, marks: ["lowest"], target: true },
+    { o: { object: "Северный квартал, корп. 2", number: "СК-2/114", contractor: "ООО «СтройМонолит»", price: "24 900,00", period: "09.2026", title: "Перекрытия монолитные B40 h=220 мм", path: [{ n: "12", t: "Каркас корпуса 2" }, { n: "12.6", t: "Перекрытия" }], article: [{ code: "4.2.3", t: "Горизонтальные монолитные конструкции" }], selectable: true }, marks: ["freshest"] },
+    { o: { object: "Дом на Прудах", number: "ДП-88/24", contractor: "ООО «Капитал Строй»", price: "25 610,80", period: "03.2025", title: "Устройство монолитных плит перекрытия B40, 220 мм", path: [{ n: "7", t: "Монолит" }, { n: "7.4", t: "Плиты" }], article: [{ code: "4.2.3", t: "Горизонтальные монолитные конструкции" }], selectable: true }, marks: [] },
+    { o: { object: "Квартал на Береговой", number: "0417/25", contractor: "ООО «Северстрой»", thisContractor: false, price: "26 240,00", period: "11.2025", title: "Плиты перекрытий типовых этажей B40 толщ. 220", path: [{ n: "3", t: "Надземная часть" }, { n: "3.4", t: "Перекрытия" }], article: [{ code: "4.2.3", t: "Горизонтальные монолитные конструкции" }], selectable: true }, marks: [] },
+  ],
+  analogsFirst: 5, analogsTotal: 4,
+  excluded: null,
+  reference: true,
+  export: { num: "23 350,40", unit: "₽/м³", vat: "без НДС · в файле — с НДС 22 %", source: "наша расценка · цель: самая низкая", note: "считается из данных и следует за ними", agreedLabel: "Договорились, м³, без НДС", agreed: "", comment: "", commentTag: "шаблон", commentTemplate: "" },
+};
+
+S["target-inactive"] = Object.assign({}, workBase, {
+  admin: true,
+  verdict: { dir: "up", pct: "+17,0 %", text: "КП выше нашей самой низкой цены", total: "+1 962 909,78 ₽", volume: "182,30 м³", unitDiff: "+10 767,47 ₽", position: "выше всего, что платили" },
+  figs: [["Цена КП", "74 210,00", "₽/м³"], ["Самая низкая (справкой)", "63 442,53", "₽/м³"], ["Объём", "182,30", "м³"]],
+  rung: { label: "тот же вариант", scopeMark: "другая зона", count: "4 аналога в 3 договорах", zone: "надземная часть" },
+  scale: { dir: "up", kp: 74210, kpText: "74 210,00", raw: [[63442.53, "lowest", true], [65980.00, "other"], [67804.10, "other"], [69120.00, "other"]], min: [63442.53, "63 442,53", "самая низкая"], max: [69120, "69 120,00", "верх вилки"], median: [66892.05, "медиана"] },
+  notes: ["В зоне «Надземная часть» аналогов нет — взяты из зоны «Подземная часть» (3) и строк без зоны (1)."],
+  inactive: "Выбор не действует: аналога больше нет на ступени — цель: самая низкая",
+  cards: [
+    { kind: "lowest", label: "самая низкая", price: "63 442,53", where: "Башня Восход · дог. Д-2026-11408 · 06.2026", diff: "КП выше на 10 767,47 за м³ · +1 962 909,78 ₽", sel: true, foot: "цель · авто" },
+    { kind: "freshest", label: "самая свежая", price: "63 442,53", where: "Башня Восход · дог. Д-2026-11408 · 06.2026", same: "тот же договор, что «самая низкая»", diff: "КП выше на 10 767,47 за м³ · +1 962 909,78 ₽" },
+  ],
+  analogsList: [
+    { o: Object.assign({}, AN.a1, { title: "Стены монолитные паркинга B70 W12 F150", released: [], path: PATH_UG }), marks: ["lowest", "freshest"], target: true, zone: "зона: Подземная" },
+    { o: { object: "Дом на Прудах", number: "ДП-88/24", contractor: "ООО «Капитал Строй»", price: "65 980,00", period: "03.2025", title: "Стены подземной части B70 W12", path: PATH_UG, article: ART_AN, selectable: true }, marks: [], zone: "зона: Подземная" },
+    { o: { object: "Северный квартал, корп. 2", number: "СК-2/114", contractor: "ООО «СтройМонолит»", price: "67 804,10", period: "09.2026", title: "Стены рампы паркинга B70 W12 F150", path: [{ n: "2", t: "Подземная часть" }, { n: "2.5", t: "Рампа" }], article: ART_AN, selectable: true }, marks: [], zone: "зона: Подземная" },
+    { o: { object: "Остров, корп. 9", number: "ОС-9/03", contractor: "ООО «Гранит»", price: "69 120,00", period: "02.2026", title: "Стены монолитные B70 W12", path: [{ n: "9", t: "Стены" }], article: ART_AN, selectable: true }, marks: [], zone: "зона: не определена" },
+  ],
+  analogs: null, analogsFirst: 5, analogsTotal: 4,
+  excluded: null,
+});
+
+S["no-zone"] = {
+  kind: "work", admin: true, no: "224290",
+  title: "Устройство дренажного слоя из щебня фр. 20–40 мм",
+  family: "Дренаж", article: "3.4 Дренаж и пристенные системы", zoneCaption: "зона не определена", unit: "м³",
+  artKp: [{ code: "3", t: "Инженерная подготовка" }, { code: "3.4", t: "Дренаж и пристенные системы" }],
+  pathKp: [{ n: "12", t: "Наружные сети" }, { n: "12.3", t: "Дренаж" }],
+  neutral: { state: "зона раздела не определена", waiting: "ждёт решения администратора" },
+  figs: [["Цена КП", "2 180,00", "₽/м³"], ["Самая низкая (справкой)", "—", ""], ["Объём", "940,00", "м³"]],
+  toLowestDash: true,
+  zone: {
+    undecided: true, name: "не определена", source: null,
+    scope: "Зона назначается строкам раздела во всех сметах: КП — 6, договоры — 0.",
+    model: "Модель предлагает: подземная часть · 64 % — «Дренаж под плитой паркинга»; ниже порога 80 %, решает администратор.",
+    pressed: null,
+  },
+  params: [
+    { name: "Материал", value: "щебень", src: "из наименования", role: "main", match: "required", pos: "required", cat: "required" },
+    { name: "Фракция", value: "20–40 мм", src: "из наименования", role: "secondary", match: "ignored" },
+  ], rule: true, basis: "rung",
+  emptyScale: { kp: "2 180,00", caption: "Не с чем сравнить: зона раздела не определена" },
+  noZone: "У семьи «Дренаж» зона обязательна. Не с чем сравнить: зона раздела не определена — выберите её выше",
+  reference: true,
+  export: { num: "—", unit: "₽/м³", vat: "без НДС · в файле — с НДС 22 %", source: "в файл ничего не идёт", note: "число появится, если вписать «Договорились»", agreedLabel: "Договорились, м³, без НДС", agreed: "", comment: "", commentTag: "шаблон", commentTemplate: "" },
+};
+
+/* ---------- редкие состояния ---------- */
+S["lump-returned"] = Object.assign({}, workBase, {
+  admin: true,
+  lumpState: { current: "rate", rule: true, note: "поправлено вручную: ivanova@gca.local, 09.12.2026" },
+});
+
+S["rung-manual"] = Object.assign({}, workBase, {
+  admin: true,
+  rungBar: { text: "Ручная ступень вариант · все классы не действует: такой ступени у строки больше нет — считается автоматическая" },
+});
+
+S["pinned"] = Object.assign({}, workBase, {
+  admin: true,
+  verdict: Object.assign({}, workBase.verdict),
+  scale: Object.assign({}, workBase.scale, { items: ["a1", "a2", "a3", "a4", "a6", "a7"], target: "a4" }),
+  cards: [
+    { kind: "lowest", label: "самая низкая", price: "63 442,53", where: "Башня Восход · дог. Д-2026-11408 · 06.2026", diff: "КП выше на 5 193,24 за м³ · +946 727,65 ₽" },
+    { kind: "freshest", label: "самая свежая", price: "66 980,10", where: "Северный квартал, корп. 2 · дог. СК-2/114 · 09.2026", diff: "КП выше на 1 655,67 за м³ · +301 828,64 ₽" },
+    { kind: "contractor", label: "с этим подрядчиком", price: "67 210,40", where: "Квартал на Береговой · дог. 0417/25 · 11.2025", diff: "КП выше на 1 425,37 за м³ · +259 844,95 ₽" },
+    { kind: "pinned", price: "70 035,22", where: "Башня Восход · дог. Д-2026-11408 · 06.2026", sel: true, foot: "цель" },
+  ],
+  analogs: [["a1", ["lowest"]], ["a2", ["freshest"]], ["a3", ["contractor"]], ["a4", ["pinned"], true], ["a5", []], ["a6", []], ["a7", []]],
+  export: Object.assign({}, workBase.export, { num: "70 035,22", source: "наша расценка · цель: выбранный аналог" }),
+});
+
+S["twin"] = Object.assign({}, workBase, {
+  admin: true,
+  scale: Object.assign({}, workBase.scale, { items: ["a1", "a2", "a3", "a8", "a4", "a6", "a7"] }),
+  analogs: [["a1", ["lowest"], true], ["a2", ["freshest"]], ["a3", ["contractor"]], ["a8", []], ["a4", []], ["a6", []], ["a7", []]],
+  analogsFirst: 5, analogsTotal: 7,
+  excluded: null,
+});
+
+S["zone-required"] = Object.assign({}, workBase, {
+  admin: true,
+  neutral: { state: "нет аналога в зоне «Надземная» · есть в зоне «Подземная»: 3 строки, 2 договора, «Территория»: 1 строка, 1 договор" },
+  verdict: null,
+  figs: [["Цена КП", "68 635,77", "₽/м³"], ["Самая низкая (справкой)", "—", ""], ["Объём", "182,30", "м³"]],
+  toLowestDash: true,
+  basis: "catalog",
+  rung: null, scale: null,
+  emptyScale: { kp: "68 635,77", caption: "" },
+  notes: [], cards: null, analogs: null, excluded: null,
+  zoneRequired: "У семьи «Монолитные стены и пилоны» зона обязательна: аналоги из других зон не берутся в сравнение. Они ниже — для справки.",
+  zoneRef: true,
+  export: { num: "—", unit: "₽/м³", vat: "без НДС · в файле — с НДС 22 %", source: "в файл ничего не идёт", note: "число появится, если вписать «Договорились»", agreedLabel: "Договорились, м³, без НДС", agreed: "", comment: "", commentTag: "шаблон", commentTemplate: "" },
+});
+
+S["no-chain"] = Object.assign({}, S["no-zone"], {
+  no: "224291",
+  zoneCaption: "зона не определена",
+  pathKp: [],
+  zone: { noChain: true },
+  noZone: null,
+});
+
+S["zone-stale"] = Object.assign({}, workBase, {
+  admin: true,
+  zone: Object.assign({}, ZONE_ABOVE, { stale: true }),
+});
+
+S["unit-warn"] = Object.assign({}, workBase, {
+  admin: true,
+  neutral: { state: "разные единицы учёта" },
+  verdict: null,
+  figs: [["Цена КП", "68 635,77", "₽/м³"], ["Самая низкая (справкой)", "—", ""], ["Объём", "182,30", "м³"]],
+  toLowestDash: true,
+  unitWarn: [
+    "Цена КП отличается от медианы наших договоров (5 520,00) в 12,4 раз.",
+    "Аналоги расходятся между собой — самой низкой и самой свежей расценки нет.",
+    "Наши договоры расходятся с остальными: ×9,8, в 4,1 раз меньше.",
+  ],
+  rung: null, scale: null,
+  emptyScale: { kp: "68 635,77", caption: "" },
+  notes: [], cards: null, analogs: null, excluded: null,
+  reference: false,
+  export: { num: "—", unit: "₽/м³", vat: "без НДС · в файле — с НДС 22 %", source: "в файл ничего не идёт", note: "число появится, если вписать «Договорились»", agreedLabel: "Договорились, м³, без НДС", agreed: "", comment: "", commentTag: "шаблон", commentTemplate: "" },
+});
+
+S["search-empty"] = Object.assign({}, workBase, { admin: true, search: { q: "бетон B90 W20", found: null, truncated: false } });
+S["search-trunc"] = Object.assign({}, workBase, { admin: true, search: { q: "стены", found: "312 строк", truncated: true } });
+
+S["sheet-error"] = { kind: "error", admin: true };
+
+
+/* ===================== отрисовка ===================== */
+const esc = (s) => String(s);
+const ICON = {
+  x: '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg>',
+  more: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg>',
+};
+const MARK = { lowest: ["↓", "самая низкая"], freshest: ["◷", "самая свежая"], contractor: ["◆", "с этим подрядчиком"], target: ["◎", "цель"], pinned: ["◎", "выбранный аналог"] };
+const markHtml = (k) => B.mark(k);
+const zoneSrc = (t) => B.src(/правил/.test(t) ? "rule" : /модел/.test(t) ? "model" : "person", t);
+const exportSrc = (t) => /ничего/.test(t) ? B.tag("none", "none", t)
+  : /договорились/.test(t) ? B.src("person", t)
+  : /цель: самая низкая/.test(t) ? B.ref("lowest", t)
+  : /цель: выбранный аналог/.test(t) ? `<span class="b-ref" style="--c:var(--action-primary)">${t}</span>`
+  : /справочная/.test(t) ? B.src("search", t) : B.src("rule", t);
+const zoneCtx = (t) => B.ctx(t.replace("зона: ", ""), "зона:\u00A0");
+
+function header(s) {
+  return `<div class="stick" data-stick>
+      <div class="stick-t">
+        <h2 id="sheet-title">${esc(s.title)}</h2>
+        <p class="stick-v" aria-hidden="true">${compactVerdict(s)}</p>
+      </div>
+      <button type="button" class="close" aria-label="Закрыть">${ICON.x}</button>
+    </div>
+    <header class="head">
+    <div>
+      <div class="family">${B.fam(esc(s.family))}${headParams(s)}</div>
+      <p class="article">${esc(s.article)}${s.zoneCaption ? " · " + s.zoneCaption : ""}</p>
+    </div>
+    ${slot(s)}
+    ${figures(s)}
+  </header>`;
+}
+
+function compactVerdict(s) {
+  if (s.preview) return "Просмотр: ваше правило подбора";
+  if (s.verdict) return `<b class="num ${s.verdict.dir}">${s.verdict.pct}</b> ${s.verdict.text.replace("КП ", "")} · <span class="num">${s.verdict.total}</span>`;
+  return s.neutral.state.replace(/^./, c => c.toUpperCase());
+}
+
+function headParams(s) {
+  if (!s.params || !s.params.length) return "";
+  return `<div class="b-params">${s.params.map(p => `<div><span class="k">${p.name}:</span> <span class="pv${p.warn ? " w" : ""}">${p.value}</span>${p.pos === "ignored" ? ` <span class="pn">— не учитывается при подборе</span>` : ""}</div>`).join("")}</div>`;
+}
+
+function slot(s) {
+  if (s.preview) {
+    return `<div class="preview-banner" role="note">
+      <p class="t">Просмотр: ваше правило подбора</p>
+      <p>${s.preview.ignored}</p>
+      <p>${s.preview.required}</p>
+      <p class="muted">Цифры строки в таблице, итоги, цель и файл подрядчику не меняются.</p>
+      <p class="actions"><button type="button" class="btn sm">Как считает система</button></p>
+    </div>`;
+  }
+  if (s.verdict) {
+    const v = s.verdict;
+    const unitWord = v.unitWord || `за ${s.unit}`;
+    const vol = v.volume ? ` на объём ${v.volume}` : "";
+    return `<section class="verdict ${v.dir}" aria-label="Вывод по строке">
+      <div class="v-main"><span class="v-pct num" data-new-field="to_lowest_pct">${v.pct}</span><span class="v-text">${v.text}</span></div>
+      <p class="v-diff">К самой низкой <b class="num">${v.total}</b>${vol} · <b class="num">${v.unitDiff}</b> ${unitWord}</p>
+      <p class="v-pos">${B.pos(B.posKey(v.position))}</p>
+    </section>`;
+  }
+  const n = s.neutral;
+  const waiting = n.waiting ? `<p class="v-pos">${B.tag("wait", "clock", n.waiting, s.admin)}</p>` : "";
+  return `<section class="verdict neutral" aria-label="Вывод по строке">
+      <p class="v-state">${n.state}</p>
+      ${n.sub ? `<p class="v-diff">${n.sub}</p>` : ""}
+      <p class="v-diff">К самой низкой <b class="num">—</b></p>
+      ${waiting}
+    </section>`;
+}
+
+function figures(s) {
+  const items = s.figs.map(([l, v, u, tag]) =>
+    `<div><dt>${l}</dt><dd><span class="num">${v}</span>${u ? ` <span class="u">${u}</span>` : ""}${tag ? B.ctx(tag === "все кл." ? "все классы" : tag) : ""}</dd></div>`).join("");
+  return `<div style="display:grid;gap:10px">
+    <p class="basis"><span>Цены <b>${BASIS.vat}</b>, ${BASIS.infl}</span><span>${BASIS.kpNote}</span></p>
+    <dl class="figs">${items}</dl>
+  </div>`;
+}
+
+function unitWarn(s) {
+  if (!s.unitWarn) return "";
+  return `<div class="sec" style="border-top:0;padding-top:0">${B.note("cat", "alert", "Разные единицы учёта?", s.unitWarn.concat(["Почти всегда это не цена, а разный способ счёта: в одном месте за единицу, в другом — за весь объём. Ничего не исключено; в суммы переплаты строка не входит. Хороший вопрос подрядчику."]))}</div>`;
+}
+
+function chain(items) {
+  return `<ol class="chain">${items.map((it, i) => `<li class="${i === items.length - 1 ? "last" : ""}"><span>${it.code ? it.code + " " : ""}${it.t}</span></li>`).join("")}</ol>`;
+}
+
+function where(s) {
+  const zoneSummary = s.kind === "work" && s.zone ? (s.zone.noChain || s.zone.undecided ? "зона не определена" : `${s.zone.name} · ${s.zone.source}`) : "";
+  const title = s.kind === "work" ? "Где строка и зона" : "Где строка";
+  const kpPath = s.pathKp || PATH_KP;
+  const path = !kpPath.length ? "" : `<div><p class="lbl-sm">в смете КП</p><ul class="path">${kpPath.map((p, d) => `<li style="padding-left:${d * 14}px"><span class="no">п. ${p.n}</span> — ${p.t}</li>`).join("")}</ul></div>`;
+  return `<section class="sec"><details class="where" open>
+    <summary><span><span class="chev" aria-hidden="true">›</span><h3>${title}</h3></span><span class="small muted">${zoneSummary}</span></summary>
+    <div class="body">
+      <div><p class="lbl-sm">статья классификатора</p>${chain(s.artKp || ART_KP)}</div>
+      ${path}
+      ${s.kind === "work" ? zoneBlock(s) : ""}
+    </div>
+  </details></section>`;
+}
+
+function zoneBlock(s) {
+  const z = s.zone;
+  if (z.noChain) return `<p class="zone undecided small" style="color:var(--warning-text)">Зона места · не определена — строка стоит вне разделов сметы, зону назначить некуда</p>`;
+  // В режиме «Своё правило» зона видна, но правки нет — как у не-админа (LineSheet: canAct = canEdit && !ruleMode).
+  const canAct = s.admin && !s.preview;
+  const stale = canAct && z.stale
+    ? `<div class="row"><p class="small" style="color:var(--warning-text);flex:1 1 280px">Панель не обновилась: зона на экране может быть устаревшей. Обновите панель, прежде чем менять зону.</p><button type="button" class="btn sm">Обновить</button></div>` : "";
+  const zones = ["Подземная", "Надземная", "Территория", "Весь объект"];
+  const controls = canAct
+    ? `<div class="row"><span class="tg" role="group" aria-label="Зона цепочки">${zones.map(n => `<button type="button" aria-pressed="${n === z.pressed}">${n}</button>`).join("")}</span>
+       <a href="#" class="small" style="color:var(--info-text)">открыть в очереди «Зоны» →</a></div>`
+    : `<p class="xs tert">Зону раздела меняет администратор.</p>`;
+  return `<div class="zone ${z.undecided ? "undecided" : ""}">
+    <div class="zt">
+      <span style="display:flex;align-items:center;gap:6px;font-size:14px">
+        <span class="small muted">Зона места</span>
+        <span class="tip"><button type="button" class="qmark" aria-label="Что такое зона">?</button><span class="tip-body" role="tooltip">Зона — часть объекта, где выполняется работа: подземная, надземная, территория или весь объект. Её определяют разделы сметы, а не название работы: один и тот же дренаж бывает и над паркингом, и на кровле корпуса. Аналоги строке ищутся сначала в договорах с той же зоной; если там нет ни одного — в договорах других зон. У семей с отметкой «зона обязательна» — только в той же зоне.</span></span>
+        <span class="zname">${z.name}</span>
+      </span>
+      ${z.source ? zoneSrc(z.source) : ""}
+    </div>
+    <p class="small">${z.scope}${z.scope2 ? `<span class="muted" style="display:block;margin-top:2px">${z.scope2}</span>` : ""}</p>
+    ${z.model ? `<p class="small muted">${z.model}</p>` : ""}
+    ${stale}
+    ${controls}
+  </div>`;
+}
+
+/* Тексты колонки «У аналогов» — дословно по paramsCopy.ts (matchText, nearestMatchText, applyNote). */
+const MATCH_HINT = "Не учитывается — значение не сравнивается; сборные строки договоров при этом не берутся. Нужен такой же набор — строка договора должна быть сборной из тех же частей.";
+function nearestMatchText(n) {
+  if (!n) return "ближайшее";
+  const word = n.values.length > 1 ? "ближайшие" : "ближайшее";
+  const list = n.values.join(", ");
+  if (!n.without_value) return n.values.length === 0 ? word : `${word}: ${list}`;
+  return n.values.length === 0 ? `${word}: без значения` : `${word}: ${list} и без значения`;
+}
+function matchText(match, basis, nearest, releasable) {
+  if (match == null) return "—";
+  /* в макете «должен совпасть» — уже галочка; колонка «У аналогов» говорит итог: точные аналоги найдены — совпал */
+  if (match === "required") return basis === "rung" && releasable ? "совпал — отпускается, только когда точных нет" : "совпал";
+  if (match === "same_set") return "нужен такой же набор";
+  if (match === "matched") return "совпал";
+  if (match === "nearest") return nearestMatchText(nearest);
+  return basis === "catalog" ? "можно не учитывать" : "не учитывается";
+}
+function applyNote(p, position) {
+  if (position !== "ignored") return null;
+  if (p.match === "required") return "сейчас совпал: найдены точные аналоги";
+  if (p.match === "same_set") return `по-прежнему нужен такой же набор: ${p.value}`;
+  if (p.match === "nearest") return nearestMatchText(p.nearest);
+  if (p.match === "matched") return "совпал";
+  return null;
+}
+
+function params(s) {
+  /* «Должен совпасть» — настройка (галочка), «У аналогов» — что вышло при подборе */
+  const outHead = s.kind === "work"
+    ? `<span class="tip"><span class="hint-u" tabindex="0">У аналогов</span><span class="tip-body" role="tooltip">${MATCH_HINT}</span></span>`
+    : "У аналогов";
+  const catHint = s.basis === "catalog" ? `<span class="role">аналогов нет — настройка каталога</span>` : "";
+  const rows = s.params.map(p => {
+    let setting, outcome, changed = "";
+    const main = p.role === "main";
+    if (main && s.rule) {
+      /* есть правило: галочка работает */
+      const on = p.pos === "required";
+      setting = `<label class="cb solo"><input type="checkbox" ${on ? "checked" : ""} aria-label="${p.name}: должен совпасть"></label>`;
+      outcome = on ? matchText(p.match, s.basis, p.nearest, p.releasable) : (applyNote(p, "ignored") || matchText("ignored", s.basis));
+      if (p.pos !== p.cat) changed = `<span class="changed">${B.src("pencil", "изменено вами")}<span class="was">в каталоге: ${p.cat === "required" ? "должен совпасть" : "не учитывать"}</span></span>`;
+      if (on && s.basis === "catalog") outcome = "—";
+    } else if (main) {
+      /* правила нет (система, комплект, строка без лестницы): галочка стоит, но не нажимается */
+      const on = ["required", "same_set", "nearest", "matched"].includes(p.match);
+      setting = `<label class="cb solo" title="настройка каталога"><input type="checkbox" disabled ${on ? "checked" : ""} aria-label="${p.name}: должен совпасть — настройка каталога"></label>`;
+      outcome = on && s.basis === "catalog" ? "—" : matchText(p.match, s.basis, p.nearest, p.releasable);
+    } else {
+      setting = `<span class="dash" title="Второстепенный параметр не настраивается">—</span>`;
+      outcome = matchText(p.match, s.basis, p.nearest, p.releasable);
+    }
+    const sub = [main ? "" : "второстепенный", p.src].filter(Boolean).join(" · ");
+    return `<tr>
+      <td>${p.name}<span class="role">${sub}</span></td>
+      <td class="val ${p.warn ? "warn" : ""}">${p.value}</td>
+      <td class="set">${setting}</td>
+      <td class="out ${outcome === "совпал" ? "ok" : ""}">${outcome}${changed}</td>
+    </tr>`;
+  }).join("");
+  const hasPath = s.params.some(p => p.src === "из разделов смет");
+  return `<section class="sec">
+    <div class="sec-h"><h3>Параметры при подборе</h3></div>
+    <div class="tscroll"><table class="params">
+      <colgroup><col style="width:37%"><col style="width:19%"><col style="width:15%"><col style="width:29%"></colgroup>
+      <thead><tr><th>Параметр</th><th>В строке КП</th><th>Должен совпасть</th><th>${outHead}${catHint}</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>
+    ${hasPath ? `<p class="xs muted">Значение «из разделов смет» общее для строк каталога с этим наименованием; они бывают из разных разделов и смет, какой раздел дал значение — не хранится.</p>` : ""}
+  </section>`;
+}
+
+function ladder(s) {
+  if (!s.ladder) return "";
+  const rungs = s.ladder.map(([label, c, tag, st]) => `<button type="button" class="rung" role="radio" aria-checked="${st === "checked"}" ${st === "disabled" ? "disabled" : ""} tabindex="${st === "checked" ? 0 : -1}">
+      <span>${label}${tag ? ` <span class="tag">· ${tag}</span>` : ""}</span><span class="c num">${c}</span></button>`).join("");
+  return `<section class="sec">
+    <div class="sec-h"><h3>Лестница сравнения</h3></div>
+    <div class="ladder" role="radiogroup" aria-label="Лестница сравнения">${rungs}</div>
+    <p class="xs muted">Нажмите на другую ступень, чтобы сравнить по ней: вилка, наша расценка и отклонение пересчитаются. Цифры страницы разбора при этом не меняются. <button type="button" class="link" style="background:none;border:0;padding:0;font-size:12px;cursor:pointer">Вернуть автоматическую</button></p>
+    <div style="display:grid;gap:8px">
+      <span class="xs muted" style="font-weight:500">ручная · для всей семьи в этом КП</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm primary">Сохранить эту ступень</button><button type="button" class="btn sm">Вернуть авто</button></div>
+    </div>
+  </section>`;
+}
+
+/* Ручная ступень без лестницы (RungSaveBar.tsx): плашка с причиной и «Вернуть авто» */
+function rungBar(s) {
+  if (!s.rungBar) return "";
+  return `<section class="sec">
+    ${B.note("cat", "alert", null, s.rungBar.text)}
+    ${s.admin ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm">Вернуть авто</button></div>` : ""}
+  </section>`;
+}
+
+function pct(v, lo, hi) { return ((v - lo) / (hi - lo)) * 100; }
+
+function scaleHtml(sc) {
+  const pts = sc.raw ? sc.raw.map(([v, k, t]) => ({ v, k, t }))
+    : sc.items.map(id => { const a = AN[id]; const k = id === "a1" ? "lowest" : id === "a2" ? "freshest" : id === "a3" ? "contractor" : "other"; return { v: a.v, k, t: id === (sc.target || "a1") }; });
+  const vals = pts.map(p => p.v).concat([sc.kp]);
+  const has = (k) => pts.some(p => p.k === k);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  // Все цены совпали (один аналог, равный КП): шкале нужна ширина, иначе деление на ноль.
+  const span = hi - lo > Math.abs(hi) * 1e-9 ? hi - lo : Math.max(Math.abs(hi) * 0.1, 1);
+  const pad = span * (hi - lo === span ? 0.08 : 0.5); lo -= pad; hi += pad;
+  // Совпало до копейки — общая отметка: точка аналога в кольце цвета КП, черта КП через неё.
+  const same = (v) => Math.round(v * 100) === Math.round(sc.kp * 100);
+  const nSame = pts.filter(p => same(p.v)).length;
+  const P = (v) => pct(v, lo, hi).toFixed(2) + "%";
+  const kpPos = pct(sc.kp, lo, hi);
+  const kpAnchor = kpPos < 12 ? "translateX(-15%)" : kpPos > 88 ? "translateX(-85%)" : "translateX(-50%)";
+  const dots = pts.map(p => `<span class="dot ${p.k} ${p.t ? "target" : ""} ${same(p.v) ? "same" : ""}" style="left:${P(p.v)}"></span>`).join("");
+  const one = Math.round(sc.min[0] * 100) === Math.round(sc.max[0] * 100);
+  const minP = pct(sc.min[0], lo, hi), maxP = pct(sc.max[0], lo, hi);
+  return `<div class="scale" role="img" aria-label="КП ${sc.kpText}; наши цены от ${sc.min[1]} до ${sc.max[1]}">
+    <span class="track"></span>
+    <span class="band" style="left:${minP}%;width:${maxP - minP}%"></span>
+    <span class="med" style="left:${P(sc.median[0])}" title="${sc.median[1]}"></span>
+    ${dots}
+    <span class="kp ${sc.dir}" style="left:${kpPos}%"></span>
+    <span class="kpl num ${sc.dir}" style="left:${kpPos}%;transform:${kpAnchor}">КП ${sc.kpText}${nSame ? ` · вровень с ${nSame === 1 ? "аналогом" : nSame + " аналогами"}` : ""}</span>
+    <span class="lab num" style="left:${minP}%;transform:translateX(-${minP < 8 ? 10 : 50}%)">${sc.min[1]}<span>${one ? "единственная цена" : sc.min[2]}</span></span>
+    ${one ? "" : `<span class="lab num" style="left:${maxP}%;transform:translateX(-${maxP > 92 ? 90 : 50}%);text-align:right">${sc.max[1]}<span>${sc.max[2]}</span></span>`}
+  </div>
+  <p class="legend">
+    <span><i class="lowest"></i>${sc.legendSystem ? "нижняя граница" : "самая низкая"}</span>
+    ${has("freshest") ? `<span><i class="freshest"></i>самая свежая</span>` : ""}
+    ${has("contractor") ? `<span><i class="contractor"></i>${sc.legendSystem ? "договор с этим подрядчиком" : "с этим подрядчиком"}</span>` : ""}
+    ${has("other") ? `<span><i></i>${sc.legendSystem ? "другие договоры" : "другие аналоги"}</span>` : ""}
+    <span><i class="med"></i>медиана</span>
+    <span><i class="kp ${sc.dir}"></i>КП</span>
+    ${sc.over ? `<span>${sc.over}</span>` : ""}
+  </p>`;
+}
+
+function scaleSection(s) {
+  let body;
+  if (s.scale) {
+    const r = s.rungSystem
+      ? `<div class="rungline">${s.rungSystem.label.split(" · ").map(t => B.ctx(t)).join("")}<span class="muted">${s.rungSystem.count}</span></div>`
+      : `<div class="rungline">${s.rung.label.split(" · ").map(t => B.ctx(t)).join("")}${s.rung.scopeMark ? B.ctx(s.rung.scopeMark) : ""}<span class="muted">${s.rung.count} · ${s.rung.zone}</span></div>`;
+    body = r + scaleHtml(s.scale) + (s.notes || []).map(n => B.note("ref", "info", null, n)).join("");
+  } else {
+    const e = s.emptyScale;
+    body = `<div class="scale empty" role="img" aria-label="Сравнивать не с чем">
+        <span class="track"></span>
+        <span class="kp" style="left:50%;background:var(--text-tertiary)"></span>
+        <span class="kpl num" style="left:50%;color:var(--text-secondary)">КП ${e.kp}</span>
+      </div>`;
+    if (s.lump) {
+      body += `<div class="rungline">${B.tag("con", "bubble", "Похоже на комплект")}<span class="muted">не сравнивается</span></div>
+        ${B.note("con", "bubble", "Почему похоже на комплект", s.lump.why)}${lumpBlock(s)}`;
+    }
+    if (s.composite) body += B.note("cat", "sliders", null, s.composite);
+    if (s.noZone) body += B.note("wait", "clock", null, s.noZone);
+    if (s.excludedNoCompare) body += B.note("none", "none", null, "Найденные строки договоров отмечены «не аналог». Сравнить не с чем.");
+  }
+  return `<section class="sec">
+    <div class="sec-h"><h3>Наши цены и КП</h3>${s.scale ? `<span class="aside">цены за ${s.kind === "system" ? "м² объекта" : s.unit}</span>` : ""}</div>
+    ${body}
+  </section>`;
+}
+
+function lumpBlock(s) {
+  /* в режиме просмотра правила блока нет (LineSheet: !ruleMode); у не-админа только подпись поправки */
+  if (s.preview) return "";
+  const st = s.lumpState || { current: "rule", rule: true, note: null };
+  if (!s.admin && !st.note) return "";
+  const pressed = (k) => String(st.current === k);
+  const note = st.note ? `<p>${B.src("pencil", st.note)}</p>` : "";
+  if (!s.admin) return `<div style="display:grid;gap:6px">${note}</div>`;
+  return `<div style="display:grid;gap:6px">
+    <p class="xs muted" style="font-weight:500">Комплект или ставка · только администратор</p>
+    <span class="tg" role="group" aria-label="Комплект или ставка"><button type="button" aria-pressed="${pressed("rule")}">Как решило правило (${st.rule ? "комплект" : "ставка"})</button><button type="button" aria-pressed="${pressed("lump")}">Это комплект</button><button type="button" aria-pressed="${pressed("rate")}">Это ставка</button></span>
+    ${note}
+    <p class="xs muted">Поправка хранится у этой строки сметы и действует на всех экранах. «Это ставка» вернёт строку в обычное сравнение.</p>
+  </div>`;
+}
+
+function targets(s) {
+  if (!s.cards && !s.refTarget) return "";
+  if (s.refTarget) return s.preview ? "" : refTargetCard(s);
+  const interactive = s.admin && !s.preview;
+  const rows = s.cards.map(c => {
+    const dir = c.dir || "up";
+    const act = c.sel ? `<span class="cur">${c.foot || "цель"}</span>`
+      : interactive ? `<button type="button" class="strat-choose">сделать целью</button>` : "";
+    return `<div class="strat ${c.sel ? "sel" : ""}" ${interactive ? `role="radio" aria-checked="${!!c.sel}"` : ""}>
+      <div class="s1">${markHtml(c.kind)}<span class="price num">${c.price} <span class="u">₽/${s.unit}</span></span>${c.same ? `<span class="same">${c.same}</span>` : ""}</div>
+      <div class="act">${act}</div>
+      <div class="where">${c.where}</div>
+      ${c.diff ? `<div class="diff num ${dir}">${c.diff}</div>` : ""}
+    </div>`;
+  }).join("");
+  return `<section class="sec">
+    <div class="sec-h"><h3>Цель для выгрузки</h3></div>
+    ${s.inactive ? B.note("cat", "alert", "Выбор не действует", ((t) => t[0].toUpperCase() + t.slice(1))(s.inactive.replace(/^Выбор не действует:\s*/, ""))) : ""}
+    <div class="strategies" ${interactive ? 'role="radiogroup" aria-label="Цель для выгрузки"' : 'role="group" aria-label="Цель для выгрузки"'}>${rows}</div>
+    ${s.lumpState ? lumpBlock(s) : ""}
+  </section>`;
+}
+
+function refTargetCard(s) {
+  return `<section class="sec">
+    <div class="sec-h"><h3>Цель для выгрузки</h3></div>
+    <div class="strategies" style="padding:14px 16px;display:grid;gap:8px;border-color:var(--action-primary)">
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center"><b style="font-weight:600">Цель строки</b>${B.src("search", "справочная · из поиска")}</div>
+      <p class="xs muted">Северный квартал, корп. 2, договор № СК-2/114, 2026 г. · «Стены монолитные B60 толщ. 200 мм» · Каркас корпуса 2 → Стены и пилоны</p>
+      <div style="display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline"><span class="num" style="font-size:18px;font-weight:600">62 000,00 ₽/м³</span><span class="num small up">КП +11 %</span></div>
+      <div class="xs muted" style="display:grid;gap:2px">
+        <p style="display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center">${B.src("swap", "пересчёт из м²")}<span>1 м² = 0,2 м³ — толщина 200 мм</span></p>
+        <p class="num">в договоре: 12 400,00 ₽/м² · в единице строки КП: 62 000,00 ₽/м³</p>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px">
+        <span class="xs tert">Выбрал ivanova@gca.local, 05.12.2026</span>
+        ${s.admin ? `<button type="button" class="btn sm ghost">вернуть самую низкую</button>` : ""}
+      </div>
+    </div>
+  </section>`;
+}
+
+function crumbs(path) {
+  return path.map(p => `<span class="no">п. ${p.n}</span> ${p.t}`).join(" › ");
+}
+
+function analogItem(a, opts, s) {
+  const marks = (opts.marks || []).map(markHtml);
+  if (opts.target) marks.push(markHtml("target"));
+  if (a.outlier) marks.push(B.tag("cat", "alert", a.outlier));
+  if (opts.zone) marks.push(zoneCtx(opts.zone));
+  const canAct = s.admin && !s.preview;
+  const menu = canAct ? `<span class="menu-wrap"><button type="button" class="btn ghost icon sm" aria-label="Действия со строкой договора" aria-haspopup="menu" aria-expanded="${!!opts.menu}" data-menu>${ICON.more}</button>
+      ${opts.menu ? `<span class="menu" role="menu"><p class="ml">Строка договора</p>
+        <button type="button" role="menuitem">это комплект — убрать из сравнения</button>
+        <button type="button" role="menuitem">Не аналог в этом тендере…</button>
+        <button type="button" role="menuitem">Ошибка в цене — не аналог нигде…</button></span>` : ""}</span>` : "";
+  const released = (a.released && a.released.length)
+    ? `<dl class="released">${a.released.map(([v, arrow, differs, sr]) => `<div><dt>Марка бетона по водонепроницаемости</dt><dd class="${differs ? "differs" : ""}">${v}${arrow ? ` <span aria-hidden="true">${arrow}</span><span class="sr">${sr}</span>` : ""}</dd></div>`).join("")}</dl>` : "";
+  const sus = a.suspicion ? suspicion(a, canAct) : "";
+  const checked = !a.suspicion && a.checked ? `<p class="checked">${a.checked}</p>` : "";
+  const choose = canAct && a.selectable && !opts.target ? `<div class="an-actions"><button type="button" class="btn sm">${B.I.target}сделать целью</button></div>` : "";
+  return `<article class="an ${opts.target ? "is-target" : ""} ${a.outlier ? "outlier" : ""}" ${opts.hidden ? 'data-more hidden' : ""}>
+    <div class="an-top">
+      <div class="an-who"><b>${a.object}</b> <span class="meta">· дог. ${a.number} · ${a.contractor}</span>${a.thisContractor ? ` ${B.src("diamond", "договор с этим подрядчиком", "con")}` : ""}</div>
+      <div class="an-price"><span class="p num"${a.nominal ? ` title="номинал в договоре: ${a.nominal}" style="cursor:help"` : ""}>${a.price}</span><span class="d num">${a.period}</span>${menu}</div>
+    </div>
+    ${marks.length ? `<div class="marks">${marks.join("")}</div>` : ""}
+    <p class="an-title">${a.title}</p>
+    ${sus}${checked}${released}
+    <div class="an-where">
+      ${a.article ? `<div class="crumbs"><span class="tert">статья классификатора:</span> ${a.article.map(x => x.code + " " + x.t).join(" › ")}</div>` : ""}
+      <div class="wl"><span class="crumbs"><span class="tert">в смете договора:</span> ${crumbs(a.path)}</span><a href="#" class="ext" style="white-space:nowrap">Открыть в смете</a></div>
+    </div>
+    ${choose}
+  </article>`;
+}
+
+function suspicion(a, canAct) {
+  if (a.suspicion.twin) {
+    /* «та же цена, другая единица»: без коэффициента и полосы цен, фиолетовый тон (AnalogsTable.tsx 130-153) */
+    return `<div class="hint twin">
+    <div class="f"><span class="txt"><b>Подозрительная цена — та же цена, другая единица</b>: ${a.suspicion.text}</span></div>
+    <p class="xs muted">Цены подсказки — номинальные, без НДС, без индексации.</p>
+    ${canAct ? `<p class="xs"><a href="#">Разобрать в списке ↗</a> <span class="tert" style="font-size:11.5px">новая вкладка: строки рядом в смете и цены по договорам; панель КП остаётся открытой</span></p>
+    <div class="an-actions"><button type="button" class="btn sm">Ошибка в цене…</button><button type="button" class="btn sm">Не аналог в этом тендере…</button><button type="button" class="btn sm">Не ошибка…</button></div>` : ""}
+  </div>`;
+  }
+  const contracts = [52100, 58400, 61200, 63120, 63900, 66800, 70500, 74200, 79800];
+  const lo = 40000, hi = 240000;
+  const L = (v) => (Math.log(v / lo) / Math.log(hi / lo) * 100).toFixed(2) + "%";
+  return `<div class="hint">
+    <div class="f"><span class="factor num">${a.suspicion.factor}</span><span class="txt"><b>Подозрительная цена</b> — ${a.suspicion.text}</span></div>
+    <div class="strip" role="img" aria-label="Цены договоров и эта строка">
+      <span class="ax"></span>
+      <span class="bd" style="left:${L(52100)};width:calc(${L(79800)} - ${L(52100)})"></span>
+      ${contracts.map(v => `<span class="cd" style="left:${L(v)}"></span>`).join("")}
+      <span class="us" style="left:${L(63120)}"></span>
+      <span class="me" style="left:${L(214880)}"></span>
+      <span class="tk num" style="left:${L(50000)}">50 000 ₽</span><span class="tk num" style="left:${L(100000)}">100 000 ₽</span><span class="tk num" style="left:${L(200000)}">200 000 ₽</span>
+    </div>
+    <p class="xs muted">Цены подсказки — номинальные, без НДС, без индексации.</p>
+    ${canAct ? `<p class="xs"><a href="#">Разобрать в списке ↗</a> <span class="tert" style="font-size:11.5px">новая вкладка: строки рядом в смете и цены по договорам; панель КП остаётся открытой</span></p>
+    <div class="an-actions"><button type="button" class="btn sm">Ошибка в цене…</button><button type="button" class="btn sm">Не аналог в этом тендере…</button><button type="button" class="btn sm">Не ошибка…</button></div>` : ""}
+  </div>`;
+}
+
+function excludedBlock(s) {
+  const ex = s.excluded;
+  if (!ex) return "";
+  const n = ex.groups.reduce((k, g) => k + g[1].length, 0);
+  const canAct = s.admin && !s.preview;
+  const card = (e) => `<article class="an">
+      <div class="an-top"><div class="an-who"><b>${e.object}</b> <span class="meta">· дог. ${e.number} · ${e.contractor}</span></div>
+      <div class="an-price"><span class="p num">${e.price}</span><span class="d num">${e.period}</span></div></div>
+      <p class="an-title">${e.title}</p>
+      <div class="an-where"><div class="wl"><span class="crumbs"><span class="tert">в смете договора:</span> ${crumbs(e.path)}</span><a href="#" class="ext">Открыть в смете</a></div></div>
+      ${e.wouldBe ? `<div class="marks">${B.ctx(e.wouldBe)}</div>` : ""}
+      ${e.marks.map(m => `<div style="display:grid;gap:4px"><div class="marks">${B.tag("none", "none", m.kind)}</div>
+        <p class="xs muted">«${m.reason}» · ${m.by}</p>${canAct ? `<p><button type="button" class="link" style="background:none;border:0;padding:0;font-size:12.5px;cursor:pointer">${m.clear}</button></p>` : ""}</div>`).join("")}
+    </article>`;
+  const body = ex.groups.map(([label, items]) => `${ex.groups.length > 1 ? `<p class="pair">${label}</p>` : ""}${items.map(card).join("")}`).join("");
+  return `<details class="excluded" ${ex.open ? "open" : ""}>
+    <summary><b>Исключены (${n})</b>${ex.hint ? `<span class="xs muted">не входят в вилку и медиану</span>` : ""}</summary>
+    <div>${body}</div>
+  </details>`;
+}
+
+function analogsSection(s) {
+  let items = "", total = 0, first = s.analogsFirst || 5;
+  if (s.analogs) {
+    total = s.analogs.length;
+    items = s.analogs.map(([id, marks, target, menuHere], i) => analogItem(AN[id], { marks, target, menu: menuHere && s.menuOn === id, hidden: i >= first }, s)).join("");
+  } else if (s.analogsList) {
+    total = s.analogsList.length;
+    items = s.analogsList.map((x, i) => analogItem(x.o, { marks: x.marks, target: x.target, zone: x.zone, hidden: i >= first }, s)).join("");
+  }
+  if (!items && !s.excluded) return "";
+  const hidden = total - first;
+  const more = hidden > 0 ? `<button type="button" class="btn sm dashed" data-more-toggle data-label="ещё ${hidden} ${hidden === 1 ? "аналог" : hidden < 5 ? "аналога" : "аналогов"} из ${total}">ещё ${hidden} ${hidden === 1 ? "аналог" : hidden < 5 ? "аналога" : "аналогов"} из ${total}</button>` : "";
+  return `<section class="sec">
+    <div class="sec-h"><h3>Аналоги</h3>${items ? `<span class="aside">${s.rung ? s.rung.count : ""}</span>` : ""}</div>
+    ${items ? `<div class="analogs">${items}</div>${more}` : ""}
+    ${excludedBlock(s)}
+  </section>`;
+}
+
+function systemBlocks(s) {
+  if (s.kind !== "system") return "";
+  if (s.preview) return "";
+  const fam = s.family_;
+  const famHtml = `<section class="sec"><div class="sec-h"><h3>Вся семья в этом КП</h3></div>
+    <p class="small" style="font-weight:500">${fam.caption}</p>
+    <ul class="list">${fam.rows.map(([t, sub, v, me]) => `<li class="${me ? "this" : ""}"><span>${t}<span class="s">${sub}</span></span><span class="v num">${v}</span></li>`).join("")}</ul>
+  </section>`;
+  const cHtml = `<section class="sec"><div class="sec-h"><h3>Договоры на этой ступени</h3><span class="aside">₽ за м² объекта</span></div>
+    <ul class="list">${s.contracts.map(c => `<li class="${c.cls || ""}"><span>${c.t}<span class="s">${c.s}</span>
+      ${(c.badges || c.badges2) ? `<span class="marks" style="margin-top:4px">${(c.badges || []).map(b => B.ref("lowest", b)).join("")}${(c.badges2 || []).map(b => B.src("diamond", b, "con")).join("")}</span>` : ""}
+      ${c.ratio ? `<span class="r" style="display:block;margin-top:4px">${B.tag("cat", "alert", c.ratio)}</span>` : ""}</span><span class="v num">${c.v}</span></li>`).join("")}</ul>
+  </section>`;
+  const vHtml = `<section class="sec"><div class="sec-h"><h3>Договоры, не попавшие в сравнение</h3></div>
+    <ul class="path" style="font-size:13.5px;gap:4px">${s.vatDropped.map(t => `<li>${t} — <span style="color:var(--warning-text)">выпал: неизвестна база НДС</span></li>`).join("")}</ul>
+  </section>`;
+  return famHtml + cHtml + vHtml;
+}
+
+function partsSection(s) {
+  if (!s.parts || s.preview) return "";
+  return `<section class="sec"><div class="sec-h"><h3>По частям, для справки</h3></div>
+    <p class="xs muted" style="font-weight:500">${s.parts.param}</p>
+    ${s.parts.rows.map(r => `<div class="part">
+      <div class="ph"><span><b>${r.v}</b> <span class="xs muted">· ${r.meta}</span></span>${r.range ? `<span class="num"><b>${r.range}</b> <span class="xs muted">₽/${s.unit}</span></span>` : ""}</div>
+      ${r.norange ? `<p class="xs muted">${r.norange}</p>` : ""}
+      <p class="xs muted">${r.lowest}</p>
+    </div>`).join("")}
+    <p class="xs muted">Целью части не становятся: кнопки «сделать целью» здесь нет.</p>
+  </section>`;
+}
+
+function refRow(r, s, extra) {
+  const canAct = s.admin && !s.preview;
+  return `<div class="refrow">
+    <div class="an-top"><div class="an-who"><b>${r.object}</b> <span class="meta">· ${r.meta}</span></div>
+      <div class="an-price"><span class="p num">${r.price}</span><span class="d num">${r.period}</span></div></div>
+    <p class="an-title">${r.title}${r.folded ? ` <span class="tert">${r.folded}</span>` : ""}</p>
+    <p class="xs tert">${r.path}</p>
+    ${r.conv ? `<p class="xs muted">${r.conv}</p>` : ""}
+    <div class="rr-extra">${r.kp ? `<span class="num">${r.kp}</span>` : ""}${r.dev ? `<span class="num ${r.devUp ? "up" : "down"}">${r.dev}</span>` : ""}</div>
+    ${extra || ""}
+    ${canAct || s.preview ? `<div class="an-actions"><button type="button" class="btn sm" ${s.preview ? "disabled" : ""} ${r.notTarget ? `disabled title="${r.notTarget}"` : ""}>${B.I.target}сделать целью</button>${r.menus && canAct ? `<button type="button" class="btn sm ghost">Комплект или ставка</button><button type="button" class="btn ghost icon sm" aria-label="Действия со строкой договора">${ICON.more}</button>` : ""}</div>` : ""}
+  </div>`;
+}
+
+function referenceSection(s) {
+  /* В режиме просмотра правила справочных блоков и поиска нет (LineSheet: !ruleMode) */
+  if (!s.reference || s.kind !== "work" || s.preview) return "";
+  const dim = "";
+  const showZones = s.zoneRef || ["work-admin", "work-viewer"].includes(s.key);
+  const showLink = ["work-admin", "work-viewer"].includes(s.key);
+  const zoneRef = showZones ? `<section class="sec ${dim}"><div class="sec-h"><h3>Справочно: та же работа в другой зоне</h3></div>
+      <div class="refgroup"><div class="rg-h">${B.ctx(ref.zones.rung)}${zoneCtx(ref.zones.zone)}</div>
+      ${ref.zones.rows.map(r => refRow(r, s)).join("")}</div>
+    </section>
+    ${showLink ? `<section class="sec ${dim}" style="border-top:0;padding-top:0"><div class="sec-h"><h3>${ref.link.title}</h3></div>
+      <div class="refgroup">${ref.link.rows.map(r => refRow(r, s)).join("")}</div>
+      <p class="xs tert">Справочные строки не входят в вилку, «Самую низкую» и итоги статей. Целью становятся только по вашему выбору.</p>
+    </section>` : ""}` : "";
+  const wall = !!s.search || ["work-admin", "work-viewer", "no-analogs", "target-inactive"].includes(s.key);
+  const sq = s.search ? s.search.q : "стены B70";
+  const searchRows = [
+    { object: "Северный квартал, корп. 2", meta: "дог. СК-2/114 · 2026 · Жилые — бизнес-премиум · ООО «СтройМонолит»", price: "12 400,00 ₽/м²", period: "04.2026", title: "Стены монолитные B60 толщ. 200 мм", path: "Каркас корпуса 2 → Стены и пилоны", conv: "1 м² = 0,2 м³ — толщина 200 мм", kp: "62 000,00 ₽/м³", dev: "КП +11 %", devUp: true, menus: true },
+    { object: "Остров, корп. 9", meta: "дог. ОС-9/03 · 2026 · Жилые — бизнес · ООО «Гранит»", price: "6 420,00 ₽/м²", period: "02.2026", title: "Стены монолитные B70 W12 F150 (за 1 м²)", path: "Надземная часть → Стены", notTarget: "Исключена из аналогов", menus: true },
+  ];
+  const marks = [
+    `<div class="marks">${B.ctx("Надземная", "зона:\u00A0")}${B.ctx("м²", "ед.:\u00A0")}${B.src("swap", "пересчёт по связи")}</div>`,
+    `<div class="marks">${B.ctx("Надземная", "зона:\u00A0")}${B.ctx("м²", "ед.:\u00A0")}${B.src("person", "нужен пересчёт: N вводит человек")}<span title="Цена за м² поверхности, а не за м³">${B.tag("none", "none", "ошибка в цене · во всех тендерах")}</span></div>`,
+  ];
+  return zoneRef + `<section class="sec ${dim}">
+    <div class="sec-h"><h3>Найти в договорах</h3></div>
+    <form class="search" onsubmit="return false">
+      <input class="input" aria-label="Слова из наименования" value="${wall ? sq : ""}">
+      <button type="submit" class="btn sm primary" ${!wall ? "disabled" : ""}>Найти</button>
+      <span class="tg" role="group" aria-label="Единицы"><button type="button" aria-pressed="true">все единицы</button><button type="button" aria-pressed="false">как у строки КП</button></span>
+    </form>
+    <p class="xs muted">ищите по корням слов</p>
+    ${!wall ? "" : s.search && !s.search.found ? `<p class="small muted">Ничего не нашлось.</p>` : `<p class="xs muted">${s.search ? s.search.found : "12 строк"}</p>${searchRows.map((r, i) => refRow(r, s, marks[i])).join("")}${s.search && s.search.truncated ? `<p class="xs" style="color:var(--warning-text)">показаны первые 50, уточните запрос</p>` : ""}`}
+  </section>`;
+}
+
+function exportSection(s) {
+  /* В режиме просмотра правила блока «В файл подрядчику» нет (LineSheet: !ruleMode) */
+  if (s.preview) return "";
+  const e = s.export;
+  const dim = s.preview ? "dim" : "";
+  const ro = !s.admin || s.preview;
+  const agreed = ro
+    ? `<p class="muted small">${e.agreedLabel}</p><p class="num">${e.agreed ? e.agreed.replace(".", ",") : "не договаривались"}</p>`
+    : `<label class="lbl" for="agreed">${e.agreedLabel}</label>
+       <div class="row"><input id="agreed" class="input num" inputmode="decimal" placeholder="не договаривались" value="${e.agreed}"><button type="button" class="btn primary" disabled>Сохранить</button></div>`;
+  const tagLine = `<span style="display:flex;align-items:baseline;gap:8px">${ro ? `<span class="lbl">Комментарий для подрядчика</span>` : `<label class="lbl" for="comment">Комментарий для подрядчика</label>`}<span class="xs muted">${e.commentTag}</span></span>`;
+  const text = e.comment || e.commentTemplate || "";
+  const comment = ro
+    ? `<p class="small" style="white-space:pre-wrap">${text || "комментария нет"}</p>`
+    : `<textarea id="comment" class="textarea" placeholder="комментария нет">${text}</textarea>
+       <p><button type="button" class="btn primary" disabled>Сохранить</button></p>`;
+  return `<section class="sec ${dim}">
+    <div class="sec-h"><h3>В файл подрядчику</h3></div>
+    <div style="display:grid;gap:6px">
+      <p class="export-num num">${e.num}<span class="u">${e.unit}</span><span class="u">${e.vat}</span></p>
+      <p style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">${exportSrc(e.source)}${e.note ? `<span class="xs muted">${e.note}</span>` : ""}</p>
+      ${e.refSource ? `<p class="xs muted">${e.refSource}</p>` : ""}
+    </div>
+    <div class="field">${agreed}
+      <p class="xs muted">вписываете вы, GCA это число не меняет. В файл подрядчику идёт договорённое число, если оно есть, иначе наша расценка</p>
+    </div>
+    <div class="field">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px">${tagLine}
+        ${!ro && e.toTemplate ? `<button type="button" class="link" style="background:none;border:0;padding:0;font-size:12.5px;cursor:pointer" title="${e.commentTemplate || "комментария не будет"}">к шаблону</button>` : ""}</div>
+      ${comment}
+    </div>
+  </section>`;
+}
+
+function footer(s) {
+  return `<footer class="foot"><span>Строка ${s.no}</span><span>Цены ${BASIS.vat}, ${BASIS.infl}</span></footer>`;
+}
+
+function errorPanel() {
+  return `<div class="stick" data-stick>
+      <div class="stick-t"><h2 id="sheet-title">Строка КП</h2></div>
+      <button type="button" class="close" aria-label="Закрыть">${ICON.x}</button>
+    </div>
+    <header class="head"><p class="family small muted">Сравнение строки КП с нашими договорами</p></header>
+    <div class="sec" style="border-top:0;padding-top:0" role="alert">${B.note("cat", "alert", null, "Не удалось открыть строку")}</div>`;
+}
+
+function zoneRequired(s) {
+  if (!s.zoneRequired) return "";
+  return `<div class="sec" style="border-top:0;padding-top:0">${B.note("ref", "info", null, s.zoneRequired)}</div>`;
+}
+
+function panel(key) {
+  const s = Object.assign({ key }, S[key]);
+  if (s.kind === "error") return errorPanel();
+  return header(s) + zoneRequired(s) + unitWarn(s) + where(s) + params(s) + ladder(s) + rungBar(s) + scaleSection(s) + targets(s) + analogsSection(s) + systemBlocks(s) + partsSection(s) + referenceSection(s) + exportSection(s) + footer(s);
+}
+
+/* ===================== служебная полоса ===================== */
+const sheet = document.getElementById("sheet");
+const stateSeg = document.getElementById("state-seg");
+const rareSeg = document.getElementById("rare-seg");
+const segHtml = (list) => list.map(([k, l]) => `<button type="button" data-state="${k}">${l}</button>`).join("");
+stateSeg.innerHTML = segHtml(STATES);
+rareSeg.innerHTML = segHtml(RARE_STATES);
+
+function readHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  return { s: h.get("s"), full: h.has("full") };
+}
+let cur = readHash().s || "work-admin";
+if (!S[cur]) cur = "work-admin";
+if (readHash().full) document.documentElement.classList.add("full");
+
+function draw() {
+  sheet.innerHTML = panel(cur);
+  syncStick();
+  document.querySelectorAll("#state-seg button, #rare-seg button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.state === cur)));
+  const t = document.documentElement.getAttribute("data-theme");
+  document.querySelectorAll("[data-theme-set]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.themeSet === t)));
+}
+function syncStick() {
+  const st = sheet.querySelector("[data-stick]"), hd = sheet.querySelector(".head");
+  if (!st || !hd) return;
+  st.classList.toggle("stuck", hd.getBoundingClientRect().bottom < st.getBoundingClientRect().bottom + 8);
+}
+sheet.addEventListener("scroll", syncStick, { passive: true });
+/* Закрытие панели: «Закрыть» или Esc; фокус возвращается к строке, которая её открыла.
+   Повторное открытие — с той строки; фокус встаёт на «Закрыть», как в Sheet. */
+const stage = document.querySelector(".stage"), scrim = document.querySelector(".scrim"), opener = document.getElementById("opener");
+function closePanel() {
+  stage.classList.add("closed"); scrim.removeAttribute("aria-hidden"); opener.tabIndex = 0; opener.focus();
+}
+function openPanel() {
+  stage.classList.remove("closed"); scrim.setAttribute("aria-hidden", "true"); opener.tabIndex = -1;
+  draw(); const c = sheet.querySelector(".close"); if (c) c.focus();
+}
+opener.addEventListener("click", openPanel);
+/* Esc: сначала закрывает открытое меню «⋯» (фокус — на его кнопку), следующим нажатием — панель */
+sheet.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const menu = sheet.querySelector(".menu");
+  if (!menu) return closePanel();
+  const trg = menu.parentElement.querySelector("[data-menu]");
+  menu.remove(); if (trg) { trg.setAttribute("aria-expanded", "false"); trg.focus(); }
+});
+window.addEventListener("scroll", syncStick, { passive: true });
+[stateSeg, rareSeg].forEach(seg => seg.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-state]"); if (!b) return;
+  cur = b.dataset.state;
+  if (stage.classList.contains("closed")) openPanel(); else draw();
+}));
+document.getElementById("theme-seg").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-theme-set]"); if (!b) return;
+  document.documentElement.setAttribute("data-theme", b.dataset.themeSet);
+  try { localStorage.setItem("gca-redesign-theme", b.dataset.themeSet); } catch (err) {}
+  draw();
+});
+/* мелкая жизнь внутри панели: «ещё N», меню «⋯», переключатели */
+sheet.addEventListener("click", (e) => {
+  if (e.target.closest(".close")) { closePanel(); return; }
+  const more = e.target.closest("[data-more-toggle]");
+  if (more) {
+    const items = sheet.querySelectorAll("[data-more]");
+    const open = more.getAttribute("aria-expanded") === "true";
+    items.forEach(i => { i.hidden = open; });
+    more.setAttribute("aria-expanded", String(!open));
+    more.textContent = open ? more.dataset.label : "свернуть";
+    return;
+  }
+  const m = e.target.closest("[data-menu]");
+  if (m) {
+    const wrap = m.parentElement; const menu = wrap.querySelector(".menu");
+    if (menu) { menu.remove(); m.setAttribute("aria-expanded", "false"); }
+    else {
+      wrap.insertAdjacentHTML("beforeend", `<span class="menu" role="menu"><p class="ml">Строка договора</p><button type="button" role="menuitem">это комплект — убрать из сравнения</button><button type="button" role="menuitem">Не аналог в этом тендере…</button><button type="button" role="menuitem">Ошибка в цене — не аналог нигде…</button></span>`);
+      m.setAttribute("aria-expanded", "true");
+    }
+    return;
+  }
+  const tgb = e.target.closest(".tg button");
+  if (tgb && !tgb.closest('[aria-disabled="true"]')) {
+    tgb.parentElement.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === tgb)));
+  }
+});
+draw();
+</script>
+</body>
+</html>

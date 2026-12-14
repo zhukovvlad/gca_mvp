@@ -430,15 +430,18 @@ describe("вёрстка: текст переносится в своей кол
   it("ячейка работы переносит строки, числовые — нет", () => {
     renderTable([line(1)]);
     expect(screen.getByTestId("work-1").closest("td")).toHaveClass("whitespace-normal");
+    // Наименование — полужирным.
+    expect(screen.getByTestId("work-1").querySelector("button")).toHaveClass("font-semibold");
     for (const id of ["qty-1", "kp-1"]) {
       expect(screen.getByTestId(id).closest("td")).toHaveClass("whitespace-nowrap");
     }
   });
 
-  it("подпись состояния — плашка без обрезки: высота по тексту, перенос разрешён", () => {
+  it("состояние строки — меткой: положение цены знаком (у сопоставимой), текст не обрезается", () => {
     renderTable([line(1)]);
     const chip = within(screen.getByTestId("to-ours-1")).getByText(POSITION_LABEL.in);
-    expect(chip).toHaveClass("h-auto", "whitespace-normal");
+    expect(chip).toHaveAttribute("data-position", "inside");
+    expect(chip.className).not.toMatch(/truncate|overflow-hidden|text-ellipsis/);
   });
 });
 
@@ -606,6 +609,7 @@ describe("решения 4б в строках таблицы", () => {
     const agreed = agreedFixture();
     const net = renderTable([line(1, { agreed }), line(2)]);
     expect(screen.getByTestId("agreed-1")).toHaveTextContent("договорились 1 234,57");
+    expect(screen.getByTestId("agreed-1").querySelector("[data-target]")).toHaveAttribute("data-target", "contractor");
     expect(screen.queryByTestId("agreed-2")).not.toBeInTheDocument();
     net.unmount();
     renderTable([line(1, { agreed })], { vat: "shown" });
@@ -778,6 +782,8 @@ describe("лестница аналогов: колонки и подписи с
   it("метка цели «справочная»", () => {
     renderTable([line(1, { target_kind: "reference" })]);
     expect(screen.getByTestId("target-mark-1")).toHaveTextContent("цель: справочная");
+    // Цель — заливкой цвета стратегии со значком, а не только текстом.
+    expect(screen.getByTestId("target-mark-1").querySelector("[data-target]")).toHaveAttribute("data-target", "target");
   });
 
 });
@@ -805,7 +811,7 @@ describe("строка, похожая на комплект", () => {
   it("подпись состояния берётся из LINE_STATE_LABEL, число на ней приглушено как у «разных единиц»", () => {
     renderTable([lumpLineFixture({ position_item_id: 3 })]);
     expect(screen.getByTestId("to-ours-3")).toHaveTextContent(LINE_STATE_LABEL.lump_sum);
-    expect(screen.getByTestId("to-ours-3").querySelector("span.font-mono")).toHaveClass("text-fg-muted");
+    expect(screen.getByTestId("to-ours-3").querySelector("span.tabular-nums")).toHaveClass("text-fg-muted");
   });
 
   it("у сравнимой строки с lump метки и подписи комплекта нет; у lump: null тоже", () => {

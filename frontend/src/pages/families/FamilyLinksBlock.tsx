@@ -71,7 +71,7 @@ function LinkItem({
         <Badge variant="outline">{LINK_KIND_LABEL[link.kind]}</Badge>
       </div>
       {equality !== null && (
-        <p data-testid={`family-link-${link.id}-shown`} className="font-mono text-sm tabular-nums">
+        <p data-testid={`family-link-${link.id}-shown`} className="text-sm tabular-nums">
           {equality}
           {link.basis !== null && <span className="font-sans text-xs text-fg-secondary">{` — ${link.basis}`}</span>}
         </p>

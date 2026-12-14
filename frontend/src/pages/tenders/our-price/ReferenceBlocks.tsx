@@ -193,8 +193,8 @@ function linkTitle(group: ReferenceLinkGroup, kpUnit: string | null): string {
 
 function RefSection({ title, testId, children }: { title: string; testId: string; children: ReactNode }) {
   return (
-    <section data-testid={testId} className="space-y-2">
-      <h4 className="text-xs font-semibold uppercase tracking-wide text-fg-secondary">{title}</h4>
+    <section data-testid={testId} className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border-subtle px-7 py-5">
+      <h4 className="text-[15px] leading-[1.35] font-semibold text-fg">{title}</h4>
       {children}
     </section>
   );

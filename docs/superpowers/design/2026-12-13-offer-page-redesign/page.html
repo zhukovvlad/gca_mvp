@@ -1,0 +1,1676 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>КП против нашей цены — макет страницы, вариант 6</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="badges.css">
+<script src="badges.js"></script>
+<script>/* линейка — значок причины «у объекта нет площади» (тон t-obj) */
+B.I.ruler = '<svg class="b-i" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5l7-7 2 2-7 7z"/><path d="M4 6l1 1M5.5 4.5l1 1M7 3l1 1"/></svg>';</script>
+<script>
+  // Тема до первой отрисовки: адрес (?theme=) → localStorage → система.
+  (function () {
+    var q = new URLSearchParams(location.search).get("theme");
+    var saved = null;
+    try { saved = localStorage.getItem("gca-redesign-theme"); } catch (e) {}
+    var t = q || saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", t);
+  })();
+</script>
+<style>
+  /* ---------- служебная полоса макета (не продукт) ---------- */
+  .svc { position: relative; z-index: 50; background: var(--text-primary); color: var(--bg-page); font-size: 12px; line-height: 1.4; }
+  .svc-in { max-width: 1376px; margin: 0 auto; padding: 8px 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+  .svc b { font-weight: 600; }
+  .svc-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  .svc button, .svc select { border: 1px solid color-mix(in srgb, var(--bg-page) 35%, transparent); background: transparent; color: var(--bg-page); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+  .svc button[aria-pressed="true"] { background: var(--bg-page); color: var(--text-primary); }
+  .svc select option { color: var(--text-primary); background: var(--bg-surface); }
+  .svc-note { opacity: .85; }
+
+  /* ---------- оболочка приложения ---------- */
+  .appnav { background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); }
+  .appnav-in { max-width: 1376px; margin: 0 auto; padding: 0 32px; height: 52px; display: flex; align-items: center; gap: 22px; font-size: 13px; color: var(--text-secondary); }
+  .appnav .brand { font-weight: 600; color: var(--text-primary); margin-right: 8px; }
+  .appnav .on { color: var(--text-primary); font-weight: 500; padding: 5px 10px; border-radius: var(--radius-md); background: var(--bg-surface-sunken); }
+  .page { max-width: 1376px; margin: 0 auto; padding: 18px 32px 64px; display: flex; flex-direction: column; gap: 16px; }
+
+  /* ---------- общие элементы в духе shadcn/ui ---------- */
+  a { color: inherit; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: var(--radius-md); border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-primary); font-size: 13px; font-weight: 500; cursor: pointer; text-decoration: none; white-space: nowrap; }
+  .btn:hover { background: var(--bg-surface-hover); }
+  .btn:disabled, .btn[aria-disabled="true"] { color: var(--text-tertiary); border-color: var(--border-subtle); background: var(--bg-surface-sunken); cursor: not-allowed; }
+  .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; }
+  .btn-xs { height: 24px; padding: 0 8px; font-size: 12px; border-radius: 6px; }
+  .btn-ghost { border-color: transparent; background: transparent; }
+  .btn-ghost:hover { background: var(--bg-surface-sunken); }
+  .btn-primary { background: var(--action-primary); border-color: var(--action-primary); color: var(--action-primary-text); }
+  .btn-primary:hover { background: var(--action-primary-hover); }
+  .link { color: var(--accent-primary-text); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--accent-primary-border); cursor: pointer; background: none; border: 0; padding: 0; font: inherit; }
+  [data-theme="dark"] .link { color: var(--accent-primary-hover); }
+  .link:hover { text-decoration-color: currentColor; }
+
+  .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--radius-md); background: var(--bg-surface-sunken); border: 1px solid var(--border-subtle); }
+  .seg > button, .seg > a, .seg > span > button { border: 0; background: transparent; color: var(--text-secondary); padding: 4px 10px; border-radius: 6px; font-size: 12px; line-height: 18px; cursor: pointer; text-decoration: none; white-space: nowrap; }
+  .seg > button:hover, .seg > a:hover { color: var(--text-primary); background: var(--bg-surface-hover); }
+  .seg > button, .seg > a { font-weight: 500; }
+  .seg > [aria-pressed="true"], .seg > [aria-current="true"] { background: var(--bg-surface); color: var(--text-primary); font-weight: 500; box-shadow: 0 0 0 1px var(--border-default); }
+  .seg button:disabled { color: var(--text-muted); cursor: not-allowed; background: transparent; }
+  .badge { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border-default); font-size: 11px; line-height: 17px; color: var(--text-secondary); white-space: nowrap; }
+  .muted { color: var(--text-secondary); }
+  .ter { color: var(--text-tertiary); }
+  .up-bg { background: var(--delta-up-bar); }
+  .down-bg { background: var(--delta-down-bar); }
+
+  /* подсказка (tooltip) */
+  .tip { position: relative; display: inline-flex; }
+  .tip > .tip-body { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); z-index: 40; width: max-content; max-width: 260px; padding: 6px 9px; border-radius: 6px; background: var(--text-primary); color: var(--bg-page); font-size: 12px; line-height: 1.35; font-weight: 400; pointer-events: none; opacity: 0; transition: opacity .12s; }
+  .tip:hover > .tip-body, .tip:focus-within > .tip-body, .tip.pinned > .tip-body { opacity: 1; }
+  .tip.below > .tip-body { bottom: auto; top: calc(100% + 8px); }
+  .tip.right > .tip-body { bottom: auto; left: calc(100% + 10px); top: 50%; transform: translateY(-50%); }
+  /* узкий экран: подсказка справа не помещается — встаёт под элемент, от его левого края */
+  @media (max-width: 639px) { .tip > .tip-body { max-width: min(260px, calc(100vw - 48px)); } .tip.right > .tip-body { left: 0; top: calc(100% + 8px); transform: none; } }
+
+  /* ---------- шапка ---------- */
+  .crumbs-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; min-height: 34px; }
+  .crumbs { font-size: 12px; color: var(--text-secondary); display: flex; flex-wrap: wrap; gap: 6px; }
+  .crumbs a { text-decoration: none; }
+  .crumbs a:hover { color: var(--text-primary); text-decoration: underline; }
+  .crumbs .sep { color: var(--text-tertiary); }
+  .crumbs .here { color: var(--text-primary); }
+  .switcher { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+  .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; }
+  h1 { margin: 0; font-family: var(--font-display); font-weight: 500; font-size: 40px; line-height: 1.1; letter-spacing: -0.005em; }
+  .sub { margin: 6px 0 0; font-size: 13px; color: var(--text-secondary); }
+  .export { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-height: 34px; }
+  .export .note { font-size: 12px; color: var(--warning-text); }
+
+  /* ---------- параметры цен ---------- */
+  .prices { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px 0 12px; border-radius: 999px; border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-primary); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+  .pill:hover { border-color: var(--border-strong); }
+  .pill .chev { width: 10px; height: 10px; color: var(--text-tertiary); transition: transform .15s; }
+  .pill[aria-expanded="true"] .chev { transform: rotate(180deg); }
+  .pill[aria-expanded="true"] { border-color: var(--border-strong); box-shadow: var(--shadow-focus); }
+  .pill.adjusted { background: var(--accent-primary-soft); border-color: var(--accent-primary-border); color: var(--accent-primary-text); }
+  .pill.refused { background: var(--warning-soft); border-color: var(--warning-border); color: var(--warning-text); }
+  .pill .k { color: var(--text-secondary); font-weight: 400; }
+  .pill.adjusted .k, .pill.refused .k { color: inherit; opacity: .8; }
+  .caption { flex: 1; min-width: 0; height: 20px; line-height: 20px; font-size: 13px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left: 6px; }
+  .caption b { color: var(--text-primary); font-weight: 500; }
+  .pop-anchor { position: relative; }
+  .menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: min(380px, calc(100vw - 24px)); padding: 14px; border-radius: var(--radius-lg); border: 1px solid var(--border-default); background: var(--bg-surface); box-shadow: var(--shadow-modal); display: none; }
+  .menu.open { display: block; }
+  .menu h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
+  .field { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; }
+  .field:first-of-type { margin-top: 0; }
+  .field > .lbl { font-size: 12px; color: var(--text-secondary); }
+  .select { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; height: 32px; padding: 0 10px; border-radius: var(--radius-md); border: 1px solid var(--border-default); background: var(--bg-surface); font-size: 13px; color: var(--text-primary); cursor: pointer; }
+  .select:disabled { color: var(--text-tertiary); background: var(--bg-surface-sunken); border-color: var(--border-subtle); cursor: not-allowed; }
+  .select .chev { width: 10px; height: 10px; color: var(--text-tertiary); }
+  .lock { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: var(--radius-md); border: 1px dashed var(--border-default); background: var(--bg-surface-sunken); color: var(--text-secondary); font-size: 13px; }
+  .hint { font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+  .menu .sep { height: 1px; background: var(--border-subtle); margin: 14px -14px; }
+  .warn-text { color: var(--warning-text); }
+
+  /* ---------- плашки ---------- */
+  .alert { display: flex; gap: 12px; align-items: flex-start; padding: 10px 14px; border-radius: var(--radius-md); border: 1px solid var(--border-default); background: var(--bg-surface); font-size: 13px; }
+  .alert.warning { border-color: var(--warning-border); background: var(--warning-soft); color: var(--warning-text); }
+  .alert .grow { flex: 1; min-width: 0; }
+  .alert p { margin: 0; }
+  .alert .small { font-size: 12px; margin-top: 3px; }
+  .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border-default); border-top-color: var(--text-secondary); animation: spin .9s linear infinite; flex: none; margin-top: 3px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .progress { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; margin-top: 8px; }
+  .progress > i { display: block; height: 100%; background: var(--accent-primary); }
+  .tri { width: 15px; height: 15px; flex: none; margin-top: 2px; }
+
+  /* ---------- блоки со слоем пересчёта ---------- */
+  .blocks { position: relative; display: flex; flex-direction: column; gap: 16px; }
+  .recalc { position: absolute; inset: -6px; z-index: 20; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--text-secondary) 30%, transparent); cursor: progress; display: none; justify-content: center; align-items: flex-start; padding-top: 96px; }
+  .recalc.on { display: flex; }
+  .recalc .chip { position: sticky; top: 24px; display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-radius: var(--radius-md); border: 1px solid var(--border-default); background: var(--bg-surface); box-shadow: var(--shadow-popover); font-size: 13px; }
+
+  .surface { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); }
+  h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.35; }
+
+  /* ---------- вывод и состав ---------- */
+  .top { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 16px; }
+  .verdict { padding: 26px 28px 24px; border-radius: var(--radius-xl); display: flex; flex-direction: column; gap: 22px; }
+  .verdict .v-note { margin-top: auto; }
+  .verdict .lead { margin: 0; font-size: 13px; color: var(--text-secondary); }
+  .v-main { display: flex; align-items: flex-end; gap: 20px; min-height: 100px; }
+  .v-big { font-size: 96px; font-weight: 600; line-height: .9; letter-spacing: -0.035em; }
+  .v-big .pct { font-size: 60px; letter-spacing: -0.01em; margin-left: 4px; }
+  .v-word { padding-bottom: 6px; display: flex; flex-direction: column; gap: 2px; }
+  .v-word strong { font-size: 18px; font-weight: 600; }
+  .v-word span { font-size: 13px; color: var(--text-secondary); }
+  .v-reason { padding-bottom: 6px; font-size: 26px; font-weight: 500; color: var(--text-secondary); max-width: 24ch; line-height: 1.25; letter-spacing: -0.01em; }
+  .v-figs { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 18px 0 0; border-top: 1px solid var(--border-subtle); }
+  .v-fig { display: grid; grid-template-columns: 170px minmax(0, 1fr); column-gap: 16px; align-items: end; }
+  .v-fig .vbar { grid-column: 1 / 3; height: 10px; border-radius: 3px; background: var(--track); margin-top: 6px; position: relative; }
+  .v-fig .vbar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; }
+  .v-fig dd { text-align: right; }
+  .v-figs dt { font-size: 12px; color: var(--text-secondary); }
+  .v-figs dd { margin: 2px 0 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+  .v-figs dd small { font-size: 13px; font-weight: 500; color: var(--text-secondary); margin-left: 3px; letter-spacing: 0; }
+  .v-figs .ours dd { color: var(--text-secondary); }
+  .v-note { margin: 0; font-size: 13px; color: var(--text-secondary); max-width: 64ch; }
+  .v-note b { font-weight: 600; }
+  /* v3: вход в разбор «не с чем сравнить» и плавное раскрытие */
+  .why-cta { display: flex; align-items: center; gap: 12px; width: calc(100% - 26px); margin: 6px 0 8px 26px; padding: 10px 12px; border-radius: var(--radius-md);
+    border: 1px solid var(--info-border); background: var(--info-soft); color: var(--info-text); text-align: left; cursor: pointer; font-size: 13px; transition: background .15s, border-color .15s; }
+  .why-cta:hover { border-color: var(--info); }
+  .why-cta .ic { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-surface); color: var(--info); }
+  .why-cta .ic svg { width: 15px; height: 15px; }
+  .why-cta .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .why-cta .tx b { font-weight: 600; }
+  .why-cta .tx span { font-size: 12px; color: var(--text-secondary); }
+  .why-cta .chev { width: 12px; height: 12px; flex: none; transition: transform .25s ease; }
+  .why-cta[aria-expanded="true"] .chev { transform: rotate(180deg); }
+  .why-cta[aria-expanded="true"] { background: var(--bg-surface); }
+  .why-wrap { display: grid; grid-template-rows: 1fr; }
+  .why-wrap > .why { min-height: 0; }
+  .why-wrap.opening > .why, .why-wrap.closing > .why { overflow: hidden; }
+  .why-wrap.opening { animation: whyOpen .34s cubic-bezier(.2,.7,.2,1) both; }
+  .why-wrap.opening > .why > * { animation: whyFade .3s .1s ease-out both; }
+  .why-wrap.closing { animation: whyClose .22s ease-in both; }
+  @keyframes whyClose { from { grid-template-rows: 1fr; opacity: 1; } to { grid-template-rows: 0fr; opacity: 0; } }
+  @keyframes whyOpen { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
+  @keyframes whyFade { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  .why { border-color: var(--info-border); }
+  .why-head .close { margin-left: auto; }
+  .why-back { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
+  /* v2: шкала договоров внутри вывода */
+  .v-pair { display: flex; gap: 36px; padding-top: 18px; border-top: 1px solid var(--border-subtle); }
+  .v-pair .k { display: block; font-size: 12px; color: var(--text-secondary); }
+  .v-pair .v { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+  .v-pair .v small { font-size: 13px; font-weight: 500; color: var(--text-secondary); margin-left: 3px; }
+  .v-pair .ours .v { color: var(--text-secondary); }
+  .v-scale-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--text-tertiary); margin-bottom: 2px; }
+  .v-scale-head .lg { display: inline-flex; gap: 14px; }
+  .v-scale-head .lg span { display: inline-flex; align-items: center; gap: 5px; }
+  .v-scale-head i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .v-scale-head i.cls { background: var(--accent-primary); }
+  .v-scale-head i.oth { background: var(--dot-other); }
+  .v-scale { position: relative; }
+  .v-scale svg { display: block; overflow: visible; }
+  .v-scale .fl { position: absolute; white-space: nowrap; font-size: 12px; line-height: 1; pointer-events: none; }
+  .v-scale .fl.kp { transform: translateX(-50%); padding: 4px 7px; border-radius: 5px; background: var(--delta-up); color: var(--bg-surface); font-weight: 600; }
+  [data-theme="dark"] .v-scale .fl.kp { color: #1A1D24; }
+  .v-scale .fl.med { color: var(--accent-primary-text); }
+  [data-theme="dark"] .v-scale .fl.med { color: var(--accent-primary); }
+  .v-scale .fl .num { font-weight: 600; }
+  .v-scale .tk { font-size: 11px; fill: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+  .v-scale .gr { stroke: var(--border-subtle); }
+  .v-scale .ax { stroke: var(--border-default); }
+  .v-scale .dot { stroke: var(--bg-surface); stroke-width: 1.5; }
+  .v-scale .dot.cls { fill: var(--accent-primary); }
+  .v-scale .dot.oth { fill: var(--dot-other); }
+  .v-scale .dot.hl { stroke: var(--text-primary); stroke-width: 2; }
+  .v-scale .hit { fill: transparent; }
+  .v-scale .kpl { stroke: var(--delta-up); stroke-width: 2; }
+  .v-scale .kpl.down { stroke: var(--delta-down); }
+  .v-scale .kpl.eq { stroke: var(--text-primary); }
+  .v-scale .fl.kp.down { background: var(--delta-down); }
+  .v-scale .fl.kp.eq { background: var(--text-primary); }
+  /* КП совпало с договором: общая отметка — точка договора в кольце цвета КП, линия КП проходит через неё */
+  .v-scale .dot.eqkp { stroke: var(--text-primary); stroke-width: 2.5; }
+  .v-scale .mdl { stroke: var(--accent-primary); stroke-width: 1.5; stroke-dasharray: 3 3; }
+  .v-rank { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); margin-top: 6px; }
+  .v-rank b { color: var(--text-primary); font-weight: 600; }
+  .linkbtn { border: 0; background: none; padding: 0; font-size: 13px; font-weight: 500; color: var(--accent-primary-text); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+  [data-theme="dark"] .linkbtn { color: var(--accent-primary); }
+  .linkbtn .chev { width: 10px; height: 10px; transition: transform .15s; }
+  .linkbtn[aria-expanded="true"] .chev { transform: rotate(180deg); }
+  .ctip { position: fixed; z-index: 60; pointer-events: none; background: var(--bg-surface); border: 1px solid var(--border-default); box-shadow: var(--shadow-popover); border-radius: var(--radius-md); padding: 7px 10px; font-size: 12px; line-height: 1.45; display: none; max-width: 300px; }
+  .ctip b { font-size: 13px; font-weight: 600; }
+  .ctip .m { color: var(--text-tertiary); }
+  .alltab { padding: 20px 24px 12px; }
+  .alltab .ah { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  .alltab h2 { margin: 0; }
+  .alltab .sc { max-height: 440px; overflow: auto; }
+  .alltab table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .alltab th { position: sticky; top: 0; background: var(--bg-surface); text-align: left; font-weight: 500; font-size: 12px; color: var(--text-tertiary); padding: 6px 10px; border-bottom: 1px solid var(--border-default); }
+  .alltab td { padding: 6px 10px; border-bottom: 1px solid var(--border-subtle); }
+  .alltab .r { text-align: right; }
+  .alltab tr.me td { background: var(--delta-up-soft); font-weight: 600; }
+  .alltab tr:not(.me):hover td { background: var(--bg-surface-hover); }
+  .alltab .sw { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 8px; vertical-align: 1px; }
+  .alltab .sw.cls { background: var(--accent-primary); }
+  .alltab .sw.oth { background: var(--dot-other); }
+
+  .compo { padding: 22px 24px 18px; display: flex; flex-direction: column; gap: 14px; }
+  .compo-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .compo-head h2 { font-size: 15px; }
+  .compo-head .num { font-size: 12px; color: var(--text-secondary); }
+  .strip { display: flex; height: 14px; gap: 2px; border-radius: 4px; overflow: hidden; background: var(--track); }
+  .strip > * { height: 100%; min-width: 0; border: 0; padding: 0; display: block; }
+  .strip .cannot { display: flex; gap: 1px; background: transparent; cursor: pointer; }
+  .strip .cannot > i { display: block; height: 100%; }
+  .strip button { cursor: pointer; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .c-compared { background: var(--accent-primary); }
+  .c-ask { background: var(--mark-contractor); }
+  .c-units { background: repeating-linear-gradient(45deg, var(--neutral-border) 0 4px, var(--neutral-soft) 4px 8px); }
+  [data-theme="dark"] .c-units { background: repeating-linear-gradient(45deg, var(--border-strong) 0 4px, var(--neutral-soft) 4px 8px); }
+  .c-outside { background: repeating-linear-gradient(-45deg, var(--text-muted) 0 1px, var(--neutral-soft) 1px 5px); }
+  .g-waiting { background: var(--catalog-wait); }
+  .g-catalog { background: var(--warning); }
+  .g-contractor { background: var(--mark-contractor); }
+  .g-object { background: var(--object-data); }
+  .g-no_analog { background: var(--text-muted); }
+
+  .parts { display: flex; flex-direction: column; }
+  .part { display: grid; grid-template-columns: 16px minmax(0, 1fr) 108px; column-gap: 10px; align-items: baseline; padding: 8px 8px; border-radius: var(--radius-md); text-align: left; width: 100%; border: 0; background: transparent; color: inherit; font-size: 13px; }
+  .part .sw { align-self: center; }
+  .part .t { font-weight: 500; }
+  .part .m { grid-column: 2 / 4; font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+  .part .v { text-align: right; font-weight: 600; }
+  .part + .part { border-top: 1px solid var(--border-subtle); }
+  .kids { margin: 0 0 4px 26px; display: flex; flex-direction: column; gap: 2px; }
+  button.fil { cursor: pointer; position: relative; }
+  button.fil:hover { background: var(--bg-surface-hover); }
+  button.fil[aria-pressed="true"] { background: var(--bg-surface-sunken); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  button.fil[aria-pressed="true"] .t::after { content: "фильтр включён"; margin-left: 8px; font-size: 11px; font-weight: 500; color: var(--text-secondary); padding: 0 6px; border: 1px solid var(--border-default); border-radius: 999px; }
+  .kid { display: grid; grid-template-columns: minmax(0, 1fr) auto 108px; column-gap: 10px; align-items: baseline; padding: 6px 8px; border-radius: var(--radius-md); width: 100%; border: 0; background: transparent; color: inherit; text-align: left; font-size: 13px; }
+  .kid .m { grid-column: 2; grid-row: 1; font-size: 12px; color: var(--text-secondary); text-align: right; white-space: nowrap; }
+  .kid .v { grid-column: 3; grid-row: 1; }
+  .kid .v { text-align: right; font-weight: 600; }
+  .kid .t { display: flex; align-items: center; gap: 8px; }
+  .part.sub { padding: 5px 8px; }
+  .part.sub .t { font-weight: 400; }
+  .part.sub .v { font-weight: 500; }
+
+  /* ---------- рейтинг ₽/м² ---------- */
+  .rank { padding: 22px 24px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .rank-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--text-secondary); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend .dash { width: 0; height: 12px; border-left: 1px dashed var(--text-secondary); }
+  .rows { display: flex; flex-direction: column; gap: 4px; }
+  .rrow { display: grid; grid-template-columns: minmax(220px, 330px) minmax(0, 1fr) 120px; gap: 14px; align-items: center; font-size: 13px; min-height: 26px; }
+  .rrow .lab { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rrow.cls .lab { color: var(--text-primary); }
+  .rrow .track { position: relative; height: 14px; border-radius: 3px; background: var(--bg-surface-sunken); }
+  .rrow .bar { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--text-muted); }
+  [data-theme="dark"] .rrow .bar { background: var(--border-strong); }
+  .rrow.cls .bar { background: var(--accent-primary) !important; }
+  .rrow .mark { position: absolute; top: -4px; bottom: -4px; border-left: 1px dashed var(--text-secondary); }
+  .rrow .val { text-align: right; color: var(--text-secondary); }
+  .rrow.cls .val { color: var(--text-primary); font-weight: 600; }
+  .rrow.me { border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); padding: 6px 0; margin: 2px 0; }
+  .rrow.me .lab { color: var(--text-primary); font-weight: 600; overflow: visible; white-space: normal; }
+  .rrow.me .bar { background: var(--delta-up-bar) !important; }
+  .rrow.me .val { font-weight: 600; }
+  .rrow.me .reason { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+
+  /* ---------- статьи ---------- */
+  .arts-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: var(--radius-md); background: var(--bg-surface-sunken); border: 1px solid var(--border-subtle); width: fit-content; }
+  .tabs button { border: 0; background: transparent; color: var(--text-secondary); padding: 5px 11px; border-radius: 6px; font-size: 12px; line-height: 18px; cursor: pointer; white-space: nowrap; }
+  .tabs button:hover { color: var(--text-primary); background: var(--bg-surface-hover); }
+  .tabs button { font-weight: 500; }
+  .tabs button[aria-pressed="true"] { background: var(--bg-surface); color: var(--text-primary); font-weight: 500; box-shadow: 0 0 0 1px var(--border-default); }
+  .tabs .n { color: var(--text-tertiary); font-weight: 500; margin-left: 4px; }
+  .tabs button[aria-pressed="true"] .n { color: var(--text-secondary); }
+  .tabs .tone-up { color: var(--delta-up); }
+  .tabs .tone-down { color: var(--delta-down); }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; }
+  .toolbar .sp { flex: 1; }
+
+  .tablebox { overflow-x: auto; border-radius: var(--radius-lg); }
+  table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
+  th { font-weight: 500; color: var(--text-secondary); font-size: 12px; text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border-default); background: var(--bg-section-header); vertical-align: bottom; line-height: 1.35; }
+  td { padding: 11px 12px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+  .r { text-align: right; }
+  .arts { min-width: 1180px; }
+  .arts th.r { min-width: 96px; }
+  .arts > thead th:first-child { border-top-left-radius: var(--radius-lg); }
+  .arts > thead th:last-child { border-top-right-radius: var(--radius-lg); }
+  .arts > tbody > tr.total > td { background: var(--bg-surface-sunken); font-weight: 600; border-bottom: 1px solid var(--border-default); }
+  .arts > tbody > tr.art:hover > td { background: var(--bg-surface-hover); }
+  .arts > tbody > tr.art.open > td { background: var(--bg-surface-hover); border-bottom-color: transparent; }
+  .arttog { display: flex; align-items: flex-start; gap: 6px; border: 0; background: none; padding: 0; color: var(--text-primary); text-align: left; cursor: pointer; font-weight: 500; }
+  .chev-r { width: 14px; height: 14px; flex: none; margin-top: 3px; color: var(--text-tertiary); transition: transform .15s; }
+  [aria-expanded="true"] > .chev-r { transform: rotate(90deg); }
+  .code { color: var(--text-tertiary); }
+  .warnc { display: block; font-size: 12px; color: var(--warning-text); margin-top: 2px; }
+  .twobar { display: flex; align-items: center; width: 150px; height: 18px; }
+  .twobar .half { flex: 1; height: 8px; display: flex; }
+  .twobar .half.l { justify-content: flex-end; }
+  .twobar .half i { display: block; height: 100%; border-radius: 2px; }
+  .twobar .axis { width: 1px; height: 16px; background: var(--border-strong); }
+  .nest > td { padding: 0 0 0 0; background: var(--bg-surface-sunken); border-bottom: 1px solid var(--border-default); }
+  .nest-in { margin: 0 0 0 22px; border-left: 2px solid var(--accent-primary-border); background: var(--bg-surface); }
+  .svc-empty { padding: 12px 16px; font-size: 12px; color: var(--text-tertiary); }
+
+  /* строки статьи */
+  .lines { min-width: 1150px; }
+  .lines th { background: var(--bg-surface); padding: 6px 8px; }
+  .sorth { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 3px 6px; border-radius: 6px; color: var(--text-secondary); font-size: 12px; font-weight: 500; cursor: pointer; }
+  .sorth:hover { background: var(--bg-surface-sunken); color: var(--text-primary); }
+  .sorth.on { color: var(--text-primary); font-weight: 600; }
+  .sorth svg { width: 12px; height: 12px; }
+  th.r .sorth { margin-left: auto; display: flex; }
+  .grp > td { background: var(--bg-surface-sunken); padding-top: 7px; padding-bottom: 7px; }
+  .grp .gt { display: inline-flex; align-items: flex-start; gap: 6px; border: 0; background: none; padding: 0; color: var(--text-primary); font-weight: 500; text-align: left; cursor: pointer; }
+  .grp .meta { font-size: 12px; color: var(--text-secondary); margin-left: 12px; white-space: nowrap; }
+  .grp .meta .np { color: var(--danger-text); font-weight: 500; margin-right: 8px; }
+  .inest { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 5px; border: 1px solid var(--border-default); border-radius: 4px; color: var(--text-secondary); font-weight: 400; margin-top: 1px; }
+  .ln { cursor: pointer; }
+  .ln:hover > td { background: var(--bg-surface-hover); }
+  .ln .ttl { color: var(--text-primary); text-decoration: none; font-weight: 600; }
+  .ln .ttl:hover { text-decoration: underline; }
+  .small { font-size: 11.5px; line-height: 1.4; color: var(--text-secondary); }
+  .params { margin-top: 4px; font-size: 11.5px; line-height: 1.45; color: var(--text-secondary); }
+  .params .pv { color: var(--text-primary); }
+  .params .pv.w { color: var(--warning); }
+  .params .pn { color: var(--text-tertiary); }
+  .params .b-fam { font-size: 12px; }
+  .params .more { margin-top: 3px; }
+  .more { border: 0; background: none; padding: 0; color: var(--accent-primary-text); font-size: 11.5px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--accent-primary-border); }
+  [data-theme="dark"] .more { color: var(--accent-primary-hover); }
+  .path { display: block; font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
+  .ln.noprice > td { background: var(--danger-soft); color: var(--danger-text); }
+  .ln.noprice .ttl, .ln.noprice .params .pv { color: var(--danger-text); }
+  .ln.noprice:hover > td { background: var(--danger-soft); }
+  .ln.sel > td { background: var(--accent-primary-soft); }
+  .ln.sel > td:first-child { box-shadow: inset 3px 0 0 var(--accent-primary); }
+  .stwrap { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; margin-top: 5px; }
+  .stwrap .b-tag, .stwrap .b-cap { max-width: 250px; text-align: right; }
+  .stwrap .b-tag { text-align: left; }
+  .rungs { margin-top: 5px; }
+  .lowmeta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-top: 5px; }
+  .state { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: var(--radius-md); border: 1px solid var(--border-default); font-size: 11.5px; line-height: 1.4; color: var(--text-secondary); white-space: normal; text-align: left; }
+  .state a { color: inherit; text-underline-offset: 2px; }
+  .state.pos-above { color: var(--delta-up); border-color: color-mix(in srgb, var(--delta-up) 35%, transparent); }
+  .state.pos-below { color: var(--delta-down); border-color: color-mix(in srgb, var(--delta-down) 35%, transparent); }
+  .ln.noprice .state { color: var(--danger-text); border-color: var(--danger-border); }
+  .diffrow { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+  .minibar { position: relative; width: 64px; height: 8px; flex: none; }
+  .minibar .ax { position: absolute; left: 50%; top: -3px; bottom: -3px; border-left: 1px solid var(--border-strong); }
+  .minibar i { position: absolute; top: 0; bottom: 0; display: block; }
+  .dimmed { color: var(--text-tertiary); }
+  .selnote { display: block; margin-top: 4px; font-size: 11.5px; }
+  .restore { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-secondary); }
+
+  /* ---------- почему не с чем сравнить ---------- */
+  .why { padding: 20px 22px; display: flex; flex-direction: column; gap: 16px; }
+  .why-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px; }
+  .groups { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); border-top: 1px solid var(--border-subtle); }
+  .group { padding: 14px 14px 4px; display: flex; flex-direction: column; gap: 6px; border-right: 1px solid var(--border-subtle); }
+  .group:first-child { padding-left: 0; }
+  .group:last-child { border-right: 0; padding-right: 0; }
+  .group.hl { background: var(--bg-surface-sunken); box-shadow: inset 0 2px 0 var(--text-primary); }
+  .group .gh { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+  .group .mover { font-size: 12px; color: var(--text-secondary); }
+  .group .gv { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+  .gbar { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; }
+  .gbar i { display: block; height: 100%; }
+  .gmeta { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); }
+  .gact { font-size: 12px; color: var(--text-tertiary); }
+  [data-theme="light"] .gact { color: var(--text-secondary); }
+  .reasons { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border-subtle); }
+  .reason { display: block; width: 100%; text-align: left; border: 1px solid var(--border-subtle); background: var(--bg-surface); border-radius: var(--radius-md); padding: 6px 9px; cursor: pointer; color: inherit; font-size: 13px; }
+  .reason:hover { background: var(--bg-surface-hover); }
+  .reason[aria-pressed="true"] { background: var(--bg-surface-sunken); border-color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--text-primary); }
+  .reason .rl { display: block; }
+  .reason .rm { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-secondary); margin-top: 1px; }
+  .reason .rm .num:first-child { color: var(--text-primary); font-weight: 500; }
+  .reason .rt { display: block; font-size: 12px; color: var(--text-secondary); margin-top: 1px; }
+  .rlist { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+  .rlist h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  .fam { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+  .frow { display: grid; grid-template-columns: 18px minmax(0, 1fr) 140px 80px; align-items: center; gap: 8px; padding: 7px 10px; width: 100%; border: 0; background: none; color: inherit; text-align: left; font-size: 13px; cursor: pointer; }
+  .frow:hover { background: var(--bg-surface-sunken); }
+  .frow .chev-r { margin-top: 0; }
+  .blines { margin: 0 10px 8px 34px; border-top: 1px solid var(--border-subtle); }
+  .bl { display: grid; grid-template-columns: minmax(0, 1fr) 56px 96px 150px; gap: 8px; padding: 6px 6px; border-bottom: 1px solid var(--border-subtle); font-size: 12px; cursor: pointer; }
+  .bl:hover { background: var(--bg-surface-hover); }
+  .bl.h { color: var(--text-secondary); font-size: 11.5px; cursor: default; padding-top: 4px; padding-bottom: 4px; }
+  .bl.h:hover { background: none; }
+
+  /* v6 */
+  .t-obj { --t-soft: var(--object-data-soft); --t-text: var(--object-data); --t-border: color-mix(in srgb, var(--object-data) 40%, transparent); }
+  .svc-rare { flex-basis: 100%; }
+  .svc-rare .svc-note { margin-right: 2px; }
+  #svcNote { flex-basis: 100%; opacity: .85; font-style: normal; }
+  .svc button + button { margin-left: 0; }
+  .ln .ttl { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .v-big.mid { font-size: 56px; letter-spacing: -0.03em; line-height: 1; }
+  .v-big.mid .pct { font-size: 22px; margin-left: 8px; letter-spacing: 0; color: var(--text-secondary); font-weight: 500; }
+  .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 72px 24px; border-radius: var(--radius-lg); border: 1px solid var(--border-subtle); background: var(--bg-surface); }
+  .empty h3 { margin: 0; font-size: 15px; font-weight: 500; }
+  .empty p { margin: 4px 0 0; max-width: 28rem; font-size: 13px; color: var(--text-secondary); }
+  .empty .btn { margin-top: 20px; }
+  .why > .b-note { margin-top: -4px; }
+  .compo > .b-note { margin: 0; }
+  .rlist.flat .blines { border-top: 0; }
+  .bl .params { margin-top: 3px; }
+  .lowmeta .b-ref { white-space: nowrap; }
+  .group .mover { min-height: 2.8em; }
+  .bl .b-params { margin-top: 2px; }
+  @media (max-width: 1100px) { .top { grid-template-columns: 1fr; } .groups { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  /* узкий экран: карточки в одну колонку без прокрутки вбок, переключатель участников прокручивается в себе */
+  @media (max-width: 639px) {
+    .switcher { min-width: 0; max-width: 100%; overflow-x: auto; }
+    .verdict, .compo { padding-left: 16px; padding-right: 16px; min-width: 0; }
+    .v-main { flex-wrap: wrap; gap: 10px 16px; min-height: 0; }
+    .v-big { font-size: 64px; }
+    .groups { grid-template-columns: minmax(0, 1fr); }
+    .v-pair { flex-wrap: wrap; gap: 12px 24px; }
+    .kid { grid-template-columns: minmax(0, 1fr) auto; }
+    .kid .v { grid-column: 2; }
+    .why { padding: 16px; min-width: 0; overflow-x: auto; }
+    /* шапка приложения вне редизайна; в макете на узком экране она лишь прокручивается в себе */
+    .appnav-in { padding: 0 16px; overflow-x: auto; }
+  }
+  :root { --dot-other: #BDB9AE; } [data-theme="dark"] { --dot-other: #626670; }
+</style>
+</head>
+<body>
+
+<!-- Служебная полоса макета: темы и состояния. В продукт не входит. -->
+<div class="svc" role="region" aria-label="Служебная полоса макета">
+  <div class="svc-in">
+    <b>Макет, служебная полоса</b>
+    <span class="svc-group" aria-label="Тема">
+      <span class="svc-note">Тема:</span>
+      <button type="button" data-theme-set="light">Светлая</button>
+      <button type="button" data-theme-set="dark">Тёмная</button>
+    </span>
+    <span class="svc-group" aria-label="Договоров в истории">
+      <span class="svc-note">Договоров:</span>
+      <button type="button" data-many="0">8</button>
+      <button type="button" data-many="1">50 (выдуманы)</button>
+    </span>
+    <span class="svc-group" aria-label="Роль">
+      <span class="svc-note">Роль:</span>
+      <button type="button" data-admin="1">админ</button>
+      <button type="button" data-admin="0">не админ</button>
+    </span>
+    <span class="svc-group" id="svcStates" aria-label="Состояние"><span class="svc-note">Состояние:</span></span>
+    <span class="svc-group" id="svcReason" hidden>
+      <span class="svc-note">Причина:</span>
+      <select id="reasonSel" aria-label="Причина, по которой ₽/м² не посчитать">
+        <option value="no_area">нет площади</option>
+      </select>
+    </span>
+    <span class="svc-group svc-rare" id="svcRare" aria-label="Редкие состояния"><span class="svc-note"><b>Редкие:</b></span></span>
+    <span class="svc-note" id="svcNote" hidden></span>
+  </div>
+</div>
+
+<nav class="appnav" aria-label="Разделы приложения">
+  <div class="appnav-in">
+    <span class="brand">База расценок ГП</span>
+    <span>Главная</span><span>Объекты</span><span>Договоры</span><span class="on">Тендеры</span><span>Ручной матчинг</span><span>Семьи</span><span>Справочники</span><span>Пользователи</span>
+  </div>
+</nav>
+
+<main class="page" id="page"></main>
+
+<script>
+/* =====================================================================
+   Данные примера (вымышленные): ООО «Северстрой», объект Ясный, корп. 5,
+   141 813,10 м², класс «Жилые — бизнес-премиум». Числа согласованы.
+   ===================================================================== */
+const NB = " ";
+function grp(s) { return s.replace(/\B(?=(\d{3})+(?!\d))/g, NB); }
+function num(x, d = 2) { const s = Math.abs(x).toFixed(d).split("."); return (x < 0 ? "−" : "") + grp(s[0]) + (s[1] ? "," + s[1] : ""); }
+function sgn(x, d = 2) { return (x > 0 ? "+" : "") + num(x, d); }
+function mln(x) { return num(x, 2) + NB + "млн"; }
+function smln(x) { return (x > 0 ? "+" : "") + mln(x); }
+function mlrd(x) { return num(x, 2) + NB + "млрд"; }
+function rub(x) { return num(x, 2) + NB + "₽"; }
+function srub(x) { return sgn(x, 2) + NB + "₽"; }
+function pct(x) { return num(x, 1) + NB + "%"; }
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+const D = {
+  tender: "Генеральный подряд",
+  stage: 3, heldOn: "15.09.2026", object: "Ясный, корп. 5", area: 141813.10, rateClass: "Жилые — бизнес-премиум",
+  contractor: "ООО «Северстрой»",
+  participants: ["АО «Вектор Строй»", "АО «Опора»", "ООО «Северстрой»", "ООО «Каскад»"],
+  series: ["Росстат, ИПЦ, дек. к дек.", "Фактическая инфляция", "Прогноз Минэкономразвития"],
+  targetMonth: "Сентябрь 2026",
+  perSqm: 177243.49, medianPct: 50.1, wholeMln: 8391.21,
+  kpTotalMlrd: 25.14, linesTotal: 2160,
+  parts: { compared: [17.27, 68.7, 840], cannot: [4.12, 16.4, 742], ask: [1.91, 7.6, 396], units: [1.38, 5.5, 182], outside: [0.46, 1.8, null] },
+  filters: {
+    above_lowest:  { label: "КП выше самых низких расценок", sum: "+3,63" + NB + "млрд" + NB + "₽", n: 496, tone: "up" },
+    above_freshest:{ label: "КП выше самых свежих расценок", sum: "+3,11" + NB + "млрд" + NB + "₽", n: 456, tone: "up", cover: "по 801 из 840 строк" },
+    below_lowest:  { label: "Ниже самой низкой расценки", sum: "−1,79" + NB + "млрд" + NB + "₽", n: 274, tone: "down", hint: "риск допработ и замены" },
+    unit_mismatch: { label: "Разные единицы", sum: "1,38" + NB + "млрд" + NB + "₽", n: 182, hint: "вопрос подрядчику про единицу учёта" },
+    not_comparable:{ label: "Не с чем сравнить", sum: "6,03" + NB + "млрд" + NB + "₽", n: 1138, hint: "не разобраны, нет в договорах, нет цены, похожие на комплект" },
+  },
+  noPrice: 241,
+  history: [
+    { t: "МИРА · 2025 · Жилые — бизнес-премиум", v: 118072.57, cls: true },
+    { t: "Тушино 1 оч. Cityzen · 2024 · Жилые — бизнес", v: 129159.23 },
+    { t: "Cityzen Тг. 2 OF8a · 2026 · Офисы — класс A", v: 129500.40 },
+    { t: "Jois 1 — БЦ · 2024 · Офисы — класс A", v: 131388.70 },
+    { t: "VEER 1 оч. UB9 · 2024 · Жилые — бизнес", v: 137436.15 },
+    { t: "Cityzen Тг. 1 UB8b · 2026 · Жилые — бизнес", v: 140101.76 },
+    { t: "VEER 1 оч. UB2 · 2024 · Жилые — бизнес", v: 148226.22 },
+    { t: "Башня Восход · 2026 · Офисы — Prime", v: 206881.46 },
+  ],
+  // статья: код, название, КП ₽/м², наши класса ₽/м² (мин, макс), целиком млн, дороже млн, ниже млн, не с чем млн, ⚠ строк
+  articles: [
+    ["1", "Подготовительные работы, содержание площадки", 18110.39, 15023.21, 15023.21, 437.80, 930.27, -5.73, 61.89, 0],
+    ["2", "Котлован", 246.20, 371.26, 371.26, -17.74, 9.18, -1.95, 0, 0],
+    ["3", "Гидроизоляция подземной части", 2070.47, 1438.59, 1438.59, 89.61, 40.91, -15.45, 111.50, 6],
+    ["4", "Конструктивные решения", 31169.09, 25223.77, 25223.77, 843.12, 441.79, -5.13, 1498.59, 41],
+    ["5", "Фасадные работы", 21402.18, 14116.40, 14116.40, 1033.22, 612.40, -88.11, 610.08, 23],
+    ["6", "Кровля", 2911.56, 3402.10, 3402.10, -69.56, 12.04, -71.22, 96.30, 0],
+    ["7", "Инженерные системы", 48220.73, 30155.02, 30155.02, 2561.95, 902.56, -902.30, 1610.44, 88],
+    ["8", "Отделочные работы", 39880.64, 22018.71, 22018.71, 2533.06, 520.15, -640.77, 1052.10, 24],
+    ["9", "Благоустройство", 9411.02, 6323.51, 6323.51, 437.85, 161.76, -62.45, 312.77, 0],
+    [null, "Нераспределённое", 3821.21, null, null, null, null, null, 676.33, 0],
+  ],
+  totals: { above: 3631.06, below: -1793.11, none: 6030.00, mismatch: 182 },
+};
+
+/* Строки раскрытой статьи «4 Конструктивные решения». f — фильтры, в которые строка входит. */
+const L = {
+  L1: { title: "Лестницы B30 W6 F150 арматурой класса А500С, А240", family: "Лестницы монолитные",
+        params: [["Класс бетона по прочности", "B30"], ["Марка по водонепроницаемости", "W6", 0, "— не учитывается при подборе"], ["Вид конструкции", "лестницы"]], more: 0,
+        unit: "м³", qty: 7.43, kp: 68420.61, fork: [67390.56, 67390.56], rung: "без учёта: марка по водонепроницаемости · другой класс · 1 аналог",
+        low: 67390.56, diff: 7653.27, st: "выше всего, что платили", pos: "above", f: ["above_lowest", "above_freshest"] },
+  L2: { title: "Корпус 1,2,3,4,5,7,9 B40 W6 F150 арматурой класса А500С, А240", family: "Балки и капители монолитные",
+        params: [["Тип конструкции", "трансферные, балки, капители"], ["Класс бетона по прочности", "B40"], ["Армирование", "не уточнено", 1]], more: 2,
+        extra: [["Толщина", "не уточнено", 1], ["Вид работ", "монолитные"]],
+        unit: "м³", qty: 876.86, kp: 60055.67, fork: null, rung: null, low: null, diff: null,
+        st: "нет аналога: в строке несколько значений параметра «Тип конструкции»", f: ["not_comparable"] },
+  L3: { title: "Балки Б-1…Б-14 B40 W8 F150", family: "Балки и капители монолитные",
+        params: [["Тип конструкции", "балки"], ["Класс бетона по прочности", "B40"], ["Марка по водонепроницаемости", "W8"]], more: 1, extra: [["Вид армирования", "А500С"]],
+        unit: "м³", qty: 312.40, kp: 58912.30, fork: [52180.00, 61440.25], rung: "тот же вариант · 7 аналогов",
+        low: 52180.00, target: "цель: самая свежая", diff: 2103170.52, st: "в нашей вилке", f: ["above_lowest", "above_freshest"] },
+  L4: { title: "Капители колонн К-1…К-6 B40 W8", family: "Балки и капители монолитные",
+        params: [["Тип конструкции", "капители"], ["Класс бетона по прочности", "B40"], ["Марка по водонепроницаемости", "W8"]], more: 0,
+        unit: "м³", qty: 44.10, kp: null, fork: [54210.00, 63980.40], rung: "тот же вариант · 5 аналогов",
+        low: 54210.00, diff: null, st: "в КП нет цены", noprice: true, f: ["not_comparable"] },
+  L5: { title: "Лестничные марши сборные ЛМ-1", family: "Лестницы сборные",
+        params: [["Вид конструкции", "марши"]], more: 0,
+        unit: "шт", qty: 24, kp: 412600.00, fork: [48905.00, 66120.00], forkUnit: "₽/м³", rung: "тот же вариант · 4 аналога",
+        low: 48905.00, diff: 8728680.00, muted: true, st: "разные единицы учёта", f: ["unit_mismatch"] },
+  L6: { title: "Трансферная плита отм. −0,150", family: "Плиты перекрытия монолитные",
+        params: [["Толщина", "не уточнено", 1], ["Класс бетона по прочности", "B40"]], more: 1, extra: [["Тип конструкции", "плита"]],
+        unit: "м³", qty: 1120.50, kp: 61845.00, fork: null, rung: null, low: null, diff: null,
+        st: "ждёт решения администратора", waiting: true, f: ["not_comparable"] },
+  L7: { title: "Монолитные работы подземной части (комплекс)", family: "Монолитные работы",
+        params: [], more: 0,
+        unit: "компл", qty: 1, kp: 182450000.00, fork: null, rung: null, low: null, diff: null, muted: true,
+        st: "Похоже на комплект", lump: "цена в 16 989 раз выше обычной ставки семьи", f: ["not_comparable"] },
+  L8: { title: "Корпуса 6 B70 W12 F150 арматурой класса А500С, А240", family: "Стены монолитные",
+        params: [["Класс бетона по прочности", "B70"], ["Марка по водонепроницаемости", "W12", 0, "— при подборе ближайшие: W8, W14"], ["Вид конструкции", "стены"]], more: 1, extra: [["Армирование", "А500С, А240"]],
+        unit: "м³", qty: 182.30, kp: 68635.77, fork: [63442.53, 71905.10], rung: "ближайшее: марка по водонепроницаемости W8–W14 ↕ · 4 аналога в 3 договорах · зона не определена",
+        low: 63442.53, agreed: 65000.00, diff: 946727.65, st: "в нашей вилке", sel: true, f: ["above_lowest"] },
+  L9: { title: "Стены 250 мм B40 W8", family: "Стены монолитные",
+        params: [["Класс бетона по прочности", "B40"], ["Марка по водонепроницаемости", "W8"], ["Толщина", "250 мм"]], more: 0,
+        unit: "м³", qty: 1204.60, kp: 54310.22, fork: [48905.00, 57120.00], rung: "вариант · все кл. · 5 дог.", manual: "ручная",
+        low: 48905.00, allCls: true, target: "цель: с этим подрядчиком", diff: 6511128.01, st: "в нашей вилке", f: ["above_lowest", "above_freshest"] },
+  L10:{ title: "Пилоны П-1…П-8 B60 W8", family: "Пилоны монолитные",
+        params: [["Класс бетона по прочности", "B60"], ["Марка по водонепроницаемости", "W8"]], more: 0,
+        unit: "м³", qty: 96.20, kp: 41220.00, fork: [45870.40, 52300.00], rung: "тот же вариант · 3 аналога",
+        low: 45870.40, diff: -447368.48, st: "ниже всего, что платили", pos: "below", f: ["below_lowest"] },
+  L11:{ title: "Стены лифтовых шахт B40 W8", family: "Стены монолитные",
+        params: [["Класс бетона по прочности", "B40"], ["Марка по водонепроницаемости", "W8"]], more: 0,
+        unit: "м³", qty: 210.00, kp: null, fork: [48905.00, 57120.00], rung: "тот же вариант · 6 аналогов",
+        low: 48905.00, diff: null, st: "в КП нет цены", noprice: true, f: ["not_comparable"] },
+  /* --- строки-системы: цена КП — цена группы за м² объекта, вилка и «Самая низкая» тоже в ₽/м² (money.ts: comparedUnit) --- */
+  L12:{ title: "Витражная система ВС-1, корпус 2 (комплекс)", family: "Витражи алюминиевые", sys: true,
+        params: [["Тип системы", "витражная"]], more: 0,
+        unit: "компл", qty: 1, kp: 2410.35, fork: [1980.20, 2350.00], rung: "тот же вариант · 3 аналога",
+        low: 1980.20, diff: 61000905.00, st: "выше всего, что платили", pos: "above", f: ["above_lowest", "above_freshest"] },
+  L13:{ title: "Система ограждения кровли ОК-2 (комплекс)", family: "Ограждения кровли", sys: true,
+        params: [["Тип системы", "ограждение"]], more: 0,
+        unit: "компл", qty: 1, kp: 1710.00, fork: [1820.00, 2100.40], rung: "тот же вариант · 2 аналога",
+        low: 1820.00, diff: -15599441.00, st: "ниже всего, что платили", pos: "below", f: ["below_lowest"] },
+  /* --- состояния строки, которых не было в макете (ourPriceCopy.ts: LINE_STATE_LABEL, otherZonesLabel) --- */
+  L14:{ title: "Плиты перекрытия 200 мм B30 W6, корпус 4", family: null, only: "progress",
+        params: [["Класс бетона по прочности", "B30"], ["Толщина", "200 мм"]], more: 0,
+        unit: "м³", qty: 1480.20, kp: 57210.00, fork: null, rung: null, low: null, diff: null,
+        st: "каталог ещё разбирает", tag: ["wait", "clock", "каталог ещё разбирает"], f: ["not_comparable"] },
+  L15:{ title: "Стены технических помещений 200 мм B25, корпус 3", family: null,
+        params: [["Класс бетона по прочности", "B25"], ["Толщина", "200 мм"]], more: 0,
+        unit: "м³", qty: 96.40, kp: 49880.00, fork: null, rung: null, low: null, diff: null,
+        st: "зона раздела не определена", tag: ["wait", "clock", "зона раздела не определена"], f: ["not_comparable"] },
+  L16:{ title: "Монолитные работы фундаментной плиты, корпус 5 B35", family: "Плиты фундаментные", only: "vatunknown",
+        params: [["Класс бетона по прочности", "B35"], ["Марка по водонепроницаемости", "W8"]], more: 0,
+        unit: "м³", qty: 2104.50, kp: 62410.00, fork: null, rung: null, low: null, diff: null,
+        st: "база НДС КП неизвестна", tag: ["con", "bubble", "база НДС КП неизвестна"], f: ["not_comparable"] },
+  L17:{ title: "Система водоотведения ливневая, корпус 1 (комплекс)", family: "Ливневая канализация", sys: true, only: "noarea",
+        params: [["Тип системы", "ливневая"]], more: 0,
+        unit: "компл", qty: 1, kp: null, fork: [760.10, 905.00], rung: "тот же вариант · 4 аналога", low: 760.10, diff: null,
+        st: "у объекта нет площади", tag: ["obj", "ruler", "у объекта нет площади"], f: ["not_comparable"] },
+  L18:{ title: "Колонны надземной части К-1…К-12 B60 W8", family: "Колонны монолитные",
+        params: [["Класс бетона по прочности", "B60"], ["Марка по водонепроницаемости", "W8"]], more: 0,
+        unit: "м³", qty: 388.60, kp: 71350.00, fork: null, rung: null, low: null, diff: null,
+        st: "нет аналога в зоне «Надземная»", tag: ["none", "none", "нет аналога в зоне «Надземная» · есть в зоне «Подземная»: 3 строки, 2 договора, «Территория»: 1 строка, 1 договор"], f: ["not_comparable"] },
+  L19:{ title: "Стены шахты лифта Л-3 B80 W16, корпус 7", family: "Стены монолитные",
+        params: [["Класс бетона по прочности", "B80"], ["Марка по водонепроницаемости", "W16"]], more: 0,
+        unit: "м³", qty: 64.20, kp: 83900.00, fork: null, rung: null, low: null, diff: null,
+        st: "нет аналога с этими параметрами", tag: ["cat", "sliders", "нет аналога с этими параметрами"], f: ["not_comparable"] },
+  L20:{ title: "Пешеходный тоннель под путями, монолит", family: null,
+        params: [], more: 0,
+        unit: "м³", qty: 512.00, kp: 66100.00, fork: null, rung: null, low: null, diff: null,
+        st: "в договорах нет работ этой семьи", tag: ["none", "none", "в договорах нет работ этой семьи"], f: ["not_comparable"] },
+  L21:{ title: "Парапеты кровли B35 W6, корпуса 1–3", family: "Парапеты монолитные",
+        params: [["Класс бетона по прочности", "B35"], ["Марка по водонепроницаемости", "W6"]], more: 0,
+        unit: "м³", qty: 71.80, kp: 58300.00, fork: null, rung: null, low: null, diff: null,
+        st: "Аналоги исключены вручную", tag: ["none", "none", "Аналоги исключены вручную"], f: ["not_comparable"] },
+  /* --- длинное название (три строки, полное — в title), цели «аналог» и «справочная», ручная ступень, пометки зоны --- */
+  L22:{ title: "Корпус 2, секции 1–4: монолитные стены и диафрагмы жёсткости толщиной 250 мм из бетона B40 W8 F150 с армированием стержнями класса А500С, включая закладные детали, гильзы, устройство деформационных швов и защитных слоёв по проекту",
+        family: "Стены монолитные",
+        params: [["Класс бетона по прочности", "B40"], ["Марка по водонепроницаемости", "W8"], ["Толщина", "250 мм"]], more: 0,
+        unit: "м³", qty: 1860.40, kp: 55940.00, fork: [48905.00, 57120.00], rung: "тот же вариант · 5 аналогов",
+        low: 48905.00, target: "цель: аналог", diff: 13087914.00, st: "в нашей вилке", f: ["above_lowest", "above_freshest"] },
+  L23:{ title: "Перемычки Пм-1…Пм-30 B35", family: "Перемычки монолитные",
+        params: [["Класс бетона по прочности", "B35"], ["Вид конструкции", "перемычки"]], more: 0,
+        unit: "м³", qty: 58.90, kp: 61800.00, fork: [54200.00, 63900.00], rung: "тот же вариант · 2 аналога · другая зона", manual: "ручная не действует",
+        low: 54200.00, target: "цель: справочная", diff: 447640.00, st: "в нашей вилке", f: ["above_lowest"] },
+};
+Object.entries(L).forEach(([k, v]) => (v.id = k));
+
+/* Дерево статьи 4: статьи классификатора (с кодом) и разделы сметы («в смете»).
+   has — какие фильтры встречаются в свёрнутом узле (у него строк в макете нет). */
+const TREE = [
+  { kind: "cat", code: "4.1", title: "Подземная часть", lines: 64, np: 9, kp: 1612.40, open: true, kids: [
+    { kind: "cat", code: "4.1.1", title: "Фундаментная плита", lines: 18, np: 2, kp: 402.15, open: false, has: ["above_lowest", "below_lowest", "not_comparable", "noprice"] },
+    { kind: "cat", code: "4.1.2", title: "Горизонтальные монолитные ж/б конструкции подземной части", lines: 13, np: 3, kp: 445.34, open: true, kids: [
+      { kind: "chap", title: "Ж/Б конструкции подземной части", lines: 13, np: 3, kp: 445.34, open: true, kids: [
+        { kind: "chap", title: "Балки, капители, трансферные конструкции, лестницы", lines: 9, np: 2, kp: 318.02, open: true, kids: ["L1", "L2", "L3", "L4", "L5", "L6", "L7"] },
+        { kind: "chap", title: "Перекрытия", lines: 4, np: 1, kp: 127.32, open: false, has: ["above_lowest", "noprice", "not_comparable"] },
+      ] },
+    ] },
+  ] },
+  { kind: "cat", code: "4.2", title: "Надземная часть", lines: 211, np: 14, kp: 2690.75, open: true, kids: [
+    { kind: "cat", code: "4.2.2", title: "Вертикальные монолитные конструкции 1-го этажа", lines: 12, np: 2, kp: 123.28, open: true, kids: [
+      { kind: "chap", title: "Стены 200/250 мм", lines: 12, np: 2, kp: 123.28, open: true, kids: ["L8", "L9", "L10", "L11"] },
+    ] },
+    { kind: "cat", code: "4.2.3", title: "Перекрытия надземной части", lines: 87, np: 5, kp: 1104.60, open: true, kids: [
+      { kind: "chap", title: "Плиты перекрытия и вертикальные конструкции", lines: 10, np: 0, kp: 412.55, open: true, kids: ["L14", "L15", "L16", "L18", "L19", "L20", "L21", "L22", "L23"] },
+    ] },
+  ] },
+  { kind: "cat", code: "4.3", title: "Металлические конструкции", lines: 39, np: 0, kp: 116.07, open: true, kids: [
+    { kind: "chap", title: "Витражные, ограждающие и инженерные системы", lines: 3, np: 0, kp: 38.20, open: true, kids: ["L12", "L13", "L17"] },
+  ] },
+];
+
+/* «Почему не с чем сравнить»: группы и причины (лишь непустые). */
+const GROUPS = [
+  { key: "waiting", title: "Ждёт разбора в каталоге", mover: "Сдвигает: администратор каталога", sum: 0.84, share: 13.9, n: 186, act: "queue",
+    reasons: [["no_variant", "вариант не определён", 0.52, 8.6, 118, "разобрать семью и вариант в очереди каталога"],
+              ["no_zone", "зона раздела не определена", 0.32, 5.3, 68, "решить зону раздела", "queue"]] },
+  { key: "catalog", title: "Каталог может поправить", mover: "Сдвигает: администратор каталога", sum: 1.52, share: 25.2, n: 248,
+    reasons: [["no_params", "нет аналога с этими параметрами", 1.07, 17.7, 171, "добавить значение параметра в каталог семьи или разобрать строку"],
+              ["composite", "нет аналога: в строке несколько значений параметра", 0.36, 6.0, 52, "разобрать сборную строку по значениям параметра"],
+              ["path_conflict", "нет аналога: параметры расходятся по разделам сметы", 0.09, 1.5, 25, "свести параметры по разделам сметы"]] },
+  { key: "contractor", title: "Вопрос подрядчику", mover: "Сдвигает: менеджер тендера", sum: 1.91, share: 31.7, n: 396, act: "comment",
+    reasons: [["lump_sum", "Похоже на комплект", 1.91, 31.7, 155, "спросить подрядчика ставку вместо комплекта"],
+              ["no_price", "в КП нет цены", 0, null, 241, "нет цены или количества — спросить подрядчика"]] },
+  { key: "no_analog", title: "Аналога честно нет", mover: "Никто сейчас: нужен новый договор", sum: 1.76, share: 29.2, n: 308,
+    reasons: [["no_family", "в договорах нет работ этой семьи", 1.12, 18.6, 196, "нужен новый договор"],
+              ["no_zone_match", "нет аналога в зоне строки", 0.41, 6.8, 71, "нужен новый договор"],
+              ["excluded", "Аналоги исключены вручную", 0.05, 0.8, 9, "аналоги исключены вручную — вернуть их можно в панели строки"],
+              ["none", "нет наших договоров для сравнения", 0.18, 3.0, 32, "нужен новый договор"]] },
+];
+
+/* =====================================================================
+   Состояние экрана
+   ===================================================================== */
+const STATES = [
+  ["normal", "обычное"], ["above", "фильтр «дороже»"], ["why", "почему не с чем сравнить"], ["sort", "сортировка"],
+  ["vatmenu", "меню НДС"], ["inflmenu", "меню приведения"], ["vatunknown", "база НДС неизвестна"], ["noarea", "₽/м² не посчитать"],
+  ["refusal", "отказ приведения"], ["progress", "каталог разбирает"], ["recalc", "пересчёт"],
+];
+/* Редкие состояния: отдельная группа служебной полосы. Третье поле — пояснение для макета (в продукт не входит). */
+const RARE = [
+  ["err404", "ошибка: этап не найден", "Экран не построен: этап или тендер не найден (HTTP 404)."],
+  ["errgen", "ошибка: общая", "Экран не построен: любая другая ошибка."],
+  ["errseries", "ошибка: ряд (404)", "Экран не построен: 404 при выбранном ряде — печатается сообщение сервера (текст сообщения в макете придуман)."],
+  ["refusal2", "отказ: нет даты ДС", "Код amendment_date_missing: кнопки «Заполнить недостающие годы» и фразы «Выбран ряд…» нет (текст сообщения сервера придуман). Первый вариант отказа — в основных состояниях."],
+  ["nobases", "нет баз НДС", "Ни у одного участника база НДС не известна: «Своя ставка» и «Единая» заперты, подсказка HINT_NO_BASES. Итогов у участника нет — как в «база НДС неизвестна»."],
+  ["nohist", "нет истории договоров", "В истории нет договоров этого вида работ: шкала только с КП, медианы и процента нет."],
+  ["nocls", "нет медианы класса", "Договоры есть, но не класса объекта: точки светлые, медианы и процента нет."],
+  ["below", "КП ниже медианы", "КП ниже медианы класса: процент со знаком минус. Сумма на весь объект — к нижней границе класса, её знак свой; здесь КП ниже и самого дешёвого договора класса, поэтому минус и у неё (в режиме «50» — −100,74 млн ₽)."],
+  ["between", "КП между границей и медианой", "КП ниже медианы, но дороже самого дешёвого договора класса: процент с минусом, сумма на весь объект — с плюсом. Включает режим «50»: в режиме «8» у класса один договор, граница и медиана совпадают."],
+  ["medzero", "медиана ≤ 0", "Медиана договоров класса не больше нуля (в макете договор класса поставлен в 0 ₽/м²): процента нет — крупно цена КП и объяснение; медиана числом и на шкале, сумма на весь объект к нижней границе — как обычно (спека §2.4)."],
+  ["eqmed", "КП = медиане класса", "КП совпало с медианой класса: «0,0 %» без знака и цвета, «КП на уровне медианы». Сумма на весь объект — к нижней границе, со своим знаком; в режиме «8» она тоже ноль."],
+  ["eqmin", "КП = самому дешёвому", "КП совпало с самым дешёвым договором страницы: в ранге «вровень с 1», а не «ниже всех»; на шкале — общая отметка точки и КП."],
+  ["nototals", "итогов участника нет", "Итогов нет (totals = null): плитки с прочерками, блок «Почему не с чем сравнить» не строится."],
+  ["noshare", "без долей: отрицательные", "Есть отрицательные суммы: полоса без долей, у частей и групп суммы со знаком, плашки «Доли не показываются…»."],
+  ["noshare2", "без долей: плитка ≤ 0", "Сумма плитки не положительна: у групп плашка про плитку, доли не показываются."],
+  ["flatlump", "список: комплект", "Плоский список причины «Похоже на комплект»: без семей, по убыванию суммы; внизу «Показать ещё» (в макете порог снижен до 6 строк)."],
+  ["flatnoprice", "список: нет цены", "Плоский список причины «в КП нет цены»."],
+  ["single", "один участник", "КП в этапе одно: переключателя участников нет."],
+  ["nofresh", "нет свежих расценок", "«КП выше самых свежих расценок» без датированных расценок: прочерк и пояснение."],
+];
+const ALL_STATES = STATES.concat(RARE);
+const S = {
+  state: "normal", filter: "all", noPriceMode: "show", userSorted: false, sort: { key: "to_ours", dir: "desc" },
+  menu: null, vatMode: "net", singleRate: null, adjust: true, series: 0,
+  baseUnknown: false, noPerSqm: null, refusal: false, progress: false, recalc: false,
+  reason: null, highlight: false, many: false, allOpen: false, openArts: new Set(["4"]), flipped: new Set(), famOpen: new Set(["f1", "v1"]),
+  admin: true, parOpen: new Set(["L3"]), hist: null, noTotals: false, noshare: null, noBases: false, single: false, nofresh: false, err: null,
+};
+
+function applyState(name) {
+  Object.assign(S, { state: name, filter: "all", noPriceMode: "show", userSorted: false, sort: { key: "to_ours", dir: "desc" },
+    menu: null, vatMode: "net", adjust: true, baseUnknown: false, noPerSqm: null, refusal: false, progress: false, recalc: false,
+    reason: null, highlight: false, flipped: new Set(), famOpen: new Set(["f1", "v1"]),
+    hist: null, noTotals: false, noshare: null, noBases: false, single: false, nofresh: false, err: null });
+  if (name === "above") S.filter = "above_lowest";
+  if (name === "why") { S.filter = "not_comparable"; S.reason = "no_params"; }
+  if (name === "sort") { S.userSorted = true; S.sort = { key: "kp", dir: "asc" }; }
+  if (name === "vatmenu") S.menu = "vat";
+  if (name === "inflmenu") S.menu = "infl";
+  // База НДС КП неизвестна: итогов нет (totals = null) — суммы прочерками, разбора причин нет, выгрузка заперта;
+  // история договоров видна в выбранном виде НДС; строки — со статусом из ответа (почти все «база НДС КП неизвестна»);
+  // вилка класса в статьях — только при единой ставке (спека §2.6).
+  if (name === "vatunknown") { S.baseUnknown = true; S.noTotals = true; S.noPerSqm = "unknown_vat_base"; }
+  if (name === "noarea") { S.noPerSqm = document.getElementById("reasonSel").value; S.filter = "not_comparable"; }
+  if (name === "refusal") S.refusal = "missing";
+  if (name === "refusal2") S.refusal = "date";
+  if (name === "progress") S.progress = true;
+  if (name === "recalc") S.recalc = true;
+  if (name === "err404") S.err = "404";
+  if (name === "errgen") S.err = "gen";
+  if (name === "errseries") S.err = "series";
+  if (name === "nobases") { S.baseUnknown = true; S.noTotals = true; S.noBases = true; S.menu = "vat"; S.noPerSqm = "unknown_vat_base"; }
+  if (name === "nohist") S.hist = "none";
+  if (name === "nocls") S.hist = "nocls";
+  if (name === "below") S.hist = "below";
+  if (name === "between") { S.hist = "between"; S.many = true; }
+  if (name === "medzero") S.hist = "medzero";
+  if (name === "eqmed") S.hist = "eqmed";
+  if (name === "eqmin") S.hist = "eqmin";
+  if (name === "nototals") { S.noTotals = true; S.noPerSqm = "no_estimate"; }
+  if (name === "noshare") { S.noshare = "neg"; S.filter = "not_comparable"; }
+  if (name === "noshare2") { S.noshare = "tile"; S.filter = "not_comparable"; }
+  if (name === "flatlump") { S.filter = "not_comparable"; S.reason = "lump_sum"; }
+  if (name === "flatnoprice") { S.filter = "not_comparable"; S.reason = "no_price"; }
+  if (name === "single") S.single = true;
+  if (name === "nofresh") { S.nofresh = true; S.filter = "above_freshest"; }
+  document.getElementById("svcReason").hidden = name !== "noarea";
+  const note = RARE.find((r) => r[0] === name);
+  const nEl = document.getElementById("svcNote"); nEl.textContent = note ? note[2] : ""; nEl.hidden = !note;
+  document.querySelectorAll("#svcStates button, #svcRare button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.state === name)));
+  render();
+}
+
+/* =====================================================================
+   Группы разбора «почему не с чем сравнить»: основа из данных страницы, поверх — состояние экрана.
+   ===================================================================== */
+const r2 = (x) => Math.round(x * 100) / 100;
+function groupsNow() {
+  const G = JSON.parse(JSON.stringify(GROUPS));
+  const gr = (k) => G.find((g) => g.key === k);
+  const set = (k, key, sum, n) => { const r = gr(k).reasons.find((x) => x[0] === key); r[2] = sum; r[4] = n; };
+  if (S.progress) {
+    set("waiting", "no_variant", 0.40, 90);
+    gr("waiting").reasons.unshift(["in_progress", "каталог ещё разбирает", 0.12, 0, 28, "дождаться разбора или открыть очередь"]);
+  }
+  if (S.noPerSqm === "no_area") {
+    set("catalog", "no_params", 0.72, 117); set("catalog", "composite", 0.24, 36); set("catalog", "path_conflict", 0.06, 17);
+    set("no_analog", "no_family", 0.57, 134); set("no_analog", "no_zone_match", 0.21, 36); set("no_analog", "excluded", 0.03, 6); set("no_analog", "none", 0.08, 35);
+    const at = G.findIndex((g) => g.key === "no_analog");
+    G.splice(at, 0, { key: "object", title: "Данные объекта", mover: "Сдвигает: заполнение карточки объекта", act: "fill",
+      reasons: [["no_area", "у объекта нет площади", 1.37, 0, 175, "заполнить площадь объекта"]] });
+  }
+  /* Причины «база НДС КП неизвестна» в разборе нет: такая строка бывает только у КП с неизвестной базой,
+     а у него итогов нет и разбор не строится (crud/our_price.py: _participant_view; OurPriceOfferPage.tsx). */
+  if (S.noshare === "neg") {
+    gr("no_analog").reasons = [
+      ["no_family", "в договорах нет работ этой семьи", -0.52, 0, 196, "нужен новый договор"],
+      ["no_zone_match", "нет аналога в зоне строки", 0.09, 0, 71, "нужен новый договор"],
+      ["excluded", "Аналоги исключены вручную", 0.02, 0, 9, "аналоги исключены вручную — вернуть их можно в панели строки"],
+      ["none", "нет наших договоров для сравнения", 0.04, 0, 32, "нужен новый договор"]];
+  }
+  if (S.noshare === "tile") {
+    gr("contractor").reasons = [["no_price", "в КП нет цены", 0, 0, 241, "нет цены или количества — спросить подрядчика"]];
+    gr("no_analog").reasons = [
+      ["no_family", "в договорах нет работ этой семьи", -2.40, 0, 267, "нужен новый договор"],
+      ["none", "нет наших договоров для сравнения", 0.04, 0, 41, "нужен новый договор"]];
+  }
+  G.forEach((g) => { g.sum = r2(g.reasons.reduce((a, r) => a + r[2], 0)); g.n = g.reasons.reduce((a, r) => a + r[4], 0); });
+  const tile = r2(G.reduce((a, g) => a + g.sum, 0));
+  G.forEach((g) => { g.share = tile > 0 ? g.sum / tile * 100 : null; g.reasons.forEach((r) => { r[3] = tile > 0 && r[2] !== 0 ? r[2] / tile * 100 : null; }); });
+  return G;
+}
+/* Режим долей (breakdownModel.ts: stripShareMode, groupShareMode): null — доли есть, иначе код плашки. */
+function shareModes() {
+  if (!S.noshare) return { strip: null, groups: null };
+  return { strip: "neg", groups: S.noshare === "tile" ? "tile" : "neg" };
+}
+const PLAQUE = { neg: "Доли не показываются: есть отрицательные суммы.", tile: "Доли не показываются: сумма плитки не положительна." };
+const GSHORT = { waiting: "ждёт разбора", catalog: "каталог", contractor: "подрядчик", object: "данные объекта", no_analog: "аналога нет" };
+/** Сумма со знаком в млрд ₽: режим без долей. */
+function ms(x) { return x === 0 ? "0" + NB + "₽" : (x > 0 ? "+" : "") + num(x, 2) + NB + "млрд" + NB + "₽"; }
+
+/* =====================================================================
+   Отрисовка
+   ===================================================================== */
+const ICON_CHEV = '<svg class="chev" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+const ICON_R = '<svg class="chev-r" viewBox="0 0 14 14" aria-hidden="true"><path d="M5 3.5 8.5 7 5 10.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
+const ICON_DOWN = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2v8M3 7l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+const ICON_UP = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 10V2M3 5l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+const ICON_LOCK = '<svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><rect x="3" y="6.5" width="8" height="6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 6.5V4.8a2 2 0 0 1 4 0v1.7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+const ICON_TRI = '<svg class="tri" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 15 14H1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.2v3.6M8 11.6v.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+
+const PER_SQM_REASON = {
+  no_area: "у объекта нет площади — ₽/м² не посчитать",
+  unknown_vat_base: "база НДС КП неизвестна — сравнение недоступно",
+  no_estimate: "КП не загружено",
+};
+const VAT_LABEL = { own: "Своя ставка", single: "Единая", net: "Без НДС" };
+
+function syncSvc() {
+  document.querySelectorAll("[data-many]").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.many === "1") === S.many)));
+  document.querySelectorAll("[data-admin]").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.admin === "1") === S.admin)));
+}
+/* Экран не построен (OurPriceOfferPage.tsx:106, ourPriceCopy.ts: errorLabel) */
+function errorScreen() {
+  const text = S.err === "404" ? "Этап или тендер не найден"
+    : S.err === "series" ? "Ряд индексов «Фактическая инфляция» не найден"
+    : "Не удалось построить экран «Против нашей цены»";
+  return '<div class="empty" role="alert"><h3>Экран не построен</h3><p>' + text + '</p><a class="btn" href="#" onclick="return false">К карточке тендера</a></div>';
+}
+/* Фокус переживает перерисовку: кнопка, которую нажали с клавиатуры, остаётся в фокусе
+   (в React узел и так сохраняется; в макете innerHTML пересоздаёт его). */
+const FOCUS_ATTRS = ["data-why", "data-filter", "data-art", "data-node", "data-sort", "data-more", "data-np", "data-reason", "data-fam", "data-cannot", "data-ask", "data-restore", "id"];
+function focusKey(el) {
+  if (!el || el === document.body || !document.getElementById("page").contains(el)) return null;
+  const a = FOCUS_ATTRS.find((k) => el.hasAttribute(k));
+  if (!a) return null;
+  const sel = a === "id" ? "#" + el.id : "[" + a + (el.getAttribute(a) ? '="' + el.getAttribute(a) + '"' : "") + "]";
+  return { sel, i: [...document.querySelectorAll(sel)].indexOf(el) };
+}
+function restoreFocus(k) {
+  if (!k) return;
+  const all = document.querySelectorAll(k.sel);
+  const el = all[Math.min(k.i, all.length - 1)];
+  if (el) el.focus({ preventScroll: true });
+}
+function render() {
+  const p = document.getElementById("page");
+  const fk = focusKey(document.activeElement);
+  if (S.err) { p.innerHTML = errorScreen(); syncSvc(); return; }
+  p.innerHTML = header() + prices() + alerts() +
+    '<div class="blocks" id="blocks" aria-busy="' + (S.recalc ? "true" : "false") + '">' +
+      '<div class="top">' + verdict() + composition() + '</div>' +
+      (S.filter === "not_comparable" && !S.noTotals ? '<div class="why-wrap' + (S.whyAnim === "open" ? " opening" : "") + '" id="whyWrap">' + whyBlock() + '</div>' : "") +
+      allContracts() + articlesSection() +
+      '<div class="recalc' + (S.recalc ? " on" : "") + '" role="status" aria-live="polite"><div class="chip"><span class="spinner" style="margin-top:0"></span>Пересчитываем цены…</div></div>' +
+    '</div>';
+  bind();
+  drawScale();
+  const at = document.getElementById("allToggle");
+  if (at) at.onclick = (e) => { e.stopPropagation(); S.allOpen = !S.allOpen; render(); };
+  syncSvc();
+  clampMenus();
+  restoreFocus(fk);
+}
+/* открытое меню не выходит за край экрана: сдвигается влево ровно настолько, насколько вылезло */
+function clampMenus() {
+  document.querySelectorAll(".menu.open").forEach((m) => {
+    m.style.left = "0";
+    const r = m.getBoundingClientRect(), over = r.right - (document.documentElement.clientWidth - 12);
+    if (over > 0) m.style.left = -Math.max(0, Math.min(over, r.left - 12)) + "px";
+  });
+}
+
+function header() {
+  const sw = D.participants.map((t) => t === D.contractor
+    ? '<button type="button" aria-current="true">' + t + '</button>'
+    : '<a href="#" onclick="return false">' + t + '</a>').join("");
+  const area = S.noPerSqm === "no_area" ? null : D.area;
+  const sub = ["Этап " + D.stage + ", " + D.heldOn, "объект " + D.object, area === null ? null : num(area) + NB + "м²", "класс " + D.rateClass].filter(Boolean).join(" · ");
+  const exp = S.baseUnknown
+    ? '<span class="note">база НДС КП неизвестна</span>' + (S.admin ? '<button type="button" class="btn btn-sm">Назначить базу НДС</button>' : "") + '<button type="button" class="btn btn-sm" disabled>Выгрузить КП с нашими расценками</button>'
+    : '<a class="btn btn-sm" href="#" onclick="return false">Выгрузить КП с нашими расценками</a>';
+  return '<div class="crumbs-row">' +
+      '<nav class="crumbs" aria-label="Путь"><a href="#">Тендеры</a><span class="sep">›</span><a href="#">' + D.tender + '</a><span class="sep">›</span><a href="#">этап ' + D.stage + ': все участники</a><span class="sep">›</span><span class="here" aria-current="page">' + D.contractor + '</span></nav>' +
+      (S.single ? "" : '<div class="switcher" data-testid="participant-switcher"><span>Участник:</span><div class="seg">' + sw + '</div></div>') +
+    '</div>' +
+    '<header class="head"><div><h1>КП ' + D.contractor + ' против нашей цены</h1><p class="sub">' + sub + '</p></div>' +
+      '<div class="export">' + exp + '</div></header>';
+}
+
+function prices() {
+  const vatText = S.vatMode === "net" ? "Без НДС" : S.vatMode === "own" ? "НДС: своя ставка" : "НДС: единая " + (S.singleRate || "ставка");
+  let inflPill, inflCaption;
+  if (S.refusal) {
+    inflPill = '<span class="k">Приведение</span> не выполнено';
+    inflCaption = "без приведения";
+  } else if (S.adjust) {
+    inflPill = 'Приведено к сентябрю 2026';
+    inflCaption = "Цены приведены к сентябрю 2026 по ряду «" + D.series[S.series] + "»; 2026 — прогноз; КП не приводится — он уже в ценах этапа";
+  } else {
+    inflPill = 'Номинал <span class="k">· без приведения</span>';
+    inflCaption = "без приведения";
+  }
+  const vatCap = S.vatMode === "net" ? "Цены без НДС" : S.vatMode === "own" ? "Цены с НДС 20 % — ставка КП" : "Цены с НДС " + (S.singleRate || "22 %") + " — единая ставка";
+  const ownLocked = S.baseUnknown || S.noBases;
+  const lockHint = S.noBases ? "Ни у одного участника база НДС не известна" : "База НДС КП неизвестна";
+  const vatMenu =
+    '<div class="menu' + (S.menu === "vat" ? " open" : "") + '" id="menuVat" role="dialog" aria-label="НДС">' +
+      '<div class="field"><span class="lbl">НДС</span><div class="seg" role="group" aria-label="Режим НДС">' +
+        ["own", "single", "net"].map((m) => {
+          const lock = (m === "own" && ownLocked) || (m === "single" && S.noBases);
+          const b = '<button type="button" data-vat="' + m + '" aria-pressed="' + (S.vatMode === m) + '"' + (lock ? " disabled" : "") + '>' + VAT_LABEL[m] + '</button>';
+          return lock ? '<span class="tip' + (S.noBases && m === "single" ? " pinned below" : "") + '">' + b + '<span class="tip-body" role="tooltip">' + lockHint + '</span></span>' : b;
+        }).join("") + '</div></div>' +
+      '<div class="field" style="margin-top:12px"><span class="lbl">Единая ставка</span>' +
+        '<span class="tip" style="width:max-content"><button type="button" class="select" style="width:120px"' + (S.vatMode !== "single" ? " disabled" : "") + '>' + (S.vatMode === "single" ? (S.singleRate || "22 %") : "ставка") + ICON_CHEV + '</button>' +
+        (S.vatMode !== "single" ? '<span class="tip-body" role="tooltip">Ставка выбирается в режиме «Единая»</span>' : "") + '</span>' +
+        (S.noBases ? "" : '<span class="hint">Ставки этапа: 20 %, 22 %.</span>') + '</div>' +
+    '</div>';
+  const inflMenu =
+    '<div class="menu' + (S.menu === "infl" ? " open" : "") + '" id="menuInfl" role="dialog" aria-label="Поправка на инфляцию" style="width:min(400px, calc(100vw - 24px))">' +
+      '<h3>Поправка на инфляцию</h3>' +
+      '<div class="field"><span class="lbl">Режим</span><div class="seg" role="group" aria-label="Режим приведения">' +
+        '<button type="button" data-adj="0" aria-pressed="' + (!S.adjust) + '">Номинал</button>' +
+        '<button type="button" data-adj="1" aria-pressed="' + S.adjust + '">Привести</button></div></div>' +
+      '<div class="field"><span class="lbl">Ряд индексов</span><button type="button" class="select" style="width:100%">' + D.series[S.series] + ICON_CHEV + '</button></div>' +
+      '<div class="field"><span class="lbl">В ценах</span>' +
+        '<span class="tip right' + (S.menu === "infl" && S.state === "inflmenu" ? " pinned" : "") + '" style="width:max-content"><span class="lock" tabindex="0" aria-disabled="true">' + ICON_LOCK + D.targetMonth + '</span>' +
+        '<span class="tip-body" role="tooltip">Цены приводятся к месяцу этапа</span></span></div>' +
+    '</div>';
+  const inflClass = S.refusal ? " refused" : S.adjust ? " adjusted" : "";
+  return '<div class="prices" role="region" aria-label="Параметры цен">' +
+      '<div class="pop-anchor"><button type="button" class="pill" id="pillVat" aria-haspopup="dialog" aria-expanded="' + (S.menu === "vat") + '">' + vatText + ICON_CHEV + '</button>' + vatMenu + '</div>' +
+      '<div class="pop-anchor"><button type="button" class="pill' + inflClass + '" id="pillInfl" aria-haspopup="dialog" aria-expanded="' + (S.menu === "infl") + '">' + inflPill + ICON_CHEV + '</button>' + inflMenu + '</div>' +
+      '<p class="caption" data-testid="prices-caption" title="' + vatCap + " · " + inflCaption + '"><b>' + vatCap + '</b> · ' + inflCaption + '</p>' +
+    '</div>';
+}
+
+function alerts() {
+  let h = "";
+  if (S.refusal) {
+    // InflationRefusalBanner.tsx: кнопка и фраза «Выбран ряд…» — только при missing_inflation_years; кнопка ещё и админу при известных годах.
+    const miss = S.refusal === "missing";
+    const sName = D.series[S.series];
+    const msg = miss ? "В ряду «" + sName + "» нет индексов за 2026 год." : "У договора МИРА № 14/2024 не указана дата ДС №1: индекс на неё не подобрать.";
+    const years = miss ? [2026] : [];
+    h += '<div class="alert warning" role="alert" data-testid="inflation-refusal">' + ICON_TRI +
+      '<div class="grow"><p>Приведение не выполнено. ' + msg + (miss ? ' Выбран ряд «' + sName + '».' : '') + '</p>' +
+      '<p class="small">Числа показаны номинально, без приведения.</p></div>' +
+      (miss && S.admin && years.length ? '<button type="button" class="btn btn-sm">Заполнить недостающие годы</button>' : '') + '</div>';
+  }
+  if (S.progress) h += '<div class="alert" data-testid="catalog-progress"><span class="spinner"></span><div class="grow">' +
+    '<p>Каталог ещё разбирает строки КП: разобрано 2' + NB + '096 из 2' + NB + '160 <span class="muted">· 41 стр. ждёт решения администратора</span></p>' +
+    '<div class="progress" role="progressbar" aria-label="Прогресс разбора каталога" aria-valuenow="97" aria-valuemin="0" aria-valuemax="100"><i style="width:97%"></i></div></div></div>';
+  return h;
+}
+
+/* история договоров: 8 настоящих из макета или 50 выдуманных для проверки масштаба */
+function history0() {
+  if (!S.many) return D.history.map((h, i) => ({ ...h, id: i })).sort((x, y) => x.v - y.v);
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const g = () => { let t = 0; for (let i = 0; i < 6; i++) t += rnd(); return t / 6 - 0.5; };
+  const classes = ["Жилые — бизнес", "Жилые — комфорт", "Офисы — класс A", "Офисы — класс B", "Офисы — Prime"];
+  const out = [104210.40, 111980.15, 118072.57, 121400.90, 129900.00, 140300.55].map((v, i) =>
+    ({ t: "Объект " + (i + 1) + " · " + (2022 + i % 5) + " · " + D.rateClass, v, cls: true }));
+  for (let i = 0; i < 44; i++) out.push({ t: "Объект " + (i + 7) + " · " + (2021 + i % 6) + " · " + classes[i % 5], v: 143000 + g() * 120000 + (i % 9 === 0 ? 40000 : 0) });
+  return out.map((h, i) => ({ ...h, id: i })).sort((x, y) => x.v - y.v);
+}
+function history() {
+  if (S.hist === "none") return [];
+  // КП без базы НДС при единой ставке: API отдаёт историю в этой ставке — карточка, шкала, таблица договоров
+  // и итоговая вилка статей берут одни и те же числа (спека §2.6)
+  const H = vatGone() && S.vatMode === "single" ? history0().map((h) => ({ ...h, v: h.v * vatK() })) : history0();
+  if (S.hist === "medzero") return H.map((h) => (h.cls ? { ...h, v: 0 } : h)).sort((x, y) => x.v - y.v);
+  return S.hist === "nocls" ? H.map((h) => ({ ...h, cls: false })) : H;
+}
+function plural(n, one, few, many) { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
+
+const ICON_WHY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h7M2.5 12h4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="11.5" r="2.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m13.7 13.2 1.4 1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+function whyCta(cat, askSum, objSum) {
+  const open = S.filter === "not_comparable";
+  const f = (x) => num(x, 2) + NB + 'млрд' + NB + '₽';
+  const parts = [f(cat) + ' может сдвинуть каталог', f(askSum) + ' — вопрос подрядчику'];
+  if (objSum) parts.push(f(objSum) + ' — данные объекта');
+  return '<button type="button" class="why-cta" data-why aria-expanded="' + open + '" aria-controls="whyWrap">' +
+      '<span class="ic">' + ICON_WHY + '</span>' +
+      '<span class="tx"><b>' + (open ? "Разбор по причинам открыт ниже" : "Разобрать по причинам") + '</b>' +
+        '<span>' + parts.join(", ") + '</span></span>' +
+      ICON_CHEV + '</button>';
+}
+
+/* Два ориентира карточки вывода — разные числа сервера (§5.1, §5.3 дизайна):
+   процент — к медиане договоров класса (`class_median_pct`; при чётном числе — среднее двух средних, как `_median`),
+   «на весь объект» — к нижней границе класса, т. е. к самому дешёвому договору класса (`total.whole`, `_whole`).
+   Знак и цвет у каждого числа свои. Расчёт здесь — только чтобы макет показывал правдоподобные числа. */
+function medianOf(H) {
+  const c = H.filter((h) => h.cls).map((h) => h.v).sort((a, b) => a - b);
+  if (!c.length) return null;
+  const m = c.length >> 1;
+  return c.length % 2 ? c[m] : (c[m - 1] + c[m]) / 2;
+}
+function clsMinOf(H) { const c = H.filter((h) => h.cls); return c.length ? Math.min(...c.map((h) => h.v)) : null; }
+/* КП на м²: обычное; «КП ниже медианы»; «КП между нижней границей и медианой»; «КП = медиане класса»; «КП = самому дешёвому договору страницы» */
+function kpSqm() {
+  if (S.hist === "below") return 103500.00;
+  if (S.hist === "between") return 115000.00;
+  if (S.hist === "eqmed") return medianOf(history());
+  if (S.hist === "eqmin") return Math.min(...history().map((h) => h.v));
+  return D.perSqm;
+}
+/** total.whole сервера, млн ₽: (КП − нижняя граница класса) × площадь; без договоров класса — null. */
+function wholeNow() { const lo = clsMinOf(history()); return lo === null ? null : (kpSqm() - lo) * D.area / 1e6; }
+/** Знак числа так, как оно будет напечатано: совпадение после округления — ноль, без знака и цвета. */
+function signShown(x, digits) { const r = Number(x.toFixed(digits)); return r > 0 ? 1 : r < 0 ? -1 : 0; }
+const TONE = { 1: "up", "-1": "down", 0: "" };
+
+function verdict() {
+  const no = S.noPerSqm;
+  const H = history();
+  const cls = H.filter((h) => h.cls);
+  const oneContract = cls.length === 1;
+  const med = medianOf(H);
+  const hasMed = med !== null;
+  const lo = clsMinOf(H);
+  const kp = kpSqm();
+  // процент — только к положительной медиане (pct_to_median): при медиане ≤ 0 сервер даёт class_median_pct = null (спека §2.4)
+  const hasPct = hasMed && med > 0;
+  const dp = hasPct ? (kp / med - 1) * 100 : null;
+  // Процент: знак и цвет — по напечатанному значению; «0,0 %» — нейтрально, «КП на уровне медианы».
+  const ps = dp === null ? 0 : signShown(dp, 1);
+  const main = no
+    ? '<div class="v-main"><span class="v-reason" data-testid="verdict-reason">' + PER_SQM_REASON[no].replace(/^./, (c) => c.toUpperCase()) + '</span></div>'
+    : !hasMed
+      ? '<div class="v-main"><span class="v-big mid num">' + num(kp) + '<span class="pct">₽/м²</span></span>' +
+          '<span class="v-word"><strong>КП на м² объекта</strong><span>' + (H.length === 0 ? "в истории нет договоров этого вида работ" : "у класса объекта нет договоров — медианы нет") + '</span></span></div>'
+    : !hasPct
+      ? '<div class="v-main"><span class="v-big mid num">' + num(kp) + '<span class="pct">₽/м²</span></span>' +
+          '<span class="v-word"><strong>КП на м² объекта</strong><span data-testid="verdict-no-pct">процент к медиане не считается: медиана наших договоров класса не больше нуля</span></span></div>'
+      : '<div class="v-main"><span class="v-big num ' + TONE[ps] + '">' + (ps > 0 ? "+" : ps < 0 ? "−" : "") + num(Math.abs(dp), 1) + '<span class="pct">%</span></span>' +
+          '<span class="v-word"><strong>' + (ps > 0 ? "КП дороже" : ps < 0 ? "КП ниже" : "КП на уровне медианы") + '</strong><span>к медиане наших договоров класса · ' + num(med) + NB + '₽/м²</span></span></div>';
+  // Сумма на весь объект — своё число сервера (total.whole), своя база, свой знак и цвет.
+  const wh = wholeNow();
+  const ws = wh === null ? 0 : signShown(wh, 2);
+  const whText = ws === 0 ? "0" + NB + "₽" : (ws > 0 ? "+" : "−") + (Math.abs(wh) >= 1000 ? num(Math.abs(wh) / 1000, 2) + NB + "млрд" : num(Math.abs(wh), 2) + NB + "млн") + NB + "₽";
+  const note = no
+    ? 'На весь объект — не посчитать, пока у КП нет цены за м². Наши договоры видны на шкале для ориентира.'
+    : !hasMed
+      ? 'К медиане класса не с чем сравнить — процент и сумма на весь объект не считаются.'
+      : (ws === 0
+          ? 'На весь объект КП вровень с нижней границей наших договоров класса' + (oneContract ? '' : ' — самым дешёвым из них, <span class="num">' + num(lo) + NB + '₽/м²</span>') + ': разница 0' + NB + '₽.'
+          : 'На весь объект это <b class="num ' + TONE[ws] + '">' + whText + '</b> к нижней границе наших договоров класса' + (oneContract ? '' : ' — самому дешёвому из них, <span class="num">' + num(lo) + NB + '₽/м²</span>') + '.') +
+        (oneContract ? ' В классе один договор — МИРА, 2025: и медиана, и нижняя граница — одна точка.' : '');
+  const pair = '<div class="v-pair">' +
+      '<div><span class="k">КП</span><span class="v num">' + (no ? "—" : num(kp) + '<small>₽/м²</small>') + '</span></div>' +
+      '<div class="ours"><span class="k">' + (oneContract ? "Наш договор класса" : "Наши договоры класса, медиана") + '</span><span class="v num">' + (hasMed ? num(med) + '<small>₽/м²</small>' : "—") + '</span></div>' +
+    '</div>';
+  // Ранг: строго дешевле КП, вровень (до копейки) и дороже — отдельно; ни одного «ниже всех» при равенстве.
+  const eq = (v) => Math.round(v * 100) === Math.round(kp * 100);
+  const nLess = no ? null : H.filter((h) => !eq(h.v) && h.v < kp).length;
+  const nEq = no ? null : H.filter((h) => eq(h.v)).length;
+  const N = H.length, ofN = ' наших ' + plural(N, "договора", "договоров", "договоров") + ' этого вида работ';
+  const rankText = N === 0 ? 'Наших договоров этого вида работ в истории нет'
+    : no ? 'Наших договоров этого вида работ: <b>' + N + '</b>'
+    : nEq > 0 ? 'КП ' + [nLess ? 'дороже <b>' + nLess + '</b>' : '', 'вровень с <b>' + nEq + '</b>', N - nLess - nEq ? 'дешевле <b>' + (N - nLess - nEq) + '</b>' : '']
+        .filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' и $1') + ' из ' + N + ofN
+    : nLess === 0 ? 'КП ниже <b>всех ' + N + '</b>' + ofN
+    : 'КП дороже <b>' + (nLess === N ? "всех " + N : nLess + " из " + N) + '</b>' + ofN;
+  return '<section class="surface verdict" aria-label="Вывод">' +
+      '<p class="lead">КП на м² объекта против наших договоров класса «' + D.rateClass + '»</p>' + main +
+      '<div>' + pair +
+        '<div style="margin-top:18px"><div class="v-scale-head"><span>Наши договоры этого вида работ, ₽ за м²</span>' +
+          '<span class="lg"><span><i class="cls"></i>класс объекта</span><span><i class="oth"></i>другие классы</span></span></div>' +
+        '<div class="v-scale" id="vScale" data-testid="per-sqm-strip" role="img" aria-label="Шкала цены за м²: КП среди наших договоров"></div>' +
+        '<div class="v-rank"><span>' + rankText + '</span>' +
+          (H.length ? '<button type="button" class="linkbtn" id="allToggle" aria-expanded="' + S.allOpen + '" aria-controls="allTab">Все договоры по цене за м²' + ICON_CHEV + '</button>' : "") + '</div></div>' +
+      '</div>' +
+      '<p class="v-note">' + note + '</p>' +
+    '</section>';
+}
+
+function drawScale() {
+  const box = document.getElementById("vScale");
+  if (!box) return;
+  const no = S.noPerSqm, H = history(), w = box.clientWidth;
+  const med = medianOf(H), cls = H.filter((h) => h.cls);
+  const kp = no ? null : kpSqm();
+  const vals = H.map((h) => h.v).concat(kp === null ? [] : [kp]);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi - lo < 1) { lo -= 25000; hi += 25000; }
+  const sp = hi - lo; lo -= sp * 0.04; hi += sp * 0.04;
+  const step = [10000, 20000, 25000, 50000, 100000].find((s) => (hi - lo) / s <= 5) || 100000;
+  const ticks = []; for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) ticks.push(t);
+  const x = (v) => 6 + (v - lo) / (hi - lo) * (w - 12);
+  const D0 = 10, gap = 2;
+  const placed = [];
+  for (const h of [...H].sort((a, b) => (b.cls - a.cls) || (a.v - b.v))) {
+    const px = x(h.v); let lv = 0;
+    while (placed.some((p) => p.lv === lv && Math.abs(p.px - px) < D0 + gap)) lv++;
+    placed.push({ ...h, px, lv });
+  }
+  const top = 44, maxLv = Math.max(0, ...placed.map((p) => p.lv));
+  const base = top + (maxLv + 1) * (D0 + gap) + 6, Ht = base + 20;
+  const kx = kp === null ? null : x(kp), mx = med === null ? null : x(med);
+  const kTone = kp === null || med === null ? "" : { 1: "", "-1": "down", 0: "eq" }[signShown((kp / med - 1) * 100, 1)];
+  const same = (v) => kp !== null && Math.round(v * 100) === Math.round(kp * 100);
+  const nSame = H.filter((h) => same(h.v)).length;
+  const close = kx !== null && mx !== null && Math.abs(kx - mx) < 200;
+  let away = kx !== null && mx !== null && mx < kx ? "left" : "right";
+  if (mx !== null) { if (away === "left" && mx < 200) away = "right"; if (away === "right" && w - mx < 200) away = "left"; }
+  const medY = close ? 26 : 4;
+  let g = ticks.map((t) => '<line class="gr" x1="' + x(t) + '" x2="' + x(t) + '" y1="' + (top - 6) + '" y2="' + base + '"/>' +
+    '<text class="tk" x="' + x(t) + '" y="' + (base + 15) + '" text-anchor="middle">' + (t / 1000) + NB + 'тыс</text>').join("");
+  g += '<line class="ax" x1="0" x2="' + w + '" y1="' + base + '" y2="' + base + '"/>';
+  if (mx !== null) g += '<line class="mdl" x1="' + mx + '" x2="' + mx + '" y1="' + (medY + 2) + '" y2="' + base + '"/>';
+  if (kx !== null) g += '<line class="kpl ' + kTone + '" x1="' + kx + '" x2="' + kx + '" y1="18" y2="' + base + '"/>';
+  g += placed.map((p) => { const cy = base - D0 / 2 - 3 - p.lv * (D0 + gap);
+    return '<circle class="dot ' + (p.cls ? "cls" : "oth") + (same(p.v) ? " eqkp" : "") + '" data-id="' + p.id + '" cx="' + p.px + '" cy="' + cy + '" r="' + D0 / 2 + '"/>' +
+      '<circle class="hit" data-id="' + p.id + '" cx="' + p.px + '" cy="' + cy + '" r="' + (D0 / 2 + 4) + '"/>'; }).join("");
+  const r0 = (v) => grp(String(Math.round(v)));
+  const clamp = (v, half) => Math.min(Math.max(v, half), w - half);
+  let fl = mx === null ? "" : '<span class="fl med" style="left:' + mx + 'px;top:' + medY + 'px;transform:' + (away === "left" ? "translateX(calc(-100% - 6px))" : "translateX(6px)") + '">' +
+    (cls.length === 1 ? "наш договор класса" : "медиана класса") + ' <span class="num">' + r0(med) + '</span></span>';
+  if (kx !== null) fl += '<span class="fl kp ' + kTone + '" style="left:' + clamp(kx, nSame ? 110 : 58) + 'px;top:0">Это КП <span class="num">' + r0(kp) + '</span>' +
+    (nSame ? ' · вровень с ' + nSame + ' ' + plural(nSame, "договором", "договорами", "договорами") : '') + '</span>';
+  box.style.height = Ht + "px";
+  box.innerHTML = '<svg width="' + w + '" height="' + Ht + '">' + g + '</svg>' + fl;
+  const tip = document.getElementById("ctip"), byId = new Map(H.map((h) => [String(h.id), h]));
+  box.querySelectorAll(".hit").forEach((el) => {
+    const dot = () => box.querySelector('.dot[data-id="' + el.dataset.id + '"]');
+    el.onmouseenter = () => { const h = byId.get(el.dataset.id); const [o, y, c] = h.t.split(" · ");
+      tip.innerHTML = '<b>' + esc(o) + ' · ' + y + '</b><br><span class="m">' + esc(c) + (h.cls ? " · класс объекта" : "") + '</span><br><span class="num">' + num(h.v) + NB + '₽/м²</span>';
+      tip.style.display = "block"; dot().classList.add("hl"); };
+    el.onmousemove = (e) => { tip.style.left = e.clientX + 14 + "px"; tip.style.top = e.clientY + 14 + "px"; };
+    el.onmouseleave = () => { tip.style.display = "none"; dot().classList.remove("hl"); };
+  });
+}
+
+function allContracts() {
+  if (!S.allOpen) return "";
+  const no = S.noPerSqm, H = history();
+  if (!H.length) return "";
+  const rows = [...H]; if (!no) rows.push({ me: true, v: kpSqm() }); rows.sort((a, b) => a.v - b.v);
+  const tr = rows.map((r) => {
+    if (r.me) { const m = medianOf(H); const t = m === null || m <= 0 ? "" : TONE[signShown((r.v / m - 1) * 100, 1)];
+      return '<tr class="me"><td>Это КП · ' + D.contractor + '</td><td>2026</td><td>' + D.rateClass + '</td><td class="r num ' + t + '">' + num(r.v) + '</td></tr>'; }
+    const [o, y, c] = r.t.split(" · ");
+    return '<tr data-id="' + r.id + '"><td><i class="sw ' + (r.cls ? "cls" : "oth") + '"></i>' + esc(o) + '</td><td>' + y + '</td><td>' + esc(c) + '</td><td class="r num">' + num(r.v) + '</td></tr>';
+  }).join("");
+  return '<section class="surface alltab" id="allTab" aria-label="Наши договоры по цене за м²">' +
+      '<div class="ah"><h2>Наши договоры по цене за м²</h2><span class="muted" style="font-size:12px">' + H.length + ' ' + plural(H.length, "договор", "договора", "договоров") + ' этого вида работ · КП на своём месте</span></div>' +
+      '<div class="sc"><table><thead><tr><th>Объект</th><th>Год</th><th>Класс</th><th class="r">₽/м²</th></tr></thead><tbody>' + tr + '</tbody></table></div>' +
+    '</section>';
+}
+
+function filterBtn(key, cls, inner) {
+  return '<button type="button" class="' + cls + ' fil" data-filter="' + key + '" aria-pressed="' + (S.filter === key) + '">' + inner + '</button>';
+}
+
+function composition() {
+  if (S.noTotals) return compositionEmpty();
+  const P = D.parts, F = D.filters;
+  const G = groupsNow(), M = shareModes();
+  const shares = !M.strip;
+  const KP = 25.14;
+  const cannotSub = G.filter((g) => g.key !== "contractor");
+  const ask = G.find((g) => g.key === "contractor");
+  const cannotSum = r2(cannotSub.reduce((a, g) => a + g.sum, 0)), cannotN = cannotSub.reduce((a, g) => a + g.n, 0);
+  const tile = r2(cannotSum + ask.sum), tileN = cannotN + ask.n;
+  const w = (x) => "width:" + x.toFixed(1) + "%";
+  const amt = (x) => shares ? mlrd(x) + NB + "₽" : ms(x);
+  const pc = (x) => pct(x / KP * 100) + " суммы КП · ";
+  const fN = (n) => grp(String(n)) + " стр.";
+  const strip = shares
+    ? '<div class="strip" role="img" aria-label="Доли частей суммы КП">' +
+        '<span class="c-compared" style="' + w(P.compared[1]) + '" title="Система сравнила"></span>' +
+        '<span class="c-units" style="' + w(P.units[1]) + '" title="Разные единицы"></span>' +
+        '<button type="button" class="cannot" style="' + w(cannotSum / KP * 100) + '" data-cannot aria-pressed="' + S.highlight + '" aria-label="Пока не умеет сравнить" title="Пока не умеет сравнить">' +
+          cannotSub.map((g) => '<i class="g-' + g.key + '" style="width:' + (g.sum / cannotSum * 100).toFixed(1) + '%" title="' + g.title + '"></i>').join("") + '</button>' +
+        '<button type="button" class="c-ask" style="' + w(ask.sum / KP * 100) + '" data-ask aria-label="Спросить подрядчика" title="Спросить подрядчика"></button>' +
+        '<span class="c-outside" style="' + w(P.outside[1]) + '" title="Доп. работы — вне строк разбора"></span>' +
+      '</div>'
+    : B.note("cat", "alert", "", PLAQUE[M.strip]);
+  const kid = (key) => {
+    let f = F[key];
+    if (key === "above_freshest" && S.nofresh) f = { ...f, sum: "—", n: 0, tone: "", cover: "у сравнимых строк нет датированных расценок" };
+    const meta = [f.n.toLocaleString("ru-RU").replace(/\s/g, NB) + " стр.", f.hint, f.cover].filter(Boolean).join(" · ");
+    const sum = shares || f.sum === "—" ? f.sum : f.sum;
+    return filterBtn(key, "kid", '<span class="t">' + f.label + '</span><span class="v num ' + (f.tone || "") + '">' + sum + '</span><span class="m">' + meta + '</span>');
+  };
+  const sub = (cls, title, amount, n, extra, attr) =>
+    '<button type="button" class="part sub" ' + attr + '><span class="sw ' + cls + '"></span><span class="t">' + title + '</span><span class="v num">' + amt(amount) + '</span>' +
+    '<span class="m">' + (shares ? pc(amount) : "") + fN(n) + (extra ? " " + extra : "") + '</span></button>';
+  const capt = '<span class="ter">= ' + cannotSub.map((g) => '<span class="sw g-' + g.key + '" style="width:8px;height:8px;vertical-align:0"></span> ' + GSHORT[g.key]).join(" + ") + '</span>';
+  const m1 = (shares ? pc(P.compared[0]) : "") + "840 стр. Из них против наших расценок:";
+  const mUnits = (shares ? pc(P.units[0]) : "") + "182 стр. · " + F.unit_mismatch.hint;
+  const mTile = (shares ? pc(tile) : "") + fN(tileN) + " · " + F.not_comparable.hint;
+  const moveCat = r2(G.filter((g) => g.key === "waiting" || g.key === "catalog").reduce((a, g) => a + g.sum, 0));
+  const obj = G.find((g) => g.key === "object");
+  return '<section class="surface compo" aria-label="Из чего состоит КП">' +
+      '<div class="compo-head"><h2>Из чего состоит КП</h2><span class="num">Сумма КП 25,14' + NB + 'млрд' + NB + '₽ · 2' + NB + '160 стр.</span></div>' +
+      strip +
+      '<div class="parts">' +
+        '<div class="part"><span class="sw c-compared"></span><span class="t">Система сравнила</span><span class="v num">' + amt(P.compared[0]) + '</span>' +
+          '<span class="m">' + m1 + '</span></div>' +
+        '<div class="kids">' + kid("above_lowest") + kid("above_freshest") + kid("below_lowest") + '</div>' +
+        filterBtn("unit_mismatch", "part", '<span class="sw c-units"></span><span class="t">' + F.unit_mismatch.label + '</span><span class="v num">' + amt(P.units[0]) + '</span><span class="m">' + mUnits + '</span>') +
+        filterBtn("not_comparable", "part", '<span class="sw" style="background:var(--text-muted)"></span><span class="t">' + F.not_comparable.label + '</span><span class="v num">' + amt(tile) + '</span><span class="m">' + mTile + '</span>') +
+        '<div class="kids">' +
+          sub("", "Пока не умеет сравнить", cannotSum, cannotN, capt, 'data-cannot aria-pressed="' + S.highlight + '"').replace('<span class="sw "></span>', '<span class="sw" style="background:linear-gradient(90deg,var(--catalog-wait) 0 33%,var(--warning) 33% 66%,var(--text-muted) 66%)"></span>') +
+          sub("c-ask", "Спросить подрядчика", ask.sum, ask.n, "", 'data-ask') +
+        '</div>' + whyCta(moveCat, ask.sum, obj ? obj.sum : null) +
+        '<div class="part"><span class="sw c-outside"></span><span class="t">Доп. работы — вне строк разбора</span><span class="v num">' + amt(P.outside[0]) + '</span><span class="m">' + (shares ? pct(P.outside[1]) + " суммы КП" : "") + '</span></div>' +
+      '</div>' +
+    '</section>';
+}
+
+/* Итогов участника нет: плитки с прочерками, полосы и разбора по причинам нет (OfferTiles.tsx:58, OurPriceOfferPage.tsx:263). */
+function compositionEmpty() {
+  const F = D.filters, D0 = "—";
+  const row = (cls, label, sw) => '<div class="' + cls + '"><span class="t">' + label + '</span><span class="v num">' + D0 + '</span><span class="m">0 стр.</span></div>';
+  const kid = (key) => '<div class="kid"><span class="t">' + F[key].label + '</span><span class="v num">' + D0 + '</span><span class="m">' + ["0 стр.", F[key].hint].filter(Boolean).join(" · ") + '</span></div>';
+  return '<section class="surface compo" aria-label="Из чего состоит КП">' +
+      '<div class="compo-head"><h2>Из чего состоит КП</h2><span class="num">Сумма КП —</span></div>' +
+      '<div class="parts">' +
+        '<div class="part"><span class="sw c-compared"></span><span class="t">Система сравнила</span><span class="v num">' + D0 + '</span><span class="m">Из них против наших расценок:</span></div>' +
+        '<div class="kids">' + kid("above_lowest") + kid("above_freshest") + kid("below_lowest") + '</div>' +
+        '<div class="part"><span class="sw c-units"></span><span class="t">' + F.unit_mismatch.label + '</span><span class="v num">' + D0 + '</span><span class="m">0 стр. · ' + F.unit_mismatch.hint + '</span></div>' +
+        (vatGone()
+          // База НДС неизвестна: строки есть и все «не с чем сравнить» — плитка остаётся фильтром, сумма прочерком.
+          ? filterBtn("not_comparable", "part", '<span class="sw" style="background:var(--text-muted)"></span><span class="t">' + F.not_comparable.label + '</span><span class="v num">' + D0 + '</span><span class="m">' + grp(String(D.linesTotal)) + ' стр. · база НДС КП неизвестна — сравнение недоступно</span>')
+          : '<div class="part"><span class="sw" style="background:var(--text-muted)"></span><span class="t">' + F.not_comparable.label + '</span><span class="v num">' + D0 + '</span><span class="m">0 стр. · ' + F.not_comparable.hint + '</span></div>') +
+      '</div>' +
+    '</section>';
+}
+
+function ranking() {
+  const max = 215000;
+  const no = S.noPerSqm;
+  const pos = (v) => (v / max * 100).toFixed(2) + "%";
+  const clsVals = D.history.filter((h) => h.cls).map((h) => h.v);
+  const marks = clsVals.map((v) => '<span class="mark" style="left:' + pos(v) + '"></span>').join("");
+  const rows = [];
+  const all = D.history.map((h) => ({ ...h }));
+  const me = { me: true, v: no ? null : D.perSqm };
+  // КП встаёт на своё место по ₽/м²; без цены — последней строкой, с причиной.
+  let placed = false;
+  all.forEach((h) => {
+    if (!placed && me.v !== null && h.v > me.v) { rows.push(me); placed = true; }
+    rows.push(h);
+  });
+  if (!placed) rows.push(me);
+  const html = rows.map((r) => {
+    if (r.me) {
+      return '<div class="rrow me" data-testid="strip-me"><span class="lab">Это КП · ' + D.contractor + '</span>' +
+        '<div class="track">' + (r.v === null ? '<span class="reason" data-testid="strip-me-reason">Это КП: ' + PER_SQM_REASON[no] + '</span>' : '<span class="bar" style="width:' + pos(r.v) + '"></span>') + marks + '</div>' +
+        '<span class="val num ' + (r.v === null ? "" : "up") + '">' + (r.v === null ? "—" : num(r.v)) + '</span></div>';
+    }
+    return '<div class="rrow' + (r.cls ? " cls" : "") + '"><span class="lab" title="' + r.t + '">' + r.t + '</span>' +
+      '<div class="track"><span class="bar" style="width:' + pos(r.v) + '"></span>' + (r.cls ? "" : marks) + '</div><span class="val num">' + num(r.v) + '</span></div>';
+  }).join("");
+  return '<section class="surface rank" data-testid="per-sqm-strip" aria-label="Цена на м² объекта против наших договоров">' +
+      '<div class="rank-head"><h2>Цена на м² объекта против наших договоров, ₽</h2>' +
+        '<div class="legend"><span><i class="sw c-compared"></i>договоры класса объекта</span><span><i class="sw" style="background:var(--text-muted)"></i>другие классы</span>' +
+        '<span><i class="sw up-bg"></i>это КП</span><span><i class="dash"></i>наш договор класса</span></div></div>' +
+      '<div class="rows">' + html + '</div>' +
+    '</section>';
+}
+
+/* ---------- статьи ---------- */
+function articlesSection() {
+  const F = D.filters;
+  const tab = (key, label, n, tone) => '<button type="button" data-filter="' + key + '" aria-pressed="' + (S.filter === key) + '"><span class="' + (tone ? "tone-" + tone : "") + '">' + label + '</span><span class="n num">' + grp(String(n)) + '</span></button>';
+  const tabs = '<div class="tabs" role="group" aria-label="Фильтр строк">' +
+    tab("all", "Все строки", D.linesTotal) +
+    Object.entries(F).map(([k, f]) => tab(k, f.label, vatGone() ? (k === "not_comparable" ? D.linesTotal : 0) : k === "above_freshest" && S.nofresh ? 0 : f.n, f.tone)).join("") + '</div>';
+  const modes = { show: "показывать", hide: "скрыть", only: "только они" };
+  const np = '<span>Строки без цены в КП · <b class="num">' + D.noPrice + '</b>:</span>' +
+    '<div class="seg" role="group" aria-label="Строки без цены в КП">' + Object.entries(modes).map(([k, t]) => '<button type="button" data-np="' + k + '" aria-pressed="' + (S.noPriceMode === k) + '">' + t + '</button>').join("") + '</div>' +
+    '<span class="muted" style="font-size:12px">цена 0 или пусто — «цены нет»</span>';
+  return '<section style="display:flex;flex-direction:column;gap:12px" aria-label="Статьи">' +
+      '<div class="arts-head"><h2>Статьи: где дороже и где ниже</h2></div>' +
+      tabs +
+      '<div class="toolbar">' + np + '<span class="sp"></span><span class="muted" style="font-size:12px"><span class="warn-text">⚠</span> — строки в разных единицах</span></div>' +
+      (S.filter === "not_comparable" && !S.noTotals ? '<div class="why-back"><span>Строки ниже — только «не с чем сравнить». Разбор по причинам — над статьями.</span><button type="button" class="linkbtn" data-why-up>Показать разбор ↑</button></div>' : "") +
+      '<div class="surface tablebox">' + articlesTable() + '</div>' +
+    '</section>';
+}
+
+function articlesTable() {
+  const no = S.noPerSqm;
+  const scale = 930.27;
+  const bars = (a, b) => '<div class="twobar" aria-hidden="true"><div class="half l">' + (b ? '<i class="down-bg" style="width:' + (Math.abs(b) / scale * 100).toFixed(1) + '%"></i>' : "") + '</div><span class="axis"></span><div class="half">' + (a ? '<i class="up-bg" style="width:' + (a / scale * 100).toFixed(1) + '%"></i>' : "") + '</div></div>';
+  const fork = (mn, mx) => mn === null ? "—" : mn === mx ? num(mn) : num(mn) + " – " + num(mx);
+  const T = D.totals, nt = S.noTotals, W = wholeNow();
+  // вилка класса — из той же истории, что карточка вывода: нижняя граница здесь = база суммы «на весь объект»
+  const clsV = history().filter((x) => x.cls).map((x) => x.v);
+  const clsLo = clsV.length ? Math.min(...clsV) : null, clsHi = clsV.length ? Math.max(...clsV) : null;
+  let h = '<table class="arts"><thead><tr>' +
+    '<th style="width:26%">Статья</th><th class="r">КП, ₽/м²</th><th class="r">Наши договоры класса, ₽/м²</th><th class="r">Статья целиком</th>' +
+    '<th>По строкам: ← ниже · дороже →</th><th class="r">Дороже расценки</th><th class="r">Ниже платили</th><th class="r">Не с чем / разные ед.</th></tr></thead><tbody>';
+  h += '<tr class="total" data-testid="article-total"><td>Итого на м² объекта</td><td class="r num">' + (no ? "—" : num(kpSqm())) + '</td><td class="r num">' + (vatGone() && S.vatMode !== "single" ? "—" : fork(clsLo, clsHi)) + '</td>' +
+    '<td class="r num ' + (no || W === null ? "" : TONE[signShown(W, 2)]) + '">' + (no || W === null ? "—" : signShown(W, 2) === 0 ? "0" : smln(W)) + '</td><td></td>' +
+    '<td class="r num up">' + (nt ? "—" : smln(T.above)) + '</td><td class="r num down">' + (nt ? "—" : smln(T.below)) + '</td><td class="r num">' + (nt ? "—" : mln(T.none) + '<span class="warnc">⚠ ' + T.mismatch + '</span>') + '</td></tr>';
+  D.articles.forEach((a) => {
+    let [code, title, kp, mn, mx, whole, above, below, none, warn] = a;
+    if (nt) { whole = above = below = none = null; warn = 0; }
+    // КП без базы НДС: вилка класса приходит только при единой ставке (её нетто от базы КП не зависит, спека §2.6)
+    if (vatGone() && S.vatMode !== "single") mn = mx = null;
+    if (vatGone() && S.vatMode === "single" && mn !== null) { mn *= vatK(); mx *= vatK(); }
+    const key = code || "unallocated";
+    const open = (!nt || vatGone()) && (S.noPriceMode === "only" || S.openArts.has(key));
+    const wtone = whole === null ? "" : whole > 0 ? "up" : "down";
+    h += '<tr class="art' + (open ? " open" : "") + '"><td><button type="button" class="arttog" data-art="' + key + '" aria-expanded="' + open + '">' + ICON_R +
+        '<span>' + (code ? '<span class="code">' + code + '</span> ' : "") + title + '</span></button></td>' +
+      '<td class="r num">' + (no ? "—" : num(kp)) + '</td><td class="r num muted">' + fork(mn, mx) + '</td>' +
+      '<td class="r num ' + (no ? "" : wtone) + '">' + (no || whole === null ? "—" : smln(whole)) + '</td>' +
+      '<td>' + (above === null ? "" : bars(above, below)) + '</td>' +
+      '<td class="r num up">' + (above === null ? "—" : smln(above)) + '</td>' +
+      '<td class="r num down">' + (below === null ? "—" : smln(below)) + '</td>' +
+      '<td class="r num">' + (none === null ? "—" : none === 0 ? "0" : mln(none)) + (warn ? '<span class="warnc">⚠ ' + warn + '</span>' : "") + '</td></tr>';
+    if (open) {
+      h += '<tr class="nest"><td colspan="8"><div class="nest-in">' +
+        (key === "4" ? linesBlock(title) : '<p class="svc-empty">В макете строки нарисованы только у статьи «4 Конструктивные решения».</p>') + '</div></td></tr>';
+    }
+  });
+  return h + '</tbody></table>';
+}
+
+/* ---------- строки статьи ---------- */
+/** База НДС КП неизвестна: итогов нет, все строки — «не с чем сравнить» (вопрос подрядчику). */
+function vatGone() { return S.baseUnknown && S.noTotals; }
+/* КП без базы: история и вилки класса — в единой ставке показа (нетто × (1 + ставка)); в макете только здесь,
+   остальные состояния — без НДС */
+function vatK() { return 1 + parseFloat(S.singleRate || "22") / 100; }
+function lineVisible(l) {
+  if (vatGone()) l = { ...l, f: ["not_comparable"] };
+  if (l.only === "noarea" && S.noPerSqm !== "no_area") return false;
+  if (l.only === "vatunknown" && !S.baseUnknown) return false;
+  if (l.only === "progress" && !S.progress && !vatGone()) return false;   // в КП без базы НДС строка в разборе каталога тоже есть
+  if (S.nofresh && S.filter === "above_freshest") return false;
+  if (S.filter !== "all" && !l.f.includes(S.filter)) return false;
+  if (S.noPriceMode === "hide" && l.noprice) return false;
+  if (S.noPriceMode === "only" && !l.noprice) return false;
+  return true;
+}
+function nodeVisible(n) {
+  if (typeof n === "string") return lineVisible(L[n]);
+  if (n.kids) return n.kids.some(nodeVisible);
+  const has = vatGone() ? ["not_comparable", "noprice"] : n.has || [];
+  if (S.noPriceMode === "only") return has.includes("noprice") && (S.filter === "all" || has.includes(S.filter));
+  return S.filter === "all" || has.includes(S.filter);
+}
+const COLS = [
+  ["work", "Работа в КП · вариант", false, "34%"], ["unit", "Ед.", false, "56px"], ["quantity", "Объём", true, "92px"], ["kp", "Цена КП", true, "116px"],
+  ["fork", "Наши договоры: вилка, ₽", false, "190px"], ["ours", "Самая низкая", true, "130px"], ["to_ours", "К самой низкой", true, "220px"],
+];
+function linesBlock(articleTitle) {
+  const head = '<thead><tr>' + COLS.map(([k, t, r, w]) => {
+    const on = S.sort.key === k;
+    const icon = on ? (S.sort.dir === "asc" ? ICON_UP : ICON_DOWN) : "";
+    return '<th class="' + (r ? "r" : "") + '" style="width:' + w + '" aria-sort="' + (on ? (S.sort.dir === "asc" ? "ascending" : "descending") : "none") + '">' +
+      '<button type="button" class="sorth' + (on ? " on" : "") + '" data-sort="' + k + '">' + t + icon + '</button></th>';
+  }).join("") + '</tr></thead>';
+  const diffScale = 8728680;
+  let rows = "";
+  if (S.userSorted) {
+    const paths = {};
+    const walk = (nodes, trail) => nodes.forEach((n) => typeof n === "string" ? (paths[n] = trail.join(" › ")) : n.kids && walk(n.kids, trail.concat(n.title)));
+    walk(TREE, [articleTitle]);
+    const list = Object.values(L).filter(lineVisible).sort((a, b) => {
+      const va = sortVal(a), vb = sortVal(b);
+      if (va === null && vb === null) return 0; if (va === null) return 1; if (vb === null) return -1;
+      const r = typeof va === "string" ? va.localeCompare(vb, "ru") : va - vb;
+      return S.sort.dir === "asc" ? r : -r;
+    });
+    rows = list.map((l) => lineRow(l, 0, paths[l.id], diffScale)).join("");
+    return '<div class="restore"><button type="button" class="btn btn-ghost btn-sm" data-restore>Вернуть дерево</button><span>Строки идут плоским списком по колонке «' + COLS.find((c) => c[0] === S.sort.key)[1] + '»; под названием — путь в статье.</span></div>' +
+      '<table class="lines">' + head + '<tbody>' + rows + '</tbody></table>';
+  }
+  const walk = (nodes, depth, pkey) => nodes.forEach((n, i) => {
+    if (typeof n === "string") {
+      if (lineVisible(L[n])) rows += lineRow(L[n], depth, null, diffScale);
+      return;
+    }
+    if (!nodeVisible(n)) return;
+    const key = pkey + "/" + i;
+    const open = n.open !== S.flipped.has(key);
+    const pad = (depth * 18 + 10) + "px";
+    rows += '<tr class="grp"><td colspan="7" style="padding-left:' + pad + '"><button type="button" class="gt" data-node="' + key + '" aria-expanded="' + open + '">' + ICON_R +
+      (n.kind === "chap" ? '<span class="inest">в смете</span>' : '<span class="code">' + n.code + '</span>') + '<span>' + n.title + '</span></button>' +
+      '<span class="meta">' + (n.np ? '<span class="np">' + n.np + ' без цены</span>' : "") + rowsLabel(n.lines) + ' · <span class="num">КП ' + (vatGone() ? "—" : mln(n.kp) + NB + '₽') + '</span></span></td></tr>';
+    if (open && n.kids) walk(n.kids, depth + 1, key);
+  });
+  walk(TREE, 0, "");
+  if (!rows) rows = '<tr><td colspan="7" class="muted">В этой статье строк под фильтр нет.</td></tr>';
+  return '<table class="lines">' + head + '<tbody>' + rows + '</tbody></table>';
+}
+function rowsLabel(n) { const a = n % 10, b = n % 100; return n + " " + (a === 1 && b !== 11 ? "строка" : a >= 2 && a <= 4 && (b < 10 || b >= 20) ? "строки" : "строк"); }
+function sortVal(l) {
+  switch (S.sort.key) {
+    case "work": return l.title; case "unit": return l.unit; case "quantity": return l.qty; case "kp": return l.kp;
+    case "fork": return l.fork ? l.fork[0] : null; case "ours": return l.low; case "to_ours": return l.diff === null ? null : Math.abs(l.diff);
+  }
+}
+const refc = (c, t) => '<span class="b-ref" style="--c:' + c + '">' + t + '</span>';
+function lineRow(l, depth, path, scale) {
+  // База НДС КП неизвестна (спека §2.6). Статус и цена — разные вещи: цены КП нет ни у одной строки (нетто без базы
+  // не посчитать), а статус — свой у каждой: «каталог ещё разбирает» ядро проверяет раньше НДС, остальные —
+  // «база НДС КП неизвестна». Вилки, расценки и разницы нет ни у кого.
+  if (vatGone()) {
+    const inProgress = l.st === "каталог ещё разбирает";
+    l = { ...l, kp: null, fork: null, rung: null, low: null, diff: null, target: null, agreed: null, allCls: false, manual: null, muted: false, pos: null, lump: null,
+      ...(inProgress ? {} : { waiting: false, st: "база НДС КП неизвестна", tag: ["con", "bubble", "база НДС КП неизвестна"] }) };
+  }
+  const pad = depth ? "padding-left:" + (depth * 18 + 10) + "px" : "";
+  const open = S.parOpen.has(l.id);
+  const plist = l.params.concat(open && l.extra ? l.extra : []);
+  const params = (l.family ? B.fam(l.family) : "") +
+    (plist.length ? '<div class="b-params">' + plist.map(([n, v, w, note]) => '<div><span class="k">' + n + ':</span> <span class="pv' + (w ? " w" : "") + '">' + v + '</span>' + (note ? ' <span class="pn">' + note + '</span>' : "") + '</div>').join("") + '</div>' : "") +
+    (l.more ? '<button type="button" class="more" data-more="' + l.id + '" aria-expanded="' + open + '">' + (open ? "свернуть" : "подробнее · ещё " + l.more) + '</button>' : "");
+  const fork = l.fork ? (l.fork[0] === l.fork[1] ? num(l.fork[0]) : num(l.fork[0]) + " – " + num(l.fork[1])) : "—";
+  const forkUnit = l.forkUnit || (l.sys && l.fork ? "₽/м²" : null);
+  const manual = !l.manual ? [] : l.manual === "ручная" ? [B.src("pencil", "ручная")] : [B.tag("cat", "alert", l.manual)];
+  const rungTags = (l.rung ? l.rung.split(" · ").map((t) => B.ctx(t === "все кл." ? "все классы" : t)) : []).concat(manual);
+  const rung = rungTags.length ? '<div class="b-row rungs">' + rungTags.join("") + '</div>' : "";
+  let diff = "—", bar = "";
+  if (l.diff !== null) {
+    diff = srub(l.diff);
+    const wd = Math.max(2, Math.min(100, Math.abs(l.diff) / scale * 100)) / 2;
+    bar = l.muted ? "" : '<span class="minibar" aria-hidden="true"><span class="ax"></span><i class="' + (l.diff > 0 ? "up-bg" : "down-bg") + '" style="' + (l.diff > 0 ? "left:50%" : "right:50%") + ';width:' + wd.toFixed(1) + '%"></i></span>';
+  }
+  const tone = l.muted ? "dimmed" : l.diff === null ? "" : l.diff > 0 ? "up" : "down";
+  const TREF = { "самая свежая": "freshest", "самая низкая": "lowest", "с этим подрядчиком": "contractor" };
+  let state;
+  if (l.tag) state = B.tag(l.tag[0], l.tag[1], l.tag[2]);
+  else if (l.pos || /вилке/.test(l.st)) state = B.pos(B.posKey(l.st));
+  else if (l.waiting) state = B.tag("wait", "clock", l.st, S.admin);   // ссылка на решение — только у админа (LineStateText)
+  else if (l.noprice) state = B.tag("con", "bubble", l.st);
+  else if (l.lump) state = B.tag("con", "bubble", l.st) + '<span class="b-cap">' + l.lump.replace(/(\d[\d\s ]*раз)/, "<b>$1</b>") + '</span>';
+  else if (/единицы/.test(l.st)) state = B.tag("none", "units", l.st + ": " + l.unit + " против " + (l.forkUnit || "").replace("₽/", ""));
+  else if (/нет аналога/.test(l.st)) state = B.tag("cat", "sliders", l.st);
+  else state = B.tag("none", "none", l.st);
+  const tname = l.target ? l.target.replace("цель: ", "") : null;
+  const tgt = !l.target ? "" : TREF[tname] ? B.ref(TREF[tname], l.target)
+    : refc(tname === "аналог" ? "var(--text-primary)" : "var(--text-muted)", l.target);
+  const lowMeta = [tgt, l.allCls ? B.ctx("все классы") : "", l.agreed ? '<span class="small">договорились ' + num(l.agreed) + '</span>' : ""].filter(Boolean);
+  const unitSub = (u) => '<span class="small" style="display:block">' + u + '</span>';
+  return '<tr class="ln' + (l.noprice ? " noprice" : "") + (l.sel ? " sel" : "") + '" data-line="' + l.id + '" data-no-price="' + (l.noprice ? "true" : "") + '">' +
+    '<td style="' + pad + '"><a class="ttl" href="panel.html" title="' + esc(l.title) + '">' + l.title + '</a>' + (path ? '<span class="path">' + path + '</span>' : "") + '<div class="params">' + params + '</div></td>' +
+    '<td>' + l.unit + '</td>' +
+    '<td class="r num">' + num(l.qty, l.qty % 1 ? 2 : 0) + '</td>' +
+    '<td class="r num">' + (l.kp === null ? "—" : num(l.kp) + unitSub(l.sys ? "₽/м²" : "₽/" + l.unit)) + '</td>' +
+    '<td><span class="num">' + fork + '</span>' + (forkUnit ? unitSub(forkUnit) : "") + rung + '</td>' +
+    '<td class="r"><span class="num">' + (l.low === null ? "—" : num(l.low)) + '</span>' + (l.sys && l.low !== null ? unitSub("₽/м²") : "") +
+      (lowMeta.length ? '<div class="lowmeta">' + lowMeta.join("") + '</div>' : "") + '</td>' +
+    '<td class="r"><div class="diffrow">' + bar + '<span class="num ' + tone + '" style="font-weight:600">' + diff + '</span></div>' +
+      '<div class="stwrap">' + state + '</div>' +
+      (l.sel ? '<a class="selnote link" href="panel.html">открыта в панели</a>' : "") + '</td></tr>';
+}
+
+/* ---------- почему не с чем сравнить ---------- */
+/* Строки плоских списков причин (у «комплекта», «нет цены»): без семей, по убыванию суммы. */
+const FLAT_ROWS = {
+  lump_sum: [
+    ["Монолитные работы подземной части (комплекс)", "компл", "1", "182" + NB + "450" + NB + "000,00"],
+    ["Устройство кровли, комплекс работ по корпусам 1–5", "компл", "1", "41" + NB + "120" + NB + "000,00"],
+    ["Благоустройство территории — всё по смете", "компл", "1", "36" + NB + "870" + NB + "500,00"],
+    ["Фасад: система НФС, комплекс", "компл", "1", "27" + NB + "300" + NB + "000,00"],
+    ["Пожаротушение корпуса 3 (комплекс)", "компл", "1", "18" + NB + "940" + NB + "250,00"],
+    ["Электроснабжение: монтаж и пусконаладка", "компл", "1", "12" + NB + "765" + NB + "000,00"],
+  ],
+  no_price: [
+    ["Капители колонн К-1…К-6 B40 W8", "м³", "44,1", "—"],
+    ["Стены лифтовых шахт B40 W8", "м³", "210", "—"],
+    ["Площадка под КПП: основание", "м²", "—", "—"],
+    ["Ограждение лестничных маршей", "м", "412", "—"],
+    ["Герметизация деформационных швов", "м", "—", "—"],
+    ["Вывоз строительного мусора", "т", "86", "—"],
+  ],
+};
+
+function whyBlock() {
+  const G = groupsNow(), M = shareModes(), shares = !M.groups;
+  const tile = r2(G.reduce((a, g) => a + g.sum, 0)), tileN = G.reduce((a, g) => a + g.n, 0);
+  const sum = (x) => x === 0 ? "0" + NB + "₽" : shares ? mlrd(x) + NB + "₽" : ms(x);
+  const queueBtn = (extra) => S.admin ? '<a class="btn btn-xs" href="#" style="' + extra + '">Открыть в очереди</a>' : "";   // только админ каталога
+  const groups = G.map((g) => {
+    const hl = S.highlight && g.key !== "contractor";
+    const reasons = g.reasons.map(([k, t, sm, share, n, todo, act]) =>
+      '<div><button type="button" class="reason" data-reason="' + k + '" aria-pressed="' + (S.reason === k) + '"><span class="rl">' + t + '</span>' +
+      '<span class="rm"><span class="num">' + sum(sm) + '</span><span>' + (shares ? (share === null ? "без доли" : pct(share) + " плитки") + " · " : "") + n + ' стр.</span></span>' +
+      '<span class="rt">' + todo + '</span></button>' + (act === "queue" ? queueBtn("margin-top:4px") : "") + '</div>').join("");
+    const act = g.act === "queue" ? queueBtn("align-self:flex-start")
+      : g.act === "comment" ? '<span class="gact">комментарий подрядчику — в панели строки</span>'
+      : g.act === "fill" ? '<span class="gact">заполнить площадь в карточке объекта</span>' : "";
+    return '<div class="group' + (hl ? " hl" : "") + '" data-highlighted="' + hl + '"><div class="gh"><span class="sw g-' + g.key + '"></span>' + g.title + '</div>' +
+      '<div class="mover">' + g.mover + '</div><div class="gv num">' + sum(g.sum) + '</div>' +
+      (shares ? '<div class="gbar"><i class="g-' + g.key + '" style="width:' + Math.max(0, g.share) + '%"></i></div>' : "") +
+      '<div class="gmeta"><span>' + (shares ? (g.sum === 0 ? "без доли" : pct(g.share) + " плитки") : "") + '</span><span>' + g.n + ' стр.</span></div>' + act +
+      '<div class="reasons">' + reasons + '</div></div>';
+  }).join("");
+  let list = "";
+  const found = S.reason ? G.map((g) => g.reasons.map((r) => [g, r])).flat().find(([, r]) => r[0] === S.reason) : null;
+  if (found) {
+    const [rg, r] = found;
+    const flat = ["lump_sum", "no_price"].includes(S.reason);
+    const famOpen = (k) => S.famOpen.has(k);
+    const goPanel = "onclick=\"location.href='panel.html'\"";
+    const bl = (t, u, q, s, prm) => '<div class="bl" role="button" tabindex="0" ' + goPanel + '><span>' + t + (prm ? '<div class="params">' + prm + '</div>' : "") + '</span><span class="r">' + u + '</span><span class="r num">' + q + '</span><span class="r num">' + s + '</span></div>';
+    const blh = '<div class="bl h"><span>Наименование</span><span class="r">Ед.</span><span class="r">Кол-во</span><span class="r">Сумма</span></div>';
+    const pv = (n, v) => '<div><span class="k">' + n + ':</span> <span class="pv">' + v + '</span></div>';
+    // Ячейка параметров у строки — только когда её главные параметры расходятся с подписью варианта (NotComparableBreakdown.tsx:495).
+    const prm2 = '<div class="b-params">' + pv("Класс бетона по прочности", "B70") + pv("Марка по водонепроницаемости", "W14") + '</div>';
+    const lines1 = blh + bl("Корпуса 6 B70 W12 F150 арматурой класса А500С, А240", "м³", "182,3", "12" + NB + "512" + NB + "300,42" + NB + "₽") +
+      bl("Стены лестнично-лифтовых узлов B70 W14, корпус 6", "м³", "406,85", "27" + NB + "924" + NB + "611,03" + NB + "₽", prm2) +
+      bl("Стены подвала B70 W12 F150", "м³", "1" + NB + "190,4", "81" + NB + "702" + NB + "400,10" + NB + "₽");
+    const fam = (k, t, sm, n, open, inner) => '<div class="fam"><button type="button" class="frow" data-fam="' + k + '" aria-expanded="' + open + '" style="font-weight:600">' + ICON_R + '<span>' + t + '</span><span class="r num">' + sm + '</span><span class="r muted" style="font-size:12px">' + n + ' стр.</span></button>' + (open ? inner : "") + '</div>';
+    // «В каталоге» — только админу и только в группе «Каталог может поправить»
+    const catBtn = S.admin && rg.key === "catalog" ? '<a class="btn btn-xs" href="#" style="margin-right:10px">В каталоге</a>' : "";
+    const variant = (k, label, sm, n, open, inner) => '<div style="display:flex;align-items:center"><button type="button" class="frow" data-fam="' + k + '" aria-expanded="' + open + '" style="font-weight:500">' + ICON_R + '<span>' + label + '</span><span class="r num">' + sm + '</span><span class="r muted" style="font-size:12px">' + n + ' стр.</span></button>' +
+      catBtn + '</div>' + (open ? '<div class="blines">' + inner + '</div>' : "");
+    const head = '<h3>' + r[1] + ' · ' + (flat ? "по убыванию суммы" : "по семьям, сначала дорогие") + '</h3>' +
+      '<p class="hint" style="margin:0">' + sum(r[2]) + ' · ' + r[4] + ' стр. · ' + r[5] + '</p><p class="hint" style="margin:2px 0 6px">Нажмите строку — откроется её панель</p>';
+    if (flat) {
+      list = '<div class="rlist flat" data-testid="reason-list">' + head + '<div class="blines" style="margin:0">' + blh +
+        FLAT_ROWS[S.reason].map((x) => bl(x[0], x[1], x[2], x[3] === "—" ? "—" : x[3] + NB + "₽")).join("") + '</div>' +
+        '<button type="button" class="btn btn-sm" data-testid="more-lines" style="align-self:flex-start;margin-top:4px">Показать ещё</button></div>';
+    } else {
+      const inner1 = '<div style="padding:0 0 6px 24px">' +
+        variant("v1", 'Класс бетона по прочности: B70 · Марка по водонепроницаемости: W12', "214,80" + NB + "млн" + NB + "₽", 12, famOpen("v1"), lines1) +
+        variant("v2", 'Класс бетона по прочности: B60 · Марка по водонепроницаемости: <span class="warn-text">не уточнено</span>', "197,50" + NB + "млн" + NB + "₽", 26, famOpen("v2"), lines1) + '</div>';
+      list = '<div class="rlist" data-testid="reason-list">' + head +
+        fam("f1", "Стены монолитные", "412,30" + NB + "млн" + NB + "₽", 38, famOpen("f1"), inner1) +
+        fam("f2", "Кладка перегородок", "188,04" + NB + "млн" + NB + "₽", 27, famOpen("f2"), "") +
+        fam("f3", "Устройство полов", "121,55" + NB + "млн" + NB + "₽", 19, famOpen("f3"), "") +
+        fam("f4", "Окна и витражи", "96,10" + NB + "млн" + NB + "₽", 11, famOpen("f4"), "") + '</div>';
+    }
+  }
+  return '<section class="surface why" data-testid="breakdown" aria-label="Почему не с чем сравнить">' +
+      '<div class="why-head"><h2>Почему не с чем сравнить</h2><span class="muted num" style="font-size:12px">Не с чем сравнить: ' + sum(tile) + ' · ' + grp(String(tileN)) + ' стр. Нажмите причину — ниже откроются её строки.</span>' +
+        '<button type="button" class="btn btn-sm close" data-why-close>Свернуть</button></div>' +
+      (M.groups ? B.note("cat", "alert", "", PLAQUE[M.groups]) : "") +
+      '<div class="groups" style="--n:' + G.length + '">' + groups + '</div>' + list +
+    '</section>';
+}
+
+/* =====================================================================
+   Поведение
+   ===================================================================== */
+const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function scrollToWhy() {
+  const el = document.getElementById("whyWrap"); if (!el) return;
+  window.scrollTo({ top: el.getBoundingClientRect().top + scrollY - 88, behavior: reduced() ? "auto" : "smooth" });
+}
+/* открыть разбор: панель вырастает под карточками, страница плавно доезжает до неё, если панель ниже экрана */
+function openWhy(scroll) {
+  S.filter = "not_comparable"; S.whyAnim = "open"; render(); S.whyAnim = null;
+  const el = document.getElementById("whyWrap");
+  if (scroll && el && el.getBoundingClientRect().top > innerHeight * 0.6) requestAnimationFrame(scrollToWhy);
+}
+function closeWhy() {
+  // «Свернуть» исчезает вместе с разбором — фокус возвращается на кнопку, которая разбор раскрывает
+  const done = () => {
+    const back = document.activeElement && document.activeElement.closest && document.activeElement.closest("#whyWrap");
+    S.filter = "all"; S.reason = null; S.highlight = false; render();
+    if (back) { const w = document.querySelector("[data-why]"); if (w) w.focus(); }
+  };
+  const el = document.getElementById("whyWrap");
+  if (!el || reduced()) return done();
+  el.classList.remove("opening"); el.classList.add("closing"); el.addEventListener("animationend", (e) => { if (e.target === el) done(); }, { once: true });
+}
+
+function bind() {
+  const $$ = (s) => document.querySelectorAll(s);
+  $$("[data-filter]").forEach((b) => b.onclick = () => {
+    const k = b.dataset.filter;
+    if (k === "not_comparable") return S.filter === k ? closeWhy() : openWhy(b.closest(".compo") !== null);
+    S.filter = S.filter === k ? "all" : k; S.reason = null; S.highlight = false; render();
+  });
+  $$("[data-why]").forEach((b) => b.onclick = () => S.filter === "not_comparable" ? closeWhy() : openWhy(true));
+  $$("[data-why-close]").forEach((b) => b.onclick = () => closeWhy());
+  $$("[data-why-up]").forEach((b) => b.onclick = () => scrollToWhy());
+  $$("[data-np]").forEach((b) => b.onclick = () => { S.noPriceMode = b.dataset.np; render(); });
+  $$("[data-art]").forEach((b) => b.onclick = () => { const k = b.dataset.art; S.openArts.has(k) ? S.openArts.delete(k) : S.openArts.add(k); render(); });
+  $$("[data-node]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); const k = b.dataset.node; S.flipped.has(k) ? S.flipped.delete(k) : S.flipped.add(k); render(); });
+  $$("[data-sort]").forEach((b) => b.onclick = () => { const k = b.dataset.sort; S.sort = S.sort.key === k ? { key: k, dir: S.sort.dir === "desc" ? "asc" : "desc" } : { key: k, dir: "asc" }; S.userSorted = true; render(); });
+  $$("[data-restore]").forEach((b) => b.onclick = () => { S.userSorted = false; S.sort = { key: "to_ours", dir: "desc" }; render(); });
+  $$("[data-reason]").forEach((b) => b.onclick = () => { const k = b.dataset.reason; S.reason = S.reason === k ? null : k; S.highlight = false; render(); });
+  $$("[data-cannot]").forEach((b) => b.onclick = () => { const was = S.filter === "not_comparable"; S.highlight = !S.highlight; was ? render() : openWhy(true); });
+  $$("[data-ask]").forEach((b) => b.onclick = () => { const was = S.filter === "not_comparable"; S.reason = "lump_sum"; S.highlight = false; was ? render() : openWhy(true); });
+  $$("[data-fam]").forEach((b) => b.onclick = () => { const k = b.dataset.fam; S.famOpen.has(k) ? S.famOpen.delete(k) : S.famOpen.add(k); render(); });
+  $$("[data-more]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); const k = b.dataset.more; S.parOpen.has(k) ? S.parOpen.delete(k) : S.parOpen.add(k); render(); });
+  $$("tr.ln").forEach((tr) => tr.onclick = (e) => { if (!e.target.closest("a,button")) location.href = "panel.html"; });
+  $$("[data-vat]").forEach((b) => b.onclick = () => { S.vatMode = b.dataset.vat; if (S.vatMode === "single") S.singleRate = "22 %"; render(); });
+  $$("[data-adj]").forEach((b) => b.onclick = () => { S.adjust = b.dataset.adj === "1"; render(); });
+  document.getElementById("pillVat").onclick = (e) => { e.stopPropagation(); S.menu = S.menu === "vat" ? null : "vat"; render(); };
+  document.getElementById("pillInfl").onclick = (e) => { e.stopPropagation(); S.menu = S.menu === "infl" ? null : "infl"; render(); };
+  $$(".menu").forEach((m) => m.onclick = (e) => e.stopPropagation());
+}
+document.addEventListener("click", () => { if (S.menu) { S.menu = null; render(); } });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.menu) { const was = S.menu; S.menu = null; render(); document.getElementById(was === "vat" ? "pillVat" : "pillInfl").focus(); } });
+
+/* служебная полоса */
+document.body.insertAdjacentHTML("beforeend", '<div class="ctip" id="ctip"></div>');
+document.querySelectorAll("[data-many]").forEach((b) => b.onclick = () => { S.many = b.dataset.many === "1"; render(); });
+let rsz; addEventListener("resize", () => { clearTimeout(rsz); rsz = setTimeout(() => { drawScale(); clampMenus(); }, 60); });
+const sv = document.getElementById("svcStates");
+STATES.forEach(([k, t]) => { const b = document.createElement("button"); b.type = "button"; b.dataset.state = k; b.textContent = t; b.onclick = () => applyState(k); sv.appendChild(b); });
+RARE.forEach(([k, t]) => { const b = document.createElement("button"); b.type = "button"; b.dataset.state = k; b.textContent = t; b.onclick = () => applyState(k); document.getElementById("svcRare").appendChild(b); });
+document.querySelectorAll("[data-admin]").forEach((b) => b.onclick = () => { S.admin = b.dataset.admin === "1"; render(); });
+document.getElementById("reasonSel").onchange = () => applyState("noarea");
+function syncTheme() { const t = document.documentElement.getAttribute("data-theme"); document.querySelectorAll("[data-theme-set]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeSet === t))); }
+document.querySelectorAll("[data-theme-set]").forEach((b) => b.onclick = () => { document.documentElement.setAttribute("data-theme", b.dataset.themeSet); try { localStorage.setItem("gca-redesign-theme", b.dataset.themeSet); } catch (e) {} syncTheme(); });
+syncTheme();
+const q = new URLSearchParams(location.search);
+if (q.get("reason")) document.getElementById("reasonSel").value = q.get("reason");
+if (q.get("many") === "1") S.many = true;
+if (q.get("admin") === "0") S.admin = false;
+if (q.get("all") === "1") S.allOpen = true;
+applyState(q.get("state") || "normal");
+</script>
+</body>
+</html>

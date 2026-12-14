@@ -2,11 +2,12 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { ParticipantCard } from "./ParticipantCard";
-import { ourPriceRoundFixture } from "@/test/fixtures";
+import { ourPriceOfferFixture, ourPriceRoundFixture } from "@/test/fixtures";
 import { renderWithProviders } from "@/test/utils";
-import type { OurPriceParticipant } from "@/types/domain";
+import type { MoneyPair, OurPriceOffer, OurPriceParticipant, OurPriceTotals } from "@/types/domain";
 
 import {
+  CARD_LABEL,
   CHEAPEST_PER_SQM_LABEL,
   kpFileSentLink,
   PER_SQM_REASON_LABEL,
@@ -66,6 +67,26 @@ describe("ParticipantCard", () => {
     renderCard({ ...OK, class_median_pct: "0.0" });
     expect(screen.getByTestId("card-7001")).toHaveTextContent("0,0 % к медиане наших");
     expect(screen.getByTestId("card-7001")).not.toHaveTextContent("+0,0");
+  });
+
+  it("тона сумм: «выше» — delta-up, «ниже» — delta-down, без warning и info", () => {
+    renderCard(OK);
+    const valueOf = (label: string) => screen.getByText(label).nextElementSibling as HTMLElement;
+    for (const label of [CARD_LABEL.overLowest, CARD_LABEL.overFreshest]) {
+      expect(valueOf(label)).toHaveClass("text-delta-up");
+      expect(valueOf(label)).not.toHaveClass("text-warning-text");
+    }
+    expect(valueOf(CARD_LABEL.below)).toHaveClass("text-delta-down");
+    expect(valueOf(CARD_LABEL.below)).not.toHaveClass("text-info-text");
+    expect(valueOf(CARD_LABEL.unitMismatch).className).not.toMatch(/delta/);
+  });
+
+  it("тон медианы: плюс — delta-up, минус — delta-down", () => {
+    const { unmount } = renderCard({ ...OK, class_median_pct: "7.5" });
+    expect(screen.getByText("+7,5 % к медиане наших")).toHaveClass("text-delta-up");
+    unmount();
+    renderCard({ ...OK, class_median_pct: "-5.5" });
+    expect(screen.getByText("-5,5 % к медиане наших")).toHaveClass("text-delta-down");
   });
 
   it.each([
@@ -170,5 +191,55 @@ describe("ParticipantCard", () => {
 
     renderCard({ ...OK, sent_files_count: 3 });
     expect(screen.queryByRole("link", { name: /Отправленные файлы/ })).not.toBeInTheDocument();
+  });
+});
+
+const pair = (net: string, shown: string | null = net): MoneyPair => ({ net, shown });
+
+function offerWith(totals: Partial<OurPriceTotals>): OurPriceOffer {
+  const offer = ourPriceOfferFixture();
+  const participant = { ...offer.participants[0], totals: { ...offer.participants[0].totals!, ...totals } };
+  return { ...offer, participants: [participant] };
+}
+
+/** Покрытие самых свежих (спека §2.12) в карточке участника: пусто, нет датированных, часть, все. */
+describe("покрытие самых свежих расценок (§2.12): карточка участника", () => {
+  const CASES = [
+    {
+      name: "нет сравнимых строк: «—» без подписи",
+      totals: { comparable_lines: 0, freshest_lines: 0, over_freshest: null },
+      money: "—",
+      note: null,
+    },
+    {
+      name: "сравнимые есть, датированных нет: «—» и «нет датированных расценок»",
+      totals: { comparable_lines: 4, freshest_lines: 0, over_freshest: null },
+      money: "—",
+      note: "у сравнимых строк нет датированных расценок",
+    },
+    {
+      name: "часть: сумма и «по 3 из 4 строк»",
+      totals: { comparable_lines: 4, freshest_lines: 3, over_freshest: pair("7000.00", "8540.00") },
+      money: "+7 000,00",
+      note: "по 3 из 4 строк",
+    },
+    {
+      name: "все: сумма без подписи",
+      totals: { comparable_lines: 4, freshest_lines: 4, over_freshest: pair("9000.00", "10980.00") },
+      money: "+9 000,00",
+      note: null,
+    },
+  ] as const;
+
+  it.each(CASES)("карточка участника: $name", ({ totals, money, note }) => {
+    const offer = offerWith(totals);
+    renderWithProviders(
+      <ParticipantCard tenderId={1} roundId={2} participant={offer.participants[0]} view="net" cheapest={false} href={null} />
+    );
+    const card = screen.getByTestId(`card-${offer.participants[0].offer_id}`);
+    expect(card).toHaveTextContent(CARD_LABEL.overFreshest);
+    expect(card).toHaveTextContent(money.replace("+", ""));
+    if (note === null) expect(screen.queryByTestId("freshest-coverage")).not.toBeInTheDocument();
+    else expect(screen.getByTestId("freshest-coverage")).toHaveTextContent(note);
   });
 });

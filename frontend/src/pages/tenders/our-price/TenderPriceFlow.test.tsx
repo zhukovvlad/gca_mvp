@@ -52,7 +52,13 @@ describe("Положение цен проходит три экрана тен�
     expect(params().get("vat_mode")).toBe("single");
     expect(params().get("single_rate")).toBe("20");
     expect(params().get("series")).toBe("2");
-    expect(screen.getByRole("button", { name: "Единая" })).toHaveAttribute("aria-pressed", "true");
+    // Разбор участника — «Параметры цен» пилюлями: режим назван на пилюле, кнопки — в меню.
+    expect(screen.getByTestId("pill-vat")).toHaveTextContent("НДС: единая 20 %");
+    await user.click(screen.getByTestId("pill-vat"));
+    const vatMenu = await screen.findByRole("dialog", { name: "НДС" });
+    expect(within(vatMenu).getByRole("button", { name: "Единая" })).toHaveAttribute("aria-pressed", "true");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "НДС" })).not.toBeInTheDocument());
     await waitFor(() =>
       expect(screen.getByTestId("prices-caption")).toHaveTextContent("Цены с НДС 20 % — единая ставка")
     );
@@ -76,7 +82,9 @@ describe("Положение цен проходит три экрана тен�
     expect(params().get("single_rate")).toBe("20");
     expect(params().get("series")).toBe("2");
 
-    await user.click(await screen.findByRole("button", { name: "Привести" }));
+    await user.click(await screen.findByTestId("pill-inflation"));
+    const inflationMenu = await screen.findByRole("dialog", { name: "Поправка на инфляцию" });
+    await user.click(within(inflationMenu).getByRole("button", { name: "Привести" }));
     await waitFor(() => expect(params().get("inflation")).toBe("adjust"));
     expect(params().get("vat_mode")).toBe("single");
     expect(params().get("single_rate")).toBe("20");

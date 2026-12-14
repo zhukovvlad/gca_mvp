@@ -1,9 +1,10 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { AlertTriangle, Pencil } from "lucide-react";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { compareDecimalStrings } from "@/lib/decimal";
 import { cn } from "@/lib/utils";
 import type { Decimal, OurPriceLine } from "@/types/domain";
 
@@ -33,7 +34,8 @@ import {
   workRungCaption,
 } from "./ourPriceCopy";
 import { LineParamsCell } from "./LineParamsCell";
-import { LineStateText } from "./LineStateText";
+import { LineStateMark } from "./LineStateText";
+import { ContextTag, ReasonTag, SourceMark, TargetMark, type TargetKind } from "./OfferMarks";
 import { SortHead } from "./SortHead";
 import { ariaSort, compareNullable, nextSort, type SortDir, type SortState } from "./sorting";
 
@@ -96,27 +98,44 @@ function compareLines(a: OurPriceLine, b: OurPriceLine, sort: SortState<SortKey>
   return compareNullable(decimalOf(a, sort.key, vat), decimalOf(b, sort.key, vat), sort.dir);
 }
 
-/** Подпись ступени: «вариант · Класс 2 · 3 дог.»; у строки без ступени её нет. */
-function rungCaption(line: OurPriceLine, rateClass: string): string | null {
+/** Подпись ступени «вариант · Класс 2 · 3 дог.» теговыми кусками; у строки без ступени пусто. */
+function rungParts(line: OurPriceLine, rateClass: string): string[] {
   // Работа на лестнице аналогов: ступень §2.8 и число аналогов, класс объекта в подписи не нужен.
-  if (line.work_rung !== null) return workRungCaption(line);
+  if (line.work_rung !== null) {
+    const caption = workRungCaption(line);
+    return caption === null ? [] : caption.split(" · ");
+  }
   const rung = line.rung;
-  if (rung === null) return null;
+  if (rung === null) return [];
   const contracts = line.rungs.find((r) => r.level === rung.level && r.scope === rung.scope)?.contracts;
   return [
     RUNG_LEVEL_LABEL[rung.level],
     rung.scope === "cls" ? rateClass : ALL_CLASSES_LABEL,
     contracts === undefined ? null : contractsShort(contracts),
-  ]
-    .filter((part): part is string => part !== null)
-    .join(" · ");
+  ].filter((part): part is string => part !== null);
 }
 
+const TARGET_KIND: Record<string, TargetKind> = { freshest: "freshest", contractor: "contractor", analog: "pinned", reference: "target" };
+
 /** Метка ручной ступени у подписи: действующая — «ручная», сохранённая, но не действующая — «ручная не действует». */
-function manualMark(line: OurPriceLine): string | null {
+function manualMark(line: OurPriceLine): ReactNode {
   const manual = line.manual_rung;
   if (manual === null) return null;
-  return manual.active ? RUNG_MANUAL_TAG : RUNG_MANUAL_INACTIVE_TAG;
+  return manual.active ? (
+    <SourceMark icon={<Pencil />} text={RUNG_MANUAL_TAG} />
+  ) : (
+    <ReasonTag tone="cat" icon={<AlertTriangle />} text={RUNG_MANUAL_INACTIVE_TAG} />
+  );
+}
+
+/** Наибольший модуль разницы по строкам таблицы: только геометрия мини-полосы, деньги не считаются. */
+function diffScaleOf(lines: OurPriceLine[], vat: VatView): number {
+  let largest = 0;
+  for (const line of lines) {
+    const value = pick(line.to_lowest, vat);
+    if (value !== null) largest = Math.max(largest, Number(absDecimal(value)) || 0);
+  }
+  return largest;
 }
 
 const features = tableFeatures({});
@@ -158,6 +177,8 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
     [lines, sort, vat]
   );
 
+  const diffScale = useMemo(() => diffScaleOf(lines, vat), [lines, vat]);
+
   const columns = useMemo(() => {
     return [
       helper.display({
@@ -167,7 +188,13 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
           const line = row.original;
           return (
             <div data-testid={`work-${line.position_item_id}`}>
-              <button type="button" className="line-clamp-3 text-left text-fg" title={line.title}>
+              {/* Кнопка открытия панели: Enter и пробел дают щелчок, он всплывает к строке; фокус вернётся на неё. */}
+              <button
+                type="button"
+                data-line-open={line.position_item_id}
+                className="line-clamp-3 text-left font-semibold text-fg"
+                title={line.title}
+              >
                 {line.title}
               </button>
               {paths?.has(line.position_item_id) && (
@@ -192,7 +219,7 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
         id: "quantity",
         header: LINE_COLUMN.quantity,
         cell: ({ row }) => (
-          <span data-testid={`qty-${row.original.position_item_id}`} className="font-mono tabular-nums">
+          <span data-testid={`qty-${row.original.position_item_id}`} className="tabular-nums">
             {row.original.quantity === null ? DASH : formatMoney(row.original.quantity, "")}
           </span>
         ),
@@ -203,7 +230,7 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
         cell: ({ row }) => {
           const price = comparedKpPrice(row.original, vat);
           return (
-            <span data-testid={`kp-${row.original.position_item_id}`} className="font-mono tabular-nums">
+            <span data-testid={`kp-${row.original.position_item_id}`} className="tabular-nums">
               {price === null ? (
                 DASH
               ) : (
@@ -223,23 +250,33 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
           const line = row.original;
           const min = pick(line.range?.min ?? null, vat);
           const max = pick(line.range?.max ?? null, vat);
-          const caption = [rungCaption(line, rateClass), manualMark(line)]
-            .filter((part): part is string => part !== null)
-            .join(" · ");
+          const parts = rungParts(line, rateClass);
+          const manual = manualMark(line);
           return (
             <div>
-              <span data-testid={`fork-${line.position_item_id}`} className="font-mono tabular-nums">
+              <span data-testid={`fork-${line.position_item_id}`} className="tabular-nums">
                 {min !== null && max !== null ? `${formatUnitPrice(min)} – ${formatUnitPrice(max)}` : DASH}
                 {line.kind === "system" && min !== null && max !== null && (
-                  <span className="block text-[0.6875rem] text-fg-secondary">{comparedUnit(line)}</span>
+                  <span className="block text-[11.5px] leading-[1.4] text-fg-secondary">{comparedUnit(line)}</span>
                 )}
               </span>
-              {caption !== "" && (
+              {(parts.length > 0 || manual !== null) && (
                 <span
                   data-testid={`rung-${line.position_item_id}`}
-                  className="block whitespace-normal text-[0.6875rem] leading-snug text-fg-secondary"
+                  className="mt-[5px] flex flex-wrap items-center gap-x-1.5 gap-y-1 whitespace-normal"
                 >
-                  {caption}
+                  {parts.map((part, index) => (
+                    <Fragment key={index}>
+                      {index > 0 && <span className="sr-only"> · </span>}
+                      <ContextTag text={part} />
+                    </Fragment>
+                  ))}
+                  {manual !== null && (
+                    <>
+                      {parts.length > 0 && <span className="sr-only"> · </span>}
+                      {manual}
+                    </>
+                  )}
                 </span>
               )}
             </div>
@@ -255,31 +292,26 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
           const targetMark = line.target_kind === null ? undefined : TARGET_MARK[line.target_kind];
           // Нет показанной цены (база НДС неизвестна) — метки нет, а не прочерк: решение от вида не зависит.
           const agreed = line.agreed === null ? null : pick(line.agreed, vat);
+          const meta = targetMark !== undefined || line.lowest?.from_all_classes === true || agreed !== null;
           return (
             <span data-testid={`ours-${line.position_item_id}`}>
-              <span className="font-mono tabular-nums">{value === null ? DASH : formatUnitPrice(value)}</span>
+              <span className="tabular-nums">{value === null ? DASH : formatUnitPrice(value)}</span>
               {line.kind === "system" && value !== null && (
-                <span className="block text-[0.6875rem] text-fg-secondary">{comparedUnit(line)}</span>
+                <span className="block text-[11.5px] leading-[1.4] text-fg-secondary">{comparedUnit(line)}</span>
               )}
-              {line.lowest?.from_all_classes === true && (
-                <Badge variant="outline" className="ml-1">
-                  {ALL_CLASSES_LABEL}
-                </Badge>
-              )}
-              {targetMark !== undefined && (
-                <span
-                  data-testid={`target-mark-${line.position_item_id}`}
-                  className="block text-[0.6875rem] leading-snug text-fg-secondary"
-                >
-                  {targetMark}
-                </span>
-              )}
-              {agreed !== null && (
-                <span
-                  data-testid={`agreed-${line.position_item_id}`}
-                  className="block text-[0.6875rem] leading-snug text-fg-secondary"
-                >
-                  {agreedCaption(formatUnitPrice(agreed))}
+              {meta && (
+                <span className="mt-[5px] flex flex-col items-end gap-1">
+                  {targetMark !== undefined && line.target_kind !== null && (
+                    <span data-testid={`target-mark-${line.position_item_id}`}>
+                      <TargetMark kind={TARGET_KIND[line.target_kind] ?? "target"} label={targetMark} />
+                    </span>
+                  )}
+                  {line.lowest?.from_all_classes === true && <ContextTag text={ALL_CLASSES_LABEL} />}
+                  {agreed !== null && (
+                    <span data-testid={`agreed-${line.position_item_id}`}>
+                      <TargetMark kind="contractor" label={agreedCaption(formatUnitPrice(agreed))} />
+                    </span>
+                  )}
                 </span>
               )}
             </span>
@@ -293,35 +325,49 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
           const line = row.original;
           const diff = pick(line.to_lowest, vat);
           const label = lineStateLabel(line);
+          const muted = line.state === "unit_mismatch" || line.state === "lump_sum";
+          const bar =
+            diff === null || muted || diffScale <= 0 || compareDecimalStrings(diff, "0") === 0
+              ? null
+              : Math.max(2, Math.min(100, (Math.abs(Number(diff)) / diffScale) * 100)) / 2;
           return (
             <div data-testid={`to-ours-${line.position_item_id}`}>
-              <span
-                className={cn(
-                  "font-mono tabular-nums",
-                  (line.state === "unit_mismatch" || line.state === "lump_sum") && "text-fg-muted"
+              <div className="flex items-center justify-end gap-2">
+                {bar !== null && diff !== null && (
+                  <span aria-hidden="true" className="relative h-2 w-16 flex-none">
+                    <span className="absolute inset-y-[-3px] left-1/2 border-l border-border-strong" />
+                    <i
+                      style={{ width: `${bar}%` }}
+                      className={cn(
+                        "absolute inset-y-0 block",
+                        compareDecimalStrings(diff, "0") === 1 ? "left-1/2 bg-delta-up-bar" : "right-1/2 bg-delta-down-bar"
+                      )}
+                    />
+                  </span>
                 )}
-              >
-                {diff === null ? DASH : formatSigned(diff)}
-              </span>
+                <span className={cn("font-semibold tabular-nums", muted && "text-fg-muted")}>
+                  {diff === null ? DASH : formatSigned(diff)}
+                </span>
+              </div>
               {label !== null && (
-                <Badge variant="outline" className="mt-0.5 block h-auto max-w-full whitespace-normal rounded-lg py-0.5 text-left">
-                  <LineStateText line={line} label={label} canResolve={canResolve} />
+                <div className="mt-[5px] flex flex-col items-end gap-[3px]">
+                  <LineStateMark line={line} label={label} canResolve={canResolve} />
                   {line.state === "lump_sum" && line.lump !== null && (
                     <span
                       data-testid={`lump-caption-${line.position_item_id}`}
-                      className="block text-[0.6875rem] leading-snug text-fg-secondary"
+                      className="block max-w-[250px] text-right text-[11.5px] leading-[1.4] text-fg-secondary"
                     >
                       {lumpCaption(line.lump)}
                     </span>
                   )}
-                </Badge>
+                </div>
               )}
             </div>
           );
         },
       }),
     ];
-  }, [vat, rateClass, canResolve, paths]);
+  }, [vat, rateClass, canResolve, paths, diffScale]);
 
   // Ключ строки — позиция, а не место в сортировке: иначе локальное состояние
   // ячейки (раскрытие параметров) переезжает к соседней строке при пересортировке.

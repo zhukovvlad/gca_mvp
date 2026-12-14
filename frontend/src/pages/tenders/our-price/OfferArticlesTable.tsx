@@ -1,10 +1,10 @@
 import { Fragment, useMemo, useState, type CSSProperties } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { compareDecimalStrings } from "@/lib/decimal";
+import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Decimal, MoneyPair, OurPriceLine, OurPriceOffer, OurPriceOfferArticle } from "@/types/domain";
 
@@ -13,6 +13,8 @@ import { matchesFilter, type NoPriceMode, type OfferFilter } from "./offerFilter
 import { buildOfferTree } from "./offerTreeModel";
 import { absDecimal, formatBelow, formatMoney, formatSigned, pick, type VatView } from "./money";
 import {
+  ARTICLES_FILTER_LABEL,
+  FILTER_LABEL,
   FORK_COLUMN_LABEL,
   LEGEND_MISMATCH,
   NO_PRICE_FILTER_HINT,
@@ -21,8 +23,11 @@ import {
   OFFER_ARTICLES_TITLE,
   OFFER_COLUMN,
   OFFER_TOTAL_LABEL,
+  WHY_BACK_BUTTON,
+  WHY_BACK_TEXT,
 } from "./ourPriceCopy";
 import { articleKey } from "./ourPriceScreen";
+import { pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
 
 export interface OfferArticlesTableProps {
   offer: OurPriceOffer;
@@ -34,6 +39,10 @@ export interface OfferArticlesTableProps {
   /** Подпись «ждёт решения администратора» — ссылка на карточку контекста (только `admin`). */
   canResolve?: boolean;
   onOpenLine: (positionItemId: number) => void;
+  /** Вкладки-фильтры строк над таблицей: те же, что строки «Из чего состоит КП». */
+  onFilter: (f: OfferFilter) => void;
+  /** «Показать разбор ↑»: при фильтре «Не с чем сравнить» (только когда у участника есть итоги и разбор). */
+  onShowWhy?: () => void;
 }
 
 const DASH = "—";
@@ -79,6 +88,8 @@ export function OfferArticlesTable({
   rateClass,
   canResolve,
   onOpenLine,
+  onFilter,
+  onShowWhy,
 }: OfferArticlesTableProps) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() =>
     initialOpen === null ? new Set() : new Set([initialOpen])
@@ -114,15 +125,22 @@ export function OfferArticlesTable({
   function headCells(row: OurPriceOfferArticle | OurPriceOffer["total"], key: string) {
     const min = pick(row.ours_class_per_sqm?.min ?? null, vat);
     const max = pick(row.ours_class_per_sqm?.max ?? null, vat);
+    // Цвет итоговой ячейки — по знаку её собственной суммы (дизайн §4.3), как у «на весь объект» карточки вывода.
+    const whole = pick(row.whole, vat);
+    const wholeSign = whole === null ? 0 : pctSign(whole);
     return (
       <>
-        <TableCell data-testid={`art-persqm-${key}`} className="text-right font-mono tabular-nums">
+        <TableCell data-testid={`art-persqm-${key}`} className="text-right tabular-nums">
           {money(row.per_sqm, vat, (v) => formatMoney(v, ""))}
         </TableCell>
-        <TableCell data-testid={`art-fork-${key}`} className="text-right font-mono tabular-nums">
+        <TableCell data-testid={`art-fork-${key}`} className="text-right tabular-nums">
           {min !== null && max !== null ? `${formatMoney(min, "")} – ${formatMoney(max, "")}` : DASH}
         </TableCell>
-        <TableCell data-testid={`art-whole-${key}`} className="text-right font-mono tabular-nums">
+        <TableCell
+          data-testid={`art-whole-${key}`}
+          data-sign={wholeSign}
+          className={cn("text-right tabular-nums", SIGN_TEXT_CLASS[wholeSign])}
+        >
           {money(row.whole, vat, formatSigned)}
         </TableCell>
       </>
@@ -130,11 +148,24 @@ export function OfferArticlesTable({
   }
 
   function renderTotal() {
+    // Итоговая строка — все четыре суммы: «Статья целиком» и «Дороже / Ниже / Не с чем» — из итогов участника.
+    const totals = offer.participants[0].totals;
+    const mismatch = offer.total.unit_mismatch_lines;
     return (
       <TableRow data-testid="article-total" className="border-b-2 bg-surface-sunken font-semibold">
         <TableCell>{OFFER_TOTAL_LABEL}</TableCell>
         {headCells(offer.total, "total")}
-        <TableCell colSpan={4} />
+        <TableCell />
+        <TableCell data-testid="art-above-total" className="text-right tabular-nums text-delta-up">
+          {totals === null ? DASH : money(totals.over_lowest, vat, formatSigned)}
+        </TableCell>
+        <TableCell data-testid="art-below-total" className="text-right tabular-nums text-delta-down">
+          {totals === null ? DASH : money(totals.below, vat, formatBelow)}
+        </TableCell>
+        <TableCell data-testid="art-none-total" className="text-right text-xs tabular-nums">
+          {totals === null ? DASH : money(totals.not_comparable.total, vat, (v) => formatMoney(v, ""))}
+          {totals !== null && mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
+        </TableCell>
       </TableRow>
     );
   }
@@ -175,25 +206,25 @@ export function OfferArticlesTable({
               <div className="flex w-28 items-center">
                 <div className="flex flex-1 justify-end">
                   {belowValue !== null && (
-                    <Bar testId={`art-bar-below-${key}`} value={belowValue} max={scale} tone="bg-info-text" />
+                    <Bar testId={`art-bar-below-${key}`} value={belowValue} max={scale} tone="bg-delta-down-bar" />
                   )}
                 </div>
                 <div className="h-3 w-px bg-border" />
                 <div className="flex-1">
                   {above !== null && (
-                    <Bar testId={`art-bar-above-${key}`} value={above.net} max={scale} tone="bg-warning-text" />
+                    <Bar testId={`art-bar-above-${key}`} value={above.net} max={scale} tone="bg-delta-up-bar" />
                   )}
                 </div>
               </div>
             )}
           </TableCell>
-          <TableCell data-testid={`art-above-${key}`} className="text-right font-mono tabular-nums text-warning-text">
+          <TableCell data-testid={`art-above-${key}`} className="text-right tabular-nums text-delta-up">
             {aboveLines === 0 ? DASH : money(above, vat, formatSigned)}
           </TableCell>
-          <TableCell data-testid={`art-below-${key}`} className="text-right font-mono tabular-nums text-info-text">
+          <TableCell data-testid={`art-below-${key}`} className="text-right tabular-nums text-delta-down">
             {belowLines === 0 ? DASH : money(below, vat, formatBelow)}
           </TableCell>
-          <TableCell data-testid={`art-none-${key}`} className="text-right font-mono text-xs tabular-nums">
+          <TableCell data-testid={`art-none-${key}`} className="text-right text-xs tabular-nums">
             {money(totals?.not_comparable.total ?? null, vat, (v) => formatMoney(v, ""))}
             {mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
           </TableCell>
@@ -221,51 +252,92 @@ export function OfferArticlesTable({
     );
   }
 
+  const tab = (key: OfferFilter) => {
+    const n = key === "all" ? offer.lines.length : offer.lines.filter((line) => matchesFilter(line, key)).length;
+    const pressed = filter === key;
+    return (
+      <button
+        key={key}
+        type="button"
+        data-testid={key === "all" ? "tile-all" : `tab-${key}`}
+        data-count={n}
+        aria-pressed={pressed}
+        onClick={() => onFilter(pressed && key !== "all" ? "all" : key)}
+        className="cursor-pointer rounded-md border-0 bg-transparent px-[11px] py-[5px] text-xs leading-[18px] font-medium whitespace-nowrap text-fg-secondary hover:bg-surface-hover hover:text-fg aria-pressed:bg-surface aria-pressed:text-fg aria-pressed:shadow-[0_0_0_1px_var(--border-default)]"
+      >
+        <span className={cn(key === "above_lowest" || key === "above_freshest" ? "text-delta-up" : key === "below_lowest" ? "text-delta-down" : "")}>
+          {FILTER_LABEL[key]}
+        </span>
+        <span className="ml-1 font-medium text-fg-tertiary tabular-nums">{formatNumber(n)}</span>
+      </button>
+    );
+  };
+  const TABS: OfferFilter[] = ["all", "above_lowest", "above_freshest", "below_lowest", "unit_mismatch", "not_comparable"];
+
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{OFFER_ARTICLES_TITLE}</CardTitle>
-        <p className="text-xs text-fg-secondary">{LEGEND_MISMATCH}</p>
-        <div className="flex flex-wrap items-center gap-2 pt-2 text-sm">
-          <span>
-            {NO_PRICE_FILTER_LABEL} · <b data-testid="no-price-count">{noPriceLines}</b>:
-          </span>
-          <ToggleGroup
-            variant="outline"
-            size="sm"
-            spacing={0}
-            aria-label={NO_PRICE_FILTER_LABEL}
-            value={[mode]}
-            onValueChange={(value) => {
-              // Нажатая кнопка не снимается: режим всегда один из трёх.
-              if (value.length > 0) setMode(value[0] as NoPriceMode);
-            }}
+    <section aria-label={OFFER_ARTICLES_TITLE} className="flex flex-col gap-3">
+      <h2 className="text-base font-semibold leading-[1.35]">{OFFER_ARTICLES_TITLE}</h2>
+      <div
+        role="group"
+        aria-label={ARTICLES_FILTER_LABEL}
+        className="flex w-fit max-w-full flex-wrap gap-0.5 rounded-md border border-border-subtle bg-surface-sunken p-[3px]"
+      >
+        {TABS.map(tab)}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px]">
+        <span>
+          {NO_PRICE_FILTER_LABEL} · <b data-testid="no-price-count">{noPriceLines}</b>:
+        </span>
+        <ToggleGroup
+          variant="outline"
+          size="sm"
+          spacing={0}
+          aria-label={NO_PRICE_FILTER_LABEL}
+          value={[mode]}
+          onValueChange={(value) => {
+            // Нажатая кнопка не снимается: режим всегда один из трёх.
+            if (value.length > 0) setMode(value[0] as NoPriceMode);
+          }}
+        >
+          {(Object.keys(NO_PRICE_MODE_LABEL) as NoPriceMode[]).map((item) => (
+            <ToggleGroupItem
+              key={item}
+              value={item}
+              className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+            >
+              {NO_PRICE_MODE_LABEL[item]}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <span className="text-xs text-fg-secondary">{NO_PRICE_FILTER_HINT}</span>
+        <span className="flex-1" />
+        <span className="text-xs text-fg-secondary">{LEGEND_MISMATCH}</span>
+      </div>
+      {filter === "not_comparable" && onShowWhy !== undefined && (
+        <div className="flex flex-wrap items-center gap-2 text-[13px] text-fg-secondary">
+          <span>{WHY_BACK_TEXT}</span>
+          <button
+            type="button"
+            data-testid="why-back"
+            onClick={onShowWhy}
+            className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[13px] font-medium text-accent-text dark:text-accent"
           >
-            {(Object.keys(NO_PRICE_MODE_LABEL) as NoPriceMode[]).map((item) => (
-              <ToggleGroupItem
-                key={item}
-                value={item}
-                className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-              >
-                {NO_PRICE_MODE_LABEL[item]}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-          <span className="text-xs text-fg-secondary">{NO_PRICE_FILTER_HINT}</span>
+            {WHY_BACK_BUTTON}
+          </button>
         </div>
-      </CardHeader>
-      <CardContent>
-        <Table>
+      )}
+      <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface">
+        <Table className="min-w-[1180px]">
           <TableHeader>
             <TableRow>
-              <TableHead className="whitespace-normal">{OFFER_COLUMN.article}</TableHead>
-              <TableHead className="whitespace-normal text-right">{OFFER_COLUMN.perSqm}</TableHead>
-              <TableHead className="whitespace-normal text-right">{FORK_COLUMN_LABEL}</TableHead>
-              <TableHead className="whitespace-normal text-right">{OFFER_COLUMN.whole}</TableHead>
+              <TableHead className="w-[26%] whitespace-normal">{OFFER_COLUMN.article}</TableHead>
+              <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.perSqm}</TableHead>
+              <TableHead className="min-w-24 whitespace-normal text-right">{FORK_COLUMN_LABEL}</TableHead>
+              <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.whole}</TableHead>
               <TableHead className="whitespace-normal">{OFFER_COLUMN.bars}</TableHead>
-              <TableHead className="whitespace-normal text-right">{OFFER_COLUMN.above}</TableHead>
-              <TableHead className="whitespace-normal text-right">{OFFER_COLUMN.below}</TableHead>
-              <TableHead className="whitespace-normal text-right">{OFFER_COLUMN.none}</TableHead>
+              <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.above}</TableHead>
+              <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.below}</TableHead>
+              <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.none}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -273,7 +345,7 @@ export function OfferArticlesTable({
             {offer.articles.map((article) => renderArticle(article))}
           </TableBody>
         </Table>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }

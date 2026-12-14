@@ -17,6 +17,7 @@ from decimal import Decimal
 import pytest
 import sqlalchemy as sa
 
+from crud.stage_summary import pct_str
 from models import ContextMember, FamilyParameter, LumpSumOverride, PositionItem, SemanticJob, UnitOfMeasure
 from tests import comparison_fixtures as fx
 from tests.integration.test_our_price_load import World
@@ -80,6 +81,7 @@ LINE_KEYS = {
     "to_lowest",
     "to_freshest",
     "to_lowest_unit",
+    "to_lowest_pct",
     "to_freshest_unit",
     "to_contractor",
     "to_contractor_unit",
@@ -785,6 +787,190 @@ class TestLineStates:
         line = _line_of(body, first)
         assert (line["kp"]["unit_price"], line["kp"]["total"]) == (None, None)
         assert (line["rung"], line["rungs"], line["to_lowest"]) == (None, [], None)
+
+
+class TestClassMedianPerSqm:
+    """`participants[].class_median_per_sqm` — медиана договоров класса числом (спека §2.1)."""
+
+    def test_odd_pool_is_the_middle_contract(self, member_client, stage):
+        for cost in ("100", "200", "140"):
+            stage.history(D(cost))  # ₽/м² 1.0, 2.0, 1.4
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
+        stage.kp(part, D("150"))
+
+        row = _participant(_ok(member_client, stage.tender, rnd, part), part)
+
+        assert _pair(row["class_median_per_sqm"]) == (D("1.4"), D("1.4"))
+        assert row["class_median_pct"] == "7.1"
+
+    def test_even_pool_is_the_mean_of_the_two_middle_and_agrees_with_the_percent(self, member_client, stage):
+        stage.history(D("100"))
+        stage.history(D("140"))
+        stage.history(D("150"))
+        stage.history(D("500"))  # середина 1.4 и 1.5 — 1.45
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
+        stage.kp(part, D("180"))  # 1.8
+
+        row = _participant(_ok(member_client, stage.tender, rnd, part), part)
+
+        median = _pair(row["class_median_per_sqm"])
+        assert median == (D("1.45"), D("1.45"))
+        own = D(row["per_sqm"]["net"])
+        assert row["class_median_pct"] == pct_str((own / median[0] - 1) * 100) == "24.1"
+
+    def test_single_rate_gives_the_shown_value_in_that_rate(self, member_client, stage):
+        stage.history(D("100"))
+        stage.history(D("140"))
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
+        stage.kp(part, D("150"))
+
+        row = _participant(_ok(member_client, stage.tender, rnd, part, single_rate="20"), part)
+
+        assert _pair(row["class_median_per_sqm"]) == (D("1.2"), D("1.44"))
+
+    def test_an_unknown_base_has_the_net_median_but_no_shown_without_a_single_rate(self, member_client, stage):
+        stage.history(D("100"))
+        stage.history(D("140"))
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=None)
+        stage.kp(part, D("150"))
+
+        row = _participant(_ok(member_client, stage.tender, rnd, part), part)
+
+        assert row["state"] == "unknown_vat_base"
+        assert _pair(row["class_median_per_sqm"]) == (D("1.2"), None)
+        assert row["class_median_pct"] is None
+
+    def test_an_unknown_base_with_a_single_rate_shows_the_median_in_it(self, member_client, stage):
+        stage.history(D("100"))
+        stage.history(D("140"))
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=None)
+        stage.kp(part, D("150"))
+
+        row = _participant(_ok(member_client, stage.tender, rnd, part, single_rate="20"), part)
+
+        assert _pair(row["class_median_per_sqm"]) == (D("1.2"), D("1.44"))
+
+    def test_an_object_without_area_has_the_median_but_no_percent(self, member_client, world, db_session, factories):
+        stage_ = Stage(world, db_session, factories, area=None)
+        stage_.history(D("100"))
+        stage_.history(D("140"))
+        rnd = stage_.round()
+        part = stage_.participant(rnd, "Подрядчик А", vat=D("0"))
+        stage_.kp(part, D("150"))
+
+        row = _participant(_ok(member_client, stage_.tender, rnd, part), part)
+
+        assert row["per_sqm_reason"] == "no_area"
+        assert _pair(row["class_median_per_sqm"]) == (D("1.2"), D("1.2"))
+        assert row["class_median_pct"] is None
+
+    def test_no_class_contracts_gives_null(self, member_client, stage):
+        stage.history(D("500"), rate_class=stage.f.RateClassFactory.create())  # чужой класс
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
+        stage.kp(part, D("150"))
+
+        row = _participant(_ok(member_client, stage.tender, rnd, part), part)
+
+        assert row["class_median_per_sqm"] is None
+
+
+class TestToLowestPct:
+    """`line.to_lowest_pct` — процент к нашей самой низкой цене, строка `pct_str` без знака плюс (спека §2.2)."""
+
+    @staticmethod
+    def _work(stage_, member_client, kp_cost, **params):
+        """Работа: история 100 и 140 (ставка 0 %), КП без НДС; цена КП за единицу `kp_cost`."""
+        stage_.history(D("100"))
+        stage_.history(D("140"))
+        rnd = stage_.round()
+        part = stage_.participant(rnd, "Подрядчик А", vat=D("0"))
+        item = stage_.kp(part, D(kp_cost))
+        return _panel(member_client, stage_.tender, rnd, part, item, **params)["line"]
+
+    def test_a_dearer_kp_has_a_percent_without_a_plus(self, member_client, stage):
+        line = self._work(stage, member_client, "120")
+
+        assert line["to_lowest_pct"] == "20.0"
+
+    def test_a_cheaper_kp_has_a_negative_percent(self, member_client, stage):
+        line = self._work(stage, member_client, "80")
+
+        assert (line["state"], line["to_lowest_pct"]) == ("comparable", "-20.0")
+
+    def test_an_equal_price_is_zero(self, member_client, stage):
+        assert self._work(stage, member_client, "100")["to_lowest_pct"] == "0.0"
+
+    def test_a_tiny_negative_difference_keeps_its_minus(self, member_client, stage):
+        """99,96 против 100: −0,04 % печатается `-0.0` и на сервере не нормализуется."""
+        assert self._work(stage, member_client, "99.96")["to_lowest_pct"] == "-0.0"
+
+    def test_a_system_with_class_rates_is_counted_against_the_class_minimum(self, member_client, stage):
+        _history(stage, D("1"), total=D("50000"), kind="SYSTEM", rate_class=stage.f.RateClassFactory.create())
+        rnd, part, (small, large) = _system_scene(stage)  # класс: 100 и 140; группа КП — 120
+
+        body = _ok(member_client, stage.tender, rnd, part)
+
+        assert _line_of(body, small)["to_lowest_pct"] == _line_of(body, large)["to_lowest_pct"] == "20.0"
+
+    def test_a_system_without_class_rates_is_counted_against_the_minimum_of_all_rates(self, member_client, stage):
+        other = stage.f.RateClassFactory.create()
+        for total in (50000, 80000):
+            _history(stage, D("1"), total=D(total), kind="SYSTEM", rate_class=other)
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
+        item = _put(stage, part.proposal, "R", D("1"), total=D("120000"), kind="SYSTEM")  # 120 за м²
+
+        line = _panel(member_client, stage.tender, rnd, part, item)["line"]
+
+        assert (line["state"], line["rung"]["level"], line["rung"]["scope"]) == ("comparable", "v", "all")
+        assert line["to_lowest_pct"] == "140.0"  # (120 - 50) / 50
+
+    def test_a_rung_change_in_the_panel_counts_against_the_new_minimum(self, member_client, stage):
+        v2 = _second_variant(stage)
+        _history(stage, D("1"), total=D("100000"), kind="SYSTEM")
+        _history(stage, D("1"), total=D("140000"), kind="SYSTEM")
+        _history(stage, D("1"), total=D("60000"), kind="SYSTEM", variant=v2)
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
+        small = _put(stage, part.proposal, "R", D("1"), total=D("30000"), kind="SYSTEM")
+        _put(stage, part.proposal, "R", D("1"), total=D("90000"), kind="SYSTEM")
+
+        auto = _panel(member_client, stage.tender, rnd, part, small)["line"]
+        wide = _panel(member_client, stage.tender, rnd, part, small, level="f", scope="cls")["line"]
+
+        assert auto["to_lowest_pct"] == "20.0"  # (120 - 100) / 100
+        assert wide["to_lowest_pct"] == "100.0"  # (120 - 60) / 60
+
+    def test_different_units_give_null(self, member_client, stage):
+        line = self._work(stage, member_client, "840")  # в семь раз выше самой высокой
+
+        assert (line["state"], line["to_lowest_pct"]) == ("unit_mismatch", None)
+
+    def test_a_line_without_analogs_gives_null(self, member_client, stage):
+        _history_pair(stage)
+        family2, variant2 = _other_family(stage)
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
+        item = _put(stage, part.proposal, "R", D("144"), variant=variant2, family=family2)
+
+        line = _panel(member_client, stage.tender, rnd, part, item)["line"]
+
+        assert (line["state"], line["to_lowest_pct"]) == ("no_history", None)
+
+    def test_the_percent_does_not_depend_on_the_single_rate(self, member_client, stage):
+        rnd, part, item = _scene(stage)  # КП с НДС 20 %
+
+        plain = _panel(member_client, stage.tender, rnd, part, item)["line"]
+        single = _panel(member_client, stage.tender, rnd, part, item, single_rate="22")["line"]
+
+        assert plain["to_lowest_pct"] == single["to_lowest_pct"] == "20.0"
+        assert plain["to_lowest_unit"] != single["to_lowest_unit"]  # ставка показа действует, процент не меняется
 
 
 class TestLineContextId:
@@ -1964,6 +2150,15 @@ class TestInflation:
 
         for body in (offer, panel):
             assert not {k for k in _keys(body) if "inflat" in k or k == "factor"}
+
+    def test_with_a_series_the_panel_carries_the_inflation_of_the_breakdown(self, member_client, stage, db_session):
+        rnd, part, item, series_id = _inflation_scene(stage, db_session, "ok")
+
+        panel = _panel(member_client, stage.tender, rnd, part, item, inflation_series_id=series_id)
+        body = _ok(member_client, stage.tender, rnd, part, inflation_series_id=series_id)
+
+        assert panel["inflation"] == body["inflation"]
+        assert panel["inflation"]["series_id"] == series_id
 
     def test_with_a_series_the_breakdown_carries_the_block_and_adjusted_history(self, member_client, stage, db_session):
         rnd, part, item, series_id = _inflation_scene(stage, db_session, "ok")

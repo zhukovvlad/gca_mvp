@@ -123,7 +123,7 @@ export function NewQueue({ rows, unitLabel, onOpenFamily, highlightContextId = n
             <div className="text-fg-tertiary">{unitLabel(row.unit_code)}</div>
             <AiAnswer row={row} />
             <RowTitle row={row} unitLabel={unitLabel(row.unit_code)} />
-            <div className="font-mono text-[13px] tabular-nums text-fg-secondary">
+            <div className="text-[13px] tabular-nums text-fg-secondary">
               {formatConfidence(row.confidence)}
             </div>
             <div>

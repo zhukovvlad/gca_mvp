@@ -104,7 +104,7 @@ function MoneyTile({ data }: { data: Dashboard }) {
           </TooltipContent>
         </Tooltip>
       </div>
-      <div className="mt-2 font-mono text-2xl text-accent-text">
+      <div className="mt-2 tabular-nums text-2xl text-accent-text">
         {formatDecimalMoney(data.money.amount, "₽", 0)}
       </div>
       <div className="mt-2 text-xs text-warning">
@@ -125,7 +125,7 @@ function AreaTile({ areas }: { areas: Dashboard["areas"] }) {
     <Tile label="Площадь объектов" className="col-span-2">
       <div className="mt-2 flex flex-wrap items-start gap-6">
         <div className="min-w-0">
-          <div className="font-mono text-2xl text-fg">
+          <div className="tabular-nums text-2xl text-fg">
             {areaValue(areas.total.value)}
             <span className="ml-1.5 text-sm font-normal text-fg-secondary">м²</span>
           </div>
@@ -143,11 +143,11 @@ function AreaTile({ areas }: { areas: Dashboard["areas"] }) {
               className="flex items-baseline gap-3"
             >
               <span className="text-xs text-fg-tertiary">{part.label}</span>
-              <span className="ml-auto font-mono text-sm text-fg">
+              <span className="ml-auto tabular-nums text-sm text-fg">
                 {areaValue(part.block.value)}
               </span>
               {/* Охват СВОЕГО слагаемого: у полезной он свой, отличный от пары. */}
-              <span className="w-9 text-right font-mono text-2xs text-fg-muted">
+              <span className="w-9 text-right tabular-nums text-2xs text-fg-muted">
                 {coverageRatio(part.block.coverage)}
               </span>
             </div>
@@ -181,13 +181,13 @@ function CountersTile({ counters }: { counters: Dashboard["counters"] }) {
         бы сообщить величину, которой не существует.
       */}
       <Tile label="Объектов" testId="counter-objects" className="py-3">
-        <div className="mt-1 font-mono text-lg text-fg">{formatNumber(counters.objects)}</div>
+        <div className="mt-1 tabular-nums text-lg text-fg">{formatNumber(counters.objects)}</div>
         <div className="text-2xs text-fg-secondary">
           в {counters.classes} класс{classSuffix(counters.classes)}
         </div>
       </Tile>
       <Tile label="Договоров" testId="counter-contracts" className="py-3">
-        <div className="mt-1 font-mono text-lg text-fg">{formatNumber(counters.contracts)}</div>
+        <div className="mt-1 tabular-nums text-lg text-fg">{formatNumber(counters.contracts)}</div>
         <div className="text-2xs text-fg-secondary">
           со сметой — {counters.contracts_with_estimate}
         </div>
@@ -209,7 +209,7 @@ function PerSqmTile({ perSqm }: { perSqm: Dashboard["per_sqm"] }) {
             testId={`per-sqm-${side}`}
             className="py-3"
           >
-            <div className="mt-1 font-mono text-lg text-fg">
+            <div className="mt-1 tabular-nums text-lg text-fg">
               {point ? formatDecimalMoney(point.per_sqm, "", 0) : "—"}
               <span className="ml-1 text-xs font-normal text-fg-secondary">₽/м²</span>
             </div>

@@ -318,7 +318,7 @@ export default function ReviewPage() {
                       <TableCell className="whitespace-nowrap">
                         {item.unit_code ?? <span className="text-fg-tertiary">без единицы</span>}
                       </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
+                      <TableCell className="text-right tabular-nums">
                         {item.position_count}
                       </TableCell>
                       <TableCell>

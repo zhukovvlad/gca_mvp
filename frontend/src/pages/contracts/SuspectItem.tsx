@@ -39,7 +39,7 @@ import {
 } from "./suspiciousCopy";
 import { TwinPair } from "./TwinPair";
 
-const NUM = "text-right font-mono whitespace-nowrap";
+const NUM = "text-right tabular-nums whitespace-nowrap";
 
 export function KindBadge({ kind }: { kind: FactView["kind"] }) {
   return (
@@ -49,7 +49,7 @@ export function KindBadge({ kind }: { kind: FactView["kind"] }) {
         "justify-self-start rounded-full border px-2.5 py-px text-[11.5px] font-semibold whitespace-nowrap",
         kind === "outlier"
           ? "border-warning-border bg-warning-soft text-warning-text"
-          : "border-mark-contractor bg-mark-contractor-soft text-mark-contractor"
+          : "border-suspect-twin bg-suspect-twin-soft text-suspect-twin"
       )}
     >
       {kind === "outlier" ? KIND_OUTLIER : KIND_TWIN}
@@ -210,7 +210,7 @@ export function SuspectItem({ item, focused, onChanged }: SuspectItemProps) {
       data-focused={focused || undefined}
       className={cn(
         "grid min-w-0 scroll-mt-4 gap-2 rounded-[10px] border border-border-subtle border-l-4 p-3 text-[13px]",
-        isTwinItem ? "border-l-mark-contractor" : "border-l-warning"
+        isTwinItem ? "border-l-suspect-twin" : "border-l-warning"
       )}
     >
       {kinds.map((kind) => (
@@ -222,7 +222,7 @@ export function SuspectItem({ item, focused, onChanged }: SuspectItemProps) {
           {item.unit !== null && <span className="text-2xs text-fg-secondary"> · {item.unit}</span>}
         </div>
         <div className="whitespace-nowrap">
-          <b data-testid="line-price" className="font-mono text-[17px]">
+          <b data-testid="line-price" className="tabular-nums text-[17px]">
             {formatMoney(item.net, "")}
           </b>{" "}
           <span className="text-2xs text-fg-secondary">{priceSuffix(item.unit)}</span>
