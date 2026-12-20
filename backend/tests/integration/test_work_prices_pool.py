@@ -285,6 +285,38 @@ class TestSnapshotTransaction:
 # ---------------------------------------------------------------------------
 
 
+class TestBuilderOwnConnection:
+    def test_build_passes_while_the_shared_pool_has_no_free_connection(self, db_engine, committing_session_factory):
+        """Запросы раздела держат соединения общего пула; сборщик берёт своё, вне пула (спека §3.2)."""
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.pool import NullPool
+
+        url = db_engine.url
+        shared = sa.create_engine(url, pool_size=1, max_overflow=0, pool_timeout=1)
+        builder_engine = sa.create_engine(url, poolclass=NullPool)
+        try:
+            with shared.connect() as held:  # единственное соединение общего пула занято «авторизацией»
+                held.execute(sa.text("SELECT 1"))
+                # контроль: сборка на общем пуле зависла бы до таймаута
+                shared_factory = sessionmaker(bind=shared, autoflush=False, autocommit=False)
+                with pytest.raises(sa.exc.TimeoutError):
+                    wl.build_work_prices_pool(shared_factory, version="тест:общий")
+                own_factory = sessionmaker(bind=builder_engine, autoflush=False, autocommit=False)
+                pool = wl.build_work_prices_pool(own_factory, version="тест:свой")
+            assert pool.version == "тест:свой"
+        finally:
+            shared.dispose()
+            builder_engine.dispose()
+
+    def test_the_default_builder_engine_is_outside_the_request_pool(self):
+        import database
+
+        assert isinstance(database.pool_engine.pool, sa.pool.NullPool)
+        assert database.pool_engine is not database.engine
+        assert database.get_pool_session_factory() is database.PoolSessionLocal
+        assert database.pool_engine.url == database.engine.url
+
+
 def _fake_pool(version: str, marker: str = "") -> WorkPricesPool:
     return WorkPricesPool(
         version=version,
@@ -556,7 +588,7 @@ class TestWarmUp:
         with TestClient(main.app):
             pass
         assert order == ["maintenance", "warm"]
-        fake.warm_in_background.assert_called_once_with(main.SessionLocal)
+        fake.warm_in_background.assert_called_once_with(main.PoolSessionLocal)
 
 
 class TestDefaultBuilderEndToEnd:

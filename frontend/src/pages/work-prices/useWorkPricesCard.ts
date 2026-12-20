@@ -74,8 +74,15 @@ function selectionParams(selection: CardSelection): WorkPriceCardParams {
 export interface PoolGuard {
   /** Метка версии пула показанной карточки; `null` — карточка ещё не пришла. */
   poolVersion: string | null;
-  /** Перезапросить карточку, её раскрытия и вкладку разом; один и тот же `token` повторно не запускает. */
+  /**
+   * Перезапросить карточку, её раскрытия и вкладку разом; один и тот же `token` повторно не запускает.
+   * Больше `MAX_POOL_REFRESHES` пересогласований подряд не делается: вместо этого `stale` становится истинным.
+   */
   refresh: (token: string) => void;
+  /** Часть согласилась с меткой карточки (или раскрытие честно исчезло): счёт пересогласований обнуляется. */
+  settle: () => void;
+  /** Версии частей расходятся и после предела пересогласований: части показывают `POOL_CHANGED`. */
+  stale: boolean;
 }
 
 /** Больше двух пересогласований подряд не делаем: версии частей расходятся снова и снова (спека §8.3). */
@@ -95,7 +102,7 @@ interface GuardedQuery {
  * прошлой версии, который уже перезапрашивается, перезапрос не вызывает.
  */
 export function usePoolGuard(guard: PoolGuard, query: GuardedQuery, onVanished?: () => void): { stale: boolean } {
-  const { poolVersion, refresh } = guard;
+  const { poolVersion, refresh, settle, stale } = guard;
   const version = query.data?.pool_version;
   const code = apiErrorCode(query.error);
   const errorVersion = apiErrorContext<{ pool_version?: string }>(query.error)?.pool_version;
@@ -103,35 +110,20 @@ export function usePoolGuard(guard: PoolGuard, query: GuardedQuery, onVanished?:
   useEffect(() => {
     vanished.current = onVanished;
   });
-  // Подряд идущие пересогласования без согласия частей: предел MAX_POOL_REFRESHES, дальше — состояние ошибки.
-  const streak = useRef(0);
-  const [stale, setStale] = useState(false);
   const settled = !query.isFetching;
   useEffect(() => {
     if (poolVersion === null || !settled) return;
-    const disagree = (token: string) => {
-      if (streak.current >= MAX_POOL_REFRESHES) {
-        setStale(true);
-        return;
-      }
-      streak.current += 1;
-      refresh(token);
-    };
     if (code === "not_in_pool") {
       if (errorVersion === poolVersion) {
-        streak.current = 0;
-        setStale(false);
+        settle();
         vanished.current?.();
-      } else disagree(`404:${poolVersion}->${errorVersion ?? "?"}`);
+      } else refresh(`404:${poolVersion}->${errorVersion ?? "?"}`);
       return;
     }
     if (version === undefined) return;
-    if (version !== poolVersion) disagree(`part:${poolVersion}->${version}`);
-    else {
-      streak.current = 0;
-      setStale(false);
-    }
-  }, [poolVersion, settled, code, errorVersion, version, refresh]);
+    if (version !== poolVersion) refresh(`part:${poolVersion}->${version}`);
+    else settle();
+  }, [poolVersion, settled, code, errorVersion, version, refresh, settle]);
   return { stale };
 }
 
@@ -216,15 +208,29 @@ export function useWorkPricesCard(familyId: number | null) {
 
   const poolVersion = cardQ.data?.response.pool_version ?? null;
   const handled = useRef(new Set<string>());
+  const streak = useRef(0);
+  const [stale, setStale] = useState(false);
   const refresh = useCallback(
     (token: string) => {
       if (familyId === null || handled.current.has(token)) return;
+      if (streak.current >= MAX_POOL_REFRESHES) {
+        setStale(true);
+        return;
+      }
+      streak.current += 1;
       handled.current.add(token);
       void queryClient.invalidateQueries({ queryKey: qk.workPrices.familyAll(familyId) });
     },
     [familyId, queryClient]
   );
-  const guard = useMemo<PoolGuard>(() => ({ poolVersion, refresh }), [poolVersion, refresh]);
+  const settle = useCallback(() => {
+    streak.current = 0;
+    setStale(false);
+  }, []);
+  const guard = useMemo<PoolGuard>(
+    () => ({ poolVersion, refresh, settle, stale }),
+    [poolVersion, refresh, settle, stale]
+  );
 
   // Пересчёт: что-то из карточки, раскрытий и вкладки перезапрашивается поверх уже показанных цифр.
   // Первая загрузка раскрытия (данных у запроса ещё нет) серым слоем не закрывается.

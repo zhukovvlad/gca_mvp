@@ -24,7 +24,7 @@ function notInPool(version: string | undefined): unknown {
 
 function guardOf(version: string | null) {
   const refresh = vi.fn();
-  const guard: PoolGuard = { poolVersion: version, refresh };
+  const guard: PoolGuard = { poolVersion: version, refresh, settle: vi.fn(), stale: false };
   return { guard, refresh };
 }
 
@@ -127,29 +127,37 @@ describe("usePoolGuard: согласие частей по версии пула
     expect(refresh).toHaveBeenCalledWith("404:v1->?");
   });
 
-  it("версии расходятся снова и снова: не больше двух перезапросов, дальше — состояние ошибки", () => {
+  it("версии расходятся снова и снова: не больше двух перезапросов, дальше — состояние ошибки", async () => {
+    const { result } = renderHook(() => useWorkPricesCard(701), { wrapper: wrapperAt("/work-prices/701") });
+    await waitFor(() => expect(result.current.cardQ.data).toBeDefined());
+    const cards = () => handlerState.workPriceCardRequests.filter((r) => r.part === "card").length;
+    const before = cards();
+    // четыре пары расходящихся меток подряд
+    for (const token of ["part:a1->b1", "part:a2->b2", "part:a3->b3", "part:a4->b4"]) {
+      act(() => result.current.guard.refresh(token));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+    await waitFor(() => expect(result.current.guard.stale).toBe(true));
+    expect(cards() - before).toBe(2);
+    // Согласие части сбрасывает счёт и убирает ошибку.
+    act(() => result.current.guard.settle());
+    expect(result.current.guard.stale).toBe(false);
+    act(() => result.current.guard.refresh("part:c1->c2"));
+    await waitFor(() => expect(cards() - before).toBe(3));
+  });
+
+  it("usePoolGuard отдаёт stale карточки и зовёт settle при согласии", () => {
+    const settle = vi.fn();
     const refresh = vi.fn();
-    const pairs = [
-      ["a1", "b1"],
-      ["a2", "b2"],
-      ["a3", "b3"],
-      ["a4", "b4"],
-    ];
-    const { result, rerender } = renderHook(
-      ({ pair }: { pair: string[] }) =>
-        usePoolGuard(
-          { poolVersion: pair[0], refresh },
-          { data: { pool_version: pair[1] }, error: null, isFetching: false }
-        ),
-      { initialProps: { pair: pairs[0] } }
+    const view = renderHook(() =>
+      usePoolGuard(
+        { poolVersion: "v1", refresh, settle, stale: true },
+        { data: { pool_version: "v1" }, error: null, isFetching: false }
+      )
     );
-    expect(result.current.stale).toBe(false);
-    for (const pair of pairs.slice(1)) rerender({ pair });
-    expect(refresh).toHaveBeenCalledTimes(2);
-    expect(result.current.stale).toBe(true);
-    // Согласие частей сбрасывает счёт и убирает ошибку.
-    rerender({ pair: ["same", "same"] });
-    expect(result.current.stale).toBe(false);
+    expect(view.result.current.stale).toBe(true);
+    expect(settle).toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("другие ошибки раскрытия версию пула не трогают", () => {

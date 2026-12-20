@@ -14,7 +14,7 @@ from responses import DecimalJSONResponse
 setup_logging()
 logger = logging.getLogger(__name__)
 
-from database import SessionLocal
+from database import PoolSessionLocal, SessionLocal
 from routers import admin as admin_router
 from routers import analytics as analytics_router
 from routers import auth as auth_router
@@ -93,7 +93,7 @@ async def lifespan(_: FastAPI):
         # Прогрев пула «Цен работ» в фоне (спека §3.2); в тестах отключён тем же флагом, что и
         # обслуживание: lifespan работает на реальном engine, а не на тестовой базе.
         if settings.WORK_PRICES_POOL_ENABLED:
-            work_prices_pool_cache.warm_in_background(SessionLocal)
+            work_prices_pool_cache.warm_in_background(PoolSessionLocal)
     runner = None
     client = None
     if settings.RUN_SEMANTIC_WORKER:

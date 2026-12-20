@@ -719,7 +719,7 @@ def committing_client(committing_session_factory, tmp_storage) -> Iterator:
     from fastapi.testclient import TestClient
 
     from auth import get_current_user
-    from database import get_db, get_session_factory
+    from database import get_db, get_pool_session_factory, get_session_factory
     from main import app
     from models import UserRole
     from storage import get_storage
@@ -743,6 +743,8 @@ def committing_client(committing_session_factory, tmp_storage) -> Iterator:
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_current_user] = override_get_current_user
     app.dependency_overrides[get_session_factory] = lambda: committing_session_factory
+    # Сборщик пула «Цен работ» — своя зависимость: без подмены он ушёл бы в настоящую базу приложения.
+    app.dependency_overrides[get_pool_session_factory] = lambda: committing_session_factory
     app.dependency_overrides[get_storage] = lambda: tmp_storage
 
     _csrf_token = "test-csrf-token"

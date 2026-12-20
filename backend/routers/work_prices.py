@@ -28,7 +28,7 @@ from crud.common import DomainError
 from crud.comparison import _inflation_sentence, _mode_caption, parse_target_month_param
 from crud.our_price import _inflation_view
 from crud.reference_search import parse_query
-from database import get_session_factory
+from database import get_pool_session_factory
 from models import User, UserRole
 from money.inflation import YearMonth
 from responses import decimal_json
@@ -404,7 +404,7 @@ def list_families(
     work_types: str | None = Query(default=None),
     sort: Literal["lines", "spread"] = Query(default="lines"),
     display: wp.Display = Depends(_display),
-    session_factory=Depends(get_session_factory),
+    session_factory=Depends(get_pool_session_factory),
 ):
     """Список семей и сводка (спека §6). `q` — поиск по строкам и названиям семей."""
     words = _words(q)
@@ -427,7 +427,7 @@ def get_family(
     filters: _Filters = Depends(_filters),
     display: wp.Display = Depends(_display),
     user: User = Depends(get_current_user),
-    session_factory=Depends(get_session_factory),
+    session_factory=Depends(get_pool_session_factory),
 ):
     """Карточка семьи (спека §6); `can_edit` — роль `admin`."""
     can_edit = _can_edit(user)
@@ -446,7 +446,7 @@ def get_variant_contexts(
     variant_id: int,
     filters: _Filters = Depends(_filters),
     display: wp.Display = Depends(_display),
-    session_factory=Depends(get_session_factory),
+    session_factory=Depends(get_pool_session_factory),
 ):
     """Раскрытие варианта: контексты с ценами по договорам."""
     pool = _pool(session_factory)
@@ -487,7 +487,7 @@ def get_context_lines(
     context_id: int,
     filters: _Filters = Depends(_filters),
     display: wp.Display = Depends(_display),
-    session_factory=Depends(get_session_factory),
+    session_factory=Depends(get_pool_session_factory),
 ):
     """Раскрытие контекста: строки смет от дешёвой к дорогой."""
     pool = _pool(session_factory)
@@ -521,7 +521,7 @@ def get_family_contracts(
     family_id: int,
     filters: _Filters = Depends(_filters),
     display: wp.Display = Depends(_display),
-    session_factory=Depends(get_session_factory),
+    session_factory=Depends(get_pool_session_factory),
 ):
     """Вкладка «Договоры»: отклонение договора от остальных того же вида; `early` — «сравнивать рано»."""
     pool = _pool(session_factory)
