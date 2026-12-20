@@ -738,7 +738,11 @@ def _zone_required_families(db: Session) -> frozenset[int]:
 
 
 def load_work_history(
-    db: Session, *, estimate_of: Mapping[int, int], family_ids: Collection[int] | None = None
+    db: Session,
+    *,
+    estimate_of: Mapping[int, int],
+    family_ids: Collection[int] | None = None,
+    variant_infos_out: dict[int, _VariantInfo] | None = None,
 ) -> tuple[list[WorkHistoryLine], dict[int, FamilyLadderInfo]]:
     """Строки смет договоров по работам для лестницы аналогов и сведения семей.
 
@@ -753,7 +757,8 @@ def load_work_history(
     неизвестной базой НДС остаётся — ядро называет по ней выпавший договор. Строки читаются
     по идентификаторам смет. Число запросов фиксировано: строки, три запроса вариантов,
     конфликтные параметры контекстов, семьи. `family_ids` — только строки этих семей (поиск
-    справочных строк берёт семью строки КП и связанные с ней); `None` — все семьи.
+    справочных строк берёт семью строки КП и связанные с ней); `None` — все семьи. `variant_infos_out` — если дан, в него кладутся сведения вариантов строк (те
+    же, что прочитал загрузчик): вызывающему не нужно читать их вторым разом.
     """
     contract_of = {estimate_id: contract_id for contract_id, estimate_id in estimate_of.items()}
     is_system = CatalogContext.semantic_kind == "SYSTEM"
@@ -793,6 +798,8 @@ def load_work_history(
         .order_by(Estimate.contract_id, PositionItem.id)
     ).all()
     infos = _variant_infos(db, [row[5] for row in rows])
+    if variant_infos_out is not None:
+        variant_infos_out.update(infos)
     conflicts = _conflicted_parameters(db, [row[6] for row in rows])
     # «комплект или ставка» (спека строк-сумм §1 п. 4): строка с семьёй и вариантом; цена, вес и единица —
     # по `lump_check`; база — та же, что у нетто. Ставки и поправки — одним запросом на набор.

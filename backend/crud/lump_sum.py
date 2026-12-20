@@ -108,14 +108,19 @@ def load_typical_rates(db: Session) -> TypicalRates:
     )
 
 
+#: Ключ `session.info`: сессия снимка пула «Цен работ» не трогает общий кэш ставок.
+NO_SHARED_RATES_CACHE = "_no_shared_rates_cache"
+
+
 def typical_rates(db: Session) -> TypicalRates:
     """Обычные ставки через кэш (`typical_rates_cache`, срок `TYPICAL_RATES_CACHE_TTL_S`).
 
     В «грязной» транзакции (записано вне закрытого списка кэша сцен, `is_dirty`) ставки считаются
     напрямую, а общий кэш не читается и не заполняется (спека стадийного кэша §5): тёплый кэш не
     видел бы собственной правки цены или состава транзакции, а пустой запомнил бы ставки по данным,
-    которые откатятся, — сброса на откате нет."""
-    if is_dirty(db):
+    которые откатятся, — сброса на откате нет. Сессия снимка пула («Цены работ», `NO_SHARED_RATES_CACHE`) считает
+    напрямую по той же причине: её снимок мог начаться до записи, сбросившей кэш."""
+    if is_dirty(db) or db.info.get(NO_SHARED_RATES_CACHE):
         return load_typical_rates(db)
     return typical_rates_cache.get(lambda: load_typical_rates(db))
 

@@ -15,11 +15,11 @@ from fractions import Fraction
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from crud.lump_sum import NO_SHARED_RATES_CACHE
 from crud.our_price_inflation import EstimateDating, SeriesData
 from crud.our_price_load import (
     _WEIGHT,
     _price_ok,
-    _variant_infos,
     _weight_ok,
     load_history,
     load_work_history,
@@ -178,7 +178,8 @@ def load_work_prices_pool(db: Session, *, version: str) -> WorkPricesPool:
     здесь только чтения."""
     contracts, _ = load_history(db, exclude_object_id=None)
     estimate_of = {contract.contract_id: contract.estimate_id for contract in contracts}
-    history, _ = load_work_history(db, estimate_of=estimate_of)
+    infos: dict = {}
+    history, _ = load_work_history(db, estimate_of=estimate_of, variant_infos_out=infos)
 
     accepted: list[tuple] = []
     rejected: list[RejectedLine] = []
@@ -194,7 +195,8 @@ def load_work_prices_pool(db: Session, *, version: str) -> WorkPricesPool:
     pool_lines = []
     for line, net in accepted:
         context_id, title, normalized, titles, quantity, unit_symbol = extras[line.position_item_id]
-        assert net is not None and isinstance(net, Fraction)
+        if not isinstance(net, Fraction):  # `candidate_reason` и `candidate_net` разошлись
+            raise RuntimeError(f"строка {line.position_item_id} принята без нетто")
         pool_lines.append(
             PoolLine(
                 position_item_id=line.position_item_id,
@@ -218,8 +220,7 @@ def load_work_prices_pool(db: Session, *, version: str) -> WorkPricesPool:
         )
 
     estimate_ids = [contract.estimate_id for contract in contracts]
-    variant_ids = sorted({line.variant_id for line in pool_lines})
-    variant_rows = _variant_infos(db, variant_ids) if variant_ids else {}
+    variant_ids = {line.variant_id for line in pool_lines}
     variants = {
         variant_id: VariantInfo(
             id=variant_id,
@@ -227,7 +228,8 @@ def load_work_prices_pool(db: Session, *, version: str) -> WorkPricesPool:
             label=info.label,
             mains=tuple(VariantMainInfo(m.parameter_id, m.name, m.value_id, m.text) for m in info.mains),
         )
-        for variant_id, info in variant_rows.items()
+        for variant_id, info in infos.items()
+        if variant_id in variant_ids
     }
 
     context_ids = sorted({line.context_id for line in pool_lines})
@@ -297,6 +299,9 @@ def build_work_prices_pool(session_factory: Callable[[], Session], *, version: s
     `READ_OPTION` говорит слушателю записей, что `SET TRANSACTION` — не запись."""
     db = session_factory()
     try:
+        # снимок не читает и не заполняет общий кэш обычных ставок (`typical_rates`): ставки по
+        # снимку, начатому до записи, оставили бы в кэше устаревшие вердикты «комплект»
+        db.info[NO_SHARED_RATES_CACHE] = True
         db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         db.execute(sa.text("SET TRANSACTION READ ONLY").execution_options(**{READ_OPTION: True}))
         return load_work_prices_pool(db, version=version)

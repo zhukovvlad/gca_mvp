@@ -162,18 +162,21 @@
 
 `WorkPricesPool` (`services/work_prices.py`, frozen-датаклассы): `version`, `contracts: Mapping[int,
 HistoryContract]`, `lines: tuple[PoolLine, ...]`, `rejected: tuple[RejectedLine, ...]`,
-`sql_excluded: Mapping[int, Mapping[str, int]]` (семья → причина → число), `inflation:
-InflationData`, справочники, `families`, `variants`, `contexts`. `PoolLine`: `position_item_id`,
-`contract_id`, `family_id`, `variant_id`, `context_id`, `unit_id`, `zone`, `main_values`,
+`sql_excluded: Mapping[int, Mapping[str, int]]` (семья → причина → число), `series:
+Mapping[int, SeriesData]` (все ряды индексов с годами), `dating: Mapping[int, EstimateDating]` (датировка
+смет истории), справочники (`work_types`, `categories`, `rate_classes`, `units`, `chains`), `families`, `variants`, `contexts`. `PoolLine`: `position_item_id`,
+`contract_id`, `family_id`, `variant_id`, `context_id`, `unit_id`, `chain_id`, `zone`, `main_values`,
 `conflicted`, `title`, `normalized_title`, `section`, `quantity`, `nominal_net: Fraction` (нетто без
-приведения, точное), `vat_base`.
+приведения, точное), `unit_symbol` (единица строки сметы), `vat_base`. Сессия сборки не читает и не заполняет общий кэш
+обычных ставок (`typical_rates`): ставки считаются внутри снимка.
 
 ### 3.2. Кэш пула и метка версии — `services/work_prices_cache.py`
 
 - Один экземпляр на процесс (процесс один — `AGENTS.md` §3): `boot_id` (случайная строка при
   импорте модуля), `generation: int`, текущий пул, счётчик сборок `seq`.
 - **Метка версии — метка объекта пула**: `pool.version = f"{boot_id}:{seq}"`, `seq` растёт на каждую
-  законченную сборку. Две сборки никогда не получают одну метку, поэтому **одна метка — один объект
+  начатую сборку (метка берётся под замком до открытия снимка; упавшая сборка оставляет пропуск в
+  нумерации, пула с такой меткой нет). Две сборки никогда не получают одну метку, поэтому **одна метка — один объект
   пула — одни данные**. Метка не притворяется поколением: снимок, собранный во время записи,
   получает свою метку, а не текущее поколение.
 - **Сброс** — в том же слушателе `after_commit` (`services/stage_cache._on_after_commit`) и по тому же

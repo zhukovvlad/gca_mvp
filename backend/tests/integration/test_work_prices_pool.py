@@ -17,11 +17,13 @@ import pytest
 import sqlalchemy as sa
 
 from config import settings
+from crud import lump_sum
 from crud import our_price_load as load
 from crud import work_prices_load as wl
 from models import CatalogPosition, Contractor, KpLineAgreement, PositionItem, PriceErrorMark, UserRole
 from services import work_prices_cache as cache_module
 from services.stage_cache import mark_decision_write
+from services.status_cache import typical_rates_cache
 from services.work_prices import WorkPricesPool
 from services.work_prices_cache import BOOT_ID, WorkPricesPoolCache
 from tests.integration.test_our_price_load import World, _simple_variant
@@ -170,6 +172,31 @@ class TestSqlExcluded:
         db_session.flush()
 
         assert _pool_of(db_session).sql_excluded == {}
+
+    def test_edge_prices_and_weights_are_either_loaded_or_counted_like_the_loader(self, world, db_session):
+        """Строка в контексте семьи либо приходит из загрузчика (в `lines` или `rejected`), либо
+        считается в `sql_excluded`; края — там, где копия выражения цены или веса разошлась бы с
+        загрузчиком: объём только предложенный, только заказчика, предложенный 0 при объёме
+        заказчика, цена NaN и бесконечность (`'NaN' > 0` в Postgres истинно)."""
+        family, variant, _, proposal = _scene(world)
+        kw = {"family": family, "variant": variant}
+        loaded_expected = {
+            world.line(proposal, suggested=D("5"), quantity=None, **kw).id,
+            world.line(proposal, suggested=D("7"), quantity=None, **kw).id,
+            world.line(proposal, suggested=None, quantity=D("5"), **kw).id,
+        }
+        world.line(proposal, suggested=D("0"), quantity=D("10"), **kw)
+        world.line(proposal, unit_cost=D("NaN"), **kw)
+        world.line(proposal, unit_cost=D("Infinity"), **kw)
+        db_session.flush()
+
+        pool = _pool_of(db_session)
+
+        loaded = {ln.position_item_id for ln in pool.lines} | {r.position_item_id for r in pool.rejected}
+        assert loaded == loaded_expected
+        assert pool.sql_excluded == {family.id: {"no_weight": 1, "no_price": 2}}
+        # разбиение: каждая из шести строк — ровно в одном месте
+        assert len(loaded) + sum(pool.sql_excluded[family.id].values()) == 6
 
     def test_price_and_weight_expressions_are_the_loaders_objects(self):
         assert wl._price_ok is load._price_ok
@@ -545,3 +572,67 @@ class TestDefaultBuilderEndToEnd:
 
         assert pool.version == f"{BOOT_ID}:1"
         assert [ln.position_item_id for ln in pool.lines] == [item.id]
+
+
+class TestSnapshotDoesNotTouchTheSharedRatesCache:
+    def test_build_crossing_a_write_does_not_leave_its_snapshot_in_the_shared_rates_cache(
+        self, committing_session_factory, monkeypatch
+    ):
+        """Ставки сборки считаются внутри снимка напрямую: после записи общий кэш ставок
+        описывает базу после записи, а не снимок сборки."""
+        monkeypatch.setattr(settings, "TYPICAL_RATES_CACHE_TTL_S", 300)
+        typical_rates_cache.invalidate()
+        count = lambda db: db.execute(sa.select(sa.func.count()).select_from(Contractor)).scalar_one()  # noqa: E731
+        seen: dict[int, int] = {}
+        real_rates = lump_sum.load_typical_rates
+
+        def tagged(db):
+            rates = real_rates(db)
+            seen[id(rates)] = count(db)
+            return rates
+
+        monkeypatch.setattr(lump_sum, "load_typical_rates", tagged)
+        real_history = wl.load_history
+
+        def history_then_write(db, **kw):
+            result = real_history(db, **kw)  # первый оператор зафиксировал снимок
+            other = committing_session_factory()
+            try:
+                other.add(_contractor("7700000301"))
+                other.commit()  # слушатель сбрасывает typical_rates_cache
+            finally:
+                other.close()
+            return result
+
+        monkeypatch.setattr(wl, "load_history", history_then_write)
+
+        wl.build_work_prices_pool(committing_session_factory, version="тест:1")
+
+        with committing_session_factory() as fresh:
+            now = count(fresh)
+            rates = lump_sum.typical_rates(fresh)
+        assert seen[id(rates)] == now
+
+    def test_outside_the_snapshot_session_typical_rates_still_use_the_cache(self, committing_session_factory, monkeypatch):
+        monkeypatch.setattr(settings, "TYPICAL_RATES_CACHE_TTL_S", 300)
+        typical_rates_cache.invalidate()
+        with committing_session_factory() as db:
+            assert lump_sum.typical_rates(db) is lump_sum.typical_rates(db)
+
+
+class TestWarmUpSwitch:
+    def test_lifespan_does_not_warm_up_when_the_pool_cache_is_disabled(self, monkeypatch):
+        from fastapi.testclient import TestClient
+
+        import main
+
+        fake = MagicMock()
+        monkeypatch.setattr(main, "work_prices_pool_cache", fake)
+        monkeypatch.setattr(main, "run_startup_maintenance", lambda *a, **k: (0, 0))
+        monkeypatch.setattr(settings, "RUN_STARTUP_MAINTENANCE", True)
+        monkeypatch.setattr(settings, "WORK_PRICES_POOL_ENABLED", False)
+
+        with TestClient(main.app):
+            pass
+
+        fake.warm_in_background.assert_not_called()

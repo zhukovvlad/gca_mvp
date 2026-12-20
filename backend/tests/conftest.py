@@ -796,6 +796,7 @@ def _status_cache_off(monkeypatch) -> Iterator[None]:
     from config import settings
     from services.stage_cache import stage_scene_cache
     from services.status_cache import status_cache, suspicion_cache, typical_rates_cache
+    from services.work_prices_cache import work_prices_pool_cache
 
     monkeypatch.setattr(settings, "SEMANTIC_STATUS_CACHE_TTL_S", 0)
     monkeypatch.setattr(settings, "TYPICAL_RATES_CACHE_TTL_S", 0)
@@ -805,8 +806,10 @@ def _status_cache_off(monkeypatch) -> Iterator[None]:
     typical_rates_cache.invalidate()
     suspicion_cache.invalidate()
     stage_scene_cache.invalidate()
+    work_prices_pool_cache.invalidate()
     yield
     status_cache.invalidate()
     typical_rates_cache.invalidate()
     suspicion_cache.invalidate()
     stage_scene_cache.invalidate()
+    work_prices_pool_cache.invalidate()
