@@ -569,7 +569,7 @@ function famsBase() {
   return D.families.map(f => {
     if (f.id === 93) {   /* перегородки: три выдуманных договора отделки из карточки */
       const fake = buildCard(93).lines.filter(l => FAKE[l.contract]);
-      const g = {}; for (const l of fake) (g[l.contract] = g[l.contract] || []).push(l.net);
+      const g = {}; for (const l of fake) (g[l.contract] = g[l.contract] || []).push(l.raw);   /* номинал: пересчёт делает famsView, иначе НДС и ИПЦ дважды */
       const add = (o, fn) => ({ ...o, ...Object.fromEntries(Object.entries(g).map(([c, a]) => [c, fn(a)])) });
       return { ...f, cm: add(f.cm, median), clo: add(f.clo, a => Math.min(...a)), chi: add(f.chi, a => Math.max(...a)), cn: add(f.cn, a => a.length),
         contract_ids: f.contract_ids.concat(Object.keys(g)), contracts: f.contracts + Object.keys(g).length, lines: f.lines + fake.length };
