@@ -1,19 +1,38 @@
-"""Пул раздела «Цены работ»: неизменяемые датаклассы (спека `2026-12-20-work-prices-design.md` §3.1).
+"""Пул раздела «Цены работ» и расчёт над ним (спека `2026-12-20-work-prices-design.md` §3.1, §4).
 
-Здесь только форма данных. Пул читает `crud/work_prices_load.py` одним снимком базы, держит
-`services/work_prices_cache.py`; расчёт поверх пула — отдельные чистые модули. Ни базы, ни
-SQLAlchemy тут нет: пул — значение, которое можно собрать в тесте руками.
+Пул — неизменяемые датаклассы. Его читает `crud/work_prices_load.py` одним снимком базы, держит
+`services/work_prices_cache.py`. Ниже пула — чистый расчёт раздела (список, карточка, раскрытия,
+«Договоры»): он берёт числа только из `pool.lines`, строки из `pool.rejected` в них не входят.
+Ни базы, ни SQLAlchemy тут нет: пул — значение, которое можно собрать в тесте руками.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import statistics
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 from fractions import Fraction
+from typing import Literal
 
-from crud.our_price_inflation import EstimateDating, SeriesData
+from crud.common import DomainError
+from crud.comparison import (
+    VAT_MODE_NET,
+    VAT_MODE_OWN,
+    VAT_MODE_SINGLE,
+    InflationPlan,
+    _mode_then_larger,
+    validate_display_params,
+)
+from crud.our_price_inflation import EstimateDating, SeriesData, build_inflation_plan
+from money.inflation import YearMonth, current_period
+from money.vat import quantize_money
+from parser.sanitize_text import NormalizationUnavailableError, normalize_job_title_with_lemmatization
+from parser.summary_block import ARITHMETIC_PRECISION
 from services.our_price import HistoryContract
+from services.price_votes import ContractPrice, VoteStats, contract_votes
+from services.work_types_filter import WorkTypeKey
 from services.zone_rules import Zone
 
 
@@ -126,3 +145,951 @@ class WorkPricesPool:
     contexts: Mapping[int, ContextInfo] = field(default_factory=dict)
     #: chain_id -> названия разделов цепочки от корня к позиции.
     chains: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+#  Расчёт раздела (спека §4.2–§4.6, §5)
+# ---------------------------------------------------------------------------
+
+#: Договоров общих вариантов меньше этого — договор в «сравнивать рано» (спека §4.4).
+MIN_SHARED_VARIANTS = 3
+#: Основных единиц в фильтре списка; остальные — «другие» (`unit_id=other`).
+MAIN_UNITS = 6
+#: Контекст расчёта: точный, ловушки включены, глобальный не наследуется.
+_CONTEXT = Context(prec=ARITHMETIC_PRECISION, traps=[Overflow, DivisionByZero, InvalidOperation])
+_RATIO_PLACES = Decimal("0.0001")
+
+CODE_FAMILY_NOT_FOUND = "family_not_found"
+CODE_NOT_IN_POOL = "not_in_pool"
+UNIT_OTHER = "other"
+
+
+@dataclass(frozen=True)
+class Display:
+    vat_mode: str = VAT_MODE_NET
+    single_rate: Decimal | None = None
+    series_id: int | None = None
+    target_month: YearMonth | None = None
+
+
+@dataclass(frozen=True)
+class Selection:
+    work_types: frozenset[WorkTypeKey] | None = None
+    zone: Zone | None = None
+    rate_class_id: int | None = None
+    period_from: YearMonth | None = None
+    period_to: YearMonth | None = None
+    #: parameter_id -> выбранные значения; `None` в наборе — «не уточнено».
+    values: Mapping[int, frozenset[int | None]] = field(default_factory=dict)
+    #: Слова запроса (`parse_query`); `None` — поиска нет.
+    q: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class ResolvedDisplay:
+    """Показ с применёнными умолчаниями: то, что ответ возвращает и подписывает."""
+
+    vat_mode: str
+    single_rate: Decimal | None
+    series_id: int | None
+    target_month: YearMonth | None
+    #: Ставки договоров выборки, по возрастанию.
+    rate_options: tuple[Decimal, ...]
+    plan: InflationPlan | None
+
+
+@dataclass(frozen=True)
+class Dominant:
+    contractor_id: int
+    contractor_title: str
+    contracts: int
+
+
+@dataclass(frozen=True)
+class TypeStats:
+    """Блок одного вида договора (спека §4.4). Деньги — в копейках; `usual`, `q1`, `q3` — `None`
+    при договорах меньше трёх, тогда `low`/`high` — крайние строки вида."""
+
+    work_type_id: WorkTypeKey
+    title: str
+    contracts: int
+    lines: int
+    objects: int
+    contractors: int
+    usual: Decimal | None
+    q1: Decimal | None
+    q3: Decimal | None
+    homogeneous: bool
+    low: Decimal
+    high: Decimal
+    dominant: Dominant | None
+    #: Цены договоров (медиана его строк, минимум и максимум) — для мини-шкалы.
+    contract_prices: tuple[ContractPrice, ...]
+
+
+@dataclass(frozen=True)
+class Excluded:
+    total: int
+    by_reason: Mapping[str, int]
+
+
+@dataclass(frozen=True)
+class CloudPoint:
+    context_id: int
+    contract_id: int
+    variant_id: int
+    work_type_id: WorkTypeKey
+    price: Decimal
+    lines: int
+    #: Нетто пары после приведения к обычной цене нетто её вида; `None` — обычной цены нет.
+    ratio: Decimal | None
+
+
+@dataclass(frozen=True)
+class VariantRow:
+    variant_id: int
+    label: str
+    values: tuple[VariantMainInfo, ...]
+    contracts: int
+    lines: int
+    types: tuple[TypeStats, ...]
+    single_contract: bool
+    unspecified: bool
+
+
+@dataclass(frozen=True)
+class FacetValue:
+    #: `"none"`, `"conflict"` или номер значения строкой.
+    key: str
+    value_id: int | None
+    text: str | None
+    lines: int
+
+
+@dataclass(frozen=True)
+class Facet:
+    parameter_id: int
+    name: str
+    values: tuple[FacetValue, ...]
+
+
+@dataclass(frozen=True)
+class FilterOption:
+    key: int | str | None
+    title: str
+    count: int
+
+
+@dataclass(frozen=True)
+class CardFilters:
+    work_types: tuple[FilterOption, ...]
+    zones: tuple[FilterOption, ...]
+    rate_classes: tuple[FilterOption, ...]
+    period: tuple[YearMonth | None, YearMonth | None]
+    facets: tuple[Facet, ...]
+
+
+@dataclass(frozen=True)
+class FamilyCardResult:
+    family: FamilyInfo
+    display: ResolvedDisplay
+    types: tuple[TypeStats, ...]
+    cloud: tuple[CloudPoint, ...]
+    variants: tuple[VariantRow, ...]
+    filters: CardFilters
+    excluded: Excluded
+
+
+@dataclass(frozen=True)
+class ContextContract:
+    contract_id: int
+    price: Decimal
+    lines: int
+    ratio: Decimal | None
+
+
+@dataclass(frozen=True)
+class ContextRow:
+    context_id: int
+    title: str
+    section: str | None
+    zone: Zone | None
+    contracts: tuple[ContextContract, ...]
+
+
+@dataclass(frozen=True)
+class LineRow:
+    position_item_id: int
+    contract_id: int
+    title: str
+    section: str | None
+    quantity: Decimal
+    unit_symbol: str | None
+    price: Decimal
+    ratio: Decimal | None
+
+
+@dataclass(frozen=True)
+class ContractDeviation:
+    contract_id: int
+    work_type_id: WorkTypeKey
+    #: Медиана отношений минус 1; `None` — общих вариантов с договорами того же вида нет.
+    deviation: Decimal | None
+    shared: int
+
+
+@dataclass(frozen=True)
+class ContractsResult:
+    display: ResolvedDisplay
+    #: Договоры с `shared >= 3`, от большего отклонения к меньшему.
+    contracts: tuple[ContractDeviation, ...]
+    #: «Сравнивать рано»: `shared < 3`.
+    early: tuple[ContractDeviation, ...]
+
+
+@dataclass(frozen=True)
+class FamilyMatch:
+    #: `line` — совпала хотя бы одна строка, `family` — только название семьи.
+    kind: Literal["family", "line"]
+    title: str
+
+
+@dataclass(frozen=True)
+class FamilyRow:
+    family_id: int
+    title: str
+    category_id: int | None
+    unit_id: int | None
+    types: tuple[TypeStats, ...]
+    contracts: int
+    lines: int
+    period: tuple[YearMonth | None, YearMonth | None]
+    #: Для каждого вида с обычной ценой: отношения цен договоров к ней (нетто после приведения).
+    dots: Mapping[WorkTypeKey, tuple[Decimal, ...]]
+    #: Наибольший `q3 / q1` среди видов с обычной ценой; `None` — обычной цены нет.
+    spread: Decimal | None
+    match: FamilyMatch | None
+
+
+@dataclass(frozen=True)
+class ListSummary:
+    families_total: int
+    families_with_usual: int
+    lines_total: int
+    lines_under_usual: int
+    #: (вид, название, договоров) по всем отобранным семьям.
+    contracts_by_type: tuple[tuple[WorkTypeKey, str, int], ...]
+    dominant: Dominant | None
+
+
+@dataclass(frozen=True)
+class UnitCount:
+    #: Номер единицы строкой либо `other`.
+    key: str
+    unit_id: int | None
+    title: str
+    families: int
+
+
+@dataclass(frozen=True)
+class CategoryCount:
+    category_id: int | None
+    title: str
+    families: int
+
+
+@dataclass(frozen=True)
+class FamilyListResult:
+    display: ResolvedDisplay
+    summary: ListSummary
+    units: tuple[UnitCount, ...]
+    categories: tuple[CategoryCount, ...]
+    families: tuple[FamilyRow, ...]
+
+
+# ---- числа ----
+
+
+def _dec(value: Fraction) -> Decimal:
+    with localcontext(_CONTEXT):
+        return Decimal(value.numerator) / Decimal(value.denominator)
+
+
+def _money(value: Fraction) -> Decimal:
+    result = quantize_money(_dec(value))
+    assert result is not None
+    return result
+
+
+def _ratio(value: Fraction) -> Decimal:
+    return _dec(value).quantize(_RATIO_PLACES)
+
+
+def _money_price(price: ContractPrice) -> ContractPrice:
+    return ContractPrice(
+        contract_id=price.contract_id,
+        lines=price.lines,
+        price=quantize_money(price.price) or price.price,
+        low=quantize_money(price.low) or price.low,
+        high=quantize_money(price.high) or price.high,
+    )
+
+
+# ---- показ ----
+
+
+def resolve_display(pool: WorkPricesPool, contract_ids: Collection[int], display: Display) -> ResolvedDisplay:
+    """Умолчания показа и план приведения по договорам выборки (спека §4.2).
+
+    Ряд без месяца — текущий месяц; `single` без ставки — самая частая ставка договоров выборки
+    (при равенстве большая). План строится только из смет переданных договоров: дефект даты ДС или
+    года ряда у договора вне набора отказа не даёт.
+
+    Raises:
+        DomainError 400: показ задан неверно (`validate_display_params`).
+        DomainError 404: ряда нет в пуле.
+        DomainError 422: отказы плана (`amendment_date_missing`, `missing_inflation_years`).
+    """
+    validate_display_params(display.vat_mode, display.single_rate, display.series_id, display.target_month)
+    wanted = set(contract_ids)
+    bases: dict[int, list[Decimal]] = defaultdict(list)
+    for line in pool.lines:
+        if line.contract_id in wanted:
+            bases[line.contract_id].append(line.vat_base)
+    contract_rates = [rate for rate in (_mode_then_larger(b) for b in bases.values()) if rate is not None]
+    single_rate = display.single_rate
+    if display.vat_mode == VAT_MODE_SINGLE and single_rate is None:
+        single_rate = _mode_then_larger(contract_rates)
+
+    plan: InflationPlan | None = None
+    target_month = None
+    if display.series_id is not None:
+        series = pool.series.get(display.series_id)
+        if series is None:
+            raise DomainError(404, f"Ряд индексов {display.series_id} не найден.")
+        target_month = display.target_month or current_period()
+        estimates = {pool.contracts[cid].estimate_id for cid in wanted if cid in pool.contracts}
+        dating = [item for estimate_id, item in pool.dating.items() if estimate_id in estimates]
+        plan = build_inflation_plan(series, dating, series_id=display.series_id, target_month=target_month)
+    return ResolvedDisplay(
+        vat_mode=display.vat_mode,
+        single_rate=single_rate,
+        series_id=display.series_id,
+        target_month=target_month,
+        rate_options=tuple(sorted(set(contract_rates))),
+        plan=plan,
+    )
+
+
+@dataclass(frozen=True)
+class _Priced:
+    line: PoolLine
+    #: Нетто после приведения: от него отклонения и `ratio`, при любом `vat_mode`.
+    net: Fraction
+    #: Цена для показа: нетто с НДС по режиму.
+    shown: Fraction
+
+
+def _price(pool: WorkPricesPool, lines: Iterable[PoolLine], shown: ResolvedDisplay) -> list[_Priced]:
+    priced = []
+    for line in lines:
+        net = line.nominal_net
+        if shown.plan is not None:
+            net = net * Fraction(shown.plan.factor_by_estimate[pool.contracts[line.contract_id].estimate_id])
+        if shown.vat_mode == VAT_MODE_OWN:
+            gross = net * (1 + Fraction(line.vat_base) / 100)
+        elif shown.vat_mode == VAT_MODE_SINGLE and shown.single_rate is not None:
+            gross = net * (1 + Fraction(shown.single_rate) / 100)
+        else:
+            gross = net
+        priced.append(_Priced(line, net, gross))
+    return priced
+
+
+# ---- выборка ----
+
+
+class _Matcher:
+    """Поиск по словам: слово входит в наименование или его лемма — в нормализованное (спека §4.6)."""
+
+    def __init__(self, words: Sequence[str]) -> None:
+        self._words: list[tuple[str, str | None]] = []
+        for word in words:
+            try:
+                lemma = normalize_job_title_with_lemmatization(word)
+            except NormalizationUnavailableError:
+                lemma = None
+            self._words.append((word.lower(), lemma.lower() if lemma else None))
+
+    def line(self, line: PoolLine) -> bool:
+        return self.text(line.title, line.normalized_title)
+
+    def text(self, title: str, normalized: str | None) -> bool:
+        low = title.lower()
+        norm = normalized.lower() if normalized else None
+        return all(
+            word in low or (lemma is not None and norm is not None and lemma in norm) for word, lemma in self._words
+        )
+
+    def family(self, title: str) -> bool:
+        # у семьи нормализованного названия нет: лемму ищем в самом названии
+        return self.text(title, title)
+
+
+def _line_ok(pool: WorkPricesPool, line: PoolLine, sel: Selection, skip: frozenset[str]) -> bool:
+    contract = pool.contracts[line.contract_id]
+    if "work_types" not in skip and sel.work_types is not None and contract.work_type_id not in sel.work_types:
+        return False
+    if "zone" not in skip and sel.zone is not None and line.zone != sel.zone:
+        return False
+    if "rate_class" not in skip and sel.rate_class_id is not None and contract.rate_class_id != sel.rate_class_id:
+        return False
+    if "period" not in skip and (sel.period_from is not None or sel.period_to is not None):
+        if contract.period is None:
+            return False
+        if sel.period_from is not None and contract.period < sel.period_from:
+            return False
+        if sel.period_to is not None and contract.period > sel.period_to:
+            return False
+    for parameter_id, allowed in sel.values.items():
+        if f"values:{parameter_id}" in skip:
+            continue
+        # конфликт не совпадает ни с каким значением; пустое значение — «не уточнено»
+        if parameter_id in line.conflicted or line.main_values.get(parameter_id) not in allowed:
+            return False
+    return True
+
+
+def _family_lines(pool: WorkPricesPool, family_id: int) -> list[PoolLine]:
+    return [line for line in pool.lines if line.family_id == family_id]
+
+
+def _select(
+    pool: WorkPricesPool,
+    lines: Iterable[PoolLine],
+    sel: Selection,
+    skip: frozenset[str] = frozenset(),
+) -> list[PoolLine]:
+    """Строки, прошедшие фильтры (спека §4.3). `q` оставляет контексты с совпавшей строкой."""
+    chosen = [line for line in lines if _line_ok(pool, line, sel, skip)]
+    if sel.q and "q" not in skip:
+        matcher = _Matcher(sel.q)
+        contexts = {line.context_id for line in chosen if matcher.line(line)}
+        chosen = [line for line in chosen if line.context_id in contexts]
+    return chosen
+
+
+# ---- блоки вида ----
+
+
+def _type_title(pool: WorkPricesPool, work_type_id: WorkTypeKey) -> str:
+    if work_type_id is None:
+        return "Вид не указан"
+    for ref in pool.work_types:
+        if ref.id == work_type_id:
+            return ref.title
+    for contract in pool.contracts.values():
+        if contract.work_type_id == work_type_id and contract.work_type_title:
+            return contract.work_type_title
+    return f"Вид {work_type_id}"
+
+
+def _type_order(pool: WorkPricesPool, ids: Iterable[WorkTypeKey]) -> list[WorkTypeKey]:
+    position = {ref.id: index for index, ref in enumerate(pool.work_types)}
+
+    def key(work_type_id: WorkTypeKey) -> tuple[int, int]:
+        if work_type_id is None:
+            return (2, 0)
+        return (0, position[work_type_id]) if work_type_id in position else (1, work_type_id)
+
+    return sorted(set(ids), key=key)
+
+
+def _contract_medians(items: Iterable[tuple[int, Fraction]]) -> dict[int, Fraction]:
+    by_contract: dict[int, list[Fraction]] = defaultdict(list)
+    for contract_id, value in items:
+        by_contract[contract_id].append(value)
+    return {cid: statistics.median(values) for cid, values in by_contract.items()}
+
+
+@dataclass(frozen=True)
+class _TypeCalc:
+    stats: TypeStats
+    shown: VoteStats
+    #: Обычная цена нетто (после приведения) вида; от неё `ratio` и точки.
+    usual_net: Fraction | None
+    contract_nets: Mapping[int, Fraction]
+
+
+def _type_calcs(pool: WorkPricesPool, priced: Sequence[_Priced], vat_mode: str) -> dict[WorkTypeKey, _TypeCalc]:
+    """`TypeStats` по видам на показанных ценах; вид без строк блока не получает."""
+    groups: dict[WorkTypeKey, list[_Priced]] = defaultdict(list)
+    for item in priced:
+        groups[pool.contracts[item.line.contract_id].work_type_id].append(item)
+    result: dict[WorkTypeKey, _TypeCalc] = {}
+    for work_type_id in _type_order(pool, groups):
+        group = groups[work_type_id]
+        shown = contract_votes((p.line.contract_id, p.shown) for p in group)
+        net = shown if vat_mode == VAT_MODE_NET else contract_votes((p.line.contract_id, p.net) for p in group)
+        contract_ids = {p.line.contract_id for p in group}
+        contracts = [pool.contracts[cid] for cid in contract_ids]
+        per_contractor: Counter[int] = Counter(c.contractor_id for c in contracts)
+        dominant = None
+        top_id, top_count = per_contractor.most_common(1)[0]
+        if 2 * top_count > len(contract_ids):
+            title = next(c.contractor_title for c in contracts if c.contractor_id == top_id)
+            dominant = Dominant(top_id, title, top_count)
+        stats = TypeStats(
+            work_type_id=work_type_id,
+            title=_type_title(pool, work_type_id),
+            contracts=len(contract_ids),
+            lines=len(group),
+            objects=len({c.object_id for c in contracts if c.object_id is not None}),
+            contractors=len(per_contractor),
+            usual=None if shown.usual is None else _money(shown.usual),
+            q1=None if shown.q1 is None else _money(shown.q1),
+            q3=None if shown.q3 is None else _money(shown.q3),
+            homogeneous=shown.homogeneous,
+            low=_money(shown.low),
+            high=_money(shown.high),
+            dominant=dominant,
+            contract_prices=tuple(_money_price(price) for price in shown.contracts),
+        )
+        result[work_type_id] = _TypeCalc(
+            stats=stats,
+            shown=shown,
+            usual_net=net.usual,
+            contract_nets=_contract_medians((p.line.contract_id, p.net) for p in group),
+        )
+    return result
+
+
+def _ratio_to_usual(
+    pool: WorkPricesPool, calcs: Mapping[WorkTypeKey, _TypeCalc], contract_id: int, net: Fraction
+) -> Decimal | None:
+    usual = calcs[pool.contracts[contract_id].work_type_id].usual_net
+    return None if usual is None else _ratio(net / usual)
+
+
+def _excluded(pool: WorkPricesPool, family_id: int) -> Excluded:
+    """Причины отбора при сборке пула и отсечённые SQL загрузчика; без фильтров карточки (спека §5)."""
+    by_reason: Counter[str] = Counter()
+    for rejected in pool.rejected:
+        if rejected.family_id == family_id:
+            by_reason[rejected.reason] += 1
+    for reason, count in pool.sql_excluded.get(family_id, {}).items():
+        by_reason[reason] += count
+    counted = {reason: count for reason, count in by_reason.items() if count}
+    return Excluded(total=sum(counted.values()), by_reason=counted)
+
+
+# ---- карточка ----
+
+
+def _family(pool: WorkPricesPool, family_id: int) -> FamilyInfo:
+    info = pool.families.get(family_id)
+    if info is None:
+        raise DomainError(404, f"Семья {family_id} не найдена.", code=CODE_FAMILY_NOT_FOUND)
+    return info
+
+
+def _not_in_pool(pool: WorkPricesPool, what: str) -> DomainError:
+    return DomainError(
+        404,
+        f"{what} нет в текущей версии данных.",
+        code=CODE_NOT_IN_POOL,
+        context={"pool_version": pool.version},
+    )
+
+
+@dataclass(frozen=True)
+class _View:
+    """Выборка семьи с ценами: общая основа карточки и её частей."""
+
+    lines: list[PoolLine]
+    display: ResolvedDisplay
+    priced: list[_Priced]
+    calcs: dict[WorkTypeKey, _TypeCalc]
+
+
+def _view(pool: WorkPricesPool, family_id: int, sel: Selection, display: Display) -> _View:
+    lines = _select(pool, _family_lines(pool, family_id), sel)
+    shown = resolve_display(pool, {line.contract_id for line in lines}, display)
+    priced = _price(pool, lines, shown)
+    return _View(lines, shown, priced, _type_calcs(pool, priced, shown.vat_mode))
+
+
+def _cloud(pool: WorkPricesPool, view: _View) -> list[CloudPoint]:
+    pairs: dict[tuple[int, int], list[_Priced]] = defaultdict(list)
+    for item in view.priced:
+        pairs[(item.line.context_id, item.line.contract_id)].append(item)
+    points = []
+    for (context_id, contract_id), items in sorted(pairs.items()):
+        net = statistics.median(p.net for p in items)
+        points.append(
+            CloudPoint(
+                context_id=context_id,
+                contract_id=contract_id,
+                variant_id=items[0].line.variant_id,
+                work_type_id=pool.contracts[contract_id].work_type_id,
+                price=_money(statistics.median(p.shown for p in items)),
+                lines=len(items),
+                ratio=_ratio_to_usual(pool, view.calcs, contract_id, net),
+            )
+        )
+    return points
+
+
+def _variant_rows(pool: WorkPricesPool, view: _View) -> list[VariantRow]:
+    by_variant: dict[int, list[_Priced]] = defaultdict(list)
+    for item in view.priced:
+        by_variant[item.line.variant_id].append(item)
+    rows = []
+    for variant_id, items in by_variant.items():
+        info = pool.variants.get(variant_id)
+        calcs = _type_calcs(pool, items, view.display.vat_mode)
+        mains = info.mains if info else ()
+        rows.append(
+            VariantRow(
+                variant_id=variant_id,
+                label=info.label if info else f"Вариант {variant_id}",
+                values=mains,
+                contracts=len({p.line.contract_id for p in items}),
+                lines=len(items),
+                types=tuple(calc.stats for calc in calcs.values()),
+                single_contract=all(calc.stats.contracts == 1 for calc in calcs.values()),
+                unspecified=any(main.value_id is None for main in mains),
+            )
+        )
+    return sorted(rows, key=lambda row: (-row.contracts, -row.lines, row.variant_id))
+
+
+def _facets(pool: WorkPricesPool, family_id: int, sel: Selection) -> list[Facet]:
+    texts: dict[int, tuple[str, dict[int, str | None]]] = {}
+    for variant in sorted((v for v in pool.variants.values() if v.family_id == family_id), key=lambda v: v.id):
+        for main in variant.mains:
+            _name, values = texts.setdefault(main.parameter_id, (main.name, {}))
+            if main.value_id is not None:
+                values.setdefault(main.value_id, main.text)
+    family_lines = _family_lines(pool, family_id)
+    facets = []
+    for parameter_id, (name, values) in texts.items():
+        scope = _select(pool, family_lines, sel, frozenset({f"values:{parameter_id}"}))
+        counts: Counter[str] = Counter()
+        for line in scope:
+            if parameter_id in line.conflicted:
+                counts["conflict"] += 1
+            else:
+                value = line.main_values.get(parameter_id)
+                counts["none" if value is None else str(value)] += 1
+        entries = [
+            FacetValue(key=str(value_id), value_id=value_id, text=text, lines=counts[str(value_id)])
+            for value_id, text in sorted(values.items(), key=lambda item: (item[1] or "", item[0]))
+            if counts[str(value_id)]
+        ]
+        if counts["none"]:
+            entries.append(FacetValue("none", None, None, counts["none"]))
+        if counts["conflict"]:
+            entries.append(FacetValue("conflict", None, None, counts["conflict"]))
+        facets.append(Facet(parameter_id, name, tuple(entries)))
+    return facets
+
+
+def _filters(pool: WorkPricesPool, family_id: int, sel: Selection) -> CardFilters:
+    """Варианты фильтров с числами; у каждого фильтра счёт — без него самого."""
+    family_lines = _family_lines(pool, family_id)
+
+    def contracts_of(skip: str) -> set[int]:
+        return {line.contract_id for line in _select(pool, family_lines, sel, frozenset({skip}))}
+
+    by_type: Counter[WorkTypeKey] = Counter(pool.contracts[cid].work_type_id for cid in contracts_of("work_types"))
+    work_types = [FilterOption(ref.id, ref.title, by_type.get(ref.id, 0)) for ref in pool.work_types]
+    known = {ref.id for ref in pool.work_types}
+    for work_type_id in _type_order(pool, by_type):
+        if work_type_id is not None and work_type_id not in known:
+            work_types.append(FilterOption(work_type_id, _type_title(pool, work_type_id), by_type[work_type_id]))
+    if by_type.get(None):
+        work_types.append(FilterOption(None, _type_title(pool, None), by_type[None]))
+
+    zones: Counter[str] = Counter(
+        line.zone for line in _select(pool, family_lines, sel, frozenset({"zone"})) if line.zone is not None
+    )
+    classes: Counter[int] = Counter(pool.contracts[cid].rate_class_id for cid in contracts_of("rate_class"))
+    periods = [pool.contracts[cid].period for cid in contracts_of("period") if pool.contracts[cid].period is not None]
+    return CardFilters(
+        work_types=tuple(work_types),
+        zones=tuple(FilterOption(zone, zone, count) for zone, count in sorted(zones.items())),
+        rate_classes=tuple(
+            FilterOption(class_id, pool.rate_classes.get(class_id, str(class_id)), count)
+            for class_id, count in sorted(classes.items())
+        ),
+        period=(min(periods, default=None), max(periods, default=None)),
+        facets=tuple(_facets(pool, family_id, sel)),
+    )
+
+
+def family_card(pool: WorkPricesPool, family_id: int, selection: Selection, display: Display) -> FamilyCardResult:
+    """Карточка семьи: блоки видов, облако, варианты, фильтры и потери (спека §4.4, §4.5, §5)."""
+    family = _family(pool, family_id)
+    view = _view(pool, family_id, selection, display)
+    return FamilyCardResult(
+        family=family,
+        display=view.display,
+        types=tuple(calc.stats for calc in view.calcs.values()),
+        cloud=tuple(_cloud(pool, view)),
+        variants=tuple(_variant_rows(pool, view)),
+        filters=_filters(pool, family_id, selection),
+        excluded=_excluded(pool, family_id),
+    )
+
+
+def variant_contexts(
+    pool: WorkPricesPool, family_id: int, variant_id: int, selection: Selection, display: Display
+) -> list[ContextRow]:
+    """Контексты варианта: по договорам цена в контексте, число строк и `ratio` (спека §4.4)."""
+    _family(pool, family_id)
+    info = pool.variants.get(variant_id)
+    if info is None or info.family_id != family_id:
+        raise _not_in_pool(pool, f"Варианта {variant_id}")
+    view = _view(pool, family_id, selection, display)
+    by_context: dict[int, list[_Priced]] = defaultdict(list)
+    for item in view.priced:
+        if item.line.variant_id == variant_id:
+            by_context[item.line.context_id].append(item)
+    rows = []
+    for context_id, items in by_context.items():
+        by_contract: dict[int, list[_Priced]] = defaultdict(list)
+        for item in items:
+            by_contract[item.line.contract_id].append(item)
+        contracts = [
+            ContextContract(
+                contract_id=contract_id,
+                price=_money(statistics.median(p.shown for p in group)),
+                lines=len(group),
+                ratio=_ratio_to_usual(pool, view.calcs, contract_id, statistics.median(p.net for p in group)),
+            )
+            for contract_id, group in by_contract.items()
+        ]
+        first = min(items, key=lambda p: p.line.position_item_id).line
+        context = pool.contexts.get(context_id)
+        rows.append(
+            ContextRow(
+                context_id=context_id,
+                title=context.title if context else first.title,
+                section=first.section,
+                zone=first.zone,
+                contracts=tuple(sorted(contracts, key=lambda c: (c.price, c.contract_id))),
+            )
+        )
+    return sorted(rows, key=lambda row: (row.title, row.context_id))
+
+
+def context_lines(
+    pool: WorkPricesPool, family_id: int, context_id: int, selection: Selection, display: Display
+) -> list[LineRow]:
+    """Строки сметы контекста от дешёвой к дорогой (спека §6)."""
+    _family(pool, family_id)
+    context = pool.contexts.get(context_id)
+    if context is None or context.family_id != family_id:
+        raise _not_in_pool(pool, f"Контекста {context_id}")
+    view = _view(pool, family_id, selection, display)
+    rows = [
+        LineRow(
+            position_item_id=item.line.position_item_id,
+            contract_id=item.line.contract_id,
+            title=item.line.title,
+            section=item.line.section,
+            quantity=item.line.quantity,
+            unit_symbol=item.line.unit_symbol,
+            price=_money(item.shown),
+            ratio=_ratio_to_usual(pool, view.calcs, item.line.contract_id, item.net),
+        )
+        for item in view.priced
+        if item.line.context_id == context_id
+    ]
+    return sorted(rows, key=lambda row: (row.price, row.position_item_id))
+
+
+def family_contracts(pool: WorkPricesPool, family_id: int, selection: Selection, display: Display) -> ContractsResult:
+    """«Договоры»: отклонение договора от остальных договоров ТОГО ЖЕ вида по общим вариантам.
+
+    `r` = нетто договора в варианте / медиана нетто остальных договоров вида в нём (после приведения);
+    `deviation` = медиана `r` минус 1; `shared` — число вариантов, где `r` определено.
+    """
+    _family(pool, family_id)
+    view = _view(pool, family_id, selection, display)
+    nets: dict[tuple[int, int], dict[int, list[Fraction]]] = defaultdict(lambda: defaultdict(list))
+    for item in view.priced:
+        work_type_id = pool.contracts[item.line.contract_id].work_type_id
+        key = (item.line.variant_id, -1 if work_type_id is None else work_type_id)
+        nets[key][item.line.contract_id].append(item.net)
+    ratios: dict[int, list[Fraction]] = defaultdict(list)
+    for per_contract in nets.values():
+        medians = {cid: statistics.median(values) for cid, values in per_contract.items()}
+        for contract_id, net in medians.items():
+            others = [value for cid, value in medians.items() if cid != contract_id]
+            if others:
+                ratios[contract_id].append(net / statistics.median(others))
+    rows = []
+    for contract_id in sorted({item.line.contract_id for item in view.priced}):
+        found = ratios.get(contract_id, [])
+        rows.append(
+            ContractDeviation(
+                contract_id=contract_id,
+                work_type_id=pool.contracts[contract_id].work_type_id,
+                deviation=_ratio(statistics.median(found) - 1) if found else None,
+                shared=len(found),
+            )
+        )
+    full = [row for row in rows if row.shared >= MIN_SHARED_VARIANTS]
+    early = [row for row in rows if row.shared < MIN_SHARED_VARIANTS]
+    return ContractsResult(
+        display=view.display,
+        contracts=tuple(sorted(full, key=lambda r: (-(r.deviation or 0), r.contract_id))),
+        early=tuple(sorted(early, key=lambda r: (-r.shared, r.contract_id))),
+    )
+
+
+# ---- список ----
+
+
+def _period_of(pool: WorkPricesPool, contract_ids: Iterable[int]) -> tuple[YearMonth | None, YearMonth | None]:
+    periods = [pool.contracts[cid].period for cid in contract_ids if pool.contracts[cid].period is not None]
+    return (min(periods, default=None), max(periods, default=None))
+
+
+def _list_dominant(pool: WorkPricesPool, contract_ids: set[int]) -> Dominant | None:
+    per_contractor: Counter[int] = Counter(pool.contracts[cid].contractor_id for cid in contract_ids)
+    if not per_contractor:
+        return None
+    top_id, top_count = per_contractor.most_common(1)[0]
+    if 2 * top_count <= len(contract_ids):
+        return None
+    title = next(
+        pool.contracts[cid].contractor_title for cid in contract_ids if pool.contracts[cid].contractor_id == top_id
+    )
+    return Dominant(top_id, title, top_count)
+
+
+def family_list(
+    pool: WorkPricesPool,
+    *,
+    category_id: int | None,
+    unit_id: int | Literal["other"] | None,
+    work_types: frozenset[WorkTypeKey] | None,
+    q: tuple[str, ...] | None,
+    sort: str,
+    display: Display,
+) -> FamilyListResult:
+    """Список семей и сводка (спека §4.4, §6). Блоки видов — без фильтров карточки, с `work_types`."""
+    by_family: dict[int, list[PoolLine]] = defaultdict(list)
+    for line in _select(pool, pool.lines, Selection(work_types=work_types)):
+        by_family[line.family_id].append(line)
+
+    matcher = _Matcher(q) if q else None
+    matches: dict[int, FamilyMatch | None] = {}
+    candidates: list[int] = []
+    for family_id, lines in sorted(by_family.items()):
+        info = pool.families.get(family_id)
+        if info is None or info.archived:
+            continue
+        match = None
+        if matcher is not None:
+            hit = next((line for line in sorted(lines, key=lambda x: x.position_item_id) if matcher.line(line)), None)
+            if hit is not None:
+                match = FamilyMatch("line", hit.title)
+            elif matcher.family(info.title):
+                match = FamilyMatch("family", info.title)
+            else:
+                continue
+        matches[family_id] = match
+        candidates.append(family_id)
+
+    # единицы считаются без своего фильтра, категории — без своего; основные единицы — по числу семей
+    unit_counts: Counter[int | None] = Counter(
+        pool.families[f].unit_id
+        for f in candidates
+        if category_id is None or pool.families[f].category_id == category_id
+    )
+    top_units = [(uid, count) for uid, count in unit_counts.most_common() if uid is not None][:MAIN_UNITS]
+    main_units = {uid for uid, _count in top_units}
+    units = [UnitCount(str(uid), uid, pool.units.get(uid, str(uid)), count) for uid, count in top_units]
+    others = sum(count for uid, count in unit_counts.items() if uid is None or uid not in main_units)
+    if others:
+        units.append(UnitCount(UNIT_OTHER, None, "Другие", others))
+
+    def unit_ok(family_id: int) -> bool:
+        uid = pool.families[family_id].unit_id
+        if unit_id is None:
+            return True
+        if unit_id == UNIT_OTHER:
+            return uid is None or uid not in main_units
+        return uid == unit_id
+
+    categories_counter: Counter[int | None] = Counter(pool.families[f].category_id for f in candidates if unit_ok(f))
+    categories = [
+        CategoryCount(cid, pool.categories.get(cid, "Без категории") if cid is not None else "Без категории", count)
+        for cid, count in sorted(categories_counter.items(), key=lambda item: (-item[1], item[0] or 0))
+    ]
+    chosen = [
+        f for f in candidates if unit_ok(f) and (category_id is None or pool.families[f].category_id == category_id)
+    ]
+
+    contract_ids = {line.contract_id for f in chosen for line in by_family[f]}
+    shown = resolve_display(pool, contract_ids, display)
+    rows: list[FamilyRow] = []
+    lines_under_usual = 0
+    for family_id in chosen:
+        info = pool.families[family_id]
+        lines = by_family[family_id]
+        calcs = _type_calcs(pool, _price(pool, lines, shown), shown.vat_mode)
+        dots: dict[WorkTypeKey, tuple[Decimal, ...]] = {}
+        spreads: list[Fraction] = []
+        for work_type_id, calc in calcs.items():
+            if calc.shown.usual is None:
+                continue
+            if calc.usual_net:
+                dots[work_type_id] = tuple(
+                    _ratio(net / calc.usual_net) for _cid, net in sorted(calc.contract_nets.items())
+                )
+            if calc.shown.q1 and calc.shown.q3 is not None:
+                spreads.append(calc.shown.q3 / calc.shown.q1)
+            lines_under_usual += calc.stats.lines
+        rows.append(
+            FamilyRow(
+                family_id=family_id,
+                title=info.title,
+                category_id=info.category_id,
+                unit_id=info.unit_id,
+                types=tuple(calc.stats for calc in calcs.values()),
+                contracts=len({line.contract_id for line in lines}),
+                lines=len(lines),
+                period=_period_of(pool, (line.contract_id for line in lines)),
+                dots=dots,
+                spread=_ratio(max(spreads)) if spreads else None,
+                match=matches[family_id],
+            )
+        )
+    if sort == "spread":
+        rows.sort(key=lambda r: (r.spread is None, -(r.spread or 0), -r.lines, r.family_id))
+    else:
+        rows.sort(key=lambda r: (-r.lines, r.title, r.family_id))
+
+    contracts_of_type: dict[WorkTypeKey, set[int]] = defaultdict(set)
+    for f in chosen:
+        for line in by_family[f]:
+            contracts_of_type[pool.contracts[line.contract_id].work_type_id].add(line.contract_id)
+    summary = ListSummary(
+        families_total=len(rows),
+        families_with_usual=sum(1 for row in rows if any(t.usual is not None for t in row.types)),
+        lines_total=sum(row.lines for row in rows),
+        lines_under_usual=lines_under_usual,
+        contracts_by_type=tuple(
+            (work_type_id, _type_title(pool, work_type_id), len(contracts_of_type[work_type_id]))
+            for work_type_id in _type_order(pool, contracts_of_type)
+        ),
+        dominant=_list_dominant(pool, contract_ids),
+    )
+    return FamilyListResult(
+        display=shown, summary=summary, units=tuple(units), categories=tuple(categories), families=tuple(rows)
+    )

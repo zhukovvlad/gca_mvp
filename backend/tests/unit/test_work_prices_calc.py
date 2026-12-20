@@ -1,0 +1,895 @@
+"""Расчёт раздела «Цены работ» над пулом (спека `2026-12-20-work-prices-design.md` §4.2–§4.6, §5, §9).
+
+Пул собирается руками из датаклассов, базы нет. Данные вымышленные.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import date
+from decimal import Decimal
+from fractions import Fraction
+from types import SimpleNamespace
+
+import pytest
+
+from crud.common import DomainError
+from crud.our_price_inflation import EstimateDating, SeriesData
+from money.inflation import YearMonth
+from money.vat import quantize_money
+from parser.sanitize_text import NormalizationUnavailableError, normalize_job_title_with_lemmatization
+from services import work_prices as wp
+from services.analog_ladder import WorkHistoryLine
+from services.price_basis import HistoryContract
+from services.price_votes import contract_votes
+from services.suspicious_lines import build_suspicion_index
+from services.work_prices import (
+    ContextInfo,
+    Display,
+    FamilyInfo,
+    PoolLine,
+    RejectedLine,
+    Selection,
+    VariantInfo,
+    VariantMainInfo,
+    WorkPricesPool,
+    WorkTypeRef,
+    context_lines,
+    family_card,
+    family_contracts,
+    family_list,
+    resolve_display,
+    variant_contexts,
+)
+
+D = Decimal
+F = Fraction
+
+GEN = 1  # генподряд
+FINISH = 2  # отделка
+
+
+def contract(
+    cid: int,
+    work_type: int | None = GEN,
+    *,
+    object_id: int | None = None,
+    contractor: int | None = None,
+    period: YearMonth | None = YearMonth(2025, 12),
+    rate_class: int = 1,
+) -> HistoryContract:
+    return HistoryContract(
+        contract_id=cid,
+        estimate_id=cid * 10,
+        number=f"Д-{cid}",
+        object_title="Объект «Север»",
+        year=2025,
+        rate_class_id=rate_class,
+        rate_class_title="Класс",
+        contractor_id=cid if contractor is None else contractor,
+        contractor_title=f"Подрядчик {cid if contractor is None else contractor}",
+        area=D(1000),
+        period=period,
+        object_id=cid if object_id is None else object_id,
+        work_type_id=work_type,
+        work_type_title=None,
+    )
+
+
+def line(
+    pid: int,
+    cid: int,
+    net: str | int,
+    *,
+    family: int = 1,
+    variant: int = 1,
+    context: int = 1,
+    zone=None,
+    main: Mapping[int, int | None] | None = None,
+    conflicted: tuple[int, ...] = (),
+    title: str = "Кладка стен",
+    normalized: str | None = None,
+    vat: str = "0",
+) -> PoolLine:
+    return PoolLine(
+        position_item_id=pid,
+        contract_id=cid,
+        family_id=family,
+        variant_id=variant,
+        context_id=context,
+        unit_id=1,
+        chain_id=1,
+        zone=zone,
+        main_values=dict(main or {}),
+        conflicted=frozenset(conflicted),
+        title=title,
+        normalized_title=normalized,
+        section="Раздел 1",
+        quantity=D(10),
+        unit_symbol="м3",
+        nominal_net=F(str(net)),
+        vat_base=D(vat),
+    )
+
+
+def family(fid: int = 1, title: str = "Кладка", *, unit: int = 1, category: int | None = 1, archived=False):
+    return FamilyInfo(fid, title, unit, category, archived)
+
+
+def variant(vid: int, fid: int = 1, mains: tuple[VariantMainInfo, ...] = ()) -> VariantInfo:
+    return VariantInfo(vid, fid, f"Вариант {vid}", mains)
+
+
+def build_pool(
+    contracts: list[HistoryContract],
+    lines: list[PoolLine],
+    *,
+    rejected: tuple[RejectedLine, ...] = (),
+    sql_excluded: Mapping[int, Mapping[str, int]] | None = None,
+    families: list[FamilyInfo] | None = None,
+    variants: list[VariantInfo] | None = None,
+    contexts: list[ContextInfo] | None = None,
+    series: Mapping[int, SeriesData] | None = None,
+    dating: list[EstimateDating] | None = None,
+) -> WorkPricesPool:
+    fams = families or [family()]
+    vars_ = variants or [variant(v) for v in sorted({ln.variant_id for ln in lines})]
+    ctxs = contexts or [
+        ContextInfo(c, f"Контекст {c}", next(ln.family_id for ln in lines if ln.context_id == c), 1)
+        for c in sorted({ln.context_id for ln in lines})
+    ]
+    return WorkPricesPool(
+        version="тест:1",
+        contracts={c.contract_id: c for c in contracts},
+        lines=tuple(lines),
+        rejected=rejected,
+        sql_excluded=sql_excluded or {},
+        series=series or {},
+        dating={d.estimate_id: d for d in (dating or [])},
+        work_types=(WorkTypeRef(GEN, "Генподряд"), WorkTypeRef(FINISH, "Отделка")),
+        categories={1: "Работа"},
+        rate_classes={1: "Класс"},
+        units={1: "м3", 2: "м2"},
+        families={f.id: f for f in fams},
+        variants={v.id: v for v in vars_},
+        contexts={c.id: c for c in ctxs},
+        chains={1: ("Раздел 1",)},
+    )
+
+
+def series_2026(coefficient: str = "1.10") -> dict[int, SeriesData]:
+    year = SimpleNamespace(coefficient=D(coefficient), source="тест", is_forecast=False, year_updated_at=None)
+    return {5: SeriesData(name="Ряд", note=None, updated_at=None, years={2026: year})}
+
+
+def dating_of(*items: tuple[int, int | None, date | None]) -> list[EstimateDating]:
+    """(договор, номер ДС, дата подготовки): смета договора `cid` — `cid * 10`."""
+    return [
+        EstimateDating(cid * 10, amendment, prepared, date(2025, 12, 1), f"Д-{cid}")
+        for cid, amendment, prepared in items
+    ]
+
+
+def three_contract_pool(prices=("100", "200", "400"), vats=("0", "0", "0")) -> WorkPricesPool:
+    contracts = [contract(i + 1) for i in range(3)]
+    lines = [
+        line(i + 1, i + 1, p, vat=v, context=i + 1, variant=1)
+        for i, (p, v) in enumerate(zip(prices, vats, strict=True))
+    ]
+    return build_pool(contracts, lines)
+
+
+CARD = Selection()
+
+
+# ---------------------------------------------------------------------------
+#  resolve_display
+# ---------------------------------------------------------------------------
+
+
+class TestResolveDisplay:
+    def test_series_without_month_uses_current_month(self, monkeypatch) -> None:
+        pool = build_pool(
+            [contract(1)],
+            [line(1, 1, 100)],
+            series=series_2026(),
+            dating=dating_of((1, None, date(2025, 12, 5))),
+        )
+        monkeypatch.setattr(wp, "current_period", lambda tz_name=None: YearMonth(2026, 12))
+
+        resolved = resolve_display(pool, [1], Display(series_id=5))
+
+        assert resolved.target_month == YearMonth(2026, 12)
+        assert resolved.plan is not None and resolved.plan.target_month == "2026-12"
+
+    def test_single_without_rate_takes_most_frequent_contract_rate(self) -> None:
+        pool = build_pool(
+            [contract(1), contract(2), contract(3)],
+            [line(1, 1, 100, vat="20"), line(2, 2, 100, vat="20"), line(3, 3, 100, vat="22")],
+        )
+        resolved = resolve_display(pool, [1, 2, 3], Display(vat_mode="single"))
+
+        assert resolved.single_rate == D(20)
+        assert resolved.rate_options == (D(20), D(22))
+
+    def test_single_rate_tie_takes_the_larger(self) -> None:
+        pool = build_pool([contract(1), contract(2)], [line(1, 1, 100, vat="20"), line(2, 2, 100, vat="22")])
+        assert resolve_display(pool, [1, 2], Display(vat_mode="single")).single_rate == D(22)
+
+    def test_explicit_rate_is_kept(self) -> None:
+        pool = build_pool([contract(1)], [line(1, 1, 100, vat="20")])
+        assert resolve_display(pool, [1], Display(vat_mode="single", single_rate=D(10))).single_rate == D(10)
+
+    def test_month_without_series_is_refused(self) -> None:
+        pool = build_pool([contract(1)], [line(1, 1, 100)])
+        with pytest.raises(DomainError) as refused:
+            resolve_display(pool, [1], Display(target_month=YearMonth(2026, 12)))
+        assert refused.value.status_code == 400
+
+    def test_unknown_series_is_404(self) -> None:
+        pool = build_pool([contract(1)], [line(1, 1, 100)])
+        with pytest.raises(DomainError) as refused:
+            resolve_display(pool, [1], Display(series_id=77, target_month=YearMonth(2026, 12)))
+        assert refused.value.status_code == 404
+
+    def test_contract_outside_the_set_does_not_break_the_plan(self) -> None:
+        # ДС договора 2 без собственной даты: для договора вне набора отказа нет
+        pool = build_pool(
+            [contract(1), contract(2)],
+            [line(1, 1, 100), line(2, 2, 100)],
+            series=series_2026(),
+            dating=dating_of((1, None, date(2025, 12, 5)), (2, 1, None)),
+        )
+        shown = Display(series_id=5, target_month=YearMonth(2026, 12))
+
+        resolved = resolve_display(pool, [1], shown)
+        assert set(resolved.plan.factor_by_estimate) == {10}
+
+        with pytest.raises(DomainError) as refused:
+            resolve_display(pool, [1, 2], shown)
+        assert refused.value.status_code == 422
+        assert refused.value.code == "amendment_date_missing"
+        assert "Д-2" in refused.value.detail
+
+    def test_missing_year_of_a_contract_outside_the_set_is_not_a_refusal(self) -> None:
+        # договор 2 относится к 2024 году, которого в ряду нет; у договора 1 период 2025-12 -> нужен 2026
+        old = contract(2, period=YearMonth(2024, 6))
+        pool = build_pool(
+            [contract(1), old],
+            [line(1, 1, 100), line(2, 2, 100)],
+            series=series_2026(),
+            dating=dating_of((1, None, date(2025, 12, 5)), (2, None, date(2024, 6, 5))),
+        )
+        shown = Display(series_id=5, target_month=YearMonth(2026, 12))
+
+        assert resolve_display(pool, [1], shown).plan is not None
+        with pytest.raises(DomainError) as refused:
+            resolve_display(pool, [1, 2], shown)
+        assert refused.value.code == "missing_inflation_years"
+
+    def test_card_plan_covers_only_the_family_selection(self) -> None:
+        # договор 2 с неисправной ДС лежит в другой семье: карточка семьи 1 приведение не теряет
+        pool = build_pool(
+            [contract(1), contract(2)],
+            [line(1, 1, 100), line(2, 2, 100, family=2, variant=2, context=2)],
+            families=[family(1), family(2, "Бетон")],
+            series=series_2026(),
+            dating=dating_of((1, None, date(2025, 12, 5)), (2, 1, None)),
+        )
+        shown = Display(series_id=5, target_month=YearMonth(2026, 12))
+
+        card = family_card(pool, 1, CARD, shown)
+        assert card.types[0].usual is None and card.types[0].low == D("110.00")
+
+        with pytest.raises(DomainError) as refused:
+            family_card(pool, 2, CARD, shown)
+        assert "Д-2" in refused.value.detail
+
+    def test_list_plan_covers_only_listed_families(self) -> None:
+        pool = build_pool(
+            [contract(1), contract(2)],
+            [line(1, 1, 100), line(2, 2, 100, family=2, variant=2, context=2)],
+            families=[family(1), family(2, "Бетон", unit=2)],
+            series=series_2026(),
+            dating=dating_of((1, None, date(2025, 12, 5)), (2, 1, None)),
+        )
+        shown = Display(series_id=5, target_month=YearMonth(2026, 12))
+        args = dict(category_id=None, work_types=None, q=None, sort="lines", display=shown)
+
+        assert family_list(pool, unit_id=1, **args).families[0].family_id == 1
+        with pytest.raises(DomainError):
+            family_list(pool, unit_id=None, **args)
+
+
+# ---------------------------------------------------------------------------
+#  Цена: НДС, приведение, отклонения
+# ---------------------------------------------------------------------------
+
+
+def nets_of(prices) -> object:
+    return contract_votes((i + 1, F(p)) for i, p in enumerate(prices))
+
+
+class TestPriceAndDeviation:
+    def test_net_usual_equals_the_vote_on_net(self) -> None:
+        pool = three_contract_pool()
+        card = family_card(pool, 1, CARD, Display())
+
+        votes = nets_of(("100", "200", "400"))
+        (block,) = card.types
+        assert block.usual == quantize_money(Decimal(votes.usual.numerator) / votes.usual.denominator)
+        assert block.usual == D("200.00")
+        assert (block.q1, block.q3) == (D("150.00"), D("300.00"))
+
+    def test_single_usual_is_the_net_median_with_the_rate(self) -> None:
+        pool = three_contract_pool(vats=("20", "20", "20"))
+        card = family_card(pool, 1, CARD, Display(vat_mode="single", single_rate=D(10)))
+        assert card.types[0].usual == D("220.00")
+        assert card.display.single_rate == D(10)
+
+    def test_own_uses_the_contract_rate_not_a_common_one(self) -> None:
+        pool = three_contract_pool(prices=("100", "100", "100"), vats=("0", "20", "10"))
+        (block,) = family_card(pool, 1, CARD, Display(vat_mode="own")).types
+        # цены с НДС договоров: 100, 120, 110 -> медиана 110
+        assert block.usual == D("110.00")
+        assert (block.low, block.high) == (D("100.00"), D("120.00"))
+
+    def test_ratio_and_deviation_do_not_depend_on_vat_mode(self) -> None:
+        contracts = [contract(i) for i in (1, 2, 3, 4)]
+        lines = []
+        pid = 0
+        for cid, vat in zip((1, 2, 3, 4), ("20", "10", "0", "20"), strict=True):
+            for ctx, base in ((1, 100), (2, 50), (3, 80)):
+                pid += 1
+                lines.append(line(pid, cid, base * cid, vat=vat, context=ctx, variant=ctx))
+        pool = build_pool(contracts, lines)
+
+        results = {
+            mode: (
+                family_card(pool, 1, CARD, Display(vat_mode=mode, single_rate=D(10) if mode == "single" else None)),
+                family_contracts(
+                    pool, 1, CARD, Display(vat_mode=mode, single_rate=D(10) if mode == "single" else None)
+                ),
+            )
+            for mode in ("net", "own", "single")
+        }
+        base_cloud = [(p.context_id, p.contract_id, p.ratio) for p in results["net"][0].cloud]
+        base_dev = [(r.contract_id, r.deviation, r.shared) for r in results["net"][1].contracts]
+        assert any(ratio != 1 for _c, _k, ratio in base_cloud)
+        for mode in ("own", "single"):
+            card, contracts_tab = results[mode]
+            assert [(p.context_id, p.contract_id, p.ratio) for p in card.cloud] == base_cloud
+            assert [(r.contract_id, r.deviation, r.shared) for r in contracts_tab.contracts] == base_dev
+        # а показанные цены при этом разные
+        assert results["own"][0].types[0].usual != results["net"][0].types[0].usual
+
+    def test_inflation_factor_is_applied_to_shown_prices_and_ratio_base(self) -> None:
+        pool = build_pool(
+            [contract(i) for i in (1, 2, 3)],
+            [line(i, i, p) for i, p in ((1, 100), (2, 200), (3, 400))],
+            series=series_2026(),
+            dating=dating_of((1, None, date(2025, 12, 1)), (2, None, date(2025, 12, 1)), (3, None, date(2025, 12, 1))),
+        )
+        card = family_card(pool, 1, CARD, Display(series_id=5, target_month=YearMonth(2026, 12)))
+
+        assert card.types[0].usual == D("220.00")
+        assert card.display.plan is not None
+        assert [p.price for p in card.cloud] == [D("110.00"), D("220.00"), D("440.00")]
+        # отношение к обычной цене тоже после приведения: 110/220
+        assert [p.ratio for p in card.cloud] == [D("0.5000"), D("1.0000"), D("2.0000")]
+
+    def test_low_and_high_are_extreme_lines_below_three_contracts(self) -> None:
+        pool = build_pool(
+            [contract(1), contract(2)],
+            [line(1, 1, 100), line(2, 1, 300, context=2), line(3, 2, 50, context=3), line(4, 2, 200, context=4)],
+        )
+        (block,) = family_card(pool, 1, CARD, Display()).types
+        assert (block.usual, block.q1, block.q3) == (None, None, None)
+        assert block.homogeneous is False
+        assert (block.low, block.high) == (D("50.00"), D("300.00"))
+        assert (block.contracts, block.lines) == (2, 4)
+
+
+# ---------------------------------------------------------------------------
+#  Виды договоров
+# ---------------------------------------------------------------------------
+
+
+def two_gen_one_finish_pool() -> WorkPricesPool:
+    contracts = [contract(1), contract(2), contract(3, FINISH), contract(4), contract(5), contract(6)]
+    lines = [
+        # семья 1: два генподряда и одна отделка
+        line(1, 1, 100),
+        line(2, 1, 150, context=2),
+        line(3, 2, 120),
+        line(4, 3, 500),
+        # семья 2: три договора генподряда
+        line(5, 4, 100, family=2, variant=2, context=3),
+        line(6, 5, 110, family=2, variant=2, context=3),
+        line(7, 6, 130, family=2, variant=2, context=3),
+    ]
+    return build_pool(contracts, lines, families=[family(1), family(2, "Бетон")])
+
+
+class TestTypes:
+    def test_two_types_have_no_common_median_and_no_usual_below_three(self) -> None:
+        card = family_card(two_gen_one_finish_pool(), 1, CARD, Display())
+
+        assert [t.work_type_id for t in card.types] == [GEN, FINISH]
+        gen, finish = card.types
+        assert (gen.usual, finish.usual) == (None, None)
+        assert (gen.low, gen.high) == (D("100.00"), D("150.00"))
+        assert (finish.low, finish.high) == (D("500.00"), D("500.00"))
+        assert (gen.contracts, finish.contracts) == (2, 1)
+
+    def test_family_without_a_type_of_three_is_not_covered_in_the_summary(self) -> None:
+        listing = family_list(
+            two_gen_one_finish_pool(),
+            category_id=None,
+            unit_id=None,
+            work_types=None,
+            q=None,
+            sort="lines",
+            display=Display(),
+        )
+        summary = listing.summary
+        assert summary.families_total == 2
+        assert summary.families_with_usual == 1
+        assert summary.lines_total == 7
+        # строки семьи 1 в покрытие не входят; семьи 2 — входят все три
+        assert summary.lines_under_usual == 3
+        by_family = {row.family_id: row for row in listing.families}
+        assert all(t.usual is None for t in by_family[1].types)
+        assert by_family[2].types[0].usual == D("110.00")
+        assert by_family[1].dots == {} and len(by_family[2].dots[GEN]) == 3
+
+    def test_list_filters_by_type(self) -> None:
+        listing = family_list(
+            two_gen_one_finish_pool(),
+            category_id=None,
+            unit_id=None,
+            work_types=frozenset({FINISH}),
+            q=None,
+            sort="lines",
+            display=Display(),
+        )
+        assert [row.family_id for row in listing.families] == [1]
+        assert [t.work_type_id for t in listing.families[0].types] == [FINISH]
+
+    def test_dominant_contractor_needs_more_than_half(self) -> None:
+        pool = build_pool(
+            [contract(1, contractor=9), contract(2, contractor=9), contract(3, contractor=4)],
+            [line(1, 1, 100), line(2, 2, 100), line(3, 3, 100)],
+        )
+        (block,) = family_card(pool, 1, CARD, Display()).types
+        assert block.dominant is not None and (block.dominant.contractor_id, block.dominant.contracts) == (9, 2)
+
+        even = build_pool([contract(1, contractor=9), contract(2, contractor=4)], [line(1, 1, 100), line(2, 2, 100)])
+        assert family_card(even, 1, CARD, Display()).types[0].dominant is None
+
+    def test_objects_count_distinct_object_ids_not_titles(self) -> None:
+        # два договора одного объекта — один объект; два объекта с одним названием — два
+        same = build_pool(
+            [contract(1, object_id=7, contractor=1), contract(2, object_id=7, contractor=2)],
+            [line(1, 1, 100), line(2, 2, 100)],
+        )
+        assert family_card(same, 1, CARD, Display()).types[0].objects == 1
+
+        twins = build_pool([contract(1, object_id=7), contract(2, object_id=8)], [line(1, 1, 100), line(2, 2, 100)])
+        assert twins.contracts[1].object_title == twins.contracts[2].object_title
+        assert family_card(twins, 1, CARD, Display()).types[0].objects == 2
+
+    def test_contractors_count_by_contractor_id(self) -> None:
+        pool = build_pool(
+            [contract(1, contractor=3), contract(2, contractor=3), contract(3, contractor=4)],
+            [line(1, 1, 100), line(2, 2, 100), line(3, 3, 100)],
+        )
+        assert family_card(pool, 1, CARD, Display()).types[0].contractors == 2
+
+
+# ---------------------------------------------------------------------------
+#  Выборка: зона, фасеты, период
+# ---------------------------------------------------------------------------
+
+
+class TestStrictZone:
+    def test_no_lines_of_the_zone_means_empty_blocks(self) -> None:
+        pool = build_pool(
+            [contract(1), contract(2), contract(3)],
+            [line(i, i, 100 * i, zone="underground") for i in (1, 2, 3)] + [line(4, 1, 999, context=2, zone=None)],
+            rejected=(RejectedLine(90, 1, 1, "lump"),),
+        )
+        card = family_card(pool, 1, Selection(zone="aboveground"), Display())
+
+        assert card.types == () and card.cloud == () and card.variants == ()
+        assert card.display.rate_options == ()
+        assert card.excluded.by_reason == {"lump": 1}
+
+        underground = family_card(pool, 1, Selection(zone="underground"), Display())
+        assert underground.types[0].lines == 3  # строка без зоны сюда тоже не входит
+        assert underground.types[0].high == D("300.00")
+
+    def test_contexts_and_lines_are_empty_too(self) -> None:
+        pool = build_pool([contract(1)], [line(1, 1, 100, zone="underground")])
+        sel = Selection(zone="aboveground")
+        assert variant_contexts(pool, 1, 1, sel, Display()) == []
+        assert context_lines(pool, 1, 1, sel, Display()) == []
+        assert family_contracts(pool, 1, sel, Display()).contracts == ()
+
+
+NAME = 10
+
+
+def facet_pool() -> WorkPricesPool:
+    mains = (VariantMainInfo(NAME, "Толщина", 100, "200 мм"),)
+    return build_pool(
+        [contract(i) for i in range(1, 7)],
+        [
+            line(1, 1, 100, main={NAME: 100, 11: 200}),
+            line(2, 2, 110, main={NAME: 101, 11: 200}, context=2),
+            line(3, 3, 120, main={NAME: None, 11: 201}, context=3),
+            line(4, 4, 130, main={NAME: 100, 11: 201}, context=4, conflicted=(NAME,)),
+            line(5, 5, 140, main={NAME: 101, 11: 201}, context=5),
+            line(6, 6, 150, main={}, context=6),  # схема не та: значений нет
+        ],
+        variants=[
+            VariantInfo(
+                1,
+                1,
+                "В1",
+                mains
+                + (
+                    VariantMainInfo(NAME, "Толщина", 101, "250 мм"),
+                    VariantMainInfo(11, "Марка", 200, "М200"),
+                    VariantMainInfo(11, "Марка", 201, "М250"),
+                ),
+            )
+        ],
+    )
+
+
+def facet_keys(card) -> dict[int, dict[str, int]]:
+    return {f.parameter_id: {v.key: v.lines for v in f.values} for f in card.filters.facets}
+
+
+class TestFacets:
+    def test_values_none_and_conflict_are_separate(self) -> None:
+        card = family_card(facet_pool(), 1, CARD, Display())
+        assert facet_keys(card)[NAME] == {"100": 1, "101": 2, "none": 2, "conflict": 1}
+
+    def test_none_does_not_match_a_concrete_value(self) -> None:
+        pool = facet_pool()
+        only_none = family_card(pool, 1, Selection(values={NAME: frozenset({None})}), Display())
+        assert only_none.types[0].lines == 2  # «не уточнено» и строка без значений; конфликт не входит
+        only_100 = family_card(pool, 1, Selection(values={NAME: frozenset({100})}), Display())
+        assert only_100.types[0].lines == 1  # конфликтная строка со значением 100 — не совпадение
+
+    def test_conflict_matches_no_selected_value(self) -> None:
+        card = family_card(facet_pool(), 1, Selection(values={NAME: frozenset({100, 101, None})}), Display())
+        assert card.types[0].lines == 5
+        assert 4 not in {p.context_id for p in card.cloud}
+
+    def test_inside_a_parameter_or_between_parameters_and(self) -> None:
+        pool = facet_pool()
+        either = family_card(pool, 1, Selection(values={NAME: frozenset({100, 101})}), Display())
+        assert either.types[0].lines == 3  # 100 (1), 101 (2); конфликт отпадает
+
+        both = family_card(pool, 1, Selection(values={NAME: frozenset({100, 101}), 11: frozenset({201})}), Display())
+        assert both.types[0].lines == 1  # только строка 5: 101 и М250
+
+    def test_facet_counts_ignore_the_parameter_own_filter(self) -> None:
+        card = family_card(facet_pool(), 1, Selection(values={NAME: frozenset({100})}), Display())
+        keys = facet_keys(card)
+        assert keys[NAME] == {"100": 1, "101": 2, "none": 2, "conflict": 1}  # свой выбор счёт не сужает
+        assert keys[11] == {"200": 1}  # чужой параметр выбор сужает
+
+
+class TestOtherFilters:
+    def test_period_and_rate_class_and_type(self) -> None:
+        pool = build_pool(
+            [
+                contract(1, period=YearMonth(2024, 1)),
+                contract(2, period=YearMonth(2025, 6)),
+                contract(3, period=None),
+                contract(4, rate_class=2),
+                contract(5, FINISH),
+            ],
+            [line(i, i, 100 + i, context=i) for i in range(1, 6)],
+        )
+
+        def lines_of(sel: Selection) -> int:
+            return sum(t.lines for t in family_card(pool, 1, sel, Display()).types)
+
+        assert lines_of(Selection(period_from=YearMonth(2025, 1))) == 3  # договор без периода не входит
+        assert lines_of(Selection(period_to=YearMonth(2024, 12))) == 1
+        assert lines_of(Selection(rate_class_id=2)) == 1
+        assert lines_of(Selection(work_types=frozenset({FINISH}))) == 1
+        assert lines_of(Selection(work_types=frozenset({GEN, None}))) == 4
+
+
+# ---------------------------------------------------------------------------
+#  Поиск
+# ---------------------------------------------------------------------------
+
+
+def search_pool() -> WorkPricesPool:
+    return build_pool(
+        [contract(1), contract(2), contract(3)],
+        [
+            line(1, 1, 100, family=1, variant=1, context=1, title="Устройство кладки наружных стен"),
+            line(2, 2, 110, family=1, variant=1, context=2, title="Монтаж перемычек"),
+            line(3, 3, 120, family=2, variant=2, context=3, title="Устройство стяжки"),
+        ],
+        families=[family(1, "Кладка"), family(2, "Бетонирование стен")],
+    )
+
+
+def listing(pool, q) -> dict[int, object]:
+    result = family_list(pool, category_id=None, unit_id=None, work_types=None, q=q, sort="lines", display=Display())
+    return {row.family_id: row.match for row in result.families}
+
+
+class TestSearch:
+    def test_family_title_match_is_kind_family(self) -> None:
+        matches = listing(search_pool(), ("БЕТОНИР",))  # регистр не важен
+        assert list(matches) == [2]
+        assert (matches[2].kind, matches[2].title) == ("family", "Бетонирование стен")
+
+    def test_line_match_is_kind_line_with_the_line_title(self) -> None:
+        matches = listing(search_pool(), ("кладки", "наружных"))
+        assert list(matches) == [1]
+        assert (matches[1].kind, matches[1].title) == ("line", "Устройство кладки наружных стен")
+
+    def test_line_wins_when_both_match_and_first_by_position_id_is_named(self) -> None:
+        pool = build_pool(
+            [contract(1), contract(2)],
+            [
+                line(7, 1, 100, title="Кладка перегородок", context=1),
+                line(3, 2, 100, title="Кладка колонн", context=2),
+            ],
+            families=[family(1, "Кладка")],
+        )
+        match = listing(pool, ("кладк",))[1]
+        assert (match.kind, match.title) == ("line", "Кладка колонн")
+
+    def test_all_words_must_match(self) -> None:
+        assert listing(search_pool(), ("кладки", "стяжки")) == {}
+
+    def test_normalized_title_is_matched_by_lemma_or_not_at_all(self) -> None:
+        pool = build_pool(
+            [contract(1)], [line(1, 1, 100, title="Работы по укладке", normalized="кладка")], families=[family(1, "Х")]
+        )
+        # слова «кладка» в наименовании нет; находится только через лемму в нормализованном тексте
+        try:
+            normalize_job_title_with_lemmatization("кладка")
+        except NormalizationUnavailableError:
+            assert listing(pool, ("кладка",)) == {}  # лемматизатора нет — ищем только по тексту
+        else:
+            found = listing(pool, ("кладка",))
+            assert list(found) == [1] and found[1].kind == "line"
+
+    def test_card_with_q_keeps_only_contexts_with_a_matched_line(self) -> None:
+        pool = search_pool()
+        card = family_card(pool, 1, Selection(q=("перемычек",)), Display())
+        assert [p.context_id for p in card.cloud] == [2]
+        assert card.types[0].lines == 1
+        # совпадение по названию семьи без совпавшей строки в выборку не пускает ничего:
+        # поэтому список передаёт `q` в карточку только при `match.kind == "line"`
+        assert family_card(pool, 1, Selection(q=("кладка",)), Display()).types == ()
+        assert family_card(pool, 2, Selection(q=("бетонирование",)), Display()).types == ()
+
+
+# ---------------------------------------------------------------------------
+#  «Договоры»
+# ---------------------------------------------------------------------------
+
+
+def contracts_pool() -> WorkPricesPool:
+    contracts = [contract(1), contract(2), contract(3), contract(4, FINISH)]
+    spec = [
+        (1, 1, 100),
+        (1, 2, 100),
+        (1, 3, 100),
+        (2, 1, 100),
+        (2, 2, 100),
+        (2, 3, 100),
+        (3, 1, 200),
+        (3, 3, 200),
+        (4, 1, 9999),
+    ]
+    lines = [line(i + 1, cid, price, variant=var, context=var) for i, (cid, var, price) in enumerate(spec)]
+    return build_pool(contracts, lines)
+
+
+class TestContractsTab:
+    def test_deviation_is_median_ratio_minus_one_against_same_type_only(self) -> None:
+        result = family_contracts(contracts_pool(), 1, CARD, Display())
+
+        by_id = {r.contract_id: r for r in (*result.contracts, *result.early)}
+        # договор 1: V1 100/median(100,200)=2/3, V2 100/100=1, V3 2/3 -> median 2/3 -> -1/3
+        assert (by_id[1].shared, by_id[1].deviation) == (3, D("-0.3333"))
+        assert (by_id[2].shared, by_id[2].deviation) == (3, D("-0.3333"))
+        assert [r.contract_id for r in result.contracts] == [1, 2]
+
+    def test_two_shared_variants_go_to_early_with_deviation(self) -> None:
+        result = family_contracts(contracts_pool(), 1, CARD, Display())
+        early = {r.contract_id: r for r in result.early}
+        assert (early[3].shared, early[3].deviation) == (2, D("1.0000"))
+
+    def test_contract_of_another_type_alone_has_no_deviation(self) -> None:
+        result = family_contracts(contracts_pool(), 1, CARD, Display())
+        finish = next(r for r in result.early if r.contract_id == 4)
+        assert (finish.shared, finish.deviation) == (0, None)
+
+
+# ---------------------------------------------------------------------------
+#  Не вошедшие строки; ошибка цены
+# ---------------------------------------------------------------------------
+
+
+class TestExcluded:
+    def test_card_excluded_is_rejected_plus_sql_without_card_filters(self) -> None:
+        pool = build_pool(
+            [contract(1), contract(2, period=YearMonth(2020, 1))],
+            [line(1, 1, 100), line(2, 2, 100, context=2), line(3, 1, 50, family=2, variant=2, context=3)],
+            families=[family(1), family(2, "Бетон")],
+            rejected=(
+                RejectedLine(10, 1, 1, "price_error"),
+                RejectedLine(11, 1, 1, "lump"),
+                RejectedLine(12, 2, 1, "lump"),
+                RejectedLine(13, 1, 2, "below_min"),
+            ),
+            sql_excluded={1: {"archived": 3, "chapter": 0}, 2: {"no_price": 5}},
+        )
+        # фильтр по периоду выкидывает договор 2 из цен, но не из потерь
+        card = family_card(pool, 1, Selection(period_from=YearMonth(2025, 1)), Display())
+
+        assert card.excluded.by_reason == {"price_error": 1, "lump": 2, "archived": 3}
+        assert card.excluded.total == 6
+
+    def test_rejected_line_is_in_no_number_of_the_section(self) -> None:
+        # строка 99 с корректной ценой отвергнута как price_error: в пуле её цены нет вовсе,
+        # а её семья без принятых строк даёт пустые блоки и только счётчик потерь
+        pool = build_pool(
+            [contract(1), contract(2)],
+            [line(1, 1, 100, family=1), line(2, 2, 100, family=1, context=2)],
+            families=[family(1), family(2, "Бетон")],
+            rejected=(RejectedLine(99, 1, 2, "price_error"),),
+        )
+        only_rejected = family_card(pool, 2, CARD, Display())
+        assert only_rejected.types == () and only_rejected.cloud == () and only_rejected.variants == ()
+        assert only_rejected.excluded.by_reason == {"price_error": 1}
+
+        ordinary = family_card(pool, 1, CARD, Display())
+        assert ordinary.types[0].lines == 2
+        assert ordinary.excluded.total == 0
+        # ни в раскрытии контекста, ни в «Договорах», ни в списке строки 99 нет
+        shown_ids = {r.position_item_id for r in context_lines(pool, 1, 1, CARD, Display())}
+        assert 99 not in shown_ids
+        assert family_contracts(pool, 2, CARD, Display()).contracts == ()
+        listing_rows = family_list(
+            pool, category_id=None, unit_id=None, work_types=None, q=None, sort="lines", display=Display()
+        )
+        assert [row.family_id for row in listing_rows.families] == [1]
+        assert listing_rows.summary.lines_total == 2
+
+
+# ---------------------------------------------------------------------------
+#  Раскрытия, облако, ошибки адресов
+# ---------------------------------------------------------------------------
+
+
+class TestExpansions:
+    def pool(self) -> WorkPricesPool:
+        return build_pool(
+            [contract(1), contract(2), contract(3), contract(4)],
+            [
+                line(1, 1, 100, context=1),
+                line(2, 1, 300, context=1),
+                line(3, 2, 200, context=1),
+                line(4, 3, 400, context=1),
+                line(5, 4, 100, context=2, variant=2),
+            ],
+        )
+
+    def test_contexts_carry_contract_price_lines_and_ratio(self) -> None:
+        (ctx,) = variant_contexts(self.pool(), 1, 1, CARD, Display())
+        assert ctx.context_id == 1
+        prices = {c.contract_id: (c.price, c.lines, c.ratio) for c in ctx.contracts}
+        # цены договоров: 200 (строки 100 и 300), 200, 400, 100 (другой вариант); обычная — 200
+        assert prices == {
+            1: (D("200.00"), 2, D("1.0000")),
+            2: (D("200.00"), 1, D("1.0000")),
+            3: (D("400.00"), 1, D("2.0000")),
+        }
+        assert [c.price for c in ctx.contracts] == sorted(c.price for c in ctx.contracts)
+
+    def test_lines_are_sorted_from_cheap_to_expensive(self) -> None:
+        rows = context_lines(self.pool(), 1, 1, CARD, Display())
+        assert [r.price for r in rows] == [D("100.00"), D("200.00"), D("300.00"), D("400.00")]
+        assert rows[0].unit_symbol == "м3" and rows[0].quantity == D(10)
+
+    def test_unknown_family_variant_and_context(self) -> None:
+        pool = self.pool()
+        with pytest.raises(DomainError) as no_family:
+            family_card(pool, 404, CARD, Display())
+        assert (no_family.value.status_code, no_family.value.code) == (404, "family_not_found")
+        for call in (
+            lambda: variant_contexts(pool, 1, 77, CARD, Display()),
+            lambda: context_lines(pool, 1, 77, CARD, Display()),
+        ):
+            with pytest.raises(DomainError) as missing:
+                call()
+            assert missing.value.code == "not_in_pool"
+            assert missing.value.context == {"pool_version": "тест:1"}
+
+    def test_family_without_lines_is_an_empty_card(self) -> None:
+        pool = build_pool([contract(1)], [line(1, 1, 100)], families=[family(1), family(2, "Пустая")])
+        card = family_card(pool, 2, CARD, Display())
+        assert card.types == () and card.cloud == ()
+
+    def test_variant_rows_group_unspecified_and_single_contract(self) -> None:
+        pool = build_pool(
+            [contract(1), contract(2)],
+            [line(1, 1, 100), line(2, 1, 100, variant=2, context=2), line(3, 2, 100, variant=2, context=2)],
+            variants=[
+                variant(1, mains=(VariantMainInfo(NAME, "Толщина", None, None),)),
+                variant(2, mains=(VariantMainInfo(NAME, "Толщина", 5, "5"),)),
+            ],
+        )
+        rows = {r.variant_id: r for r in family_card(pool, 1, CARD, Display()).variants}
+        assert (rows[1].single_contract, rows[1].unspecified) == (True, True)
+        assert (rows[2].single_contract, rows[2].unspecified) == (False, False)
+
+
+# ---------------------------------------------------------------------------
+#  Сверка с индексом «Подозрительных строк»
+# ---------------------------------------------------------------------------
+
+
+def history_line(pid: int, cid: int, price: str) -> WorkHistoryLine:
+    return WorkHistoryLine(
+        position_item_id=pid,
+        contract_id=cid,
+        family_id=1,
+        chain_id=1,
+        zone=None,
+        chain_titles=frozenset(),
+        variant_id=1,
+        schema_id=None,
+        main_values={},
+        unit_price=D(price),
+        weight=None,
+        vat_base=D(0),
+        unit_id=1,
+    )
+
+
+class TestAgainstSuspicionIndex:
+    def test_usual_contracts_and_homogeneous_are_the_same(self) -> None:
+        spec = {
+            GEN: {1: ["100", "120"], 2: ["110"], 3: ["140"], 4: ["130", "150"]},  # однородный
+            FINISH: {5: ["100"], 6: ["300"], 7: ["900"], 8: ["950", "1000"]},  # разброс больше вдвое
+        }
+        contracts, lines, history = [], [], []
+        pid = 0
+        for work_type, per_contract in spec.items():
+            for cid, prices in per_contract.items():
+                contracts.append(contract(cid, work_type))
+                for price in prices:
+                    pid += 1
+                    lines.append(line(pid, cid, price, context=pid))
+                    history.append(history_line(pid, cid, price))
+        pool = build_pool(contracts, lines)
+
+        index = build_suspicion_index(history, [], work_type_of={c.contract_id: c.work_type_id for c in contracts})
+        card = family_card(pool, 1, CARD, Display())
+
+        assert len(card.types) == 2
+        for block in card.types:
+            group = index.groups[(1, 1, block.work_type_id)]
+            assert block.usual == quantize_money(group.usual)
+            assert block.contracts == len(group.contracts)
+            assert block.homogeneous == group.homogeneous
+        homogeneous = {b.work_type_id: b.homogeneous for b in card.types}
+        assert homogeneous == {GEN: True, FINISH: False}
