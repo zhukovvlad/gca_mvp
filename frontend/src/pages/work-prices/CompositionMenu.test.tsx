@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { handlerState } from "@/test/handlers";
 import { sampleWorkPriceCard } from "@/test/fixtures";
@@ -125,7 +125,7 @@ describe("«Цены работ»: правка состава", () => {
       renderCard(true);
       await openContexts();
       expect(screen.getAllByRole("button", { name: "Действия с контекстом" })).toHaveLength(2);
-      const open = screen.getByRole("link", { name: "Открыть в «Семьях и контекстах»" });
+      const open = screen.getByRole("button", { name: "Открыть в «Семьях и контекстах»" });
       expect(open).toHaveAttribute("href", "/families");
     });
 
@@ -133,7 +133,43 @@ describe("«Цены работ»: правка состава", () => {
       renderCard(false);
       await openContexts();
       expect(screen.queryByRole("button", { name: "Действия с контекстом" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("link", { name: "Открыть в «Семьях и контекстах»" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Открыть в «Семьях и контекстах»" })).not.toBeInTheDocument();
+    });
+
+    it("«⋯» стоит в последней ячейке строки контекста, после числа строк; шапка колонки пустая", async () => {
+      renderCard();
+      await openContexts();
+      const cells = within(contextRow(501)).getAllByRole("cell");
+      expect(within(cells[cells.length - 1]).getByRole("button", { name: "Действия с контекстом" })).toBeInTheDocument();
+      expect(within(cells[0]).queryByRole("button", { name: "Действия с контекстом" })).not.toBeInTheDocument();
+      const heads = within(screen.getByTestId("context-rows")).getAllByRole("columnheader");
+      expect(heads[heads.length - 1]).toHaveTextContent("");
+    });
+
+    it("меню узкое (270 px), пункты с курсором-указателем, «Исключить» красный и при наведении", async () => {
+      renderCard();
+      await openContexts();
+      await userEvent.click(within(contextRow(501)).getByRole("button", { name: "Действия с контекстом" }));
+      const exclude = await screen.findByRole("menuitem", { name: "Исключить из семьи" });
+      const popup = exclude.closest("[data-slot='dropdown-menu-content']") as HTMLElement;
+      expect(popup.className).toContain("w-[270px]");
+      expect(popup.className).not.toContain("w-auto");
+      const move = screen.getByRole("menuitem", { name: "Перенести в другую семью…" });
+      expect(move.className).toContain("cursor-pointer");
+      expect(exclude.className).toContain("cursor-pointer");
+      // Подсветка пункта (focus) не должна перебивать красный цвет.
+      expect(exclude.className).toContain("focus:text-danger-text");
+      expect(exclude.className).not.toContain("focus:text-fg");
+    });
+
+    it("кнопка «Открыть в «Семьях и контекстах»» не даёт ошибок в консоли (nativeButton)", async () => {
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      renderCard();
+      await openContexts();
+      expect(screen.getByRole("button", { name: "Открыть в «Семьях и контекстах»" })).toBeInTheDocument();
+      const text = spy.mock.calls.map((c) => c.map(String).join(" ")).join("\n");
+      spy.mockRestore();
+      expect(text).not.toContain("nativeButton");
     });
 
     it("нажатие на меню не раскрывает строки контекста", async () => {

@@ -18,7 +18,8 @@ import { MENU_CREATE, MENU_EXCLUDE, MENU_EXCLUDE_HINT, MENU_LABEL, MENU_MOVE } f
 
 type DialogKind = "move" | "create" | "exclude";
 
-const ITEM = "px-2 py-1.5 text-[13px] focus:bg-surface-hover focus:text-fg";
+const ITEM = "cursor-pointer px-2 py-1.5 text-[13px] focus:bg-surface-hover focus:text-fg";
+const ITEM_DANGER = "text-danger-text focus:text-danger-text dark:text-danger dark:focus:text-danger";
 
 /**
  * Меню «⋯» контекста (дизайн §6.4): перенос в другую или новую семью, исключение. Только у администратора:
@@ -56,7 +57,7 @@ export function CompositionMenu({
         <DropdownMenuContent
           align="end"
           sideOffset={6}
-          className="w-auto min-w-[270px] rounded-lg border border-border-default bg-surface p-1.5 text-fg shadow-[var(--shadow-popover)] ring-0"
+          className="w-[270px] max-w-[270px] rounded-lg border border-border-default bg-surface p-1.5 text-fg shadow-[var(--shadow-popover)] ring-0"
         >
           <DropdownMenuItem
             className={ITEM}
@@ -78,7 +79,7 @@ export function CompositionMenu({
           </DropdownMenuItem>
           <DropdownMenuSeparator className="my-1 bg-border-subtle" />
           <DropdownMenuItem
-            className={`${ITEM} text-danger-text dark:text-danger`}
+            className={`${ITEM} ${ITEM_DANGER}`}
             onClick={() => setDialog("exclude")}
           >
             {MENU_EXCLUDE}

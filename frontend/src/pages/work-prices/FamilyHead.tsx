@@ -42,7 +42,7 @@ export function FamilyHead({ card, listHref }: { card: WorkPriceFamilyResponse; 
           </p>
         </div>
         {card.family.can_edit && (
-          <Button variant="outline" render={<Link to={WIDE_PAGE_ROUTE} />}>
+          <Button variant="outline" nativeButton={false} render={<Link to={WIDE_PAGE_ROUTE} />}>
             {OPEN_IN_FAMILIES}
           </Button>
         )}

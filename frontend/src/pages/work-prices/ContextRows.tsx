@@ -114,6 +114,7 @@ export function ContextRows({
                 <TableHead className={HEAD}>{CTX_HEAD_CONTRACT}</TableHead>
                 <TableHead className={`${HEAD} text-right`}>{pricePerUnit(unit)}</TableHead>
                 <TableHead className={`${HEAD} text-right`}>{CTX_HEAD_LINES}</TableHead>
+                {family.can_edit && <TableHead className={HEAD} />}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -145,7 +146,6 @@ export function ContextRows({
                               className={cn(
                                 CELL,
                                 "relative max-w-[420px] pl-[30px] font-medium",
-                                family.can_edit && "pr-11",
                                 open ? "bg-level2 shadow-[inset_3px_0_0_var(--rail-strong)]" : "hover:bg-surface-hover"
                               )}
                             >
@@ -164,16 +164,6 @@ export function ContextRows({
                                   className={cn("size-3.5 transition-transform", open && "rotate-90 text-fg")}
                                 />
                               </button>
-                              {family.can_edit && change === undefined && (
-                                <span className="absolute top-1.5 right-1.5">
-                                  <CompositionMenu
-                                    contextId={context.context_id}
-                                    contextTitle={context.title}
-                                    family={family}
-                                    session={session}
-                                  />
-                                </span>
-                              )}
                               <span className={cn(gone && "line-through decoration-fg-muted")}>{context.title}</span>
                               <small className="block font-normal text-fg-tertiary">
                                 {context.section ?? CTX_NO_SECTION}
@@ -217,13 +207,29 @@ export function ContextRows({
                             )}
                           </TableCell>
                           <TableCell className={cn(CELL, "text-right tabular-nums", open && "bg-level2")}>{row.lines}</TableCell>
+                          {index === 0 && family.can_edit && (
+                            <TableCell
+                              rowSpan={context.contracts.length}
+                              className={cn(CELL, "w-12 text-right", open && "bg-level2")}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              {change === undefined && (
+                                <CompositionMenu
+                                  contextId={context.context_id}
+                                  contextTitle={context.title}
+                                  family={family}
+                                  session={session}
+                                />
+                              )}
+                            </TableCell>
+                          )}
                         </TableRow>
                       );
                     })}
                     {open && (
                       <TableRow className="border-0 hover:bg-transparent has-aria-expanded:bg-transparent">
                         <TableCell
-                          colSpan={4}
+                          colSpan={family.can_edit ? 5 : 4}
                           className="border-b border-border-default bg-level2 p-0 pr-3 pb-3.5 pl-[30px] whitespace-normal"
                         >
                           <EstimateLines
