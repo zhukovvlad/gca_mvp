@@ -1,0 +1,1427 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Цены работ — макет</title>
+<link rel="stylesheet" href="tokens.css">
+<script>
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem("wp-theme"); } catch (e) {}
+    if (!t) t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
+<style>
+  :root { --type-gp: var(--accent-primary); --type-direct: var(--mark-lowest); --band: var(--accent-primary-soft); }
+  [data-theme="dark"] { --dot-other: #6E6B65; }
+  [data-theme="light"] { --dot-other: #BDB9AE; }
+
+  /* служебная полоса и шапка приложения — как в одобренном макете «КП против нашей цены» */
+  .svc { position: relative; z-index: 100; background: var(--text-primary); color: var(--bg-page); font-size: 12px; line-height: 1.4; }
+  .svc-in { max-width: 1376px; margin: 0 auto; padding: 8px 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+  .svc b { font-weight: 600; }
+  .svc-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  .svc-note { opacity: .75; }
+  .svc button { border: 1px solid rgba(255,255,255,.25); background: transparent; color: inherit; border-radius: 6px; padding: 2px 8px; cursor: pointer; font-size: 12px; }
+  [data-theme="dark"] .svc button { border-color: rgba(0,0,0,.25); }
+  .svc button[aria-pressed="true"] { background: var(--bg-page); color: var(--text-primary); }
+
+  .appnav { background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); }
+  .appnav-in { max-width: 1376px; margin: 0 auto; padding: 0 32px; height: 52px; display: flex; align-items: center; gap: 22px; font-size: 13px; color: var(--text-secondary); }
+  .appnav .brand { font-weight: 600; color: var(--text-primary); margin-right: 8px; }
+  .appnav .on { color: var(--text-primary); font-weight: 500; padding: 5px 10px; border-radius: var(--radius-md); background: var(--bg-surface-sunken); }
+  .appnav button { border: 0; background: none; padding: 0; color: inherit; cursor: pointer; font-size: 13px; }
+
+  .page { max-width: 1376px; margin: 0 auto; padding: 18px 32px 80px; display: flex; flex-direction: column; gap: 16px; }
+  h1 { margin: 0; font-family: var(--font-display); font-weight: 500; font-size: 40px; line-height: 1.1; letter-spacing: -0.005em; }
+  h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .crumbs { font-size: 12px; color: var(--text-secondary); display: flex; gap: 6px; }
+  .crumbs a { color: inherit; text-decoration: none; cursor: pointer; }
+  .crumbs a:hover { color: var(--text-primary); text-decoration: underline; }
+  .muted { color: var(--text-secondary); }
+  .faint { color: var(--text-tertiary); }
+  .head-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+  .sub { margin-top: 6px; font-size: 13px; color: var(--text-secondary); }
+
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: var(--radius-md); border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-primary); font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: var(--bg-surface-hover); }
+  .btn-primary { background: var(--action-primary); color: var(--action-primary-text); border-color: var(--action-primary); }
+  .btn-primary:hover { background: var(--action-primary-hover); }
+  .btn-primary:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; }
+  .linkbtn { border: 0; background: none; padding: 0; color: var(--accent-primary-text); font-weight: 500; cursor: pointer; font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  [data-theme="dark"] .linkbtn { color: var(--accent-primary); }
+
+  .pill { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px 0 12px; border-radius: 999px; border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-primary); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; position: relative; }
+  .pill:hover { border-color: var(--border-strong); }
+  .pill .k { color: var(--text-secondary); font-weight: 400; }
+  .pill.set { border-color: var(--accent-primary-border); background: var(--accent-primary-soft); }
+  .pill svg { width: 10px; height: 10px; color: var(--text-tertiary); }
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .filters .note { margin-left: auto; font-size: 12px; color: var(--text-secondary); }
+  .prices { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: -6px 0 16px; }
+  .pill.adjusted { background: var(--accent-primary-soft); border-color: var(--accent-primary-border); color: var(--accent-primary-text); }
+  .pill.adjusted .k { color: inherit; opacity: .8; }
+  .pill[aria-expanded="true"] { border-color: var(--border-strong); box-shadow: var(--shadow-focus); }
+  .caption { flex: 1; min-width: 0; line-height: 20px; font-size: 13px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 0 0 6px; }
+  .caption b { color: var(--text-primary); font-weight: 500; }
+  .pop-anchor { position: relative; display: inline-flex; }
+  .pmenu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: min(380px, calc(100vw - 24px)); padding: 14px; border-radius: var(--radius-lg); border: 1px solid var(--border-default); background: var(--bg-surface); box-shadow: var(--shadow-modal); text-align: left; cursor: default; }
+  .pmenu h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; font-family: inherit; }
+  .pmenu .field { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; margin-top: 12px; }
+  .pmenu .field:first-of-type { margin-top: 0; }
+  .pmenu .lbl { font-size: 12px; color: var(--text-secondary); }
+  .pmenu .select { height: 32px; padding: 0 10px; border-radius: var(--radius-md); border: 1px solid var(--border-default); background: var(--bg-surface); font: inherit; font-size: 13px; color: var(--text-primary); color-scheme: inherit; }
+  .pmenu .select:disabled { color: var(--text-tertiary); background: var(--bg-surface-sunken); border-color: var(--border-subtle); cursor: not-allowed; }
+  .pmenu .hint { font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+  .pop .opt > span:first-child { display: flex; flex-direction: column; gap: 2px; }
+  .pop .opt small { font-size: 12px; color: var(--text-secondary); font-weight: 400; line-height: 1.35; }
+  .pop .opt[aria-selected="true"] { background: var(--accent-primary-soft); }
+  .pop .chips { margin-left: auto; display: inline-flex; gap: 4px; align-self: center; }
+  .pop .chips button { font: inherit; font-size: 12px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-primary); cursor: pointer; }
+  .pop .chips button[aria-pressed="true"] { border-color: var(--accent-primary-border); background: var(--accent-primary-soft); }
+
+  .pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 240px; padding: 6px; border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-default); box-shadow: var(--shadow-popover); cursor: default; }
+  .pop label, .pop .opt { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-weight: 400; font-size: 13px; cursor: pointer; }
+  .pop label:hover, .pop .opt:hover { background: var(--bg-surface-hover); }
+  .pop label .n { margin-left: auto; padding-left: 16px; color: var(--text-tertiary); font-size: 12px; }
+  .pop label.off { color: var(--text-tertiary); cursor: default; }
+  .pop label.off:hover { background: none; }
+  .pop .opt .n { margin-left: auto; color: var(--text-tertiary); font-size: 12px; }
+  .pop .opt[aria-selected="true"] { font-weight: 500; }
+  .pop .sep { height: 1px; background: var(--border-subtle); margin: 4px 0; }
+  .pop .danger { color: var(--danger-text); }
+  [data-theme="dark"] .pop .danger { color: var(--danger); }
+  .swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+
+  .card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); }
+  .card-pad { padding: 20px 24px; }
+
+  /* ---------- сводка: цена по договорам ---------- */
+  .sum-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  .sum-rows { margin-top: 14px; display: flex; flex-direction: column; }
+  .sum-row { display: grid; grid-template-columns: 168px 1fr 200px; gap: 24px; align-items: center; padding: 14px 0; border-top: 1px solid var(--border-subtle); }
+  .sum-row:first-child { border-top: 0; }
+  .sum-type { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
+  .sum-type .swatch { width: 9px; height: 9px; }
+  .sum-type small { display: block; font-weight: 400; color: var(--text-secondary); font-size: 12px; }
+  .sum-fig { text-align: right; }
+  .sum-fig .big { font-size: 28px; font-weight: 500; letter-spacing: -0.01em; line-height: 1.1; }
+  .sum-fig .big .u { font-size: 13px; color: var(--text-secondary); font-weight: 400; margin-left: 4px; }
+  .sum-fig .cap { font-size: 12px; color: var(--text-secondary); }
+  .sum-fig .none { font-size: 13px; color: var(--text-secondary); }
+  .spread-ok { color: var(--accent-primary-text); }
+  [data-theme="dark"] .spread-ok { color: var(--accent-primary); }
+  .spread-bad { color: var(--warning-text); }
+  [data-theme="dark"] .spread-bad { color: var(--warning); }
+  .sum-foot { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 12px; color: var(--text-secondary); }
+  .conc { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; background: var(--warning-soft); color: var(--warning-text); }
+
+  /* ---------- шкала: одна ось на всю семью ---------- */
+  .axis { position: relative; height: 100%; }
+  .axis .track { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--border-default); }
+  .axis .band { position: absolute; top: 50%; transform: translateY(-50%); background: var(--band); border-radius: 999px; }
+  .axis .med { position: absolute; top: 50%; width: 2px; transform: translate(-1px, -50%); background: var(--text-primary); border-radius: 1px; }
+  .axis .dot { position: absolute; top: 50%; border-radius: 50%; transform: translate(-50%, -50%); border: 1.5px solid var(--bg-surface); }
+  .axis .dot.gp { background: var(--type-gp); }
+  .axis .dot.direct { background: var(--type-direct); }
+  .axis .dot.out { border-radius: 2px; }
+  .axis .wh { position: absolute; top: 50%; height: 3px; transform: translateY(-50%); border-radius: 2px; opacity: .45; }
+  .axis .wh.gp { background: var(--type-gp); }
+  .axis .wh.direct { background: var(--type-direct); }
+  .axis .dot:hover { outline: 2px solid var(--text-primary); outline-offset: 1px; z-index: 2; }
+  .big-axis { height: 44px; }
+  .big-axis .band { height: 18px; }
+  .big-axis .med { height: 30px; }
+  .big-axis .dot { width: 13px; height: 13px; }
+  .mini-axis { height: 26px; }
+  .mini-axis .band { height: 10px; }
+  .mini-axis .med { height: 18px; }
+  .mini-axis .dot { width: 9px; height: 9px; border-width: 1px; }
+  .ticks { position: relative; height: 18px; font-size: 11px; color: var(--text-tertiary); }
+  .ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .ticks span::before { content: ""; position: absolute; left: 50%; top: -5px; height: 4px; width: 1px; background: var(--border-default); }
+  .gridlines { position: absolute; inset: 0; pointer-events: none; }
+  .gridlines i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border-subtle); }
+
+  .tip { position: fixed; z-index: 90; pointer-events: none; max-width: 300px; padding: 7px 10px; border-radius: 6px; background: var(--text-primary); color: var(--bg-page); font-size: 12px; line-height: 1.4; box-shadow: var(--shadow-popover); }
+
+  /* ---------- состав ---------- */
+  .comp-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; padding: 18px 24px 4px; }
+  .facets { padding: 10px 24px 14px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border-subtle); }
+  .facet { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+  .facet .fname { width: 150px; color: var(--text-secondary); flex: none; }
+  .chip { border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-primary); border-radius: 999px; height: 26px; padding: 0 10px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+  .chip:hover { border-color: var(--border-strong); }
+  .chip .n { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+  .chip[aria-pressed="true"] { background: var(--action-primary); color: var(--action-primary-text); border-color: var(--action-primary); }
+  .chip[aria-pressed="true"] .n { color: inherit; opacity: .7; }
+  .chip.unk { border-style: dashed; }
+
+  .grid { display: grid; grid-template-columns: minmax(280px, 1.05fr) minmax(300px, 1.6fr) 118px 132px; column-gap: 20px; align-items: center; }
+  .scale-row { padding: 10px 24px 2px; position: sticky; top: 0; background: var(--bg-surface); z-index: 5; border-bottom: 1px solid var(--border-subtle); font-size: 11px; color: var(--text-tertiary); }
+  .scale-row .r { text-align: right; }
+  .vrow { padding: 8px 24px; border-bottom: 1px solid var(--border-subtle); cursor: pointer; position: relative; }
+  .vrow:hover { background: var(--bg-surface-hover); }
+  .vrow .lbl { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
+  .vrow .chev { width: 14px; height: 14px; flex: none; margin-top: 3px; color: var(--text-tertiary); transition: transform .15s; }
+  .vrow[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .vrow .t { font-size: 13px; font-weight: 500; line-height: 1.35; }
+  .vrow .unk { font-size: 12px; color: var(--text-tertiary); line-height: 1.35; }
+  .vrow .price { text-align: right; font-size: 13px; }
+  .vrow .price .med-v { font-weight: 600; }
+  .vrow .ptype { display: flex; justify-content: flex-end; align-items: center; gap: 6px; line-height: 1.5; }
+  .vrow .ptype .swatch { width: 7px; height: 7px; }
+  .vrow .ptype .spread { display: none; }
+  .more { display: block; width: 100%; text-align: left; padding: 12px 24px 12px 46px; border: 0; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface-sunken); color: var(--text-secondary); font-size: 13px; cursor: pointer; }
+  .more:hover { color: var(--text-primary); }
+  .more b { color: var(--text-primary); font-weight: 500; }
+  .vrow .price .rng { color: var(--text-secondary); font-size: 12px; }
+  .vrow .cnt { text-align: right; font-size: 12px; color: var(--text-secondary); line-height: 1.35; }
+  .vrow.unspec .t { color: var(--text-secondary); font-style: italic; }
+  .vrow .spread { display: block; font-size: 11px; }
+  .group-gap { padding: 14px 24px 6px; font-size: 12px; color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface-sunken); }
+
+  table.ctx { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.ctx th { text-align: left; font-weight: 500; color: var(--text-secondary); font-size: 11.5px; padding: 8px 10px 6px; border-bottom: 1px solid var(--border-default); white-space: nowrap; }
+  table.ctx td { padding: 7px 10px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+  table.ctx tr.first td { border-top: 1px solid var(--border-default); }
+  table.ctx tbody tr:first-child td { border-top: 0; }
+  table.ctx .r { text-align: right; }
+  table.ctx .nm { font-weight: 500; max-width: 420px; }
+  table.ctx .nm small { display: block; font-weight: 400; color: var(--text-tertiary); }
+  table.ctx .obj small { display: block; color: var(--text-tertiary); }
+  table.ctx tr.ctxrow { cursor: pointer; }
+  table.ctx tr.ctxrow:hover td { background: var(--bg-surface-hover); }
+  .zone { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--neutral-soft); color: var(--neutral-text); font-size: 11px; line-height: 17px; white-space: nowrap; }
+  .typetag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: 11px; line-height: 17px; background: var(--info-soft); color: var(--info-text); }
+  .far { color: var(--delta-up); font-size: 11px; display: block; white-space: nowrap; }
+  table.ctx td.pr { width: 150px; }
+  .kebab { width: 28px; height: 26px; border-radius: 6px; border: 1px solid transparent; background: none; cursor: pointer; color: var(--text-secondary); position: relative; }
+  .kebab:hover, .kebab[aria-expanded="true"] { border-color: var(--border-default); background: var(--bg-surface); color: var(--text-primary); }
+  .kebab .pop { left: auto; right: 0; min-width: 270px; text-align: left; }
+  tr.gone td { color: var(--text-tertiary); }
+  tr.gone .nm { text-decoration: line-through; text-decoration-color: var(--text-muted); }
+  .state-line { font-size: 12px; color: var(--text-secondary); }
+  .state-line.pending { color: var(--info-text); }
+  [data-theme="dark"] .state-line.pending { color: var(--info); }
+  /* ступени раскрытия: вариант — заголовок группы, контексты — на направляющей, строки — вложенный лист */
+  .vrow[aria-expanded="true"] { background: var(--level1); box-shadow: inset 3px 0 0 var(--type-gp); border-bottom-color: transparent; }
+  .vrow[aria-expanded="true"] .t { font-weight: 600; }
+  .vrow[aria-expanded="true"] .chev { color: var(--text-primary); }
+  .ctx-wrap { position: relative; background: var(--level1); padding: 0 24px 16px 56px; border-bottom: 1px solid var(--border-default); }
+  .ctx-wrap::before { content: ""; position: absolute; left: 31px; top: 0; bottom: 18px; width: 2px; border-radius: 1px; background: var(--rail); }
+  table.ctx { background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: 10px; border-collapse: separate; border-spacing: 0; overflow: hidden; }
+  table.ctx th { background: var(--bg-surface); }
+  table.ctx .nm { padding-left: 30px; position: relative; }
+  table.ctx .cchev { position: absolute; left: 9px; top: 8px; width: 14px; height: 14px; color: var(--text-tertiary); transition: transform .15s; }
+  table.ctx .cchev svg { width: 14px; height: 14px; display: block; }
+  table.ctx tr.open .cchev { transform: rotate(90deg); color: var(--text-primary); }
+  table.ctx tr.ctxrow.open td { background: var(--level2); }
+  table.ctx tr.ctxrow.open td.nm { box-shadow: inset 3px 0 0 var(--rail-strong); }
+  table.ctx tr.ctxrow.open.last td { border-bottom-color: transparent; }
+  tr.lines > td { background: var(--level2); padding: 0 12px 14px 30px; border-bottom: 1px solid var(--border-default); }
+  .sheet { position: relative; background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: 8px; box-shadow: 0 1px 0 var(--border-subtle); }
+  .sheet::before { content: ""; position: absolute; left: -18px; top: -14px; width: 12px; height: 30px; border-left: 2px solid var(--rail-strong); border-bottom: 2px solid var(--rail-strong); border-bottom-left-radius: 8px; }
+  .sheet-head { padding: 9px 12px 7px; font-size: 12px; color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle); }
+  .sheet-head b { color: var(--text-primary); font-weight: 600; }
+  table.items { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.items th { text-align: left; font-weight: 500; font-size: 11px; color: var(--text-tertiary); padding: 6px 12px 4px; border-bottom: 1px solid var(--border-subtle); }
+  table.items td { padding: 5px 12px; border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary); }
+  table.items tbody tr:last-child td { border-bottom: 0; }
+  table.items tbody tr:hover td { background: var(--bg-surface-hover); }
+  table.items td:first-child { color: var(--text-primary); }
+  table.items td.who { white-space: nowrap; }
+  table.items td.who .swatch { display: inline-block; width: 7px; height: 7px; margin-right: 6px; vertical-align: 1px; }
+  table.items td.pr { color: var(--text-primary); font-weight: 600; }
+  table.items .r { text-align: right; }
+  [data-theme="light"] { --level1: #F1F4F0; --level2: #E6EEE7; --rail: #BCD2C1; --rail-strong: #3A8A4F; }
+  [data-theme="dark"]  { --level1: #20262A; --level2: #263029; --rail: #3A4D40; --rail-strong: #4FA066; }
+
+  .done-box { margin: 0; padding: 14px 24px; border-top: 1px solid var(--border-subtle); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+  .done-box .row { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+
+  /* ---------- список семей ---------- */
+  .search { position: relative; display: block; flex: 1 1 420px; max-width: 620px; }
+  .search input { width: 100%; height: 40px; border-radius: var(--radius-md); border: 1px solid var(--border-default); background: var(--bg-surface); padding: 0 14px 0 38px; font-size: 14px; }
+  .search input:focus { outline: none; box-shadow: var(--shadow-focus); border-color: var(--accent-primary-border); }
+  .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--text-tertiary); }
+  .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--radius-md); background: var(--bg-surface-sunken); border: 1px solid var(--border-subtle); }
+  .seg button { border: 0; background: transparent; color: var(--text-secondary); padding: 4px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; font-weight: 500; }
+  .seg button:hover { color: var(--text-primary); }
+  .seg button[aria-pressed="true"] { background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border-default); }
+  table.fam { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.fam th { text-align: left; font-weight: 500; color: var(--text-secondary); font-size: 12px; padding: 12px 14px 8px; border-bottom: 1px solid var(--border-default); white-space: nowrap; }
+  table.fam td { padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+  table.fam .r { text-align: right; }
+  table.fam tr.has-card { cursor: pointer; }
+  table.fam tr.has-card:hover td { background: var(--bg-surface-hover); }
+  table.fam .fname { font-weight: 500; }
+  table.fam tr.has-card .fname { color: var(--accent-primary-text); text-decoration: underline; text-decoration-color: var(--accent-primary-border); text-underline-offset: 3px; }
+  [data-theme="dark"] table.fam tr.has-card .fname { color: var(--accent-primary); }
+  table.fam .hit.preset { color: var(--accent-primary-text); }
+  [data-theme="dark"] table.fam .hit.preset { color: var(--accent-primary); }
+  table.fam .hit { display: block; margin-top: 2px; font-size: 12px; color: var(--text-secondary); font-weight: 400; }
+  mark { background: var(--object-data-soft); color: inherit; padding: 0 1px; border-radius: 2px; }
+  .few { color: var(--text-tertiary); font-size: 12px; }
+  .cat { color: var(--text-tertiary); font-size: 12px; }
+
+  /* ---------- диалог переноса ---------- */
+  .scrim { position: fixed; inset: 0; background: rgba(20, 22, 26, .38); z-index: 80; display: grid; place-items: center; padding: 24px; }
+  .dialog { width: 560px; max-width: 100%; background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-modal); border: 1px solid var(--border-subtle); }
+  .dialog header { padding: 18px 22px 8px; }
+  .dialog header h2 { font-size: 16px; }
+  .dialog .ctxname { margin-top: 6px; font-size: 13px; color: var(--text-secondary); }
+  .dialog .body { padding: 8px 22px 12px; }
+  .dialog .list { margin-top: 8px; max-height: 280px; overflow: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+  .dialog .opt { display: flex; gap: 10px; align-items: baseline; padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); cursor: pointer; font-size: 13px; }
+  .dialog .opt:last-child { border-bottom: 0; }
+  .dialog .opt:hover { background: var(--bg-surface-hover); }
+  .dialog .opt[aria-selected="true"] { background: var(--accent-primary-soft); }
+  .dialog .opt .u { margin-left: auto; color: var(--text-tertiary); font-size: 12px; white-space: nowrap; }
+  .dialog .opt .warn { color: var(--warning-text); font-size: 12px; white-space: nowrap; }
+  .dialog .opt.create { color: var(--accent-primary-text); font-weight: 500; }
+  [data-theme="dark"] .dialog .opt.create { color: var(--accent-primary); }
+  .dialog .field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12px; color: var(--text-secondary); }
+  .dialog .field input, .dialog .field select { height: 36px; border-radius: var(--radius-md); border: 1px solid var(--border-default); background: var(--bg-surface); padding: 0 10px; font-size: 13px; color: var(--text-primary); }
+  .dialog .hint { margin-top: 10px; font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
+  .dialog footer { padding: 12px 22px 18px; display: flex; justify-content: flex-end; gap: 8px; }
+
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 85; background: var(--text-primary); color: var(--bg-page); padding: 10px 14px; border-radius: var(--radius-md); font-size: 13px; display: flex; gap: 14px; align-items: center; box-shadow: var(--shadow-modal); }
+  .toast button { border: 0; background: none; color: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; font-size: 13px; }
+
+  /* ===== v2: палитра графиков, проверена validate_palette.js (обе темы, все пары) ===== */
+  [data-theme="light"] { --type-gp: #3A8A4F; --type-direct: #7048C8; --d-up: #B4561E; --d-down: #2A6CC4; --deemph: #CFCBC0; --band: #E3EFE6; }
+  [data-theme="dark"]  { --type-gp: #4FA066; --type-direct: #9A82EE; --d-up: #D9844A; --d-down: #5B9BE0; --deemph: #4A4F58; --band: #2B3A30; }
+
+  /* главная полоса карточки: число + облако состава */
+  .hero { display: grid; grid-template-columns: 270px 1fr; gap: 8px 36px; padding: 22px 24px 18px; }
+  .hero-fig .lab { font-size: 13px; color: var(--text-secondary); display: flex; align-items: center; gap: 7px; }
+  .hero-fig .val { font-size: 56px; font-weight: 600; letter-spacing: -0.025em; line-height: 1; margin-top: 10px; font-variant-numeric: proportional-nums; }
+  .hero-fig .val .u { font-size: 16px; font-weight: 500; color: var(--text-secondary); letter-spacing: 0; margin-left: 6px; }
+  .hero-fig .cap { margin-top: 10px; font-size: 13px; color: var(--text-secondary); line-height: 1.5; }
+  .hero-fig .cap b { color: var(--text-primary); font-weight: 500; }
+  .hero-fig .second { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border-subtle); }
+  .hero-fig .second .val { font-size: 32px; margin-top: 6px; }
+  .hero-fig .second .val .u { font-size: 13px; }
+  .hero-fig .flag { display: inline-flex; gap: 6px; align-items: center; margin-top: 12px; font-size: 12px; padding: 3px 9px; border-radius: 6px; background: var(--warning-soft); color: var(--warning-text); line-height: 1.4; }
+  .swarm-box { min-width: 0; }
+  .swarm-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); }
+  .legend { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  .legend .sz i { background: none; border: 1.5px solid var(--text-tertiary); }
+  .legend .bd i { width: 16px; height: 11px; border-radius: 3px; background: var(--band); }
+  .legend .md i { width: 0; height: 12px; border-radius: 0; border-left: 1.5px dashed var(--type-gp); margin-right: 7px; }
+  svg.swarm { display: block; width: 100%; overflow: visible; }
+  svg.swarm .grid line { stroke: var(--border-subtle); stroke-width: 1; }
+  svg.swarm .grid text { fill: var(--text-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; }
+  svg.swarm .medline { stroke: var(--text-primary); stroke-width: 1.5; stroke-dasharray: 6 4; }
+  svg.swarm .medlabel { fill: var(--text-secondary); font-size: 11px; }
+  svg.swarm .band { fill: var(--band); }
+  svg.swarm circle { stroke: var(--bg-surface); stroke-width: 2; cursor: pointer; transition: fill .15s, opacity .15s; }
+  svg.swarm circle.gp { fill: var(--type-gp); }
+  svg.swarm circle.direct { fill: var(--type-direct); }
+  svg.swarm circle.off { fill: var(--deemph); }
+  svg.swarm.focus circle:not(.on) { fill: var(--deemph); }
+  svg.swarm circle:hover, svg.swarm circle.hot { stroke: var(--text-primary); }
+  svg.swarm .hit { fill: transparent; stroke: none; cursor: pointer; }
+  svg.swarm .cnt-in { fill: #fff; font-size: 11px; font-weight: 600; pointer-events: none; font-variant-numeric: tabular-nums; }
+  [data-theme="dark"] svg.swarm .cnt-in { fill: #14161B; }
+  svg.swarm .ovf { fill: var(--text-secondary); font-size: 11px; font-weight: 600; }
+  svg.swarm .callout text { fill: var(--text-primary); font-size: 12px; }
+  svg.swarm .callout text.sub { fill: var(--text-secondary); font-size: 11px; }
+  svg.swarm .callout line { stroke: var(--text-tertiary); stroke-width: 1; }
+
+  /* договоры семьи: отклонение от других договоров в тех же вариантах */
+  /* вкладки — разделители папки: активная продолжается в панель, неактивные утоплены в фон страницы */
+  .folder { display: flex; flex-direction: column; }
+  .tabs { display: flex; align-items: flex-end; gap: 6px; padding: 0 0 0 0; position: relative; z-index: 1; }
+  .tabs > button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 220px; text-align: left; font: inherit; cursor: pointer;
+    padding: 12px 20px 12px; border: 1px solid var(--border-default); border-bottom: 0; border-radius: 12px 12px 0 0;
+    background: var(--tab-idle); color: var(--text-secondary); position: relative; margin-bottom: 0; }
+  .tabs > button .tt { font-size: 16px; font-weight: 600; letter-spacing: -0.005em; }
+  .tabs > button .tm { font-size: 12px; color: var(--text-tertiary); }
+  .tabs > button:hover { color: var(--text-primary); background: var(--tab-hover); }
+  .tabs > button[aria-selected="true"] { background: var(--bg-surface); color: var(--text-primary); padding-top: 15px; margin-bottom: -1px; padding-bottom: 13px; box-shadow: inset 0 3px 0 var(--type-gp); }
+  .tabs > button[aria-selected="true"] .tm { color: var(--text-secondary); }
+  .tabs > button:focus-visible { outline: 2px solid var(--d-down); outline-offset: 2px; }
+  .tabs-tools { margin-left: auto; align-self: center; padding-bottom: 6px; }
+  .tabpanel { background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: 0 var(--radius-lg) var(--radius-lg) var(--radius-lg); padding-top: 8px; }
+  [data-theme="light"] { --tab-idle: #E9E6DC; --tab-hover: #F1EFE8; }
+  [data-theme="dark"]  { --tab-idle: #1E2129; --tab-hover: #262A33; }
+
+  /* плита: главная цена — единственное тёмное место страницы */
+  [data-theme="light"] { --plate: #2D3A30; }   /* = --action-primary продукта */
+  [data-theme="dark"]  { --plate: #252B28; }
+  .plate {
+    --bg-surface: var(--plate);
+    --text-primary: #F3F0E6; --text-secondary: #C2C8C2; --text-tertiary: #9AA39C;
+    --border-subtle: rgba(255,255,255,.08); --border-default: rgba(255,255,255,.16); --border-strong: rgba(255,255,255,.34);
+    --type-gp: #5DB476; --type-direct: #9A82EE; --deemph: #4A544D; --band: rgba(255,255,255,.07);
+    --warning-soft: rgba(232,168,104,.16); --warning-text: #F2CDA4;
+    background: var(--plate); color: var(--text-primary); border: 0;
+  }
+  .plate svg.swarm .cnt-in, [data-theme="dark"] .plate svg.swarm .cnt-in { fill: #0F2318; }
+  .plate .hero-fig .val { font-weight: 650; font-size: 72px; letter-spacing: -0.035em; line-height: .95; margin-top: 14px; }
+  .plate .hero-fig .val .u { font-size: 16px; letter-spacing: 0; }
+  .plate .hero-fig .second .val { font-size: 44px; }
+  .plate .hero-fig .lab { color: var(--text-primary); font-weight: 500; }
+  .plate .hero { padding: 26px 28px 20px; grid-template-columns: 330px 1fr; }
+  .plate .hero-fig .val { white-space: nowrap; }
+  .kpis.plate { border-radius: var(--radius-lg); gap: 0; padding: 6px 0; }
+  .kpis.plate .kpi { background: none; border: 0; border-radius: 0; border-left: 1px solid var(--border-default); padding: 14px 24px; }
+  .kpis.plate .kpi:first-child { border-left: 0; }
+  .kpis.plate .kpi .lab { color: var(--text-primary); font-weight: 500; }
+  .kpis.plate .kpi .v { font-weight: 650; font-size: 44px; letter-spacing: -0.03em; line-height: 1; margin-top: 8px; }
+  .kpis.plate .kpi .v small { font-size: 14px; letter-spacing: 0; }
+  .kpis.plate .meter { background: rgba(255,255,255,.1); }
+  .contracts { padding: 2px 24px 14px; }
+  .crow { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(320px, 2.2fr) 56px 120px; gap: 16px; align-items: center; padding: 2px 0; font-size: 13px; }
+  .crow:hover { background: var(--hover, rgba(0,0,0,.03)); }
+  .crow .n { text-align: right; font-variant-numeric: tabular-nums; }
+  .crow.head .n, .crow.head > span:last-child { text-align: right; }
+  .cweak { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-tertiary); }
+  .cweak .num { color: var(--text-secondary); }
+  .cweak > span[data-tip] { cursor: default; }
+  .crow .who { line-height: 1.35; display: flex; gap: 8px; align-items: baseline; }
+  .crow .who .swatch { width: 8px; height: 8px; flex: none; transform: translateY(-1px); }
+  .crow .who small { display: block; color: var(--text-tertiary); font-size: 12px; }
+  .crow .val { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .crow .n { color: var(--text-secondary); font-size: 12px; }
+  .dbar { position: relative; height: 20px; }
+  .dbar .zero { position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1px; background: var(--border-strong); }
+  .dbar .tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border-subtle); }
+  .dbar .b { position: absolute; top: 5px; height: 10px; }
+  .dbar .b.up { background: var(--d-up); border-radius: 0 4px 4px 0; }
+  .dbar .b.down { background: var(--d-down); border-radius: 4px 0 0 4px; }
+  .dscale { position: relative; height: 16px; font-size: 11px; color: var(--text-tertiary); }
+  .dscale span { position: absolute; transform: translateX(-50%); }
+  .crow.head { font-size: 12px; color: var(--text-secondary); border-bottom: 1px solid var(--border-default); padding: 4px 0 6px; margin-bottom: 4px; }
+  .crow.head:hover { background: none; }
+  .crow.muted-row .val { font-weight: 400; color: var(--text-tertiary); }
+
+  /* список: плитки покрытия и разброс */
+  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .kpi { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 16px 20px; }
+  .kpi .lab { font-size: 13px; color: var(--text-secondary); }
+  .kpi .v { font-size: 30px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.15; margin-top: 4px; }
+  .kpi .v small { font-size: 15px; color: var(--text-secondary); font-weight: 500; letter-spacing: 0; }
+  .kpi .s { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
+  .meter { height: 8px; border-radius: 999px; background: var(--band); margin-top: 10px; overflow: hidden; }
+  .meter i { display: block; height: 100%; background: var(--type-gp); border-radius: 999px; }
+  .spark { position: relative; height: 18px; width: 180px; }
+  .spark .mid { position: absolute; left: 50%; top: 2px; bottom: 2px; width: 1px; background: var(--border-strong); }
+  .spark .rng { position: absolute; top: 8px; height: 2px; background: var(--border-default); }
+  .spark i { position: absolute; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--type-gp); transform: translateX(-50%); box-shadow: 0 0 0 1.5px var(--bg-surface); }
+  .spark i.far { background: var(--d-up); }
+  tr.flash td, .vrow.flash, table.ctx tr.flash td { background: var(--object-data-soft) !important; transition: background .6s; }
+
+  @media (max-width: 900px) {
+    .hero { grid-template-columns: 1fr; }
+    .kpis { grid-template-columns: 1fr; }
+    .crow { grid-template-columns: 1fr 64px; }
+    .crow .dbar, .crow .n, .crow.head .dscale { display: none; }
+    .grid { grid-template-columns: 1fr 96px; }
+    .grid > .axcol, .scale-row { display: none; }
+    .grid > .cnt { display: none; }
+    .sum-row { grid-template-columns: 1fr; gap: 8px; }
+    .sum-fig { text-align: left; }
+    .facet .fname { width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Служебная полоса макета: темы и состояния. В продукт не входит. -->
+<div class="svc" role="region" aria-label="Служебная полоса макета">
+  <div class="svc-in">
+    <b>Макет, служебная полоса</b>
+    <span class="svc-group"><span class="svc-note">Тема:</span>
+      <button type="button" data-svc="theme" data-v="light">Светлая</button>
+      <button type="button" data-svc="theme" data-v="dark">Тёмная</button></span>
+    <span class="svc-group"><span class="svc-note">Роль:</span>
+      <button type="button" data-svc="role" data-v="admin">админ</button>
+      <button type="button" data-svc="role" data-v="member">не админ</button></span>
+    <span class="svc-group"><span class="svc-note">Экран:</span>
+      <button type="button" data-svc="screen" data-v="list">список семей</button>
+      <button type="button" data-svc="fam" data-v="93">перегородки</button>
+      <button type="button" data-svc="fam" data-v="7">жб конструкции</button>
+      <button type="button" data-svc="fam" data-v="16">гидроизоляция</button></span>
+    <span class="svc-group"><span class="svc-note">Договоры:</span>
+      <button type="button" data-svc="direct" data-v="0">10 ГП</button>
+      <button type="button" data-svc="direct" data-v="1">+ 3 на отделку (выдуманы)</button></span>
+    <span class="svc-group"><span class="svc-note">Состояние:</span>
+      <button type="button" data-svc="state" data-v="menu">меню контекста</button>
+      <button type="button" data-svc="state" data-v="move">перенос</button>
+      <button type="button" data-svc="state" data-v="create">новая семья</button>
+      <button type="button" data-svc="state" data-v="after">после правок</button>
+      <button type="button" data-svc="state" data-v="reset">сброс</button></span>
+    <span class="svc-note">Данные вымышленные: объекты, подрядчики, номера и цены изменены, формы распределений — как на стенде 17.12.2026</span>
+  </div>
+</div>
+
+<nav class="appnav" aria-label="Разделы приложения">
+  <div class="appnav-in">
+    <span class="brand">База расценок ГП</span>
+    <span>Главная</span><span>Объекты</span><span>Договоры</span><span>Тендеры</span>
+    <button type="button" class="on" data-go="list">Цены работ</button>
+    <span>Ручной матчинг</span><span data-admin-only>Семьи</span><span>Справочники</span><span data-admin-only>Пользователи</span>
+  </div>
+</nav>
+
+<main class="page" id="page"></main>
+<div id="overlay"></div>
+
+<script src="data.js"></script>
+<script>
+"use strict";
+const D = window.DATA;
+const NB = "\u00a0";
+const ZONES = { underground: "Подземная", aboveground: "Надземная", territory: "Территория", whole: "Весь объект" };
+const MONTHS = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const TYPE_GP = "gp", TYPE_DIRECT = "direct";
+const TYPE_TITLE = { gp: "Генеральный подряд", direct: "Отделка" };
+/* справочник «Виды работ» (work_types): все виды, даже без договоров */
+const WORK_TYPES = [["gp", "Генеральный подряд"], ["direct", "Отделка"], [null, "Благоустройство"], [null, "Инженерные системы"], [null, "Фасады"]];
+
+function grp(s) { return s.replace(/\B(?=(\d{3})+(?!\d))/g, NB); }
+function rub(x) { if (x == null) return "—"; const d = x < 100 ? 2 : 0; const p = Math.abs(x).toFixed(d).split("."); return grp(p[0]) + (p[1] ? "," + p[1] : ""); }
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function plural(n, one, few, many) { const a = n % 10, b = n % 100; return (a === 1 && b !== 11) ? one : (a >= 2 && a <= 4 && (b < 12 || b > 14)) ? few : many; }
+function nDog(n) { return n + NB + plural(n, "договор", "договора", "договоров"); }
+function nStr(n) { return grp(String(n)) + NB + plural(n, "строка", "строки", "строк"); }
+function nPodr(n) { return n + NB + plural(n, "подрядчик", "подрядчика", "подрядчиков"); }
+function ym(p) { return p ? MONTHS[p[1] - 1] + " " + p[0] : "—"; }
+function median(a) { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+function quartilesIncl(sorted) {
+  const m = sorted.length, at = i => { const j = i * (m - 1) / 4, lo = Math.floor(j), f = j - lo; return lo + 1 < m ? sorted[lo] + (sorted[lo + 1] - sorted[lo]) * f : sorted[lo]; };
+  return [at(1), at(3)];
+}
+const MIN_CONTRACTS = 3, MAX_SPREAD = 2;
+
+/* ---------- выдуманные договоры вида «Отделка» (только служебное состояние) ---------- */
+const FAKE = {
+  d1: { number: "ПД-14/26", object: "Северный квартал, корп. 2", contractor: "ООО «Стенмонтаж»", class: "Жилые - бизнес", period: [2026, 4], type: TYPE_DIRECT, fake: true },
+  d2: { number: "ПД-22/26", object: "Парк Мира, 1 оч.", contractor: "ООО «Кладка-Профи»", class: "Жилые - бизнес", period: [2026, 6], type: TYPE_DIRECT, fake: true },
+  d3: { number: "ПД-31/26", object: "Лесная, 7", contractor: "ООО «Стенмонтаж»", class: "Жилые - комфорт", period: [2026, 9], type: TYPE_DIRECT, fake: true },
+};
+function contractOf(id) { const c = D.contracts[id] || FAKE[id]; return c; }
+function typeOf(id) { return FAKE[id] ? TYPE_DIRECT : TYPE_GP; }
+function rnd(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+
+/* ---------- состояние ---------- */
+const S = {
+  theme: document.documentElement.dataset.theme,
+  role: "admin", screen: "list", fam: 93, direct: false,
+  q: "", cat: "all",
+  types: new Set([TYPE_GP, TYPE_DIRECT]), zone: "all", cls: "all", facet: {},
+  sort: "contracts", open: new Set(), openCtx: new Set(), pop: null, menu: null,
+  changes: {}, dialog: null, toast: null, showSingles: false, listSort: "lines", unit: "all",
+  vat: "net", rate: "22", adjust: false, series: "1", month: "2026-12",
+  tab: "composition",
+};
+
+/* ---------- НДС и поправка на инфляцию (как на «Против нашей цены»: money/inflation.py) ---------- */
+const SERIES = {
+  "1": { name: "Росстат, ИПЦ, декабрь к декабрю", k: { 2024: 1.075, 2025: 1.083, 2026: 1.060 }, forecast: [2026] },
+  "2": { name: "Фактическая инфляция", k: { 2024: 1.2, 2025: 1.2, 2026: 1.3 }, forecast: [2026] },
+};
+const MONTH_DAT = ["январю", "февралю", "марту", "апрелю", "маю", "июню", "июлю", "августу", "сентябрю", "октябрю", "ноябрю", "декабрю"];
+function target() { const [y, m] = S.month.split("-").map(Number); return [y, m]; }
+function levelExp(p, y) { return y < p[0] ? 1 : y === p[0] ? p[1] / 12 : 0; }
+/* money/inflation.py: коэффициент = Π по годам k[год]^(E(цель) − E(смета)) */
+function inflCoef(period) {
+  if (!S.adjust || !period) return 1;
+  const T = target(), k = SERIES[S.series].k;
+  let c = 1;
+  for (let y = Math.min(period[0], T[0]); y <= Math.max(period[0], T[0]); y++) {
+    const e = levelExp(T, y) - levelExp(period, y);
+    if (e) c *= Math.pow(k[y], e);
+  }
+  return c;
+}
+function vatFac(rate) { return S.vat === "own" ? 1 + rate / 100 : S.vat === "single" ? 1 + +S.rate / 100 : 1; }
+function adjPrice(net, vat, contract) { return net * vatFac(vat) * inflCoef(contractOf(contract).period); }
+function vatText() { return S.vat === "net" ? "без НДС" : S.vat === "own" ? "с НДС по ставке договора" : `с НДС ${S.rate}${NB}%`; }
+function vatCaption() { return S.vat === "net" ? "Цены без НДС" : S.vat === "own" ? "Цены с НДС по ставке каждого договора" : `Цены с НДС ${S.rate}${NB}% — единая ставка`; }
+function inflCaption() {
+  if (!S.adjust) return "без приведения";
+  const T = target(), sr = SERIES[S.series];
+  const fc = sr.forecast.filter(y => y <= T[0]);
+  return `Цены приведены к ${MONTH_DAT[T[1] - 1]} ${T[0]} по ряду «${sr.name}»${fc.length ? "; " + fc.join(", ") + " — прогноз" : ""}`;
+}
+/* список: обычная цена — медиана медиан договоров; ставка у договора одна, поэтому пересчёт точный */
+let famsKey = null, famsCache = null;
+function famsView() {
+  const key = [S.vat, S.rate, S.adjust, S.series, S.month].join("|");
+  if (key === famsKey) return famsCache;
+  famsCache = D.families.map(f => {
+    const cm = {};
+    for (const [c, p] of Object.entries(f.cm)) cm[c] = adjPrice(p, D.contracts[c].vat, c);
+    return { ...f, cm, median: f.median == null ? null : median(Object.values(cm)) };
+  });
+  famsKey = key;
+  return famsCache;
+}
+function pricesRow() {
+  const rates = [...new Set(Object.values(D.contracts).map(c => c.vat))].sort((a, b) => a - b);
+  const vatPill = S.vat === "net" ? "Без НДС" : S.vat === "own" ? "НДС: своя ставка" : `НДС: единая ${S.rate}${NB}%`;
+  const T = target(), sr = SERIES[S.series];
+  const vatOpen = S.pop === "vat", inflOpen = S.pop === "infl";
+  const vatMenu = vatOpen ? `<div class="pmenu" data-stop role="dialog" aria-label="НДС">
+      <div class="field"><span class="lbl">НДС</span><div class="seg" role="group" aria-label="Режим НДС">
+        ${[["own", "Своя ставка"], ["single", "Единая"], ["net", "Без НДС"]].map(([m, t]) => `<button type="button" data-vatmode="${m}" aria-pressed="${S.vat === m}">${t}</button>`).join("")}</div></div>
+      <div class="field"><span class="lbl">Единая ставка</span>
+        <select class="select" style="width:120px" data-sel="rate" ${S.vat !== "single" ? "disabled title=\"Ставка выбирается в режиме «Единая»\"" : ""}>${["22", "20"].map(r => `<option value="${r}" ${S.rate === r ? "selected" : ""}>${r}${NB}%</option>`).join("")}</select>
+        <span class="hint">Ставки договоров: ${rates.map(r => r + NB + "%").join(", ")}.</span></div>
+    </div>` : "";
+  const inflMenu = inflOpen ? `<div class="pmenu" data-stop role="dialog" aria-label="Поправка на инфляцию" style="width:min(400px, calc(100vw - 24px))">
+      <h3>Поправка на инфляцию</h3>
+      <div class="field"><span class="lbl">Режим</span><div class="seg" role="group" aria-label="Режим приведения">
+        <button type="button" data-adj="0" aria-pressed="${!S.adjust}">Номинал</button><button type="button" data-adj="1" aria-pressed="${S.adjust}">Привести</button></div></div>
+      <div class="field"><span class="lbl">Ряд индексов</span>
+        <select class="select" style="width:100%" data-sel="series">${Object.entries(SERIES).map(([id, x]) => `<option value="${id}" ${S.series === id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
+      <div class="field"><span class="lbl">В ценах</span>
+        <input class="select" type="month" style="width:170px" data-sel="month" value="${S.month}" min="2024-01" max="2026-12" ${!S.adjust ? "disabled" : ""}>
+        <span class="hint">Каждый договор приводится от месяца своей сметы. Индексы ряда: ${Object.entries(sr.k).map(([y, k]) => `${y} — ${String(+((k - 1) * 100).toFixed(1)).replace(".", ",")}${NB}%${sr.forecast.includes(+y) ? " (прогноз)" : ""}`).join(", ")}.</span></div>
+    </div>` : "";
+  const inflPill = S.adjust ? `Приведено к ${MONTH_DAT[T[1] - 1]} ${T[0]}` : `Номинал <span class="k">· без приведения</span>`;
+  return `<div class="prices" role="region" aria-label="Параметры цен">
+    <span class="pop-anchor"><button type="button" class="pill" data-pop="vat" aria-haspopup="dialog" aria-expanded="${vatOpen}">${vatPill} ${I.down}</button>${vatMenu}</span>
+    <span class="pop-anchor"><button type="button" class="pill${S.adjust ? " adjusted" : ""}" data-pop="infl" aria-haspopup="dialog" aria-expanded="${inflOpen}">${inflPill} ${I.down}</button>${inflMenu}</span>
+    <p class="caption" title="${esc(vatCaption() + " · " + inflCaption())}"><b>${vatCaption()}</b> · ${esc(inflCaption())}</p>
+  </div>`;
+}
+
+
+/* ---------- модель карточки ---------- */
+function mainLabel(m) {
+  if (m.text == null) return null;
+  const comma = m.name.indexOf(","), unit = comma > 0 ? m.name.slice(comma + 1).trim() : "";
+  return unit ? m.text + NB + unit : m.text;
+}
+function buildCard(fid) {
+  const card = D.cards[fid];
+  const lines = [];
+  for (const v of card.variants) {
+    for (const c of v.contexts) {
+      for (const it of c.items) lines.push({ v: v.id, ctx: c.id, contract: String(it.contract), net: it.net, vat: it.vat, qty: it.qty, job: it.job, section: it.section, zone: c.zone });
+    }
+  }
+  if (S.direct && fid === 93) {   /* «Отделка» — только перегородки: в монолите и гидроизоляции такой договор был бы бессмыслицей */
+    const r = rnd(fid * 97 + 13);
+    let n = 0;
+    for (const v of card.variants) {
+      const cs = new Set(v.contexts.flatMap(c => c.items.map(i => i.contract)));
+      if (cs.size < 2 || v.mains.every(m => m.text == null)) continue;
+      for (const did of Object.keys(FAKE)) {
+        if (r() < 0.45) continue;
+        const src = v.contexts[Math.floor(r() * v.contexts.length)];
+        const base = median(src.items.map(i => i.net));
+        const k = 0.76 + r() * 0.16;
+        const cnt = 1 + Math.floor(r() * 3);
+        const fctx = "f" + did + "-" + src.id;
+        for (let i = 0; i < cnt; i++) lines.push({ v: v.id, ctx: fctx, contract: did, net: base * k * (0.97 + r() * 0.06), vat: 22, qty: null, job: src.title, section: "Перегородки и стены", zone: src.zone, fake: true, title: src.title });
+        n++;
+      }
+    }
+  }
+  for (const l of lines) { l.raw = l.net; l.net = adjPrice(l.net, l.vat, l.contract); }
+  return { card, lines };
+}
+function ctxTitle(card, id, lines) {
+  for (const v of card.variants) for (const c of v.contexts) if (c.id === id) return c.title;
+  const l = lines.find(x => x.ctx === id); return l ? l.title : "";
+}
+function variantById(card, id) { return card.variants.find(v => v.id === id); }
+
+function passes(l, card, opts = {}) {
+  const ch = S.changes[l.ctx];
+  if (ch && ch.kind === "excluded" && !opts.keepExcluded) return false;
+  if (ch && ch.kind === "moved" && !ch.pending && !opts.keepExcluded) return false;
+  if (!S.types.has(typeOf(l.contract))) return false;
+  if (S.zone !== "all" && l.zone !== S.zone) return false;
+  if (S.cls !== "all" && contractOf(l.contract).class !== S.cls) return false;
+  if (!opts.skipFacets) {
+    const v = variantById(card, l.v);
+    for (const [name, val] of Object.entries(S.facet)) {
+      if (val == null) continue;
+      const m = v.mains.find(x => x.name === name);
+      const t = m ? m.text : null;
+      if (val === "__unk" ? t != null : t !== val) return false;
+    }
+  }
+  return true;
+}
+function stats(lines) {
+  const per = new Map();
+  for (const l of lines) { if (!per.has(l.contract)) per.set(l.contract, []); per.get(l.contract).push(l.net); }
+  const items = [...per.entries()].map(([id, a]) => ({ id, price: median(a), lines: a.length, lo: Math.min(...a), hi: Math.max(...a) })).sort((a, b) => a.price - b.price);
+  const res = { contracts: items, n: items.length, lines: lines.length, contractors: new Set(items.map(i => contractOf(i.id).contractor)).size };
+  if (items.length) { res.low = Math.min(...items.map(i => i.lo)); res.high = Math.max(...items.map(i => i.hi)); }
+  if (items.length >= MIN_CONTRACTS) {
+    const ps = items.map(i => i.price);
+    res.median = median(ps);
+    [res.q1, res.q3] = quartilesIncl(ps);
+    res.homogeneous = res.q1 > 0 && res.q3 <= MAX_SPREAD * res.q1;
+  }
+  return res;
+}
+
+/* ---------- ось ---------- */
+function makeAxis(values) {
+  const s = [...values].sort((a, b) => a - b);
+  const pick = q => s[Math.min(s.length - 1, Math.max(0, Math.round(q * (s.length - 1))))];
+  let lo = pick(0.03) / 1.15, hi = pick(0.97) * 1.15;
+  if (hi / lo < 2.2) { const mid = Math.sqrt(hi * lo); lo = mid / 1.6; hi = mid * 1.6; }
+  const L = Math.log(lo), H = Math.log(hi);
+  const x = v => Math.max(0, Math.min(100, (Math.log(v) - L) / (H - L) * 100));
+  const out = v => v < lo || v > hi;
+  let ticks = [];
+  for (const set of [[1, 2, 5], [1, 2.5, 5], [1, 3], [1]]) {
+    ticks = [];
+    for (let e = Math.floor(Math.log10(lo)) - 1; e <= Math.ceil(Math.log10(hi)); e++) for (const m of set) { const t = m * 10 ** e; if (t >= lo && t <= hi) ticks.push(t); }
+    if (ticks.length <= 8) break;
+  }
+  if (ticks.length < 3) { ticks = []; for (let k = 0; k <= 4; k++) { const t = Math.exp(L + (H - L) * (0.1 + 0.2 * k)); const p = 10 ** Math.floor(Math.log10(t)); ticks.push(Math.round(t / p) * p); } }
+  return { lo, hi, x, out, ticks };
+}
+function tickText(t) { return t >= 1e6 ? grp(String(Math.round(t / 1e6))) + NB + "млн" : t >= 1e4 ? grp(String(Math.round(t / 1e3))) + NB + "тыс" : rub(t); }
+function axisHTML(ax, st, cls, opts = {}) {
+  let h = `<div class="axis ${cls}">`;
+  if (opts.grid) h += `<div class="gridlines">${ax.ticks.map(t => `<i style="left:${ax.x(t)}%"></i>`).join("")}</div>`;
+  h += `<div class="track"></div>`;
+  if (st.median != null) h += `<div class="band" style="left:${ax.x(st.q1)}%;width:${Math.max(1, ax.x(st.q3) - ax.x(st.q1))}%"></div>`;
+  for (const c of st.contracts) if (c.hi > c.lo * 1.005) h += `<span class="wh ${typeOf(c.id)}" style="left:${ax.x(c.lo)}%;width:${Math.max(0.5, ax.x(c.hi) - ax.x(c.lo))}%"></span>`;
+  for (const c of st.contracts) {
+    const k = contractOf(c.id), o = ax.out(c.price);
+    h += `<span class="dot ${typeOf(c.id)}${o ? " out" : ""}" style="left:${ax.x(c.price)}%" data-tip="${esc(k.object + " — " + k.contractor.replace(/"/g, "") + "\n" + rub(c.price) + " ₽ · " + nStr(c.lines) + (c.hi > c.lo * 1.005 ? "\nстроки " + rub(c.lo) + "–" + rub(c.hi) + " ₽, точка — медиана" : "") + (o ? "\nза краем шкалы" : ""))}"></span>`;
+  }
+  if (st.median != null) h += `<div class="med" style="left:${ax.x(st.median)}%"></div>`;
+  for (const m of opts.typeMeds || []) h += `<div class="med" style="left:${ax.x(m.median)}%;background:var(--type-${m.type})"></div>`;
+  return h + "</div>";
+}
+function ticksHTML(ax) { return `<div class="ticks">${ax.ticks.map(t => `<span style="left:${ax.x(t)}%">${tickText(t)}</span>`).join("")}</div>`; }
+
+/* ---------- иконки ---------- */
+const I = {
+  chev: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3.5 10.5 8 6 12.5"/></svg>`,
+  down: `<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 3.5 5 6.5 8 3.5"/></svg>`,
+  search: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>`,
+  dots: `<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>`,
+};
+
+/* ================= СПИСОК СЕМЕЙ ================= */
+/* Поиск, как в справочном поиске (crud/reference_search.py): слова запроса, каждое должно найтись —
+   в названии семьи, в наименовании строки сметы или в значении параметра семьи. Леммы в макете
+   изображены обрезкой окончания; в продукте — лемматизатор проекта. */
+function stemOf(w) { return w.length >= 6 ? w.slice(0, -2) : w; }
+function queryWords() { return S.q.trim().toLowerCase().split(/\s+/).filter(w => w.length >= 2).slice(0, 6); }
+function paramValues(fid) {
+  const card = D.cards[fid]; if (!card) return [];
+  const out = new Map();
+  for (const v of card.variants) for (const m of v.mains) if (m.text != null) out.set(m.name + "\u0001" + m.text, { name: m.name, text: m.text });
+  return [...out.values()];
+}
+function presetFor(fid, words) {
+  const vals = paramValues(fid), preset = {};
+  for (const w of words) {
+    const isNum = /^[\d.,]+$/.test(w);
+    const hit = vals.find(x => { const t = x.text.toLowerCase(); return isNum ? t === w : t === w || t.startsWith(stemOf(w)); });
+    if (hit && !(hit.name in preset)) preset[hit.name] = hit.text;
+  }
+  return preset;
+}
+function familyRows() {
+  const words = queryWords();
+  const rows = [];
+  for (const f of famsView()) {
+    if (S.cat !== "all" && f.category !== S.cat) continue;
+    if (S.unit !== "all" && (S.unit === "other" ? MAIN_UNITS.includes(f.unit) : f.unit !== S.unit)) continue;
+    let hit = null, preset = {}, score = 0;
+    if (words.length) {
+      const title = f.title.toLowerCase();
+      const jobs = f.jobs.map(j => j.toLowerCase());
+      const vals = paramValues(f.id).map(x => x.text.toLowerCase());
+      const ok = words.every(w => { const st = stemOf(w); return title.includes(st) || jobs.some(j => j.includes(st)) || vals.some(v => v === w || v.startsWith(st)); });
+      if (!ok) continue;
+      const inTitle = words.every(w => title.includes(stemOf(w)));
+      let best = -1;
+      f.jobs.forEach((j, i) => { const n = words.filter(w => jobs[i].includes(stemOf(w))).length; if (n > best) { best = n; hit = j; } });
+      if (inTitle || best <= 0) hit = null;
+      preset = presetFor(f.id, words);
+      score = (inTitle ? 1000 : 0) + jobs.filter(j => words.every(w => j.includes(stemOf(w)))).length;
+    }
+    rows.push({ f, hit, preset, score });
+  }
+  if (words.length) rows.sort((a, b) => b.score - a.score || b.f.lines - a.f.lines);
+  else if (S.listSort === "spread") rows.sort((a, b) => spreadOf(b.f) - spreadOf(a.f));
+  return rows;
+}
+const MAIN_UNITS = ["м²", "м³", "шт", "м", "т"];
+function spreadOf(f) {
+  const ps = Object.values(f.cm).sort((a, b) => a - b);
+  if (ps.length < 3) return -1;
+  const [q1, q3] = quartilesIncl(ps);
+  return q3 / q1;
+}
+function hl(text, q) {
+  const words = queryWords().map(stemOf);
+  if (!words.length) return esc(text);
+  const low = text.toLowerCase(), marks = new Array(text.length).fill(false);
+  for (const w of words) { let i = low.indexOf(w); while (i >= 0) { for (let k = i; k < i + w.length; k++) marks[k] = true; i = low.indexOf(w, i + 1); } }
+  let out = "", on = false;
+  for (let k = 0; k < text.length; k++) { if (marks[k] !== on) { out += on ? "</mark>" : "<mark>"; on = marks[k]; } out += esc(text[k]); }
+  return out + (on ? "</mark>" : "");
+}
+function famPeriod(f) {
+  const ps = f.contract_ids.map(id => D.contracts[id] && D.contracts[id].period).filter(Boolean).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (!ps.length) return "—";
+  const a = ym(ps[0]), b = ym(ps[ps.length - 1]);
+  return a === b ? a : a + " – " + b;
+}
+/* разброс семьи: договоры на оси «во сколько раз от медианы», лог, 1/3×…3× */
+function sparkHTML(f) {
+  const ps = Object.entries(f.cm);
+  if (ps.length < 3 || f.median == null) return `<span class="few">мало договоров</span>`;
+  const L = Math.log(3);
+  const x = v => 50 + Math.max(-1, Math.min(1, Math.log(v / f.median) / L)) * 50;
+  const xs = ps.map(([, p]) => x(p));
+  const tipText = ps.map(([id, p]) => `${D.contracts[id].object}: ${rub(p)} ₽`).join("\n");
+  return `<div class="spark" data-tip="${esc(tipText)}"><span class="rng" style="left:${Math.min(...xs)}%;width:${Math.max(...xs) - Math.min(...xs)}%"></span><span class="mid"></span>${ps.map(([, p]) => `<i class="${p > 2 * f.median || p < f.median / 2 ? "far" : ""}" style="left:${x(p)}%"></i>`).join("")}</div>`;
+}
+function renderList() {
+  const rows = familyRows();
+  const cats = ["all", "Работа", "Затраты и услуги", "Инженерная система"];
+  const q = S.q.trim();
+  const shown = rows.slice(0, 40);
+  const fams = famsView(), withMed = fams.filter(f => f.median != null);
+  const linesAll = fams.reduce((s, f) => s + f.lines, 0), linesMed = withMed.reduce((s, f) => s + f.lines, 0);
+  const contracts = Object.values(D.contracts);
+  const byC = {}; contracts.forEach(c => byC[c.contractor] = (byC[c.contractor] || 0) + 1);
+  const top = Object.entries(byC).sort((a, b) => b[1] - a[1])[0];
+  return `
+  <div class="head-row">
+    <div>
+      <h1>Цены работ</h1>
+      <div class="sub">Сколько мы платим за работу по своим договорам — и из чего складывается эта цена</div>
+    </div>
+  </div>
+  ${pricesRow()}
+  <div class="kpis plate">
+    <div class="kpi"><div class="lab">Семей с обычной ценой</div><div class="v">${withMed.length} <small>из ${fams.length}</small></div>
+      <div class="meter"><i style="width:${withMed.length / fams.length * 100}%"></i></div><div class="s">У остальных меньше трёх договоров — медианы нет, видны отдельные цены</div></div>
+    <div class="kpi"><div class="lab">Строк смет под обычной ценой</div><div class="v">${Math.round(linesMed / linesAll * 100)}&#8239;%</div>
+      <div class="meter"><i style="width:${linesMed / linesAll * 100}%"></i></div><div class="s">${grp(String(linesMed))} из ${grp(String(linesAll))} строк работ</div></div>
+    <div class="kpi"><div class="lab">Договоров в истории</div><div class="v">${contracts.length}</div>
+      <div class="s" style="margin-top:12px">${top[1]} из них — ${esc(top[0].replace(/"([^"]+)"/, "«$1»"))}. Пока «обычная цена» во многом его цена: все договоры — генподряд, других видов ещё нет</div></div>
+  </div>
+  <div class="filters">
+    <label class="search">${I.search}<input id="q" type="search" placeholder="Работа или наименование из сметы: «газобетон 100», «геотекстиль»…" value="${esc(S.q)}" autocomplete="off"></label>
+    <span class="seg" role="group" aria-label="Категория">${cats.map(c => `<button type="button" data-cat="${esc(c)}" aria-pressed="${S.cat === c}">${esc(c === "all" ? "Все" : c)}</button>`).join("")}</span>
+    <span class="seg" role="group" aria-label="Единица">${["all", ...MAIN_UNITS, "other"].map(u => { const n = u === "all" ? fams.length : fams.filter(f => u === "other" ? !MAIN_UNITS.includes(f.unit) : f.unit === u).length; return `<button type="button" data-unit="${u}" aria-pressed="${S.unit === u}">${u === "all" ? "любая ед." : u === "other" ? "другие" : u} <span class="faint">${n}</span></button>`; }).join("")}</span>
+    <span class="seg" role="group" aria-label="Порядок" style="margin-left:auto">
+      <button type="button" data-lsort="lines" aria-pressed="${S.listSort !== "spread"}">больше строк</button>
+      <button type="button" data-lsort="spread" aria-pressed="${S.listSort === "spread"}">больше разброс</button></span>
+  </div>
+  <section class="card">
+    <table class="fam">
+      <thead><tr>
+        <th>Семья работ</th><th>Ед.</th><th class="r">Договоров</th><th class="r">Строк</th><th class="r">Обычная цена, ₽</th><th>Договоры вокруг медианы <span class="faint">⅓× … 3×</span></th><th>Период цен</th>
+      </tr></thead>
+      <tbody>
+      ${shown.map(({ f, hit, preset }) => {
+        const has = !!D.cards[f.id];
+        const price = f.median == null ? `<span class="few">—</span>` : `<span class="num">${rub(f.median)}</span>`;
+        return `<tr class="${has ? "has-card" : ""}" ${has ? `data-open-fam="${f.id}" data-preset="${esc(JSON.stringify(preset))}"` : `title="В макете карточка есть у трёх семей"`}>
+          <td><span class="fname">${hl(f.title, q)}</span>${hit ? `<span class="hit">в строке сметы: «${hl(hit.length > 110 ? hit.slice(0, 110) + "…" : hit, q)}»</span>` : ""}${Object.keys(preset).length ? `<span class="hit preset">откроется сразу с фильтром: ${esc(Object.entries(preset).map(([n, v]) => n.split(",")[0].toLowerCase() + " " + v + (n.includes(",") ? NB + n.split(",")[1].trim() : "")).join(", "))}</span>` : ""}${f.category !== "Работа" ? `<span class="hit cat">${esc(f.category)}</span>` : ""}</td>
+          <td>${esc(f.unit || "—")}</td>
+          <td class="r num">${f.contracts}</td>
+          <td class="r num">${grp(String(f.lines))}</td>
+          <td class="r">${price}</td>
+          <td>${sparkHTML(f)}</td>
+          <td class="muted">${famPeriod(f)}</td>
+        </tr>`;
+      }).join("")}
+      </tbody>
+    </table>
+    <div class="done-box"><span class="muted">${rows.length > shown.length ? `Показаны первые ${shown.length} из ${rows.length}.` : rows.length ? `${rows.length} ${plural(rows.length, "семья", "семьи", "семей")}.` : `Ничего не нашлось. Попробуйте часть слова: «газобет», «гидроиз».`} Точка — договор; рыжая — в два раза и больше от медианы. Узкое облако — цены договоров сходятся, широкое — в семье разные работы или не хватает параметра.</span></div>
+  </section>`;
+}
+
+/* ================= КАРТОЧКА СЕМЬИ ================= */
+/* облако состава: точка — контекст в договоре (медиана его строк), размер — число строк */
+function swarmPoints(lines) {
+  const m = new Map();
+  for (const l of lines) { const k = l.ctx + "|" + l.contract; if (!m.has(k)) m.set(k, { ctx: l.ctx, v: l.v, contract: l.contract, ps: [] }); m.get(k).ps.push(l.net); }
+  const singles = [...m.values()].map(p => ({ ...p, price: median(p.ps), lines: p.ps.length, type: typeOf(p.contract) }));
+  /* один договор, одна цена на много работ — одна метка: это одно ценовое решение, а не много */
+  const g = new Map();
+  for (const p of singles) {
+    const k = p.contract + "|" + Math.round(p.price);
+    if (!g.has(k)) g.set(k, { ...p, ctxs: [p.ctx], vs: new Set([p.v]), count: 1 });
+    else { const q = g.get(k); q.ctxs.push(p.ctx); q.vs.add(p.v); q.count++; q.lines += p.lines; }
+  }
+  return [...g.values()];
+}
+function swarmSVG(points, axAll, card, highlight, typeMeds, W, allLines) {
+  const H0 = 230, pad = 34;
+  const lo = axAll.lo, hi = axAll.hi, L = Math.log(lo), Hh = Math.log(hi);
+  const X = v => pad + (Math.log(v) - L) / (Hh - L) * (W - 2 * pad);
+  let rScale = points.length > 260 ? 0.75 : 1;
+  const R = p => p.count >= 5 ? Math.min(19, 10 + Math.sqrt(p.count) * 0.8) : Math.min(12, 4.5 + Math.sqrt(p.lines) * 1.6) * rScale;
+  let placed, overflow;
+  const limit = (H0 - 40) / 2 - 2;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    placed = []; overflow = [];
+    const sorted = [...points].sort((a, b) => b.lines - a.lines || a.price - b.price);
+    let maxY = 0;
+    for (const p of sorted) {
+      const x = X(p.price), r = R(p);
+      let y = 0, k = 0;
+      for (;;) {
+        const cand = k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 2;
+        const ok = placed.every(q => { const dx = q.x - x, dy = q.y - cand; return dx * dx + dy * dy >= (q.r + r + 1.5) ** 2; });
+        if (ok) { y = cand; break; }
+        k++;
+        if (Math.abs(cand) + r > limit) { y = null; break; }
+      }
+      if (y === null) { overflow.push({ ...p, x }); continue; }
+      placed.push({ ...p, x, y, r });
+      maxY = Math.max(maxY, Math.abs(y) + r);
+    }
+    if (!overflow.length || attempt === 3) break;
+    rScale *= 0.8;
+  }
+  const H = H0, cy = (H - 26) / 2 + 4;
+  let s = `<svg class="swarm${highlight ? " focus" : ""}" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Состав семьи: ${placed.length} контекстов в договорах на шкале цены">`;
+  s += `<g class="grid">${axAll.ticks.map(t => `<line x1="${X(t)}" x2="${X(t)}" y1="6" y2="${H - 24}"/><text x="${X(t)}" y="${H - 8}" text-anchor="middle">${tickText(t)}</text>`).join("")}</g>`;
+  for (const m of typeMeds) {
+    s += `<rect class="band" x="${X(m.q1)}" y="10" width="${Math.max(2, X(m.q3) - X(m.q1))}" height="${H - 40}" rx="4" opacity="${typeMeds.length > 1 ? 0.55 : 1}"/>`;
+  }
+  for (const m of typeMeds) s += `<line class="medline" x1="${X(m.median)}" x2="${X(m.median)}" y1="8" y2="${H - 28}" style="stroke:var(--type-${m.type})"/>`;
+  for (const p of placed.sort((a, b) => b.r - a.r)) {
+    const on = highlight ? highlight(p) : true;
+    const k = contractOf(p.contract);
+    const tipT = p.count > 1 ? `${rub(p.price)} ₽/${card.unit} — одна цена на ${p.count} ${plural(p.count, "работу", "работы", "работ")}, ${nStr(p.lines)}\n${k.object} — ${k.contractor.replace(/"/g, "")}\nНажмите, чтобы открыть первую из них` : `${rub(p.price)} ₽/${card.unit} · ${nStr(p.lines)}\n«${ctxTitle(card, p.ctx, allLines) || ""}»\n${k.object} — ${k.contractor.replace(/"/g, "")}`;
+    s += `<circle class="${p.type}${on ? " on" : ""}" data-v="${p.v}" data-vs=" ${[...p.vs].join(" ")} " data-pt="${esc(p.ctx)}" cx="${p.x.toFixed(1)}" cy="${(cy + p.y).toFixed(1)}" r="${p.r.toFixed(1)}" data-tip="${esc(tipT)}"/>`;
+    if (p.count >= 5) s += `<text class="cnt-in" x="${p.x.toFixed(1)}" y="${(cy + p.y + 4).toFixed(1)}" text-anchor="middle">${p.count}</text>`;
+  }
+  /* подписи крайних: самые далёкие от медианы, не больше двух */
+  const med = typeMeds.length ? typeMeds[0].median : median(points.map(p => p.price));
+  const far = placed.filter(p => p.price > 3 * med || p.price < med / 3).sort((a, b) => Math.abs(Math.log(b.price / med)) - Math.abs(Math.log(a.price / med))).slice(0, 2);
+  far.forEach((p, i) => {
+    const t = ctxTitle(card, p.ctx, allLines) || "";
+    const k = Math.round(Math.max(p.price / med, med / p.price));
+    const right = p.x > W * 0.6;
+    const tx = right ? p.x - 14 : p.x + 14, ty = 22 + i * 34;
+    const short = t.length > 44 ? t.slice(0, 44) + "…" : t;
+    s += `<g class="callout"><line x1="${p.x}" y1="${cy + p.y - p.r - 2}" x2="${p.x}" y2="${ty + 6}"/><line x1="${p.x}" y1="${ty + 6}" x2="${tx + (right ? 6 : -6)}" y2="${ty + 6}"/>
+      <text x="${tx}" y="${ty}" text-anchor="${right ? "end" : "start"}">${esc(rub(p.price))} ₽ — в ${k} ${plural(k, "раз", "раза", "раз")} ${p.price > med ? "выше" : "ниже"} медианы</text>
+      <text class="sub" x="${tx}" y="${ty + 15}" text-anchor="${right ? "end" : "start"}">«${esc(short)}»</text></g>`;
+  });
+  const flat = placed.filter(p => p.count >= 10).sort((a, b) => b.count - a.count)[0];
+  if (flat) {
+    const k = contractOf(flat.contract), by = cy + flat.y + flat.r + 4, ty = H - 34;
+    const right = flat.x > W * 0.6, tx = right ? flat.x - 12 : flat.x + 12;
+    s += `<g class="callout"><line x1="${flat.x}" y1="${by}" x2="${flat.x}" y2="${ty - 4}"/><line x1="${flat.x}" y1="${ty - 4}" x2="${tx + (right ? 6 : -6)}" y2="${ty - 4}"/>
+      <text x="${tx}" y="${ty}" text-anchor="${right ? "end" : "start"}">Одна цена на ${flat.count} ${plural(flat.count, "работу", "работы", "работ")} — ${esc(k.object)}</text></g>`;
+  }
+  if (overflow.length) {
+    const bins = new Map();
+    for (const p of overflow) { const b = Math.round(p.x / 14); bins.set(b, (bins.get(b) || 0) + 1); }
+    for (const [b, n] of bins) s += `<text class="ovf" x="${b * 14}" y="${cy - limit - 4}" text-anchor="middle" data-tip="Ещё ${n} — не поместились: смотрите в составе ниже">+${n}</text>`;
+  }
+  return s + "</svg>";
+}
+/* индекс договора: медиана отношений «цена договора в варианте / медиана других ГП-договоров в том же варианте» */
+function contractIndex(lines) {
+  const byV = new Map();
+  for (const l of lines) {
+    if (!byV.has(l.v)) byV.set(l.v, new Map());
+    const m = byV.get(l.v); if (!m.has(l.contract)) m.set(l.contract, []); m.get(l.contract).push(l.raw * inflCoef(contractOf(l.contract).period));
+  }
+  const ratios = new Map();
+  for (const m of byV.values()) {
+    const meds = [...m.entries()].map(([c, a]) => [c, median(a)]);
+    for (const [c, p] of meds) {
+      const others = meds.filter(([c2]) => c2 !== c && typeOf(c2) === TYPE_GP).map(([, q]) => q);
+      if (others.length < 1) continue;
+      if (!ratios.has(c)) ratios.set(c, []);
+      ratios.get(c).push(p / median(others));
+    }
+  }
+  const all = [...new Set(lines.map(l => l.contract))];
+  return all.map(c => { const r = ratios.get(c) || []; return { c, n: r.length, idx: r.length ? median(r) - 1 : null }; })
+    .sort((a, b) => (a.idx ?? 9) - (b.idx ?? 9));
+}
+function contractsHTML(lines) {
+  const rows = contractIndex(lines);
+  const lim = 0.5;
+  const pos = v => 50 + Math.max(-1, Math.min(1, v / lim)) * 50;
+  const pct = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.round(Math.abs(v) * 100) + NB + "%";
+  const who = k => `${k.object}, ${k.contractor.replace(/"([^"]+)"/, "«$1»")}, ${ym(k.period)}${k.fake ? ", отделка" : ""}`;
+  const strong = rows.filter(r => r.n >= 3), weak = rows.filter(r => r.n < 3);
+  const weakText = weak.map(r => {
+    const k = contractOf(r.c);
+    return `<span data-tip="${esc(who(k) + (r.n ? `: ${r.idx >= 0 ? "выше" : "ниже"} других на ${Math.round(Math.abs(r.idx) * 100)} %, но лишь в ${r.n} ${plural(r.n, "общем варианте", "общих вариантах", "общих вариантах")}` : ": общих вариантов с другими договорами генподряда нет"))}">${esc(k.object)} <span class="num">(${r.n ? `${pct(r.idx)} в ${r.n} ${plural(r.n, "варианте", "вариантах", "вариантах")}` : "общих нет"})</span></span>`;
+  }).join("; ");
+  return `<div class="contracts">
+    <div class="crow head"><span>Договор</span><div class="dscale">${[-0.25, 0, 0.25].map(v => `<span style="left:${pos(v)}%">${v === 0 ? "как у других" : pct(v)}</span>`).join("")}</div><span></span><span>Общих вариантов</span></div>
+    ${strong.map(r => {
+      const k = contractOf(r.c);
+      const bar = r.idx >= 0
+        ? `<span class="b up" style="left:50%;width:${pos(r.idx) - 50}%"></span>`
+        : `<span class="b down" style="left:${pos(r.idx)}%;width:${50 - pos(r.idx)}%"></span>`;
+      return `<div class="crow" data-tip="${esc(`${who(k)}: в ${r.n} ${plural(r.n, "общем варианте", "общих вариантах", "общих вариантах")} цена ${r.idx >= 0 ? "выше" : "ниже"} медианы других договоров генподряда на ${Math.round(Math.abs(r.idx) * 100)} %`)}">
+        <div class="who"><span class="swatch" style="background:var(--type-${typeOf(r.c)})"></span><span>${esc(k.object)}</span></div>
+        <div class="dbar">${[-0.25, 0.25].map(v => `<span class="tick" style="left:${pos(v)}%"></span>`).join("")}<span class="zero"></span>${bar}</div>
+        <div class="val">${pct(r.idx)}</div>
+        <div class="n">${r.n}</div>
+      </div>`;
+    }).join("")}
+    ${weak.length ? `<div class="cweak">Сравнивать рано, меньше трёх общих вариантов: ${weakText}</div>` : ""}
+  </div>`;
+}
+
+function renderCard() {
+  const { card, lines } = buildCard(S.fam);
+  const fam = D.families.find(f => f.id === S.fam);
+  const allContracts = [...new Set(lines.map(l => l.contract))];
+  const live = lines.filter(l => passes(l, card));
+  const liveNoFacet = lines.filter(l => passes(l, card, { skipFacets: true }));
+  const axVals = swarmPoints(lines).map(p => p.price);
+  const axS = (() => { const s = [...axVals].sort((a, b) => a - b); let lo = s[0] / 1.12, hi = s[s.length - 1] * 1.12; if (hi / lo < 2.5) { const m = Math.sqrt(hi * lo); lo = m / 1.6; hi = m * 1.6; } return makeAxisRange(lo, hi); })();
+  const ax = makeAxis(axVals);
+  const unit = card.unit || "";
+  const periods = allContracts.map(id => contractOf(id).period).filter(Boolean).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const objects = new Set(allContracts.map(id => contractOf(id).object)).size;
+  const contractors = new Set(allContracts.map(id => contractOf(id).contractor)).size;
+
+  /* главное число и облако */
+  const facetOn = Object.values(S.facet).some(v => v != null);
+  const typeStats = [TYPE_GP, TYPE_DIRECT].filter(t => S.types.has(t)).map(t => ({ t, st: stats(live.filter(l => typeOf(l.contract) === t)) })).filter(x => x.st.n);
+  const main = typeStats[0];
+  const fig = (x, cls) => !x ? `<div class="cap">В выбранных условиях договоров нет.</div>` : x.st.median != null
+    ? `<div class="lab"><span class="swatch" style="background:var(--type-${x.t})"></span>Обычная цена, ${TYPE_TITLE[x.t].toLowerCase()}</div>
+       <div class="val">${rub(x.st.median)}<span class="u">₽/${esc(unit)}</span></div>
+       <div class="cap"><b>${nDog(x.st.n)}</b>, ${nPodr(x.st.contractors)}${cls ? "" : `<br>средняя половина договоров <span class="num">${rub(x.st.q1)}–${rub(x.st.q3)}${NB}₽</span>`}${x.st.homogeneous ? "" : `<br><span class="spread-bad">разброс большой: уточните параметры</span>`}</div>`
+    : `<div class="lab"><span class="swatch" style="background:var(--type-${x.t})"></span>${TYPE_TITLE[x.t]}</div>
+       <div class="val" style="font-size:30px">${rub(x.st.low)}${x.st.high > x.st.low * 1.005 ? "–" + rub(x.st.high) : ""}<span class="u">₽/${esc(unit)}</span></div>
+       <div class="cap">${nDog(x.st.n)}, ${nStr(x.st.lines)} — цены всех строк; обычная цена — от трёх договоров</div>`;
+  const byContractor = {};
+  if (main) for (const c of main.st.contracts) { const k = contractOf(c.id).contractor; byContractor[k] = (byContractor[k] || 0) + 1; }
+  const top = Object.entries(byContractor).sort((a, b) => b[1] - a[1])[0];
+  const conc = main && top && main.st.n >= 3 && top[1] / main.st.n >= 0.5 ? `<div class="flag">${top[1]} из ${main.st.n} — ${esc(top[0].replace(/"([^"]+)"/, "«$1»"))}</div>` : "";
+  const pts = swarmPoints(liveNoFacet);
+  const liveKeys = new Set(live.map(l => l.ctx + "|" + l.contract));
+  const highlight = facetOn ? p => (p.ctxs || [p.ctx]).some(c => liveKeys.has(c + "|" + p.contract)) : null;
+  const typeMeds = typeStats.filter(x => x.st.median != null).map(x => ({ type: x.t, median: x.st.median, q1: x.st.q1, q3: x.st.q3 }));
+  const W = 1000;
+  const filterNote = activeFilterNote(card);
+
+  /* фасеты */
+  const mainsOrder = [];
+  for (const v of card.variants) for (const m of v.mains) if (!mainsOrder.includes(m.name)) mainsOrder.push(m.name);
+  const facetHTML = mainsOrder.map(name => {
+    const counts = new Map(); let unk = 0;
+    for (const l of liveNoFacet) {
+      const ok = Object.entries(S.facet).every(([n2, val]) => {
+        if (n2 === name || val == null) return true;
+        const m = variantById(card, l.v).mains.find(x => x.name === n2); const t = m ? m.text : null;
+        return val === "__unk" ? t == null : t === val;
+      });
+      if (!ok) continue;
+      const m = variantById(card, l.v).mains.find(x => x.name === name);
+      const t = m ? m.text : null;
+      if (t == null) unk++; else counts.set(t, (counts.get(t) || 0) + 1);
+    }
+    const vals = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    if (!vals.length && !unk) return "";
+    const cur = S.facet[name];
+    const u = name.indexOf(",") > 0 ? NB + name.slice(name.indexOf(",") + 1).trim() : "";
+    const numeric = vals.every(([t]) => /^[\d.,]+$/.test(t));
+    if (numeric) vals.sort((a, b) => parseFloat(a[0].replace(",", ".")) - parseFloat(b[0].replace(",", ".")));
+    const shownVals = vals.slice(0, 14);
+    return `<div class="facet"><span class="fname">${esc(name.split(",")[0])}</span>
+      <button type="button" class="chip" data-facet="${esc(name)}" data-val="" aria-pressed="${cur == null}">все</button>
+      ${shownVals.map(([t, n]) => `<button type="button" class="chip" data-facet="${esc(name)}" data-val="${esc(t)}" aria-pressed="${cur === t}">${esc(t)}${esc(u)} <span class="n">${n}</span></button>`).join("")}
+      ${vals.length > shownVals.length ? `<span class="faint">ещё ${vals.length - shownVals.length}</span>` : ""}
+      ${unk ? `<button type="button" class="chip unk" data-facet="${esc(name)}" data-val="__unk" aria-pressed="${cur === "__unk"}">не уточнено <span class="n">${unk}</span></button>` : ""}
+    </div>`;
+  }).join("");
+
+  /* варианты */
+  const vlist = card.variants.map(v => {
+    const vl = live.filter(l => l.v === v.id);
+    const vlAll = lines.filter(l => l.v === v.id && passes(l, card, { keepExcluded: true }));
+    return { v, st: stats(vl), vl, vlAll, unspec: v.mains.length > 0 && v.mains.every(m => m.text == null), bare: v.mains.length === 0 };
+  }).filter(x => x.vlAll.length);
+  const order = (a, b) => S.sort === "price"
+    ? ((a.st.median ?? a.st.low ?? 1e15) - (b.st.median ?? b.st.low ?? 1e15))
+    : (b.st.n - a.st.n) || (b.st.lines - a.st.lines);
+  const regularAll = vlist.filter(x => !x.unspec).sort(order);
+  const regular = S.showSingles ? regularAll : regularAll.filter(x => x.st.n >= 2 || S.open.has(x.v.id));
+  const hiddenSingles = regularAll.length - regular.length;
+  const unspecified = vlist.filter(x => x.unspec);
+  const vrow = x => {
+    const { v, st } = x;
+    const known = v.mains.map(mainLabel).filter(Boolean);
+    const unknownNames = v.mains.filter(m => m.text == null).map(m => m.name.split(",")[0].toLowerCase());
+    const title = x.bare ? "Без главных параметров" : x.unspec ? "Главные параметры не уточнены" : known.join(" · ");
+    const unk = !x.unspec && unknownNames.length ? `${unknownNames.join(", ")} — не уточнено` : "";
+    const open = S.open.has(v.id);
+    const typesHere = [TYPE_GP, TYPE_DIRECT].filter(t => x.vl.some(l => typeOf(l.contract) === t));
+    const one = s1 => s1.median != null
+      ? `<span class="num med-v">${rub(s1.median)}</span>${s1.homogeneous ? "" : `<span class="spread spread-bad">разброс большой</span>`}`
+      : s1.n ? `<span class="num rng" title="Все строки: от самой дешёвой до самой дорогой">${rub(s1.low)}${s1.high > s1.low * 1.005 ? "–" + rub(s1.high) : ""}</span>` : `<span class="rng">—</span>`;
+    const perType = typesHere.map(t => ({ type: t, st: stats(x.vl.filter(l => typeOf(l.contract) === t)) }));
+    const price = perType.length > 1 ? perType.map(p => `<div class="ptype"><span class="swatch" style="background:var(--type-${p.type})"></span>${one(p.st)}</div>`).join("") : one(st);
+    const tm = perType.length > 1 ? perType.filter(p => p.st.median != null).map(p => ({ type: p.type, median: p.st.median })) : [];
+    const axSt = perType.length > 1 ? { ...st, median: null } : st;
+    let h = `<div class="vrow grid${x.unspec ? " unspec" : ""}" data-variant="${v.id}" aria-expanded="${open}" role="button" tabindex="0">
+      <div class="lbl"><span class="chev">${I.chev}</span><div><div class="t">${esc(title)}</div>${unk ? `<div class="unk">${esc(unk)}</div>` : ""}</div></div>
+      <div class="axcol">${st.n ? axisHTML(ax, axSt, "mini-axis", { grid: true, typeMeds: tm }) : ""}</div>
+      <div class="price">${price}</div>
+      <div class="cnt">${nDog(st.n)}<br>${nStr(st.lines)}</div>
+    </div>`;
+    if (open) h += ctxTable(card, v, x.vlAll, st, unit);
+    return h;
+  };
+  const changed = Object.entries(S.changes);
+  const changesHTML = changed.length ? `<div class="done-box">
+      <b style="font-size:13px">Правки состава в этой сессии</b>
+      ${changed.map(([id, ch]) => `<div class="row"><span>«${esc(ctxTitle(card, isNaN(+id) ? id : +id, lines))}»</span>
+        <span class="muted">${ch.kind === "excluded" ? "исключён из семьи, строки ушли в «Без семьи»" : ch.created ? `перенесён в новую семью «${esc(ch.to)}»` : `переносится в «${esc(ch.to)}»`}</span>
+        ${S.role === "admin" ? `<button type="button" class="linkbtn" data-undo="${esc(id)}">Вернуть</button>` : ""}</div>`).join("")}
+    </div>` : "";
+
+  return `
+  <div class="crumbs"><a data-go="list">Цены работ</a><span>›</span><span>${esc(fam ? fam.category : "")}</span></div>
+  <div class="head-row">
+    <div>
+      <h1>${esc(card.title)}</h1>
+      <div class="sub">₽ за ${esc(unit)} · ${nDog(allContracts.length)} на ${objects} ${plural(objects, "объекте", "объектах", "объектах")}, ${nPodr(contractors)} · цены ${ym(periods[0])} – ${ym(periods[periods.length - 1])}</div>
+    </div>
+    ${S.role === "admin" ? `<button type="button" class="btn">Открыть в «Семьях и контекстах»</button>` : ""}
+  </div>
+  ${pricesRow()}
+
+  <div class="filters">
+    ${pillTypes()}
+    ${pillOne("zone", "Зона", [["all", "все зоны"]].concat(Object.entries(ZONES)), lines)}
+    ${pillOne("cls", "Класс объекта", [["all", "все классы"]].concat([...new Set(allContracts.map(id => contractOf(id).class))].sort().map(c => [c, c])), lines)}
+    <span class="pill"><span class="k">Период</span> все ${I.down}</span>
+  </div>
+
+  <section class="card plate">
+    <div class="hero">
+      <div class="hero-fig">
+        ${fig(main)}
+        ${conc}
+        ${typeStats[1] ? `<div class="second">${fig(typeStats[1], true)}</div>` : ""}
+      </div>
+      <div class="swarm-box">
+        <div class="swarm-head">
+          <span>Из чего сложилась цена${filterNote ? ` — подсвечено: ${esc(filterNote)}` : ""}. Точка — как один договор назвал и оценил работу; наведите, чтобы увидеть, нажмите, чтобы найти в составе</span>
+          <span class="legend">${[TYPE_GP, TYPE_DIRECT].filter(t => lines.some(l => typeOf(l.contract) === t)).map(t => `<span><i style="background:var(--type-${t})"></i>${TYPE_TITLE[t].toLowerCase()}</span>`).join("")}<span class="sz"><i></i>больше строк — крупнее</span>${facetOn ? `<span><i style="background:var(--deemph)"></i>вне фильтра</span>` : ""}${typeMeds.length ? `<span class="bd"><i></i>средняя половина договоров${facetOn ? " по фильтру" : ""}</span><span class="md"><i></i>обычная цена</span>` : ""}</span>
+        </div>
+        ${swarmSVG(pts, axS, card, highlight, typeMeds, W, lines)}
+      </div>
+    </div>
+  </section>
+
+  <section class="folder">
+    <div class="tabs" role="tablist" aria-label="Разделы семьи">
+      <button type="button" role="tab" data-tab="composition" aria-selected="${S.tab === "composition"}"><span class="tt">Состав семьи</span><span class="tm">${vlist.length} ${plural(vlist.length, "вариант", "варианта", "вариантов")}, ${new Set(live.map(l => l.ctx)).size} ${plural(new Set(live.map(l => l.ctx)).size, "контекст", "контекста", "контекстов")}</span></button>
+      <button type="button" role="tab" data-tab="contracts" aria-selected="${S.tab === "contracts"}"><span class="tt">Договоры</span><span class="tm">${nDog(new Set(live.map(l => l.contract)).size)}: кто дороже, кто дешевле</span></button>
+      ${S.tab === "composition" ? `<span class="tabs-tools"><span class="seg" role="group" aria-label="Порядок">
+        <button type="button" data-sort="contracts" aria-pressed="${S.sort === "contracts"}">больше договоров</button>
+        <button type="button" data-sort="price" aria-pressed="${S.sort === "price"}">дешевле</button>
+      </span></span>` : ""}
+    </div>
+    <div class="tabpanel" role="tabpanel">
+    ${S.tab === "contracts" ? `
+    <div class="comp-head">
+      <span class="muted" style="font-size:13px">Дороже или дешевле других договоров генподряда в тех же вариантах работ${S.vat !== "net" ? ", отклонения без НДС" : ""}${S.adjust ? ", после приведения" : ""}${filterNote ? `. Учтён фильтр состава: ${esc(filterNote)}` : ""}</span>
+    </div>
+    ${contractsHTML(live)}` : `
+    ${facetHTML ? `<div class="facets" style="padding-top:14px">${facetHTML}</div>` : ""}
+    <div class="scale-row grid"><span>Вариант · наведите, чтобы подсветить в облаке</span>${ticksHTML(ax)}<span class="r">₽/${esc(unit)}</span><span class="r">Основа</span></div>
+    ${regular.map(vrow).join("")}${hiddenSingles ? `<button type="button" class="more" data-singles>Ещё <b>${hiddenSingles} ${plural(hiddenSingles, "вариант", "варианта", "вариантов")}</b> — у каждого один договор, цена без сравнения. Показать</button>` : S.showSingles ? `<button type="button" class="more" data-singles>Свернуть варианты с одним договором</button>` : ""}${regularAll.length ? "" : `<div class="group-gap">В выбранных условиях строк нет. Снимите фильтр зоны или параметра — цены другой зоны сюда не подставляются.</div>`}
+    ${unspecified.length ? `<div class="group-gap">Главные параметры не уточнены: эти строки не совпадают ни с одним значением выше</div>${unspecified.map(vrow).join("")}` : ""}
+    `}
+    ${changesHTML}
+    </div>
+  </section>`;
+}
+function makeAxisRange(lo, hi) {
+  const L = Math.log(lo), H = Math.log(hi);
+  let ticks = [];
+  for (const set of [[1, 2, 5], [1, 3], [1]]) {
+    ticks = [];
+    for (let e = Math.floor(Math.log10(lo)) - 1; e <= Math.ceil(Math.log10(hi)); e++) for (const m of set) { const t = m * 10 ** e; if (t >= lo && t <= hi) ticks.push(t); }
+    if (ticks.length <= 9) break;
+  }
+  return { lo, hi, ticks, x: v => (Math.log(v) - L) / (H - L) * 100 };
+}
+
+function activeFilterNote(card) {
+  const parts = [];
+  for (const [n, v] of Object.entries(S.facet)) if (v != null) parts.push(n.split(",")[0].toLowerCase() + ": " + (v === "__unk" ? "не уточнено" : v));
+  if (S.zone !== "all") parts.push(ZONES[S.zone].toLowerCase() + " часть");
+  if (S.cls !== "all") parts.push(S.cls);
+  return parts.join(", ");
+}
+function pillTypes() {
+  const open = S.pop === "types";
+  const all = S.types.size === 2;
+  const label = all ? "все" : [...S.types].map(t => TYPE_TITLE[t].toLowerCase()).join(", ") || "ничего";
+  return `<span class="pill${all ? "" : " set"}" data-pop="types" aria-expanded="${open}"><span class="k">Вид договора</span> ${esc(label)} ${I.down}
+    ${open ? `<span class="pop" data-stop>${(() => {
+      const ids = new Set(buildCard(S.fam).lines.map(l => l.contract));
+      const cnt = t => [...ids].filter(id => typeOf(id) === t).length;
+      const rows = WORK_TYPES.map(([t, title]) => ({ t, title, n: t ? cnt(t) : 0 })).sort((a, b) => b.n - a.n);
+      return rows.map(r => r.n
+        ? `<label><input type="checkbox" data-type="${r.t}" ${S.types.has(r.t) ? "checked" : ""}><span class="swatch" style="background:var(--type-${r.t})"></span>${esc(r.title)}<span class="n">${nDog(r.n)}</span></label>`
+        : `<label class="off" title="В истории нет договоров этого вида"><input type="checkbox" disabled><span class="swatch" style="background:var(--deemph)"></span>${esc(r.title)}<span class="n">договоров нет</span></label>`).join("");
+    })()}
+      <div class="sep"></div><div class="opt" style="cursor:default;color:var(--text-secondary);font-size:12px">Виды — из справочника «Виды работ». Несколько видов — рядом, медиана у каждого своя</div></span>` : ""}
+  </span>`;
+}
+function pillOne(key, title, opts, lines) {
+  const open = S.pop === key, cur = S[key];
+  const label = opts.find(o => o[0] === cur)[1];
+  return `<span class="pill${cur === "all" ? "" : " set"}" data-pop="${key}" aria-expanded="${open}"><span class="k">${title}</span> ${esc(label)} ${I.down}
+    ${open ? `<span class="pop" data-stop>${opts.map(([v, t]) => {
+      const n = v === "all" ? null : lines.filter(l => key === "zone" ? l.zone === v : contractOf(l.contract).class === v).length;
+      return `<div class="opt" data-set="${key}" data-v="${esc(v)}" aria-selected="${cur === v}">${esc(t)}${n != null ? `<span class="n">${n ? nStr(n) : "нет строк"}</span>` : ""}</div>`;
+    }).join("")}</span>` : ""}
+  </span>`;
+}
+function ctxTable(card, v, vl, st, unit) {
+  const byCtx = new Map();
+  for (const l of vl) { if (!byCtx.has(l.ctx)) byCtx.set(l.ctx, []); byCtx.get(l.ctx).push(l); }
+  const admin = S.role === "admin";
+  const ctxs = [...byCtx.entries()].map(([id, ls]) => {
+    const src = v.contexts.find(c => c.id === id);
+    return { id, ls, title: src ? src.title : ls[0].title, section: src ? src.section : ls[0].section, zone: src ? src.zone : ls[0].zone };
+  }).sort((a, b) => median(a.ls.map(l => l.net)) - median(b.ls.map(l => l.net)));
+  let rows = "";
+  for (const c of ctxs) {
+    const per = new Map();
+    for (const l of c.ls) { if (!per.has(l.contract)) per.set(l.contract, []); per.get(l.contract).push(l); }
+    const ch = S.changes[c.id];
+    const gone = ch && (ch.kind === "excluded" || (ch.kind === "moved" && !ch.pending));
+    const pending = ch && ch.kind === "moved" && ch.pending;
+    const parts = [...per.entries()];
+    const openLines = S.openCtx.has(String(c.id));
+    parts.forEach(([cid, ls], i) => {
+      const k = contractOf(cid), p = median(ls.map(l => l.net));
+      const far = st.median != null && (p > 2 * st.median || p < st.median / 2);
+      rows += `<tr class="ctxrow${i === 0 ? " first" : ""}${i === parts.length - 1 ? " last" : ""}${gone ? " gone" : ""}${openLines ? " open" : ""}" data-ctx="${esc(c.id)}" aria-expanded="${openLines}">
+        ${i === 0 ? `<td class="nm" rowspan="${parts.length}"><span class="cchev">${I.chev}</span>${esc(c.title)}
+            <small>${esc(c.section || "раздел не указан")}${c.zone ? `<span class="zone">${ZONES[c.zone]}</span>` : ""}</small>
+            ${gone ? `<div class="state-line">${ch.kind === "excluded" ? "Исключён из семьи" : `Перенесён в «${esc(ch.to)}»`}</div>` : ""}
+            ${pending ? `<div class="state-line pending">Переносится в «${esc(ch.to)}»: ждёт разбора значений по её схеме. До тех пор строки считаются здесь.</div>` : ""}
+          </td>` : ""}
+        <td class="obj">${esc(k.object)}${k.fake ? `<span class="typetag">отделка</span>` : ""}<small>${esc(k.contractor.replace(/"([^"]+)"/, "«$1»"))} · ${esc(k.number)} · ${ym(k.period)}</small></td>
+        <td class="r num pr">${rub(p)}${far ? `<span class="far">${p > st.median ? "в " + (p / st.median).toFixed(1).replace(".", ",") + " раза выше медианы" : "в " + (st.median / p).toFixed(1).replace(".", ",") + " раза ниже медианы"}</span>` : ""}</td>
+        <td class="r num">${ls.length}</td>
+        ${admin ? (i === 0 ? `<td class="r" rowspan="${parts.length}" data-stop>${kebab(c.id, gone || pending)}</td>` : "") : ""}
+      </tr>`;
+    });
+    if (openLines) {
+      rows += `<tr class="lines"><td colspan="${admin ? 5 : 4}"><div class="sheet">
+        <div class="sheet-head"><b>${nStr(c.ls.length)} сметы</b> в контексте «${esc(c.title)}», от дешёвой к дорогой</div>
+        <table class="items"><thead><tr><th>Наименование в смете</th><th>Договор</th><th>Раздел сметы</th><th class="r">Объём</th><th class="r">₽/${esc(unit)}</th></tr></thead><tbody>${c.ls.slice().sort((a, b) => a.net - b.net).map(l => {
+        const k = contractOf(l.contract);
+        return `<tr><td>${esc(l.job)}</td><td class="who"><span class="swatch" style="background:var(--type-${typeOf(l.contract)})"></span>${esc(k.object)}</td><td>${esc(l.section || "")}</td><td class="r num">${l.qty != null ? rub(l.qty) + NB + esc(unit) : ""}</td><td class="r num pr">${rub(l.net)}</td></tr>`;
+      }).join("")}</tbody></table></div></td></tr>`;
+    }
+  }
+  return `<div class="ctx-wrap"><table class="ctx">
+    <thead><tr><th>Как названо в смете · раздел</th><th>Договор</th><th class="r">₽/${esc(unit)}</th><th class="r">Строк</th>${admin ? "<th></th>" : ""}</tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+function kebab(id, done) {
+  const open = S.menu === String(id);
+  if (done) return "";
+  return `<button type="button" class="kebab" data-menu="${esc(id)}" aria-expanded="${open}" aria-label="Действия с контекстом">${I.dots}
+    ${open ? `<span class="pop">
+      <div class="opt" data-act="move" data-id="${esc(id)}">Перенести в другую семью…</div>
+      <div class="opt" data-act="create" data-id="${esc(id)}">Перенести в новую семью…</div>
+      <div class="sep"></div>
+      <div class="opt danger" data-act="exclude" data-id="${esc(id)}">Исключить из семьи</div>
+      <div class="opt" style="cursor:default;color:var(--text-tertiary);font-size:12px;line-height:1.4">Исключённый контекст уходит в «Без семьи» и выпадает из цен этой семьи</div>
+    </span>` : ""}</button>`;
+}
+
+/* ---------- диалог переноса ---------- */
+function renderDialog() {
+  const d = S.dialog; if (!d) return "";
+  const { card, lines } = buildCard(S.fam);
+  const title = ctxTitle(card, d.id, lines);
+  const q = (d.q || "").trim().toLowerCase();
+  const fams = D.families.filter(f => f.id !== S.fam && (!q || f.title.toLowerCase().includes(q))).slice(0, 8);
+  const unit = card.unit;
+  const creating = d.mode === "create";
+  return `<div class="scrim" data-close>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgT" data-stop>
+      <header><h2 id="dlgT">${creating ? "Перенести в новую семью" : "Перенести в другую семью"}</h2>
+        <div class="ctxname">«${esc(title)}» — сейчас в «${esc(card.title)}»</div></header>
+      <div class="body">
+        ${creating ? `
+          <label class="field">Название семьи<input id="newName" value="${esc(d.name || "")}" placeholder="Например: Светопрозрачные перегородки"></label>
+          <label class="field">Единица<select><option>${esc(unit)}</option><option>м</option><option>шт</option><option>м³</option></select></label>
+          <label class="field">Категория<select><option>Работа</option><option>Затраты и услуги</option><option>Инженерная система</option></select></label>
+          <div class="hint">Семья создаётся пустой, со статусом «черновик». Схему параметров предложит каталог, когда в семье наберутся строки; до тех пор у перенесённого контекста не будет варианта.</div>
+        ` : `
+          <label class="search" style="max-width:none">${I.search}<input id="dq" type="search" placeholder="Название семьи" value="${esc(d.q || "")}" autocomplete="off"></label>
+          <div class="list" role="listbox">
+            ${fams.map(f => `<div class="opt" role="option" data-pick="${f.id}" aria-selected="${d.pick === f.id}"><span>${esc(f.title)}</span>${f.unit !== unit ? `<span class="warn">${esc(f.unit)} — другая единица</span>` : `<span class="u">${esc(f.unit)} · ${nDog(f.contracts)}</span>`}</div>`).join("")}
+            <div class="opt create" data-act="create" data-id="${esc(d.id)}">+ Создать семью${d.q ? ` «${esc(d.q)}»` : ""}</div>
+          </div>
+          <div class="hint">У контекста есть вариант, поэтому перенос сначала ждёт разбора значений по схеме новой семьи — так же, как на экране «Семьи и контексты». Назначение ручное: автоматика его не перебьёт.</div>
+        `}
+      </div>
+      <footer><button type="button" class="btn" data-close>Отмена</button>
+        <button type="button" class="btn btn-primary" data-confirm ${creating ? (d.name ? "" : "disabled") : (d.pick ? "" : "disabled")}>${creating ? "Создать и перенести" : "Перенести"}</button></footer>
+    </div></div>`;
+}
+
+/* ================= рендер и события ================= */
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  document.querySelectorAll("[data-admin-only]").forEach(e => e.hidden = S.role !== "admin");
+  document.querySelectorAll(".svc button").forEach(b => {
+    const k = b.dataset.svc, v = b.dataset.v;
+    const on = k === "theme" ? S.theme === v : k === "role" ? S.role === v : k === "screen" ? S.screen === "list" : k === "fam" ? S.screen === "card" && String(S.fam) === v : k === "direct" ? String(+S.direct) === v : false;
+    b.setAttribute("aria-pressed", on);
+  });
+  const page = document.getElementById("page");
+  const focusId = document.activeElement && document.activeElement.id;
+  const caret = focusId && document.activeElement.selectionStart;
+  page.innerHTML = S.screen === "list" ? renderList() : renderCard();
+  document.getElementById("overlay").innerHTML = renderDialog() + (S.toast ? `<div class="toast"><span>${esc(S.toast.text)}</span>${S.toast.undo ? `<button type="button" data-undo="${esc(S.toast.undo)}">Вернуть</button>` : ""}</div>` : "");
+  if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); try { el.setSelectionRange(caret, caret); } catch (e) {} } }
+}
+function toast(text, undo) { S.toast = { text, undo }; clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = null; render(); }, 6000); }
+function stateDemo(v) {
+  S.screen = "card"; S.dialog = null; S.menu = null; S.pop = null;
+  const card = D.cards[S.fam];
+  let target = null, tv = null;
+  for (const vv of card.variants) for (const c of vv.contexts) if (/Зашивка/.test(c.title)) { target = c.id; tv = vv.id; }
+  if (!target) { const vv = card.variants.find(x => x.mains.every(m => m.text == null)) || card.variants[0]; target = vv.contexts[0].id; tv = vv.id; }
+  S.open.add(tv);
+  if (v === "reset") { S.changes = {}; S.open.clear(); S.openCtx.clear(); S.facet = {}; S.zone = "all"; S.cls = "all"; S.types = new Set([TYPE_GP, TYPE_DIRECT]); S.toast = null; return; }
+  if (v === "menu") S.menu = String(target);
+  if (v === "move") S.dialog = { id: target, mode: "move", q: "свето", pick: null };
+  if (v === "create") S.dialog = { id: target, mode: "create", name: "Зашивка запотолочного пространства" };
+  if (v === "after") {
+    S.changes = {}; S.changes[target] = { kind: "moved", to: "Светопрозрачные перегородки", pending: true };
+    const vv = card.variants.find(x => x.mains.every(m => m.text == null));
+    if (vv) { const other = vv.contexts.find(c => /^(Подземная|Надземная) часть$/.test(c.title)); if (other) S.changes[other.id] = { kind: "excluded" }; }
+    const big = card.variants.find(x => x.contexts.length > 3 && x.id !== tv);
+    if (big) { S.open.add(big.id); S.changes[big.contexts[big.contexts.length - 1].id] = { kind: "moved", to: "Устройство стен", pending: true }; }
+  }
+}
+
+document.addEventListener("click", e => {
+  const t = e.target;
+  const svc = t.closest(".svc button");
+  if (svc) {
+    const k = svc.dataset.svc, v = svc.dataset.v;
+    if (k === "theme") { S.theme = v; try { localStorage.setItem("wp-theme", v); } catch (er) {} }
+    if (k === "role") { S.role = v; S.menu = null; }
+    if (k === "screen") { S.screen = "list"; S.dialog = null; }
+    if (k === "fam") { S.fam = +v; S.screen = "card"; S.facet = {}; S.open.clear(); S.openCtx.clear(); S.dialog = null; S.menu = null; }
+    if (k === "direct") S.direct = v === "1";
+    if (k === "state") stateDemo(v);
+    render();
+    if (k === "state" && v === "menu") { const m = document.querySelector('.kebab[aria-expanded="true"]'); if (m) m.scrollIntoView({ block: "center" }); }
+    return;
+  }
+  if (t.closest("[data-close]") && !t.closest("[data-stop]") || t.closest("button[data-close]")) { S.dialog = null; return render(); }
+  const go = t.closest("[data-go]"); if (go) { S.screen = "list"; return render(); }
+  const of = t.closest("[data-open-fam]"); if (of) { S.fam = +of.dataset.openFam; S.screen = "card"; S.facet = JSON.parse(of.dataset.preset || "{}"); S.open.clear(); S.openCtx.clear(); S.tab = "composition"; window.scrollTo(0, 0); return render(); }
+  const cat = t.closest("[data-cat]"); if (cat) { S.cat = cat.dataset.cat; return render(); }
+  const unb = t.closest("[data-unit]"); if (unb) { S.unit = unb.dataset.unit; return render(); }
+  const ls = t.closest("[data-lsort]"); if (ls) { S.listSort = ls.dataset.lsort; return render(); }
+  const pt = t.closest("circle[data-pt]");
+  if (pt) { const vid = +pt.dataset.v, cid = pt.dataset.pt; S.tab = "composition"; S.open.add(vid); S.showSingles = S.showSingles || true; render();
+    const row = document.querySelector(`tr.ctxrow[data-ctx="${CSS.escape(cid)}"]`) || document.querySelector(`.vrow[data-variant="${vid}"]`);
+    if (row) { row.scrollIntoView({ block: "center", behavior: "smooth" }); row.classList.add("flash"); setTimeout(() => row.classList.remove("flash"), 1800); }
+    return; }
+  if (t.closest("[data-singles]")) { S.showSingles = !S.showSingles; return render(); }
+  const tb = t.closest("[data-tab]"); if (tb) { S.tab = tb.dataset.tab; return render(); }
+  const so = t.closest("[data-sort]"); if (so) { S.sort = so.dataset.sort; return render(); }
+  const fc = t.closest("[data-facet]"); if (fc) { const v = fc.dataset.val; S.facet[fc.dataset.facet] = v === "" ? null : (S.facet[fc.dataset.facet] === v ? null : v); return render(); }
+  const vm = t.closest("[data-vatmode]"); if (vm) { S.vat = vm.dataset.vatmode; return render(); }
+  const ad = t.closest("[data-adj]"); if (ad) { S.adjust = ad.dataset.adj === "1"; return render(); }
+  if (t.closest(".pmenu")) return;
+  const set = t.closest("[data-set]"); if (set) { S[set.dataset.set] = set.dataset.v; S.pop = null; return render(); }
+  const ty = t.closest("[data-type]"); if (ty) { ty.checked ? S.types.add(ty.dataset.type) : S.types.delete(ty.dataset.type); return render(); }
+  const pop = t.closest("[data-pop]");
+  if (pop && !t.closest("[data-stop]")) { S.pop = S.pop === pop.dataset.pop ? null : pop.dataset.pop; S.menu = null; return render(); }
+  const act = t.closest("[data-act]");
+  if (act) {
+    const id = isNaN(+act.dataset.id) ? act.dataset.id : +act.dataset.id;
+    S.menu = null;
+    if (act.dataset.act === "exclude") { S.changes[id] = { kind: "excluded" }; toast("Контекст исключён из семьи: его строки ушли в «Без семьи».", String(id)); }
+    if (act.dataset.act === "move") S.dialog = { id, mode: "move", q: "", pick: null };
+    if (act.dataset.act === "create") S.dialog = { id, mode: "create", name: S.dialog && S.dialog.q ? S.dialog.q : "" };
+    return render();
+  }
+  const pick = t.closest("[data-pick]"); if (pick) { S.dialog.pick = +pick.dataset.pick; return render(); }
+  if (t.closest("[data-confirm]")) {
+    const d = S.dialog;
+    if (d.mode === "create") { S.changes[d.id] = { kind: "moved", to: document.getElementById("newName").value || d.name, created: true, pending: false }; toast("Семья создана, контекст перенесён в неё.", String(d.id)); }
+    else { const f = D.families.find(x => x.id === d.pick); S.changes[d.id] = { kind: "moved", to: f.title, pending: true }; toast(`Перенос в «${f.title}» поставлен: ждёт разбора значений.`, String(d.id)); }
+    S.dialog = null; return render();
+  }
+  const un = t.closest("[data-undo]"); if (un) { const k = un.dataset.undo; delete S.changes[k]; delete S.changes[+k]; S.toast = null; return render(); }
+  const mb = t.closest("[data-menu]"); if (mb) { S.menu = S.menu === mb.dataset.menu ? null : mb.dataset.menu; S.pop = null; return render(); }
+  const cr = t.closest("tr.ctxrow"); if (cr && !t.closest("[data-stop]")) { const k = cr.dataset.ctx; S.openCtx.has(k) ? S.openCtx.delete(k) : S.openCtx.add(k); return render(); }
+  const vr = t.closest(".vrow"); if (vr) { const id = +vr.dataset.variant; S.open.has(id) ? S.open.delete(id) : S.open.add(id); return render(); }
+  if (S.pop || S.menu) { S.pop = null; S.menu = null; render(); }
+});
+document.addEventListener("change", e => {
+  const sel = e.target.closest("[data-sel]");
+  if (sel && sel.value) { S[sel.dataset.sel] = sel.value; render(); }
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { S.dialog = null; S.pop = null; S.menu = null; render(); }
+  const vr = e.target.closest && e.target.closest(".vrow");
+  if (vr && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); vr.click(); }
+});
+document.addEventListener("input", e => {
+  if (e.target.id === "q") { S.q = e.target.value; render(); }
+  if (e.target.id === "dq") { S.dialog.q = e.target.value; S.dialog.pick = null; render(); }
+  if (e.target.id === "newName") { S.dialog.name = e.target.value; const b = document.querySelector("[data-confirm]"); if (b) b.disabled = !e.target.value.trim(); }
+});
+/* наведение на вариант подсвечивает его точки в облаке */
+document.addEventListener("mouseover", e => {
+  const svg = document.querySelector("svg.swarm"); if (!svg) return;
+  const vr = e.target.closest && e.target.closest(".vrow");
+  if (vr) { if (svg.dataset.hv === vr.dataset.variant) return; svg.dataset.hv = vr.dataset.variant; svg.classList.add("focus");
+    svg.querySelectorAll("circle").forEach(c => c.classList.toggle("on", (c.dataset.vs || "").includes(" " + vr.dataset.variant + " "))); }
+  else if (svg.dataset.hv && !(e.target.closest && e.target.closest("svg.swarm"))) { delete svg.dataset.hv; render(); }
+});
+/* подсказка у точек */
+const tip = document.createElement("div"); tip.className = "tip"; tip.hidden = true; document.body.appendChild(tip);
+document.addEventListener("mouseover", e => {
+  const d = e.target.closest && e.target.closest("[data-tip]");
+  if (!d) { tip.hidden = true; return; }
+  tip.textContent = ""; d.dataset.tip.split("\n").forEach((s, i) => { if (i) tip.appendChild(document.createElement("br")); tip.appendChild(document.createTextNode(s)); });
+  tip.hidden = false;
+  const r = d.getBoundingClientRect();
+  tip.style.left = Math.min(innerWidth - 310, Math.max(8, r.left + r.width / 2 - 100)) + "px";
+  tip.style.top = (r.top - tip.offsetHeight - 8) + "px";
+});
+render();
+</script>
+</body>
+</html>
