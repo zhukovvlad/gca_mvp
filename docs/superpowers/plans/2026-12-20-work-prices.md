@@ -8,6 +8,10 @@
 
 **Редакция 1, 20.12.2026.**
 
+**Редакция 2, 20.12.2026** — по ревью Codex редакции 1: `HistoryContract` несёт `object_id`, число
+объектов считается по нему (задачи 1, 5); равенство прежних ответов проверяется и на фикстуре, где
+тендер и все договоры без вида (задачи 2, 3).
+
 **Goal:** бизнес-раздел «Цены работ» (список семей с ценами, карточка семьи с составом и договорами,
 правка состава администратором) на пуле строк истории в памяти процесса; вид договора в истории и
 свой вид по умолчанию на «Против нашей цены» и в «Подозрительных строках».
@@ -176,7 +180,7 @@ WorkTypeKey = int | None
 def contracts_of_types(contracts: Sequence[HistoryContract], types: Collection[WorkTypeKey] | None) -> list[HistoryContract]
 def parse_work_types(raw: str | None) -> frozenset[WorkTypeKey] | None   # DomainError 422 work_types_invalid
 
-# services/price_basis.py — HistoryContract: + work_type_id: int | None = None, work_type_title: str | None = None
+# services/price_basis.py — HistoryContract: + object_id: int | None = None, work_type_id: int | None = None, work_type_title: str | None = None
 
 # crud/our_price_inflation.py
 @dataclass(frozen=True)
@@ -206,8 +210,9 @@ def build_inflation_plan(series: SeriesData, dating: Sequence[EstimateDating], *
 - `contracts_of_types(c, None)` — тот же список в том же порядке; `{None}` — только договоры без вида;
   набор без `None` их не возвращает; `parse_work_types("")` и `None` → `None`, `"3,none"` →
   `{3, None}`, `"x"` → 422 `work_types_invalid`.
-- `load_history` отдаёт `work_type_id`/`work_type_title` договора (договор без вида — оба `None`);
-  состав и порядок договоров и строк прежние (153 теста `test_our_price_load.py` проходят).
+- `load_history` отдаёт `object_id`, `work_type_id`, `work_type_title` договора (договор без вида —
+  оба поля вида `None`); состав и порядок договоров и строк прежние (153 теста
+  `test_our_price_load.py` проходят).
 - `plan_history_inflation` = два чтения + `build_inflation_plan`: 26 тестов
   `test_our_price_inflation.py` проходят без правок; `build_inflation_plan` на тех же данных даёт тот
   же план и те же отказы (`amendment_date_missing`, `missing_inflation_years`,
@@ -216,7 +221,8 @@ def build_inflation_plan(series: SeriesData, dating: Sequence[EstimateDating], *
 **Имена**
 - Заводятся этой задачей: `price_votes`, `VoteStats`, `candidate_net`, `candidate_reason`,
   `contract_votes`, `work_types_filter`, `WorkTypeKey`, `contracts_of_types`, `parse_work_types`,
-  `SeriesData`, `EstimateDating`, `build_inflation_plan`, поля `work_type_id`, `work_type_title`.
+  `SeriesData`, `EstimateDating`, `build_inflation_plan`, поля `object_id`, `work_type_id`,
+  `work_type_title`.
 - Существуют, проверено `grep`-ом: `_candidate_net`, `_group_stats`, `quartiles`, `ContractPrice`,
   `GroupStats`, `build_suspicion_index`, `load_history`, `HistoryContract`, `plan_history_inflation`,
   `InflationPlan`, `_estimate_period`, `DomainError`.
@@ -255,6 +261,9 @@ def build_suspicion_index(lines, neighbors, *, work_type_of: Mapping[int, WorkTy
 **Утверждения**
 - Без `work_type_of` индекс равен прежнему (все договоры — группа `None`); 58 + 90 + 16 тестов
   проходят без правок, кроме ожидаемых новых ключей ответа.
+- Равенство прежнему ответу списка подозрений и панели подозрения (после удаления `other_types` и
+  `work_type`) — на двух фикстурах: все договоры одного известного вида и **все договоры без вида**
+  (`work_type_id IS NULL`): группа `None` ведёт себя как прежняя единая группа.
 - Фикстура «3 генподряда + 3 отделки + 1 без вида», строка отделки с ценой ×10 к генподряду и ×1 к
   отделке: подозрения нет; та же строка ×10 к отделке — подозрение; группа генподряда в
   `other_types` строки отделки есть, подозрение по ней не ставится.
@@ -323,6 +332,9 @@ class OtherTypeLadder:
   срывает приведение (ответ 200 с планом); с `extra_work_types=<отделка>,none` — два элемента
   `other_types`, медиана своего вида та же, что без параметра; отделка без даты ДС — элемент с
   `refused.code == "amendment_date_missing"` и без цен, остальной ответ с ценами.
+- **Тендер и все договоры без вида** (`work_type_id IS NULL` у всех): ответы этапа, КП, панели строки и
+  справочного поиска без `extra_work_types` равны ответам до задачи после удаления новых ключей —
+  та же проверка словарей, что для однородной фикстуры известного вида.
 - Тендер без вида и договоры только генподряда: своих ступеней нет, `tender_work_type is None`;
   подключение генподряда даёт `other_types` с ценами.
 - Справочный поиск с `extra_work_types` отдаёт строки подключённых видов с `work_type`, приведённые
@@ -483,6 +495,8 @@ def family_contracts(pool, family_id: int, selection, display) -> ContractsResul
   названием; карточка с `q` берёт только контексты с совпавшей строкой.
 - «Договоры»: договор с двумя общими вариантами — в `early`; отклонение — медиана отношений минус 1,
   только против договоров того же вида.
+- `TypeStats.objects` — число различных `object_id`: два договора одного объекта — 1 объект; два
+  разных объекта с одинаковым названием — 2 объекта; `contractors` — по `contractor_id`.
 - `excluded` карточки = причины `rejected` семьи + `sql_excluded` семьи, без фильтров карточки.
 - Карточка и индекс подозрений (задача 2) на одних строках дают одинаковые `usual`, число договоров
   и `homogeneous`.
