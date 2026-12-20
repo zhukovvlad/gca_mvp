@@ -439,6 +439,26 @@ class TestTenderWithoutType:
         assert [_pair(other["range"][k])[0] for k in ("min", "max", "median")] == [D("100"), D("140"), D("120")]
         assert other["refused"] is None
 
+    def test_search_without_type_finds_no_typed_rows_and_connected_type_is_a_group(self, stage, admin_client):
+        """Справочный поиск тендера без вида: свой вид — группа `None`, договоры генподряда в выдачу не идут;
+        подключённый генподряд — группой со своими строками (тот же отбор, что у сцены)."""
+        general = stage.f.WorkTypeFactory.create(title="Генподряд")
+        for cost in (D("100"), D("140")):
+            _typed_history(stage, cost, general.id)
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А")
+        item = stage.kp(part, D("144"))
+
+        plain = _search_json(admin_client, stage, rnd, part, item)
+        connected = _search_json(admin_client, stage, rnd, part, item, extra_work_types=str(general.id))
+
+        assert plain["rows"] == [] and plain["total_lines"] == 0
+        assert plain["other_types"] == []
+        assert connected["rows"] == []
+        (group,) = connected["other_types"]
+        assert group["work_type"] == {"id": general.id, "title": "Генподряд"}
+        assert group["refused"] is None and len(group["rows"]) == 2
+
 
 class TestReferenceSearchTypes:
     def test_default_is_own_type_and_connected_types_come_with_work_type(self, stage, admin_client):
