@@ -30,6 +30,7 @@ import OurPriceRoundPage from "@/pages/tenders/our-price/OurPriceRoundPage";
 import StageSummaryPage from "@/pages/tenders/summary/StageSummaryPage";
 import TenderCardPage from "@/pages/tenders/TenderCardPage";
 import TendersPage from "@/pages/tenders/TendersPage";
+import WorkPricesFamilyPage from "@/pages/work-prices/WorkPricesFamilyPage";
 import WorkPricesListPage from "@/pages/work-prices/WorkPricesListPage";
 
 const queryClient = new QueryClient({
@@ -94,6 +95,7 @@ export default function App() {
                 <Route path="/contracts/:contractId" element={<ContractCardPage />} />
                 {/* Цены работ (спека work-prices §8.1): чтение — любому вошедшему, не под `RequireAdmin`. */}
                 <Route path={WORK_PRICES_ROUTE} element={<WorkPricesListPage />} />
+                <Route path={`${WORK_PRICES_ROUTE}/:familyId`} element={<WorkPricesFamilyPage />} />
                 {/* Строка в смете договора: ветка строки, цены считает сервер (спека 2026-12-04). */}
                 <Route
                   path="/contracts/:contractId/lines/:positionItemId"

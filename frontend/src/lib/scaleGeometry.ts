@@ -105,3 +105,75 @@ export function aroundMedianPosition(ratio: number): number {
 export function isFarFromMedian(ratio: number): boolean {
   return ratio > AROUND_MEDIAN_FAR || ratio < 1 / AROUND_MEDIAN_FAR;
 }
+
+// ---------------------------------------------------------------------------
+//  Логарифмическая ось карточки «Цен работ»: облако и мини-шкалы вариантов (дизайн §6.3, §6.4)
+// ---------------------------------------------------------------------------
+
+export interface LogRange {
+  lo: number;
+  hi: number;
+}
+
+/** Ось уже этой кратности расширяется вокруг середины: точки не слипаются в одну черту. */
+const LOG_MIN_SPAN = 2.2;
+const LOG_WIDEN = 1.6;
+
+/**
+ * Границы логарифмической оси по ценам (числа, не деньги: на вход идёт `Number()` строк ответа). `trim` —
+ * мини-шкалы вариантов: края берутся по 3-му и 97-му процентилю, редкие выбросы остаются за краем и рисуются
+ * квадратом; без него — облако, где ось охватывает все точки. Нет положительных значений — ось 1…10.
+ */
+export function logRange(values: number[], options: { trim?: boolean } = {}): LogRange {
+  const sorted = values.filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+  if (sorted.length === 0) return { lo: 1, hi: 10 };
+  const pick = (q: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))];
+  const trim = options.trim === true;
+  const pad = trim ? 1.15 : 1.12;
+  let lo = (trim ? pick(0.03) : sorted[0]) / pad;
+  let hi = (trim ? pick(0.97) : sorted[sorted.length - 1]) * pad;
+  if (hi / lo < LOG_MIN_SPAN) {
+    const mid = Math.sqrt(hi * lo);
+    lo = mid / LOG_WIDEN;
+    hi = mid * LOG_WIDEN;
+  }
+  return { lo, hi };
+}
+
+/** Положение цены на логарифмической оси, 0…1; цена не больше нуля или не число — левый край. */
+export function logPosition(value: number, range: LogRange): number {
+  if (!(value > 0) || !Number.isFinite(value)) return 0;
+  const share = (Math.log(value) - Math.log(range.lo)) / (Math.log(range.hi) - Math.log(range.lo));
+  return Math.max(0, Math.min(1, share));
+}
+
+/** Цена за краем оси (рисуется квадратом, а не кругом). */
+export function isOutOfLogRange(value: number, range: LogRange): boolean {
+  return value < range.lo || value > range.hi;
+}
+
+/** Риски оси: 1, 2, 5 × 10^k; если рисок больше восьми — реже (1, 2,5, 5), затем 1, 3, затем только 1. */
+export function logTicks(range: LogRange): number[] {
+  const sets = [[1, 2, 5], [1, 2.5, 5], [1, 3], [1]];
+  let ticks: number[] = [];
+  for (const set of sets) {
+    ticks = [];
+    for (let e = Math.floor(Math.log10(range.lo)) - 1; e <= Math.ceil(Math.log10(range.hi)); e += 1) {
+      for (const m of set) {
+        const t = m * 10 ** e;
+        if (t >= range.lo && t <= range.hi) ticks.push(t);
+      }
+    }
+    if (ticks.length <= 8) break;
+  }
+  return ticks;
+}
+
+/** Подпись риски: «20 тыс», «1 млн», меньше десяти тысяч — число как есть. */
+export function tickLabel(value: number): string {
+  const nb = "\u00a0";
+  const group = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, nb);
+  if (value >= 1e6) return `${group(Math.round(value / 1e6))}${nb}млн`;
+  if (value >= 1e4) return `${group(Math.round(value / 1e3))}${nb}тыс`;
+  return group(Number.isInteger(value) ? value : Math.round(value * 100) / 100).replace(".", ",");
+}

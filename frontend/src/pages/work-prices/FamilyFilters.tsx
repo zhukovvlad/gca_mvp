@@ -20,7 +20,7 @@ import {
 } from "./workPricesCopy";
 
 /** Группа сегментов по макету `.seg`: серая подложка с рамкой, зазор 2 px, внутренний отступ 3 px. */
-const SEG_GROUP =
+export const SEG_GROUP =
   "inline-flex gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken p-[3px]";
 /**
  * Сегмент по макету `.seg button`: прозрачный, текст `fg-secondary` (при наведении — `fg`, фон не меняется);
@@ -32,7 +32,7 @@ const SEG_ITEM =
   "aria-pressed:bg-surface aria-pressed:text-fg aria-pressed:shadow-[0_0_0_1px_var(--border-default)] " +
   "dark:aria-pressed:bg-surface";
 
-function Segment({
+export function Segment({
   label,
   count,
   pressed,

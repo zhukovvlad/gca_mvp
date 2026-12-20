@@ -35,3 +35,32 @@ export function periodLabel(period: { from: WorkPriceMonth | null; to: WorkPrice
 export function count(n: number): string {
   return n.toLocaleString("ru-RU");
 }
+
+const NBSP = "\u00a0";
+
+/** Объём из ответа как есть, без лишних нулей: «120,5», «1 250»; не число — как пришло. */
+export function quantityLabel(value: string | null | undefined): string {
+  if (value === null || value === undefined) return "";
+  const parsed = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
+  if (!parsed) return value;
+  const [, sign, whole, fraction = ""] = parsed;
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
+  const trimmed = fraction.replace(/0+$/, "");
+  return `${sign}${grouped}${trimmed === "" ? "" : `,${trimmed}`}`;
+}
+
+/** «в 2,4 раза»: отношение к медиане одним знаком после запятой; целое — без дроби. */
+export function timesLabel(ratio: number): string {
+  const rounded = Math.round(ratio * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded).replace(".", ",");
+}
+
+/** Отклонение договора процентом со знаком: «+4 %», «−12 %», «0 %»; `null` — прочерк. Не деньги. */
+export function deviationLabel(deviation: string | null): string {
+  if (deviation === null) return "—";
+  const n = Number(deviation);
+  if (!Number.isFinite(n)) return "—";
+  const percent = Math.round(Math.abs(n) * 100);
+  const sign = percent === 0 ? "" : n > 0 ? "+" : "\u2212";
+  return `${sign}${percent}${NBSP}%`;
+}

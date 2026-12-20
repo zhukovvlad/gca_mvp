@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { aroundMedianPosition, isFarFromMedian } from "./scaleGeometry";
+import {
+  aroundMedianPosition,
+  isFarFromMedian,
+  isOutOfLogRange,
+  logPosition,
+  logRange,
+  logTicks,
+  tickLabel,
+} from "./scaleGeometry";
 
 describe("aroundMedianPosition: ось «договоры вокруг медианы» ⅓× … 3×", () => {
   it("медиана — середина, 3× и ⅓× — края, симметрично по логарифму", () => {
@@ -27,5 +35,43 @@ describe("isFarFromMedian", () => {
     expect(isFarFromMedian(0.5)).toBe(false);
     expect(isFarFromMedian(0.49)).toBe(true);
     expect(isFarFromMedian(1)).toBe(false);
+  });
+});
+
+describe("логарифмическая ось карточки", () => {
+  it("границы охватывают все значения с запасом; узкий набор расширяется вокруг середины", () => {
+    const wide = logRange([1000, 2000, 8000]);
+    expect(wide.lo).toBeLessThan(1000);
+    expect(wide.hi).toBeGreaterThan(8000);
+    const narrow = logRange([1000, 1010]);
+    expect(narrow.hi / narrow.lo).toBeGreaterThanOrEqual(2.2);
+    expect(Math.sqrt(narrow.lo * narrow.hi)).toBeCloseTo(Math.sqrt(1000 * 1010), 6);
+  });
+
+  it("мини-шкала с обрезкой: далёкий выброс остаётся за краем", () => {
+    const values = [...Array.from({ length: 40 }, (_, i) => 1000 + i), 90000];
+    const range = logRange(values, { trim: true });
+    expect(isOutOfLogRange(90000, range)).toBe(true);
+    expect(isOutOfLogRange(1010, range)).toBe(false);
+    expect(logPosition(90000, range)).toBe(1);
+  });
+
+  it("положение — доля 0…1 по логарифму; не число и не больше нуля — левый край; пустой набор — ось 1…10", () => {
+    const range = { lo: 100, hi: 10000 };
+    expect(logPosition(1000, range)).toBeCloseTo(0.5, 9);
+    expect(logPosition(0, range)).toBe(0);
+    expect(logPosition(Number.NaN, range)).toBe(0);
+    expect(logRange([])).toEqual({ lo: 1, hi: 10 });
+    expect(logRange([0, -5, Number.NaN])).toEqual({ lo: 1, hi: 10 });
+  });
+
+  it("риски — круглые значения внутри оси, не больше восьми; подписи — тыс и млн", () => {
+    const ticks = logTicks({ lo: 900, hi: 120000 });
+    expect(ticks.length).toBeGreaterThan(2);
+    expect(ticks.length).toBeLessThanOrEqual(8);
+    expect(ticks.every((t) => t >= 900 && t <= 120000)).toBe(true);
+    expect(tickLabel(20000)).toBe("20\u00a0тыс");
+    expect(tickLabel(2_000_000)).toBe("2\u00a0млн");
+    expect(tickLabel(500)).toBe("500");
   });
 });

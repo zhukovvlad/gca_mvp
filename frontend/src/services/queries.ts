@@ -108,6 +108,11 @@ import type {
   TenderInput,
   WorkFamilyInput,
   WorkFamilyPatch,
+  WorkPriceCardParams,
+  WorkPriceContextsResponse,
+  WorkPriceContractsResponse,
+  WorkPriceFamilyResponse,
+  WorkPriceLinesResponse,
   WorkPricesListParams,
   WorkPricesListResponse,
   WorkFamilyStatus,
@@ -4144,6 +4149,57 @@ export function useWorkPricesList(params: WorkPricesListParams, enabled = true) 
     queryKey: qk.workPrices.list(params),
     queryFn: (): Promise<WorkPricesFetched<WorkPricesListResponse>> =>
       workPricesApi.list(params).then((response) => ({ response, vatMode: params.vat_mode ?? "net" })),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+/**
+ * Карточка семьи: плита, облако, фильтры и строки вариантов одним ответом. Смена фильтра, НДС или месяца
+ * держит прежний ответ (`keepPreviousData`) под `RecalcOverlay`; `vatMode` — режим показанного кадра.
+ */
+export function useWorkPricesFamily(familyId: number | null, params: WorkPriceCardParams, enabled = true) {
+  return useQuery({
+    queryKey: qk.workPrices.family(familyId ?? 0, params),
+    queryFn: (): Promise<WorkPricesFetched<WorkPriceFamilyResponse>> =>
+      workPricesApi
+        .family(familyId as number, params)
+        .then((response) => ({ response, vatMode: params.vat_mode ?? "net" })),
+    placeholderData: keepPreviousData,
+    enabled: enabled && familyId !== null,
+  });
+}
+
+/** Контексты варианта — грузятся при раскрытии (`enabled`), прежний ответ держится при смене выбора. */
+export function useWorkPricesContexts(
+  familyId: number,
+  variantId: number,
+  params: WorkPriceCardParams,
+  enabled = true
+) {
+  return useQuery({
+    queryKey: qk.workPrices.contexts(familyId, variantId, params),
+    queryFn: (): Promise<WorkPriceContextsResponse> => workPricesApi.variantContexts(familyId, variantId, params),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+/** Строки смет контекста — при раскрытии контекста. */
+export function useWorkPricesLines(familyId: number, contextId: number, params: WorkPriceCardParams, enabled = true) {
+  return useQuery({
+    queryKey: qk.workPrices.lines(familyId, contextId, params),
+    queryFn: (): Promise<WorkPriceLinesResponse> => workPricesApi.contextLines(familyId, contextId, params),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+/** Вкладка «Договоры» — при её открытии. */
+export function useWorkPricesContracts(familyId: number, params: WorkPriceCardParams, enabled = true) {
+  return useQuery({
+    queryKey: qk.workPrices.contracts(familyId, params),
+    queryFn: (): Promise<WorkPriceContractsResponse> => workPricesApi.contracts(familyId, params),
     placeholderData: keepPreviousData,
     enabled,
   });

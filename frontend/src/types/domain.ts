@@ -5323,3 +5323,170 @@ export interface WorkPricesListParams {
   inflation_series_id?: number;
   target_month?: string;
 }
+
+// ---------------------------------------------------------------------------
+//  «Цены работ»: карточка семьи и её части (спека work-prices §6; формы — по routers/work_prices.py)
+// ---------------------------------------------------------------------------
+
+/** Договор в ответах карточки: карта `contract_refs` и вложенный `contract` раскрытий, строк и вкладки. */
+export interface WorkPriceContractRef {
+  id: number;
+  number: string | null;
+  object_id: number | null;
+  object_title: string | null;
+  contractor_id: number | null;
+  contractor_title: string | null;
+  month: WorkPriceMonth | null;
+  work_type_id: WorkPriceTypeKey;
+  work_type_title: string;
+}
+
+/** Вариант фильтра с числом договоров (виды) или строк (зоны, классы); счёт — без самого фильтра. */
+export interface WorkPriceFilterOption<K = string | number | null> {
+  key: K;
+  title: string;
+  count: number;
+}
+
+/** Значение фасета: `key` — номер значения строкой, `none` («не уточнено») или `conflict`. */
+export interface WorkPriceFacetValue {
+  key: string;
+  value_id: number | null;
+  text: string | null;
+  lines: number;
+}
+
+export interface WorkPriceFacet {
+  parameter_id: number;
+  /** Название параметра; единица — после запятой («Толщина, мм»). */
+  name: string;
+  values: WorkPriceFacetValue[];
+}
+
+export interface WorkPriceCardFilters {
+  work_types: WorkPriceFilterOption<WorkPriceTypeKey>[];
+  zones: WorkPriceFilterOption<string>[];
+  rate_classes: WorkPriceFilterOption<number>[];
+  period: { from: WorkPriceMonth | null; to: WorkPriceMonth | null };
+  facets: WorkPriceFacet[];
+}
+
+export interface WorkPriceCloudPoint {
+  context_id: number;
+  contract_id: number;
+  variant_id: number;
+  work_type_id: WorkPriceTypeKey;
+  price: Decimal;
+  lines: number;
+  /** Нетто пары к обычной цене её вида; `null` — обычной цены у вида нет. */
+  ratio: Decimal | null;
+}
+
+export interface WorkPriceVariantValue {
+  parameter_id: number;
+  name: string;
+  value_id: number | null;
+  text: string | null;
+}
+
+export interface WorkPriceVariant {
+  variant_id: number;
+  label: string;
+  values: WorkPriceVariantValue[];
+  contracts: number;
+  lines: number;
+  types: WorkPriceTypeStats[];
+  single_contract: boolean;
+  unspecified: boolean;
+}
+
+export interface WorkPriceFamilyHead {
+  id: number;
+  title: string;
+  unit_id: number | null;
+  /** Символ единицы. */
+  unit: string | null;
+  category_id: number | null;
+  category: string | null;
+  can_edit: boolean;
+}
+
+export interface WorkPriceExcluded {
+  total: number;
+  /** Причина → число строк; причины — коды §5 спеки. */
+  by_reason: Record<string, number>;
+}
+
+export interface WorkPriceFamilyResponse extends WorkPricesEnvelope {
+  family: WorkPriceFamilyHead;
+  filters: WorkPriceCardFilters;
+  types: WorkPriceTypeStats[];
+  cloud: WorkPriceCloudPoint[];
+  variants: WorkPriceVariant[];
+  excluded: WorkPriceExcluded;
+  /** Карта «id договора строкой → договор». */
+  contract_refs: Record<string, WorkPriceContractRef>;
+}
+
+export interface WorkPriceContextContract {
+  contract_id: number;
+  contract: WorkPriceContractRef;
+  price: Decimal;
+  lines: number;
+  ratio: Decimal | null;
+}
+
+export interface WorkPriceContext {
+  context_id: number;
+  title: string;
+  section: string | null;
+  zone: SectionZone | null;
+  contracts: WorkPriceContextContract[];
+}
+
+export interface WorkPriceContextsResponse extends WorkPricesEnvelope {
+  contexts: WorkPriceContext[];
+}
+
+export interface WorkPriceLine {
+  position_item_id: number;
+  title: string;
+  contract: WorkPriceContractRef;
+  section: string | null;
+  quantity: Decimal;
+  unit: string | null;
+  price: Decimal;
+  ratio: Decimal | null;
+}
+
+export interface WorkPriceLinesResponse extends WorkPricesEnvelope {
+  lines: WorkPriceLine[];
+}
+
+export interface WorkPriceContractDeviation {
+  contract_id: number;
+  contract: WorkPriceContractRef;
+  work_type_id: WorkPriceTypeKey;
+  /** Медиана отношений минус 1; `null` — общих вариантов с договорами того же вида нет. */
+  deviation: Decimal | null;
+  shared: number;
+}
+
+export interface WorkPriceContractsResponse extends WorkPricesEnvelope {
+  contracts: WorkPriceContractDeviation[];
+  early: WorkPriceContractDeviation[];
+}
+
+/** Выбор карточки и её частей (спека §4.3); показ цен — отдельные ключи конверта запроса. */
+export interface WorkPriceSelectionParams {
+  work_types?: string;
+  zone?: string;
+  rate_class_id?: number;
+  period_from?: string;
+  period_to?: string;
+  values?: string;
+  q?: string;
+}
+
+export type WorkPriceCardParams = WorkPriceSelectionParams &
+  Pick<WorkPricesListParams, "vat_mode" | "single_rate" | "inflation_series_id" | "target_month">;

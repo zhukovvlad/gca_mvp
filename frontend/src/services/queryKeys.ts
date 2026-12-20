@@ -15,6 +15,7 @@ import type {
   SectionChainsParams,
   SuggestionsParams,
   WorkFamilyStatus,
+  WorkPriceCardParams,
   WorkPricesListParams,
 } from "@/types/domain";
 
@@ -403,5 +404,15 @@ export const qk = {
   workPrices: {
     all: ["work-prices"] as const,
     list: (params: WorkPricesListParams) => ["work-prices", "list", params] as const,
+    /** Всё, что карточка семьи держит в кэше: сама карточка, раскрытия и вкладка — один сброс при смене версии пула. */
+    familyAll: (familyId: number) => ["work-prices", "family", familyId] as const,
+    family: (familyId: number, params: WorkPriceCardParams) =>
+      ["work-prices", "family", familyId, "card", params] as const,
+    contexts: (familyId: number, variantId: number, params: WorkPriceCardParams) =>
+      ["work-prices", "family", familyId, "contexts", variantId, params] as const,
+    lines: (familyId: number, contextId: number, params: WorkPriceCardParams) =>
+      ["work-prices", "family", familyId, "lines", contextId, params] as const,
+    contracts: (familyId: number, params: WorkPriceCardParams) =>
+      ["work-prices", "family", familyId, "contracts", params] as const,
   },
 };

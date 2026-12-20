@@ -130,6 +130,10 @@
   --rail:        #BCD2C1;
   --rail-strong: #3A8A4F;
   --plate:       #2D3A30;
+  --work-band:   #E3EFE6;
+  --work-deemph: #CFCBC0;
+  --tab-idle:    #E9E6DC;
+  --tab-hover:   #F1EFE8;
 }
 
 [data-theme="dark"] {
@@ -230,6 +234,10 @@
   --rail:        #3A4D40;
   --rail-strong: #4FA066;
   --plate:       #252B28;
+  --work-band:   #2B3A30;
+  --work-deemph: #4A4F58;
+  --tab-idle:    #1E2129;
+  --tab-hover:   #262A33;
 
 }
 
@@ -673,6 +681,10 @@
   --work-type-1: var(--work-type-1-on-plate);
   --work-type-2: var(--work-type-2-on-plate);
   --work-plate-meter: rgba(255, 255, 255, 0.1);
+  --work-band: rgba(255, 255, 255, 0.07);
+  --work-deemph: #4A544D;
+  --warning-soft: rgba(232, 168, 104, 0.16);
+  --warning-text: #F2CDA4;
   background: var(--plate);
   color: var(--text-primary);
 }

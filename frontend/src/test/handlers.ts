@@ -38,6 +38,10 @@ import {
   sampleTenderBasis,
   sampleTenderCard,
   sampleTenders,
+  sampleWorkPriceCard,
+  sampleWorkPriceContexts,
+  sampleWorkPriceContractsTab,
+  sampleWorkPriceLines,
   sampleWorkPricesList,
   sampleWorkTypes,
   kpFilePreviewFixture,
@@ -336,6 +340,8 @@ function buildStaleGroups(
 interface HandlerState {
   /** Параметры запросов списка «Цен работ» в порядке прихода. */
   workPricesRequests: URLSearchParams[];
+  /** Запросы карточки «Цен работ» и её частей: часть (`card`, `contexts`, `lines`, `contracts`), номер и параметры. */
+  workPriceCardRequests: Array<{ part: string; id: number | null; params: URLSearchParams }>;
   /** Последовательность статусов, которую отдаёт поллинг задания. */
   jobStatuses: ImportJobStatus[];
   /** Сколько раз опросили статус — по нему выбирается следующий статус. */
@@ -2169,6 +2175,7 @@ async function kpDecision({ request }: { request: Request }): Promise<Response> 
 
 export const handlerState: HandlerState = {
   workPricesRequests: [],
+  workPriceCardRequests: [],
   jobStatuses: ["done"],
   jobPolls: 0,
   uploadOutcome: "created",
@@ -2902,6 +2909,7 @@ function removeSuggestionRows(shouldRemove: (suggestionId: number) => boolean) {
 
 export function resetHandlerState() {
   handlerState.workPricesRequests = [];
+  handlerState.workPriceCardRequests = [];
   resetObjectFirstState();
   handlerState.jobStatuses = ["done"];
   handlerState.jobPolls = 0;
@@ -6638,5 +6646,70 @@ export const handlers = [
             : { ...row, match: { kind: "line" as const, title: `Кладка по контуру, ${q} D500` } }
       );
     return HttpResponse.json({ ...sampleWorkPricesList, families: rows });
+  }),
+
+  // --- «Цены работ»: карточка семьи и её части. Ответы — фиксированные выдуманные, фильтры не применяются. ---
+  http.get("/api/v1/work-prices/families/:familyId", ({ request, params }) => {
+    handlerState.workPriceCardRequests.push({
+      part: "card",
+      id: Number(params.familyId),
+      params: new URL(request.url).searchParams,
+    });
+    if (Number(params.familyId) === 999) {
+      return HttpResponse.json(
+        { detail: { code: "family_not_found", message: "Семья 999 не найдена." } },
+        { status: 404 }
+      );
+    }
+    return HttpResponse.json(sampleWorkPriceCard);
+  }),
+  http.get("/api/v1/work-prices/families/:familyId/variants/:variantId/contexts", ({ request, params }) => {
+    handlerState.workPriceCardRequests.push({
+      part: "contexts",
+      id: Number(params.variantId),
+      params: new URL(request.url).searchParams,
+    });
+    const contexts = sampleWorkPriceContexts[Number(params.variantId)] ?? [];
+    return HttpResponse.json({
+      pool_version: sampleWorkPriceCard.pool_version,
+      caption: sampleWorkPriceCard.caption,
+      inflation: sampleWorkPriceCard.inflation,
+      target_month: null,
+      single_rate: null,
+      rate_options: sampleWorkPriceCard.rate_options,
+      contexts,
+    });
+  }),
+  http.get("/api/v1/work-prices/families/:familyId/contexts/:contextId/lines", ({ request, params }) => {
+    handlerState.workPriceCardRequests.push({
+      part: "lines",
+      id: Number(params.contextId),
+      params: new URL(request.url).searchParams,
+    });
+    return HttpResponse.json({
+      pool_version: sampleWorkPriceCard.pool_version,
+      caption: sampleWorkPriceCard.caption,
+      inflation: sampleWorkPriceCard.inflation,
+      target_month: null,
+      single_rate: null,
+      rate_options: sampleWorkPriceCard.rate_options,
+      lines: sampleWorkPriceLines[Number(params.contextId)] ?? [],
+    });
+  }),
+  http.get("/api/v1/work-prices/families/:familyId/contracts", ({ request, params }) => {
+    handlerState.workPriceCardRequests.push({
+      part: "contracts",
+      id: Number(params.familyId),
+      params: new URL(request.url).searchParams,
+    });
+    return HttpResponse.json({
+      pool_version: sampleWorkPriceCard.pool_version,
+      caption: sampleWorkPriceCard.caption,
+      inflation: sampleWorkPriceCard.inflation,
+      target_month: null,
+      single_rate: null,
+      rate_options: sampleWorkPriceCard.rate_options,
+      ...sampleWorkPriceContractsTab,
+    });
   }),
 ];

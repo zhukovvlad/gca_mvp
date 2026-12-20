@@ -154,6 +154,11 @@ import type {
   WorkFamily,
   WorkFamilyInput,
   WorkFamilyPatch,
+  WorkPriceCardParams,
+  WorkPriceContextsResponse,
+  WorkPriceContractsResponse,
+  WorkPriceFamilyResponse,
+  WorkPriceLinesResponse,
   WorkPricesListParams,
   WorkPricesListResponse,
 } from "@/types/domain";
@@ -1287,4 +1292,26 @@ export const workPricesApi = {
   /** Список семей и сводка; ставка и приведение — в параметрах, деньги считает сервер. */
   list: (params: WorkPricesListParams): Promise<WorkPricesListResponse> =>
     api.get<WorkPricesListResponse>("/v1/work-prices/families", { params }).then((r) => r.data),
+  /** Карточка семьи: плита, облако, фильтры и строки вариантов одним ответом. */
+  family: (familyId: number, params: WorkPriceCardParams): Promise<WorkPriceFamilyResponse> =>
+    api.get<WorkPriceFamilyResponse>(`/v1/work-prices/families/${familyId}`, { params }).then((r) => r.data),
+  /** Раскрытие варианта: контексты с ценами по договорам. */
+  variantContexts: (
+    familyId: number,
+    variantId: number,
+    params: WorkPriceCardParams
+  ): Promise<WorkPriceContextsResponse> =>
+    api
+      .get<WorkPriceContextsResponse>(`/v1/work-prices/families/${familyId}/variants/${variantId}/contexts`, { params })
+      .then((r) => r.data),
+  /** Раскрытие контекста: строки смет от дешёвой к дорогой. */
+  contextLines: (familyId: number, contextId: number, params: WorkPriceCardParams): Promise<WorkPriceLinesResponse> =>
+    api
+      .get<WorkPriceLinesResponse>(`/v1/work-prices/families/${familyId}/contexts/${contextId}/lines`, { params })
+      .then((r) => r.data),
+  /** Вкладка «Договоры»: отклонение договора от остальных того же вида. */
+  contracts: (familyId: number, params: WorkPriceCardParams): Promise<WorkPriceContractsResponse> =>
+    api
+      .get<WorkPriceContractsResponse>(`/v1/work-prices/families/${familyId}/contracts`, { params })
+      .then((r) => r.data),
 };
