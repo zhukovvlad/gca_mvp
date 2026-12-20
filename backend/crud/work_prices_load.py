@@ -43,6 +43,7 @@ from models import (
     WorkFamily,
     WorkType,
 )
+from parser.sanitize_text import NormalizationUnavailableError, normalize_job_title_with_lemmatization
 from services.price_votes import candidate_net, candidate_reason
 from services.stage_cache import READ_OPTION
 from services.work_prices import (
@@ -60,6 +61,14 @@ from services.work_prices import (
 SQL_EXCLUSION_REASONS = ("chapter", "no_variant", "archived", "system", "no_price", "no_weight", "no_chain")
 #: Размер порции списка `position_item_id` в одном операторе.
 _CHUNK = 5000
+
+
+def _normalized(title: str) -> str | None:
+    """Нормализованное название семьи для поиска; лемматизатора нет — `None` (ищем по тексту)."""
+    try:
+        return normalize_job_title_with_lemmatization(title)
+    except NormalizationUnavailableError:
+        return None
 
 
 def _sql_excluded(db: Session, estimate_ids: Sequence[int]) -> dict[int, dict[str, int]]:
@@ -275,7 +284,7 @@ def load_work_prices_pool(db: Session, *, version: str) -> WorkPricesPool:
         rate_classes=dict(db.execute(sa.select(RateClass.id, RateClass.title).order_by(RateClass.id)).all()),
         units=dict(db.execute(sa.select(UnitOfMeasure.id, UnitOfMeasure.symbol).order_by(UnitOfMeasure.id)).all()),
         families={
-            row[0]: FamilyInfo(row[0], row[1], row[2], row[3], row[4] is not None)
+            row[0]: FamilyInfo(row[0], row[1], row[2], row[3], row[4] is not None, _normalized(row[1]))
             for row in db.execute(
                 sa.select(
                     WorkFamily.id,

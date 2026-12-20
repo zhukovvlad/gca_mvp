@@ -222,6 +222,8 @@ class TestPoolExtras:
         assert pool.rate_classes[history.rate_class_id] == history.rate_class_title
         assert pool.units[_unit_id(db_session, "M2")]
         assert pool.categories
+        info = pool.families[family.id]
+        assert info.normalized_title is None or info.normalized_title == info.normalized_title.lower()
 
 
 # ---------------------------------------------------------------------------

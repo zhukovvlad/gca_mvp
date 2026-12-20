@@ -980,3 +980,87 @@ class TestAgainstSuspicionIndex:
             assert block.homogeneous == group.homogeneous
         homogeneous = {b.work_type_id: b.homogeneous for b in card.types}
         assert homogeneous == {GEN: True, FINISH: False}
+
+
+# ---------------------------------------------------------------------------
+#  Доработка по ревью: единицы, нетто для однородности, название семьи, вид без номера
+# ---------------------------------------------------------------------------
+
+
+def _list(pool, **kw):
+    args = dict(category_id=None, unit_id=None, work_types=None, q=None, sort="lines", display=Display())
+    args.update(kw)
+    return family_list(pool, **args)
+
+
+class TestReviewFixes:
+    def test_main_units_are_the_fixed_set_by_symbol(self) -> None:
+        pool = build_pool(
+            [contract(1), contract(2), contract(3)],
+            [
+                line(1, 1, 100),
+                line(2, 2, 100, family=2, variant=2, context=2),
+                line(3, 3, 100, family=3, variant=3, context=3),
+            ],
+            families=[family(1, "А", unit=1), family(2, "Б", unit=3), family(3, "В", unit=2)],
+        )
+        pool = WorkPricesPool(**{**pool.__dict__, "units": {1: "м³", 2: "м²", 3: "кг"}})
+
+        units = _list(pool).units
+        assert [u.title for u in units] == ["м²", "м³", "шт", "м", "т", "Другие"]
+        assert {u.title: u.families for u in units} == {"м²": 1, "м³": 1, "шт": 0, "м": 0, "т": 0, "Другие": 1}
+        assert [r.family_id for r in _list(pool, unit_id="other").families] == [2]
+        assert [r.family_id for r in _list(pool, unit_id=2).families] == [3]
+
+    def test_homogeneity_and_spread_follow_net_under_own_rates(self) -> None:
+        # нетто 100, 150, 200 -> q3/q1 = 1.6, однородно; с НДС 0/20/40 цены 100, 180, 280 -> 1.87..., а с 0/40/60 разброс
+        # показанных цен перешёл бы порог 2, хотя нетто тот же
+        contracts = [contract(i) for i in (1, 2, 3)]
+        lines = [line(1, 1, 100, vat="0"), line(2, 2, 100, vat="100", context=2), line(3, 3, 100, vat="300", context=3)]
+        pool = build_pool(contracts, lines)
+
+        net = _list(pool)
+        own = _list(pool, display=Display(vat_mode="own"))
+        assert own.families[0].types[0].usual != net.families[0].types[0].usual
+        assert own.families[0].types[0].homogeneous is net.families[0].types[0].homogeneous is True
+        assert own.families[0].spread == net.families[0].spread == D("1.0000")
+        card = family_card(pool, 1, CARD, Display(vat_mode="own"))
+        assert card.types[0].homogeneous is True
+
+    def test_sort_by_spread_is_the_same_under_own(self) -> None:
+        contracts = [contract(i) for i in range(1, 7)]
+        lines = [
+            line(1, 1, 100, vat="0"),
+            line(2, 2, 100, vat="100", context=2),
+            line(3, 3, 100, vat="300", context=3),
+            line(4, 4, 100, family=2, variant=2, context=4),
+            line(5, 5, 300, family=2, variant=2, context=5),
+            line(6, 6, 900, family=2, variant=2, context=6),
+        ]
+        pool = build_pool(contracts, lines, families=[family(1, "А"), family(2, "Б")])
+        base = [r.family_id for r in _list(pool, sort="spread").families]
+        assert base == [2, 1]
+        assert [r.family_id for r in _list(pool, sort="spread", display=Display(vat_mode="own")).families] == base
+
+    def test_inflected_word_finds_a_family_by_normalized_title(self) -> None:
+        try:
+            normalized = normalize_job_title_with_lemmatization("Бетонирование стен")
+        except NormalizationUnavailableError:
+            pytest.skip("лемматизатор недоступен")
+        pool = build_pool(
+            [contract(1)],
+            [line(1, 1, 100, title="Работы")],
+            families=[FamilyInfo(1, "Бетонирование стен", 1, 1, False, normalized)],
+        )
+        found = _list(pool, q=("стене",)).families
+        assert [(r.family_id, r.match.kind) for r in found] == [(1, "family")]
+
+    def test_contracts_without_type_are_compared_among_themselves(self) -> None:
+        contracts = [contract(1, None), contract(2, None), contract(3, GEN)]
+        lines = [
+            line(i, c, p, variant=v, context=v)
+            for i, (c, v, p) in enumerate([(1, 1, 100), (2, 1, 200), (3, 1, 9999)], start=1)
+        ]
+        result = family_contracts(build_pool(contracts, lines), 1, CARD, Display())
+        by_id = {r.contract_id: r for r in (*result.contracts, *result.early)}
+        assert by_id[1].deviation == D("-0.5000") and by_id[3].deviation is None

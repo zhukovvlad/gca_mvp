@@ -91,6 +91,8 @@ class FamilyInfo:
     unit_id: int | None
     category_id: int | None
     archived: bool
+    #: Нормализованное название (лемматизатор, как у строк каталога); `None` — лемматизатора нет.
+    normalized_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -154,7 +156,8 @@ class WorkPricesPool:
 #: Договоров общих вариантов меньше этого — договор в «сравнивать рано» (спека §4.4).
 MIN_SHARED_VARIANTS = 3
 #: Основных единиц в фильтре списка; остальные — «другие» (`unit_id=other`).
-MAIN_UNITS = 6
+MAIN_UNIT_SYMBOLS = ("м²", "м³", "шт", "м", "т")
+_UNIT_ALIASES = {"м2": "м²", "м3": "м³"}
 #: Контекст расчёта: точный, ловушки включены, глобальный не наследуется.
 _CONTEXT = Context(prec=ARITHMETIC_PRECISION, traps=[Overflow, DivisionByZero, InvalidOperation])
 _RATIO_PLACES = Decimal("0.0001")
@@ -531,9 +534,8 @@ class _Matcher:
             word in low or (lemma is not None and norm is not None and lemma in norm) for word, lemma in self._words
         )
 
-    def family(self, title: str) -> bool:
-        # у семьи нормализованного названия нет: лемму ищем в самом названии
-        return self.text(title, title)
+    def family(self, info: FamilyInfo) -> bool:
+        return self.text(info.title, info.normalized_title)
 
 
 def _line_ok(pool: WorkPricesPool, line: PoolLine, sel: Selection, skip: frozenset[str]) -> bool:
@@ -616,6 +618,8 @@ def _contract_medians(items: Iterable[tuple[int, Fraction]]) -> dict[int, Fracti
 class _TypeCalc:
     stats: TypeStats
     shown: VoteStats
+    #: Голос на нетто после приведения: однородность и разброс не зависят от режима НДС.
+    net: VoteStats
     #: Обычная цена нетто (после приведения) вида; от неё `ratio` и точки.
     usual_net: Fraction | None
     contract_nets: Mapping[int, Fraction]
@@ -649,7 +653,7 @@ def _type_calcs(pool: WorkPricesPool, priced: Sequence[_Priced], vat_mode: str) 
             usual=None if shown.usual is None else _money(shown.usual),
             q1=None if shown.q1 is None else _money(shown.q1),
             q3=None if shown.q3 is None else _money(shown.q3),
-            homogeneous=shown.homogeneous,
+            homogeneous=net.homogeneous,
             low=_money(shown.low),
             high=_money(shown.high),
             dominant=dominant,
@@ -658,6 +662,7 @@ def _type_calcs(pool: WorkPricesPool, priced: Sequence[_Priced], vat_mode: str) 
         result[work_type_id] = _TypeCalc(
             stats=stats,
             shown=shown,
+            net=net,
             usual_net=net.usual,
             contract_nets=_contract_medians((p.line.contract_id, p.net) for p in group),
         )
@@ -918,10 +923,10 @@ def family_contracts(pool: WorkPricesPool, family_id: int, selection: Selection,
     """
     _family(pool, family_id)
     view = _view(pool, family_id, selection, display)
-    nets: dict[tuple[int, int], dict[int, list[Fraction]]] = defaultdict(lambda: defaultdict(list))
+    nets: dict[tuple[int, WorkTypeKey], dict[int, list[Fraction]]] = defaultdict(lambda: defaultdict(list))
     for item in view.priced:
         work_type_id = pool.contracts[item.line.contract_id].work_type_id
-        key = (item.line.variant_id, -1 if work_type_id is None else work_type_id)
+        key = (item.line.variant_id, work_type_id)
         nets[key][item.line.contract_id].append(item.net)
     ratios: dict[int, list[Fraction]] = defaultdict(list)
     for per_contract in nets.values():
@@ -998,7 +1003,7 @@ def family_list(
             hit = next((line for line in sorted(lines, key=lambda x: x.position_item_id) if matcher.line(line)), None)
             if hit is not None:
                 match = FamilyMatch("line", hit.title)
-            elif matcher.family(info.title):
+            elif matcher.family(info):
                 match = FamilyMatch("family", info.title)
             else:
                 continue
@@ -1011,9 +1016,21 @@ def family_list(
         for f in candidates
         if category_id is None or pool.families[f].category_id == category_id
     )
-    top_units = [(uid, count) for uid, count in unit_counts.most_common() if uid is not None][:MAIN_UNITS]
-    main_units = {uid for uid, _count in top_units}
-    units = [UnitCount(str(uid), uid, pool.units.get(uid, str(uid)), count) for uid, count in top_units]
+    ids_of: dict[str, list[int]] = defaultdict(list)
+    for uid, symbol in pool.units.items():
+        ids_of[_UNIT_ALIASES.get(symbol, symbol)].append(uid)
+    main_units = {uid for symbol in MAIN_UNIT_SYMBOLS for uid in ids_of[symbol]}
+    units = []
+    for symbol in MAIN_UNIT_SYMBOLS:
+        found = sorted(ids_of[symbol])
+        units.append(
+            UnitCount(
+                str(found[0]) if found else symbol,
+                found[0] if found else None,
+                symbol,
+                sum(unit_counts.get(uid, 0) for uid in found),
+            )
+        )
     others = sum(count for uid, count in unit_counts.items() if uid is None or uid not in main_units)
     if others:
         units.append(UnitCount(UNIT_OTHER, None, "Другие", others))
@@ -1024,7 +1041,12 @@ def family_list(
             return True
         if unit_id == UNIT_OTHER:
             return uid is None or uid not in main_units
-        return uid == unit_id
+        if uid == unit_id:
+            return True
+        # единицы с одним символом (м2 и м²) — одна единица фильтра
+        symbol = _UNIT_ALIASES.get(pool.units.get(uid, ""), pool.units.get(uid, "")) if uid is not None else None
+        wanted = pool.units.get(unit_id)
+        return symbol is not None and wanted is not None and symbol == _UNIT_ALIASES.get(wanted, wanted)
 
     categories_counter: Counter[int | None] = Counter(pool.families[f].category_id for f in candidates if unit_ok(f))
     categories = [
@@ -1052,8 +1074,8 @@ def family_list(
                 dots[work_type_id] = tuple(
                     _ratio(net / calc.usual_net) for _cid, net in sorted(calc.contract_nets.items())
                 )
-            if calc.shown.q1 and calc.shown.q3 is not None:
-                spreads.append(calc.shown.q3 / calc.shown.q1)
+            if calc.net.q1 and calc.net.q3 is not None:
+                spreads.append(calc.net.q3 / calc.net.q1)
             lines_under_usual += calc.stats.lines
         rows.append(
             FamilyRow(
