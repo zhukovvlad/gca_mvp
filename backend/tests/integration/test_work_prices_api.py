@@ -397,6 +397,24 @@ class TestSearchQuery:
         assert len(body["early"]) == 3
 
 
+class TestSearchQueryUnderWorkTypes:
+    def test_q_is_judged_on_the_lines_under_the_listed_work_types(self, scene, api, committing_db):
+        """Строка, совпавшая с `q`, есть только у договоров другого вида: под выбранным видом её нет,
+        значит `q` в карточку не идёт и выборка обычная (спека §4.6, `match.kind != "line"`)."""
+        other = scene.world.f.WorkTypeFactory.create(title="Отделка")
+        for contract in scene.contracts[:3]:
+            contract.work_type_id = other.id
+        committing_db.commit()
+        family = f"/families/{scene.family.id}"
+        assert _ok(api, "/families", q="подсистемы", work_types="none")["families"] == []
+        card = _ok(api, family, q="подсистемы", work_types="none")
+        assert card["types"][0]["lines"] == CONTRACTS - 3
+        contracts = _ok(api, f"{family}/contracts", q="подсистемы", work_types="none")
+        assert len(contracts["early"]) == CONTRACTS - 3
+        typed = _ok(api, family, q="подсистемы", work_types=str(other.id))
+        assert typed["types"][0]["lines"] == 3
+
+
 class TestLabels:
     def test_expansion_and_card_requested_without_a_write_between_carry_equal_labels(self, scene, api):
         family = scene.family.id
