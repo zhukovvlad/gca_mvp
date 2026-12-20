@@ -598,6 +598,9 @@ class TestLifespan:
         # само оно заглушено: оно ходило бы в хранилище приложения.
         monkeypatch.setattr(main.settings, "RUN_STARTUP_MAINTENANCE", maintenance)
         monkeypatch.setattr(main, "run_startup_maintenance", lambda *a, **k: (0, 0))
+        # Прогрев пула «Цен работ» идёт вслед за обслуживанием на реальном engine: его снимок
+        # держит блокировки чтения и встречается с TRUNCATE очистки в дедлоке.
+        monkeypatch.setattr(main.settings, "WORK_PRICES_POOL_ENABLED", False)
         monkeypatch.setattr(main.settings, "OPENROUTER_API_KEY", api_key)
         monkeypatch.setattr(main.settings, "SEMANTIC_CONCURRENCY", 2)
         monkeypatch.setattr(main.settings, "SEMANTIC_CALL_TIMEOUT_S", 5)
