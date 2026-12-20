@@ -17,6 +17,7 @@ import {
   CTX_HEAD_LINES,
   CTX_HEAD_NAME,
   CTX_LOAD_FAILED,
+  POOL_CHANGED,
   CTX_NO_SECTION,
   farNote,
   pricePerUnit,
@@ -74,7 +75,7 @@ export function ContextRows({
   session: SessionChanges;
 }) {
   const contextsQ = useWorkPricesContexts(familyId, variantId, params);
-  usePoolGuard(guard, contextsQ, () => expansion.vanishVariant(variantId));
+  const { stale } = usePoolGuard(guard, contextsQ, () => expansion.vanishVariant(variantId));
   const contexts = contextsQ.data?.contexts;
   const settled = !contextsQ.isFetching;
 
@@ -94,7 +95,11 @@ export function ContextRows({
       data-testid="context-rows"
       className="relative border-b border-border-default bg-level1 px-6 pr-6 pb-4 pl-14 before:absolute before:top-0 before:bottom-[18px] before:left-[31px] before:w-0.5 before:rounded-[1px] before:bg-rail"
     >
-      {contexts === undefined ? (
+      {stale ? (
+        <p role="alert" className="py-3 text-[13px] text-fg-secondary">
+          {POOL_CHANGED}
+        </p>
+      ) : contexts === undefined ? (
         contextsQ.isError ? (
           <p role="alert" className="py-3 text-[13px] text-fg-secondary">
             {apiErrorDetail(contextsQ.error) ?? CTX_LOAD_FAILED}

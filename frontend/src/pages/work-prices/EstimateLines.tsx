@@ -11,6 +11,7 @@ import {
   LINE_HEAD_SECTION,
   linesSheetHead,
   LINES_LOAD_FAILED,
+  POOL_CHANGED,
   pricePerUnit,
 } from "./workPricesCopy";
 import { type PoolGuard, usePoolGuard } from "./useWorkPricesCard";
@@ -43,7 +44,7 @@ export function EstimateLines({
   onVanished: () => void;
 }) {
   const linesQ = useWorkPricesLines(familyId, contextId, params);
-  usePoolGuard(guard, linesQ, onVanished);
+  const { stale } = usePoolGuard(guard, linesQ, onVanished);
   const lines = linesQ.data?.lines;
   return (
     <div
@@ -51,7 +52,9 @@ export function EstimateLines({
       className="relative rounded-lg border border-border-default bg-surface shadow-[0_1px_0_var(--border-subtle)] before:absolute before:-top-3.5 before:-left-[18px] before:h-[30px] before:w-3 before:rounded-bl-lg before:border-b-2 before:border-l-2 before:border-rail-strong"
     >
       <div className="border-b border-border-subtle px-3 pt-[9px] pb-[7px] text-xs text-fg-secondary">
-        {lines !== undefined ? (
+        {stale ? (
+          <span role="alert">{POOL_CHANGED}</span>
+        ) : lines !== undefined ? (
           <>
             <b className="font-semibold text-fg">{linesSheetHead(lines.length)}</b> в контексте «{contextTitle}», от
             дешёвой к дорогой
@@ -62,13 +65,13 @@ export function EstimateLines({
           <Skeleton className="h-3.5 w-72" />
         )}
       </div>
-      {lines === undefined && !linesQ.isError && (
+      {lines === undefined && !linesQ.isError && !stale && (
         <div className="flex flex-col gap-2 p-3" data-testid="lines-skeleton">
           <Skeleton className="h-3.5 w-full" />
           <Skeleton className="h-3.5 w-full" />
         </div>
       )}
-      {lines !== undefined && (
+      {lines !== undefined && !stale && (
         <Table className="text-xs">
           <TableHeader>
             <TableRow className="border-0 hover:bg-transparent">

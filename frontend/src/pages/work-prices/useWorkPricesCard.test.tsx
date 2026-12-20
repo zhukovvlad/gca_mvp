@@ -127,6 +127,31 @@ describe("usePoolGuard: согласие частей по версии пула
     expect(refresh).toHaveBeenCalledWith("404:v1->?");
   });
 
+  it("версии расходятся снова и снова: не больше двух перезапросов, дальше — состояние ошибки", () => {
+    const refresh = vi.fn();
+    const pairs = [
+      ["a1", "b1"],
+      ["a2", "b2"],
+      ["a3", "b3"],
+      ["a4", "b4"],
+    ];
+    const { result, rerender } = renderHook(
+      ({ pair }: { pair: string[] }) =>
+        usePoolGuard(
+          { poolVersion: pair[0], refresh },
+          { data: { pool_version: pair[1] }, error: null, isFetching: false }
+        ),
+      { initialProps: { pair: pairs[0] } }
+    );
+    expect(result.current.stale).toBe(false);
+    for (const pair of pairs.slice(1)) rerender({ pair });
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(result.current.stale).toBe(true);
+    // Согласие частей сбрасывает счёт и убирает ошибку.
+    rerender({ pair: ["same", "same"] });
+    expect(result.current.stale).toBe(false);
+  });
+
   it("другие ошибки раскрытия версию пула не трогают", () => {
     const { guard, refresh } = guardOf("v1");
     const onVanished = vi.fn();

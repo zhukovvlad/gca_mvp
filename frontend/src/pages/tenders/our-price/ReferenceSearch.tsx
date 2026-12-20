@@ -154,17 +154,7 @@ export function ReferenceSearch({
             </p>
           )}
           {data.other_types.map((group) => (
-            <TypeGroup
-              key={typeToken(group)}
-              group={group}
-              vat={vat}
-              kpUnit={kpUnit}
-              canChoose={canChoose}
-              busy={busy}
-              onChoose={onChoose}
-              ids={ids}
-              formLabel={formLabel}
-            />
+            <TypeGroup key={typeToken(group)} group={group} vat={vat} kpUnit={kpUnit} busy={busy} onChoose={onChoose} />
           ))}
         </div>
       )}
@@ -176,27 +166,22 @@ const typeToken = (group: ReferenceSearchTypeGroup): string =>
   group.work_type === null ? "none" : String(group.work_type.id);
 
 /**
- * Строки подключённого вида договоров (спека «Цены работ» §8.5): своя группа с меткой вида, под основной выдачей.
+ * Строки подключённого вида договоров (спека «Цены работ» §8.5): своя группа с меткой вида, под основной выдачей,
+ * только для просмотра: цель сохраняется и читается по своему виду, поэтому выбора, «строки-суммы» и меню отметок нет.
  * Отказ приведения вида — пояснением без строк.
  */
 function TypeGroup({
   group,
   vat,
   kpUnit,
-  canChoose,
   busy,
   onChoose,
-  ids,
-  formLabel,
 }: {
   group: ReferenceSearchTypeGroup;
   vat: VatView;
   kpUnit: string | null;
-  canChoose: boolean;
   busy: boolean;
   onChoose: (row: ReferenceSearchRow) => void;
-  ids: LineIds;
-  formLabel: string;
 }) {
   const token = typeToken(group);
   return (
@@ -222,9 +207,9 @@ function TypeGroup({
           rows={group.rows}
           vat={vat}
           kpUnit={kpUnit}
-          canChoose={canChoose}
-          canLump={canChoose}
-          markMenu={canChoose ? { ids, formLabel } : undefined}
+          canChoose={false}
+          canLump={false}
+          markMenu={undefined}
           busy={busy}
           testPrefix={`search-type-${token}`}
           fold={false}

@@ -18,8 +18,10 @@
    пула — одни данные. Упавшая сборка оставляет в нумерации пропуск, пула с этой меткой нет.
 6. Упавшая сборка будит ждавших и поднимает ошибку в запросе, который её вёл; ждавшие
    повторяют (начинают свою). Флаг «идёт сборка» снимается в `finally`.
-7. `WORK_PRICES_POOL_ENABLED=False` — каждый `get_pool` собирает свежий пул (метки всё равно
-   уникальны), ничего не запоминая.
+7. `WORK_PRICES_POOL_ENABLED=False` — каждый `get_pool` собирает свежий пул, ничего не запоминая, а
+   метка постоянная на процесс: `f"{boot_id}:uncached"`. Согласовать части ответа (карточка тянет
+   их разными запросами) в этом режиме нечем, режим служебный; разные метки заставили бы фронт
+   перезапрашивать без конца.
 
 Сборщик — параметр конструктора: тесты подставляют свой, чтобы остановить сборку посередине.
 """
@@ -92,9 +94,7 @@ class WorkPricesPoolCache:
 
     def get_pool(self, session_factory: Callable[[], Session]) -> WorkPricesPool:
         if not settings.WORK_PRICES_POOL_ENABLED:
-            with self._cond:
-                version = self._next_version()
-            return self._builder(session_factory, version)
+            return self._builder(session_factory, f"{self.boot_id}:uncached")
         with self._cond:
             arrival = self._generation
             while True:

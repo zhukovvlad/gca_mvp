@@ -78,6 +78,9 @@ export interface PoolGuard {
   refresh: (token: string) => void;
 }
 
+/** Больше двух пересогласований подряд не делаем: версии частей расходятся снова и снова (спека §8.3). */
+export const MAX_POOL_REFRESHES = 2;
+
 interface GuardedQuery {
   data?: { pool_version: string };
   error: unknown;
@@ -87,11 +90,11 @@ interface GuardedQuery {
 /**
  * Часть карточки (раскрытие, строки, вкладка) сверяет метку своего ответа с меткой карточки. Другая метка или
  * `404 not_in_pool` с чужой меткой — не склеивать версии, а перезапросить всё вместе (старые цифры остаются
- * под серым слоем). `404 not_in_pool` с меткой самой карточки значит, что варианта или контекста в пуле уже
+ * под серым слоем; больше двух пересогласований подряд не делаем — часть получает `stale` и показывает `POOL_CHANGED`). `404 not_in_pool` с меткой самой карточки значит, что варианта или контекста в пуле уже
  * нет: `onVanished` сворачивает раскрытие. Решение принимается, когда запрос части дозагружен: ответ из кэша
  * прошлой версии, который уже перезапрашивается, перезапрос не вызывает.
  */
-export function usePoolGuard(guard: PoolGuard, query: GuardedQuery, onVanished?: () => void) {
+export function usePoolGuard(guard: PoolGuard, query: GuardedQuery, onVanished?: () => void): { stale: boolean } {
   const { poolVersion, refresh } = guard;
   const version = query.data?.pool_version;
   const code = apiErrorCode(query.error);
@@ -100,16 +103,36 @@ export function usePoolGuard(guard: PoolGuard, query: GuardedQuery, onVanished?:
   useEffect(() => {
     vanished.current = onVanished;
   });
+  // Подряд идущие пересогласования без согласия частей: предел MAX_POOL_REFRESHES, дальше — состояние ошибки.
+  const streak = useRef(0);
+  const [stale, setStale] = useState(false);
   const settled = !query.isFetching;
   useEffect(() => {
     if (poolVersion === null || !settled) return;
+    const disagree = (token: string) => {
+      if (streak.current >= MAX_POOL_REFRESHES) {
+        setStale(true);
+        return;
+      }
+      streak.current += 1;
+      refresh(token);
+    };
     if (code === "not_in_pool") {
-      if (errorVersion === poolVersion) vanished.current?.();
-      else refresh(`404:${poolVersion}->${errorVersion ?? "?"}`);
+      if (errorVersion === poolVersion) {
+        streak.current = 0;
+        setStale(false);
+        vanished.current?.();
+      } else disagree(`404:${poolVersion}->${errorVersion ?? "?"}`);
       return;
     }
-    if (version !== undefined && version !== poolVersion) refresh(`part:${poolVersion}->${version}`);
+    if (version === undefined) return;
+    if (version !== poolVersion) disagree(`part:${poolVersion}->${version}`);
+    else {
+      streak.current = 0;
+      setStale(false);
+    }
   }, [poolVersion, settled, code, errorVersion, version, refresh]);
+  return { stale };
 }
 
 /** Раскрытия карточки: варианты, контексты (контекст → его вариант) и пометка об исчезнувшем. */

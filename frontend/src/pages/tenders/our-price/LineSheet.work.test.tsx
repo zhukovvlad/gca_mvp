@@ -1387,6 +1387,20 @@ describe("поиск по договорам: подключённые виды 
     expect(screen.getByTestId("reference-search-found")).toBeInTheDocument();
   });
 
+  it("группа другого вида только для просмотра: нет выбора цели, а в своей группе он есть", async () => {
+    await connectAndSearch(
+      referenceSearchFixture([referenceSearchRowFixture({ analog_id: 7701, title: "Шпатлёвка своя" })], {
+        other_types: [group()],
+      })
+    );
+    const block = await screen.findByTestId("search-type-12");
+    expect(block).toHaveTextContent("Шпатлёвка стен (отделка)");
+    expect(within(block).queryByRole("button")).not.toBeInTheDocument();
+    const own = screen.getByTestId("reference-search-found").parentElement as HTMLElement;
+    expect(within(own).getAllByRole("button", { name: "сделать целью" }).length).toBeGreaterThan(0);
+    expect(within(block).queryByRole("button", { name: "сделать целью" })).not.toBeInTheDocument();
+  });
+
   it("свой вид пуст, а подключённый нашёл: пояснение о своём виде и группа", async () => {
     await connectAndSearch(referenceSearchFixture([], { other_types: [group()] }));
     expect(await screen.findByTestId("search-type-12")).toBeInTheDocument();

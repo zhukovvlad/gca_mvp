@@ -10,6 +10,7 @@ import {
   CONTRACTS_HEAD_CONTRACT,
   CONTRACTS_HEAD_SHARED,
   CONTRACTS_LOAD_FAILED,
+  POOL_CHANGED,
   contractsLead,
   contractTip,
   EARLY_LEAD,
@@ -58,14 +59,18 @@ export function ContractsTab({
   filterNote: string;
 }) {
   const contractsQ = useWorkPricesContracts(familyId, params);
-  usePoolGuard(guard, contractsQ);
+  const { stale } = usePoolGuard(guard, contractsQ);
   const data = contractsQ.data;
   return (
     <div data-testid="contracts-tab">
       <div className="px-6 pt-[18px] pb-1 text-[13px] text-fg-secondary" data-testid="contracts-lead">
         {contractsLead(notNet, adjusted, filterNote)}
       </div>
-      {data === undefined ? (
+      {stale ? (
+        <p role="alert" className="px-6 py-4 text-[13px] text-fg-secondary">
+          {POOL_CHANGED}
+        </p>
+      ) : data === undefined ? (
         contractsQ.isError ? (
           <p role="alert" className="px-6 py-4 text-[13px] text-fg-secondary">
             {apiErrorDetail(contractsQ.error) ?? CONTRACTS_LOAD_FAILED}

@@ -211,6 +211,8 @@ export const CTX_HEAD_NAME = "Как названо в смете · разде�
 export const CTX_HEAD_CONTRACT = "Договор";
 export const CTX_HEAD_LINES = "Строк";
 export const CTX_NO_SECTION = "раздел не указан";
+/** Версии частей карточки расходятся и после двух пересогласований (спека §8.3). */
+export const POOL_CHANGED = "Данные раздела изменились во время загрузки — обновите страницу.";
 export const CTX_LOAD_FAILED = "Контексты не загрузились.";
 export const LINES_LOAD_FAILED = "Строки не загрузились.";
 export function farNote(times: string, above: boolean): string {
