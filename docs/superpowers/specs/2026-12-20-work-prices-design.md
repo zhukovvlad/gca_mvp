@@ -358,6 +358,26 @@ devlog; если оно мешает — пункт в `docs/TECH_DEBT.md`.
   дизайн §7 п. 5).
 - `sort=spread`: по наибольшему `q3/q1` среди видов с `usual`; семьи без `usual` — в конце.
 
+Формы ответа, уточнённые реализацией (задача 6):
+
+- Шапка каждого ответа: `pool_version`, `caption` = `{vat, inflation}`, `inflation` — план
+  приведения или `null`, а также `target_month`, `single_rate`, `rate_options`.
+- Вид договора в ответах — номер или строка `"none"` (как в параметре `work_types`); месяц и
+  границы периода — `YYYY-MM`; `period` в строке семьи и в `filters` — `{from, to}`.
+- `GET /families`: `units[]` — `{key, unit_id, title, families}`, где `key` — номер единицы
+  строкой, символ основной единицы без записи в справочнике или `other`; `categories[]` —
+  `{category_id, title, families}`; `dots` строки семьи — список `{work_type_id, ratios}` (ключ
+  `none` словарём JSON не выразить).
+- `GET /families/{family_id}`: `contract_refs` — карта «id договора строкой → `{id, number,
+  object_id, object_title, contractor_id, contractor_title, month, work_type_id,
+  work_type_title}`» для облака и цен договоров. В `contexts[].contracts[]`, `lines[]`,
+  `contracts[]` и `early[]` договор лежит вложенным `contract` с теми же полями.
+- Ошибки параметров: `values` не по форме — 422 `values_invalid`; `unit_id` не число и не `other`
+  — 422 `unit_id_invalid`; неверные `target_month`, `period_from`, `period_to`, `vat_mode` — 400
+  текстом (как у сравнения); `zone` и `sort` вне набора — 422 проверки FastAPI.
+- Отказ приведения (§9 п. 5): 422 `amendment_date_missing` того же вида, что у сравнения — номер
+  договора в тексте `message`, в контексте `estimate_ids`.
+
 ## 7. Правка состава
 
 ### 7.1. Перенос и исключение — существующий `POST /api/v1/semantic/contexts/{id}/family`
