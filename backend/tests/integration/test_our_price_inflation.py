@@ -521,6 +521,13 @@ class TestBuildInflationPlan:
         assert (exc.status_code, exc.code, exc.context) == (422, CODE_TARGET_MISSING, {})
         assert exc.detail == TARGET_MISSING_TEXT
 
+    def test_missing_target_outranks_undated_amendment_as_in_the_reading_function(self):
+        # `plan_history_inflation` отказывает «нет цели» до чтения смет; чистая часть — тот же порядок.
+        exc = _refusal(
+            lambda: build_inflation_plan(_series_data(), [_dating(7, amendment_no=1)], series_id=1, target_month=None)
+        )
+        assert exc.code == CODE_TARGET_MISSING
+
     def test_undated_amendment_refuses_listing_estimate_ids(self):
         exc = _refusal(
             lambda: build_inflation_plan(

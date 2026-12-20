@@ -50,7 +50,8 @@
 
 ### 1.1. `HistoryContract` и `load_history`
 
-- `HistoryContract` (`services/price_basis.py`) получает поле `work_type_id: int | None` и
+- `HistoryContract` (`services/price_basis.py`) получает поля `object_id: int | None` (число объектов
+  считается по нему, не по названию — план, редакция 2), `work_type_id: int | None` и
   `work_type_title: str | None` (с умолчанием `None`, чтобы существующие конструкторы в тестах не
   менялись). `load_history` (`crud/our_price_load.py`, запрос договоров) выбирает
   `Contract.work_type_id` и через OUTER JOIN `WorkType.title`. Подпись `load_history` не меняется;
@@ -238,7 +239,7 @@ devlog; если оно мешает — пункт в `docs/TECH_DEBT.md`.
   выборки.
 - План считается из данных пула (§3.1 п. 5) чистой функцией: из `plan_history_inflation`
   (`crud/our_price_inflation.py`) выносится `build_inflation_plan(series: SeriesData, dating:
-  Sequence[EstimateDating], *, target_month) -> InflationPlan` — отказы, тексты и коэффициенты те же;
+  Sequence[EstimateDating], *, series_id, target_month) -> InflationPlan` — отказы, тексты и коэффициенты те же;
   `plan_history_inflation` = два своих чтения + эта функция (поведение прежнее, существующие тесты
   не меняются).
 - Цена строки для показа: `shown = nominal_net × factor(смета) × vat_factor`, где `vat_factor` =
