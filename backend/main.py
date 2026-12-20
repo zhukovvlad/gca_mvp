@@ -37,6 +37,7 @@ from routers import settings as settings_router
 from routers import suspicious_lines as suspicious_lines_router
 from routers import tenders as tenders_router
 from routers import units
+from routers import work_prices as work_prices_router
 from services.maintenance import run_startup_maintenance
 from services.semantic_client import ModelClient, OpenRouterClient
 from services.semantic_runner import SemanticRunner
@@ -261,6 +262,8 @@ app.include_router(not_analog_router.router, dependencies=_auth_dep)
 # Подозрительные строки договоров (спека 2026-11-24): список и счётчики — только admin.
 app.include_router(suspicious_lines_router.router, dependencies=_auth_dep)
 app.include_router(suspicious_lines_router.decisions_router, dependencies=_auth_dep)
+# «Цены работ» (спека 2026-12-20): чтение любому вошедшему; ответы строятся из пула в памяти.
+app.include_router(work_prices_router.router, dependencies=_auth_dep)
 
 
 @app.get("/api/health")

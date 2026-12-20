@@ -852,6 +852,13 @@ def variant_contexts(
     pool: WorkPricesPool, family_id: int, variant_id: int, selection: Selection, display: Display
 ) -> list[ContextRow]:
     """Контексты варианта: по договорам цена в контексте, число строк и `ratio` (спека §4.4)."""
+    return variant_contexts_with_display(pool, family_id, variant_id, selection, display)[0]
+
+
+def variant_contexts_with_display(
+    pool: WorkPricesPool, family_id: int, variant_id: int, selection: Selection, display: Display
+) -> tuple[list[ContextRow], ResolvedDisplay]:
+    """То же и показ, применённый к выборке: ответу маршрута нужны подпись, ставка и план приведения."""
     _family(pool, family_id)
     info = pool.variants.get(variant_id)
     if info is None or info.family_id != family_id:
@@ -886,13 +893,20 @@ def variant_contexts(
                 contracts=tuple(sorted(contracts, key=lambda c: (c.price, c.contract_id))),
             )
         )
-    return sorted(rows, key=lambda row: (row.title, row.context_id))
+    return sorted(rows, key=lambda row: (row.title, row.context_id)), view.display
 
 
 def context_lines(
     pool: WorkPricesPool, family_id: int, context_id: int, selection: Selection, display: Display
 ) -> list[LineRow]:
     """Строки сметы контекста от дешёвой к дорогой (спека §6)."""
+    return context_lines_with_display(pool, family_id, context_id, selection, display)[0]
+
+
+def context_lines_with_display(
+    pool: WorkPricesPool, family_id: int, context_id: int, selection: Selection, display: Display
+) -> tuple[list[LineRow], ResolvedDisplay]:
+    """То же и показ, применённый к выборке (см. `variant_contexts_with_display`)."""
     _family(pool, family_id)
     context = pool.contexts.get(context_id)
     if context is None or context.family_id != family_id:
@@ -912,7 +926,22 @@ def context_lines(
         for item in view.priced
         if item.line.context_id == context_id
     ]
-    return sorted(rows, key=lambda row: (row.price, row.position_item_id))
+    return sorted(rows, key=lambda row: (row.price, row.position_item_id)), view.display
+
+
+def effective_query(
+    pool: WorkPricesPool, family_id: int, work_types: frozenset[WorkTypeKey] | None, q: tuple[str, ...] | None
+) -> tuple[str, ...] | None:
+    """`q` для карточки семьи и её частей: только если семью нашла строка (`match.kind == "line"`).
+
+    Семья, найденная лишь по названию, открывается обычной выборкой (спека §4.6): `q` отбросил бы
+    все её строки. Правило то же, что у `family_list`: строки семьи под отбором видов списка.
+    """
+    if not q:
+        return None
+    matcher = _Matcher(q)
+    lines = _select(pool, _family_lines(pool, family_id), Selection(work_types=work_types))
+    return q if any(matcher.line(line) for line in lines) else None
 
 
 def family_contracts(pool: WorkPricesPool, family_id: int, selection: Selection, display: Display) -> ContractsResult:
