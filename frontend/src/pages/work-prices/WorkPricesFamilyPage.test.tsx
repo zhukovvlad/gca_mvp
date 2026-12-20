@@ -11,6 +11,7 @@ import {
   sampleWorkPriceContexts,
   sampleWorkPriceContractsTab,
   sampleWorkPriceLines,
+  sampleWorkPriceVariants,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
@@ -412,6 +413,58 @@ describe("«Цены работ»: карточка семьи", () => {
     });
   });
 
+  describe("фасеты: порядок и свёртка длинного списка", () => {
+    function facetCard(count: number) {
+      // B100 — меньше всех строк, но первым по алфавиту; порядок должен идти по числу строк.
+      const values = Array.from({ length: count }, (_, i) => ({
+        key: String(900 + i),
+        value_id: 900 + i,
+        text: i === count - 1 ? "B100" : `B${20 + i}`,
+        lines: 1000 - i * 10,
+      }));
+      replyCard({
+        filters: {
+          ...sampleWorkPriceCard.filters,
+          facets: [
+            {
+              parameter_id: 12,
+              name: "Класс бетона",
+              values: [...values, { key: "none", value_id: null, text: null, lines: 7 }],
+            },
+          ],
+        },
+      });
+    }
+
+    it("значения идут по убыванию числа строк, а не по алфавиту; «не уточнено» последним", async () => {
+      facetCard(3);
+      renderCard();
+      await loaded();
+      const row = screen.getByTestId("facet-row");
+      const names = within(row)
+        .getAllByRole("button")
+        .map((b) => b.textContent?.replace(/\s+/g, " ").trim());
+      expect(names).toEqual(["все", "B20 1 000", "B21 990", "B100 980", "не уточнено 7"]);
+    });
+
+    it("длинный список показывает первые 14 значений и «ещё N»; выбранное из свёрнутой части видно всегда", async () => {
+      facetCard(17);
+      renderCard("?values=12:916");
+      await loaded();
+      const row = screen.getByTestId("facet-row");
+      // 14 первых + выбранное 917-е значение (B100, индекс 16 → ключ 916) из свёрнутой части.
+      expect(within(row).getAllByRole("button", { name: /^B/ })).toHaveLength(15);
+      expect(within(row).getByRole("button", { name: /^B100/ })).toHaveAttribute("aria-pressed", "true");
+      expect(within(row).queryByRole("button", { name: /^B34/ })).not.toBeInTheDocument();
+      const more = within(row).getByTestId("facet-more");
+      expect(more).toHaveTextContent("ещё 2");
+      await userEvent.click(more);
+      expect(within(row).getAllByRole("button", { name: /^B/ })).toHaveLength(17);
+      await userEvent.click(within(row).getByTestId("facet-more"));
+      expect(within(row).getAllByRole("button", { name: /^B/ })).toHaveLength(15);
+    });
+  });
+
   describe("варианты", () => {
     it("варианты с одним договором свёрнуты строкой «Ещё N вариантов…», по нажатию показываются и сворачиваются обратно", async () => {
       renderCard();
@@ -430,6 +483,42 @@ describe("«Цены работ»: карточка семьи", () => {
       expect(screen.queryByTestId("singles-more")).not.toBeInTheDocument();
       await userEvent.click(screen.getByTestId("singles-less"));
       expect(screen.getAllByTestId("variant-row")).toHaveLength(3);
+    });
+
+    it("в группе «не уточнено» варианты с одним договором тоже свёрнуты своей строкой и раскрываются отдельно", async () => {
+      const base = sampleWorkPriceVariants.find((v) => v.variant_id === 805)!;
+      const single = (id: number) => ({
+        ...base,
+        variant_id: id,
+        contracts: 1,
+        lines: 1,
+        single_contract: true,
+        types: [{ ...base.types[0], contract_prices: base.types[0].contract_prices.slice(0, 1) }],
+      });
+      replyCard({ variants: [...sampleWorkPriceVariants, single(806), single(807), single(808)] });
+      renderCard();
+      await loaded();
+      const ids = () => screen.getAllByTestId("variant-row").map((r) => r.getAttribute("data-variant"));
+      expect(ids()).toEqual(["801", "802", "805"]);
+      const more = screen.getByTestId("unspecified-singles-more");
+      expect(more).toHaveTextContent("Ещё 3 варианта…");
+      // Свёртка основной группы не затронута.
+      expect(screen.getByTestId("singles-more")).toHaveTextContent("Ещё 2 варианта…");
+      await userEvent.click(more);
+      expect(ids()).toEqual(["801", "802", "805", "806", "807", "808"]);
+      expect(screen.queryByTestId("unspecified-singles-more")).not.toBeInTheDocument();
+      expect(screen.getByTestId("singles-more")).toBeInTheDocument();
+      await userEvent.click(screen.getByTestId("unspecified-singles-less"));
+      expect(ids()).toEqual(["801", "802", "805"]);
+    });
+
+    it("шапка шкалы подписывает несколько рисок общей оси, в строках — линии сетки на тех же отметках", async () => {
+      renderCard();
+      await loaded();
+      const head = screen.getAllByText(/тыс$|^\d/, { selector: "span.absolute" });
+      expect(head.length).toBeGreaterThanOrEqual(3);
+      const lines = within(variantRow(801)).getByTestId("mini-axis").querySelectorAll("i");
+      expect(lines.length).toBe(head.length);
     });
 
     it("варианты с неуточнёнными параметрами — отдельной группой ниже", async () => {

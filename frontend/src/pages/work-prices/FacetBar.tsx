@@ -1,10 +1,12 @@
+import { useState } from "react";
+
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { WorkPriceFacet, WorkPriceFacetValue } from "@/types/domain";
 
 import { facetToken, nameOf, parseFacetSelection, valueText } from "./facetModel";
 import { count } from "./workPriceFormat";
-import { FACET_ALL, FACET_CONFLICT, FACET_CONFLICT_HINT, FACET_NONE } from "./workPricesCopy";
+import { FACET_ALL, FACET_LESS, FACET_CONFLICT, FACET_CONFLICT_HINT, FACET_NONE } from "./workPricesCopy";
 
 /** Чип фасета по макету `.chip`: рамка, круглый, нажатый — цвет основного действия. */
 const CHIP =
@@ -20,8 +22,11 @@ function formatSelection(selection: Map<number, Set<string>>, order: number[]): 
 
 const NUMERIC = /^[\d.,]+$/;
 
+/** Значения по макету: по убыванию числа строк, а если все числа — по возрастанию числа; «не уточнено» выводится отдельно. */
 function ordered(values: WorkPriceFacetValue[]): WorkPriceFacetValue[] {
-  const known = values.filter((v) => v.key !== "none" && v.key !== "conflict");
+  const known = values
+    .filter((v) => v.key !== "none" && v.key !== "conflict")
+    .sort((a, b) => b.lines - a.lines || (a.text ?? "").localeCompare(b.text ?? "", "ru", { numeric: true }));
   if (known.length > 0 && known.every((v) => v.text !== null && NUMERIC.test(v.text))) {
     known.sort((a, b) => parseFloat((a.text as string).replace(",", ".")) - parseFloat((b.text as string).replace(",", ".")));
   }
@@ -44,6 +49,7 @@ export function FacetBar({
   values: string | null;
   onChange: (values: string | null) => void;
 }) {
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
   const selection = parseFacetSelection(values);
   const order = facets.map((f) => f.parameter_id);
   const rows = facets.filter((f) => f.values.length > 0);
@@ -69,7 +75,15 @@ export function FacetBar({
       {rows.map((facet) => {
         const chosen = selection.get(facet.parameter_id) ?? new Set<string>();
         const known = ordered(facet.values);
-        const shown = known.slice(0, MAX_SHOWN);
+        const open = expanded.has(facet.parameter_id);
+        // Выбранное значение из свёрнутой части видно всегда.
+        const shown = open
+          ? known
+          : known.filter((v, i) => {
+              const token = facetToken(facet.parameter_id, v);
+              return i < MAX_SHOWN || (token !== null && chosen.has(token));
+            });
+        const hidden = known.length - shown.length;
         const none = facet.values.find((v) => v.key === "none");
         const conflict = facet.values.find((v) => v.key === "conflict");
         return (
@@ -108,7 +122,25 @@ export function FacetBar({
                 </Button>
               );
             })}
-            {known.length > shown.length && <span className="text-fg-tertiary">ещё {known.length - shown.length}</span>}
+            {(hidden > 0 || (open && known.length > MAX_SHOWN)) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                aria-expanded={open}
+                data-testid="facet-more"
+                className="h-[26px] px-1.5 text-xs font-normal text-fg-tertiary hover:bg-transparent hover:text-fg"
+                onClick={() =>
+                  setExpanded((prev) => {
+                    const next = new Set(prev);
+                    if (!next.delete(facet.parameter_id)) next.add(facet.parameter_id);
+                    return next;
+                  })
+                }
+              >
+                {open ? FACET_LESS : `ещё ${hidden}`}
+              </Button>
+            )}
             {none !== undefined && (
               <Button
                 type="button"

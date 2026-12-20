@@ -45,6 +45,44 @@ function useScrollToContext(target: { contextId: number; n: number } | null) {
   }, [target]);
 }
 
+const FOLD_BUTTON =
+  "h-auto w-full justify-start rounded-none border-0 border-b border-border-subtle bg-surface-sunken py-3 pr-6 pl-[46px] text-left text-[13px] font-normal text-fg-secondary hover:bg-surface-sunken hover:text-fg";
+
+/** Строка «Ещё N вариантов — у каждого один договор» и обратная «Свернуть»; своя у основной группы и у неуточнённой. */
+function SinglesFold({
+  idPrefix,
+  hidden,
+  expanded,
+  canCollapse,
+  onChange,
+}: {
+  idPrefix: string;
+  hidden: number;
+  expanded: boolean;
+  canCollapse: boolean;
+  onChange: (expanded: boolean) => void;
+}) {
+  const more = singlesMore(hidden);
+  return (
+    <>
+      {hidden > 0 && (
+        <Button type="button" variant="ghost" data-testid={`${idPrefix}-more`} onClick={() => onChange(true)} className={FOLD_BUTTON}>
+          <span>
+            {more.before}
+            <b className="font-medium text-fg">{more.bold}</b>
+            {more.after}
+          </span>
+        </Button>
+      )}
+      {expanded && canCollapse && (
+        <Button type="button" variant="ghost" data-testid={`${idPrefix}-less`} onClick={() => onChange(false)} className={FOLD_BUTTON}>
+          {SINGLES_COLLAPSE}
+        </Button>
+      )}
+    </>
+  );
+}
+
 /**
  * Вкладка «Состав семьи» (дизайн §6.4): фасеты по главным параметрам, варианты с мини-шкалой и ценой, три
  * ступени раскрытия — вариант, контексты, строки смет. Варианты с одним договором свёрнуты строкой «Ещё N
@@ -79,6 +117,7 @@ export function CompositionTab({
   reveal: { contextId: number; n: number } | null;
 }) {
   const [showSingles, setShowSingles] = useState(false);
+  const [showUnspecSingles, setShowUnspecSingles] = useState(false);
   const { variants: openVariants, vanishVariant } = expansion;
   const unit = card.family.unit;
 
@@ -102,7 +141,10 @@ export function CompositionTab({
   );
   const regular = showSingles ? regularAll : regularAll.filter((v) => !v.single_contract || openVariants.has(v.variant_id));
   const hiddenSingles = regularAll.length - regular.length;
-  const more = singlesMore(hiddenSingles);
+  const unspecifiedShown = showUnspecSingles
+    ? unspecified
+    : unspecified.filter((v) => !v.single_contract || openVariants.has(v.variant_id));
+  const hiddenUnspecified = unspecified.length - unspecifiedShown.length;
 
   const renderVariant = (variant: WorkPriceFamilyResponse["variants"][number]) => {
     const open = openVariants.has(variant.variant_id);
@@ -147,32 +189,13 @@ export function CompositionTab({
         <>
           <ScaleHead axis={axis} unit={unit} left={SCALE_HEAD_VARIANT} basis={SCALE_HEAD_BASIS} />
           {regular.map(renderVariant)}
-          {hiddenSingles > 0 && (
-            <Button
-              type="button"
-              variant="ghost"
-              data-testid="singles-more"
-              onClick={() => setShowSingles(true)}
-              className="h-auto w-full justify-start rounded-none border-0 border-b border-border-subtle bg-surface-sunken py-3 pr-6 pl-[46px] text-left text-[13px] font-normal text-fg-secondary hover:bg-surface-sunken hover:text-fg"
-            >
-              <span>
-                {more.before}
-                <b className="font-medium text-fg">{more.bold}</b>
-                {more.after}
-              </span>
-            </Button>
-          )}
-          {showSingles && regularAll.some((v) => v.single_contract) && (
-            <Button
-              type="button"
-              variant="ghost"
-              data-testid="singles-less"
-              onClick={() => setShowSingles(false)}
-              className="h-auto w-full justify-start rounded-none border-0 border-b border-border-subtle bg-surface-sunken py-3 pr-6 pl-[46px] text-left text-[13px] font-normal text-fg-secondary hover:bg-surface-sunken hover:text-fg"
-            >
-              {SINGLES_COLLAPSE}
-            </Button>
-          )}
+          <SinglesFold
+            idPrefix="singles"
+            hidden={hiddenSingles}
+            expanded={showSingles}
+            canCollapse={regularAll.some((v) => v.single_contract)}
+            onChange={setShowSingles}
+          />
           {unspecified.length > 0 && (
             <>
               <div
@@ -181,7 +204,14 @@ export function CompositionTab({
               >
                 {GROUP_UNSPECIFIED}
               </div>
-              {unspecified.map(renderVariant)}
+              {unspecifiedShown.map(renderVariant)}
+              <SinglesFold
+                idPrefix="unspecified-singles"
+                hidden={hiddenUnspecified}
+                expanded={showUnspecSingles}
+                canCollapse={unspecified.some((v) => v.single_contract)}
+                onChange={setShowUnspecSingles}
+              />
             </>
           )}
         </>

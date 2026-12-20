@@ -195,6 +195,7 @@ export const VARIANT_UNSPECIFIED = "Главные параметры не ут�
 export const GROUP_UNSPECIFIED = "Главные параметры не уточнены: эти строки не совпадают ни с одним значением выше";
 export const VARIANT_RANGE_HINT = "Все строки: от самой дешёвой до самой дорогой";
 export const SPREAD_BIG_SHORT = "разброс большой";
+export const FACET_LESS = "свернуть";
 export const SINGLES_COLLAPSE = "Свернуть варианты с одним договором";
 export function singlesMore(n: number): { before: string; bold: string; after: string } {
   return {

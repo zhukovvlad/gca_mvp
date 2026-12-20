@@ -166,6 +166,18 @@ export function logTicks(range: LogRange): number[] {
     }
     if (ticks.length <= 8) break;
   }
+  if (ticks.length < 3) {
+    // Узкая ось не вмещает «круглых» рисок: пять равноудалённых по логарифму, округлённых до старшего разряда.
+    const low = Math.log(range.lo);
+    const high = Math.log(range.hi);
+    const spread = new Set<number>();
+    for (let k = 0; k <= 4; k += 1) {
+      const t = Math.exp(low + (high - low) * (0.1 + 0.2 * k));
+      const magnitude = 10 ** Math.floor(Math.log10(t));
+      spread.add(Math.round(t / magnitude) * magnitude);
+    }
+    return [...spread];
+  }
   return ticks;
 }
 

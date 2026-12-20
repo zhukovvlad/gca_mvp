@@ -68,7 +68,8 @@ const TAB_TRIGGER = cn(
   "relative h-auto min-w-[220px] flex-none flex-col items-start gap-0.5 rounded-t-xl rounded-b-none border border-b-0 border-border-default px-5 py-3 text-left",
   "bg-[var(--tab-idle)] text-fg-secondary hover:bg-[var(--tab-hover)] hover:text-fg",
   "data-active:-mb-px data-active:bg-surface data-active:pt-[15px] data-active:pb-[13px] data-active:text-fg",
-  "data-active:shadow-[inset_0_3px_0_var(--work-type-1)] dark:data-active:border-border-default dark:data-active:bg-surface"
+  "group-data-[variant=default]/tabs-list:data-active:shadow-[inset_0_3px_0_var(--work-type-1)] dark:data-active:border-border-default dark:data-active:bg-surface",
+  "after:hidden"
 );
 
 function TabLabel({ title, note }: { title: string; note: string }) {
@@ -250,9 +251,8 @@ export default function WorkPricesFamilyPage() {
             >
               <div className="relative z-[1] flex items-end gap-1.5">
                 <TabsList
-                  variant="line"
                   aria-label={TABS_LABEL}
-                  className="h-auto items-end gap-1.5 rounded-none p-0"
+                  className="h-auto items-end gap-1.5 rounded-none bg-transparent p-0 group-data-horizontal/tabs:h-auto"
                 >
                   <TabsTrigger value={TAB_COMPOSITION_KEY} className={cn("group/tabs-trigger", TAB_TRIGGER)}>
                     <TabLabel title={TAB_COMPOSITION} note={variantsAndContexts(data.variants.length, contextCount)} />
