@@ -1323,8 +1323,8 @@ function renderDialog() {
   const { card, lines } = buildCard(S.fam);
   const title = ctxTitle(card, d.id, lines);
   const q = (d.q || "").trim().toLowerCase();
-  const fams = D.families.filter(f => f.id !== S.fam && (!q || f.title.toLowerCase().includes(q))).slice(0, 8);
   const unit = card.unit;
+  const fams = D.families.filter(f => f.id !== S.fam && f.unit === unit && (!q || f.title.toLowerCase().includes(q))).slice(0, 8);   /* назначить можно только действующую семью той же единицы (unit_mismatch) */
   const creating = d.mode === "create";
   if (d.mode === "exclude") return `<div class="scrim" data-close>
     <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlgT" data-stop>
@@ -1342,14 +1342,14 @@ function renderDialog() {
       <div class="body">
         ${creating ? `
           <label class="field">Название семьи<input id="newName" value="${esc(d.name || "")}" placeholder="Например: Светопрозрачные перегородки"></label>
-          <label class="field">Единица<select><option>${esc(unit)}</option><option>м</option><option>шт</option><option>м³</option></select></label>
+          <label class="field">Единица<input value="${esc(unit)}" readonly aria-readonly="true" title="Единица новой семьи — единица контекста"></label>
           <label class="field">Категория<select><option>Работа</option><option>Затраты и услуги</option><option>Инженерная система</option></select></label>
           <label class="field">Определение<textarea rows="2" placeholder="Что входит в семью и чем она отличается от соседних"></textarea></label>
-          <div class="hint">Семья создаётся и сразу становится действующей — одной операцией с переносом: если что-то не получится, не останется ни семьи, ни переноса. Схему параметров предложит каталог, когда в семье наберутся строки; до тех пор у перенесённого контекста не будет варианта. Отменить перенос нельзя — только новым переносом.</div>
+          <div class="hint">Семья создаётся и сразу становится действующей — одной операцией с переносом: если что-то не получится, не останется ни семьи, ни переноса. У контекста есть вариант, поэтому перенос ждёт: каталог построит схему новой семьи и разберёт значения, до тех пор строки считаются здесь. Пока перенос ждёт, его можно отменить; семья при этом останется.</div>
         ` : `
           <label class="search" style="max-width:none">${I.search}<input id="dq" type="search" placeholder="Название семьи" value="${esc(d.q || "")}" autocomplete="off"></label>
           <div class="list" role="listbox">
-            ${fams.map(f => `<div class="opt" role="option" data-pick="${f.id}" aria-selected="${d.pick === f.id}"><span>${esc(f.title)}</span>${f.unit !== unit ? `<span class="warn">${esc(f.unit)} — другая единица</span>` : `<span class="u">${esc(f.unit)} · ${nDog(f.contracts)}</span>`}</div>`).join("")}
+            ${fams.map(f => `<div class="opt" role="option" data-pick="${f.id}" aria-selected="${d.pick === f.id}"><span>${esc(f.title)}</span>${f.unit !== unit ? `<span class="u">${esc(f.unit)}</span>` : `<span class="u">${esc(f.unit)} · ${nDog(f.contracts)}</span>`}</div>`).join("")}
             <div class="opt create" data-act="create" data-id="${esc(d.id)}">+ Создать семью${d.q ? ` «${esc(d.q)}»` : ""}</div>
           </div>
           <div class="hint">У контекста есть вариант, поэтому перенос сначала ждёт разбора значений по схеме новой семьи — так же, как на экране «Семьи и контексты». Назначение ручное: автоматика его не перебьёт.</div>
@@ -1447,7 +1447,7 @@ document.addEventListener("click", e => {
   if (t.closest("[data-confirm]")) {
     const d = S.dialog;
     if (d.mode === "exclude") { S.changes[d.id] = { kind: "excluded" }; toast("Контекст исключён из семьи: его строки ушли в «Без семьи»."); }
-    else if (d.mode === "create") { S.changes[d.id] = { kind: "moved", to: document.getElementById("newName").value || d.name, created: true, pending: false }; toast("Семья создана, контекст перенесён в неё."); }
+    else if (d.mode === "create") { { const nm = document.getElementById("newName").value || d.name; S.changes[d.id] = { kind: "moved", to: nm, created: true, pending: true }; toast(`Семья «${nm}» создана, перенос в неё поставлен: ждёт схемы и разбора значений. До разбора его можно отменить.`, String(d.id)); } }
     else { const f = D.families.find(x => x.id === d.pick); S.changes[d.id] = { kind: "moved", to: f.title, pending: true }; toast(`Перенос в «${f.title}» поставлен: ждёт разбора значений. До разбора его можно отменить.`, String(d.id)); }
     S.dialog = null; return render();
   }
