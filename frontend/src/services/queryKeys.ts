@@ -15,6 +15,7 @@ import type {
   SectionChainsParams,
   SuggestionsParams,
   WorkFamilyStatus,
+  WorkPricesListParams,
 } from "@/types/domain";
 
 /**
@@ -396,5 +397,11 @@ export const qk = {
     /** Очередь «Можно отпустить»: префикс и ключ страницы. */
     releasableAll: ["semantic-queue", "releasable"] as const,
     releasable: (page: number) => ["semantic-queue", "releasable", page] as const,
+  },
+
+  /** «Цены работ»: правка состава инвалидирует `all` — и список, и карточки сразу. */
+  workPrices: {
+    all: ["work-prices"] as const,
+    list: (params: WorkPricesListParams) => ["work-prices", "list", params] as const,
   },
 };

@@ -5195,3 +5195,131 @@ export interface ReturnTo {
   offer_id: number;
   kp_line_id: number;
 }
+
+// ---------------------------------------------------------------------------
+//  «Цены работ» (спека work-prices §6; формы — по backend/routers/work_prices.py)
+// ---------------------------------------------------------------------------
+
+/** Вид договора в ответах «Цен работ»: номер вида или `"none"` («вид не указан»). */
+export type WorkPriceTypeKey = number | "none";
+
+/** Месяц `YYYY-MM`. */
+export type WorkPriceMonth = string;
+
+/** Показ цен и приведение, которыми посчитан ответ (шапка каждого ответа раздела). */
+export interface WorkPricesEnvelope {
+  /** Метка версии пула данных; карточка по ней узнаёт, что данные сменились. */
+  pool_version: string;
+  /** Подписи цен целиком с сервера; `inflation` — `null`, когда приведения нет. */
+  caption: { vat: string; inflation: string | null };
+  /** План приведения (как у «Против нашей цены») или `null`. */
+  inflation: {
+    series_id: number;
+    series_name: string;
+    series_note: string | null;
+    series_updated_at: string | null;
+    target_month: string;
+    has_forecast: boolean;
+    used_years: { year: number; is_forecast: boolean }[];
+    sentence: string;
+  } | null;
+  /** Месяц приведения ответа (`YYYY-MM`); `null` — без приведения. */
+  target_month: WorkPriceMonth | null;
+  /** Единая ставка ответа: заданная или выбранная сервером (самая частая у договоров выборки). */
+  single_rate: Decimal | null;
+  /** Ставки договоров выборки, из которых выбирается единая. */
+  rate_options: Decimal[];
+}
+
+export interface WorkPriceDominant {
+  contractor_id: number;
+  contractor_title: string;
+  contracts: number;
+}
+
+export interface WorkPriceContractPrice {
+  contract_id: number;
+  lines: number;
+  price: Decimal;
+  low: Decimal;
+  high: Decimal;
+}
+
+/** Блок одного вида договора. `usual`/`q1`/`q3` — `null` при договорах меньше трёх. */
+export interface WorkPriceTypeStats {
+  work_type_id: WorkPriceTypeKey;
+  title: string;
+  contracts: number;
+  lines: number;
+  objects: number;
+  contractors: number;
+  usual: Decimal | null;
+  q1: Decimal | null;
+  q3: Decimal | null;
+  homogeneous: boolean;
+  low: Decimal;
+  high: Decimal;
+  dominant: WorkPriceDominant | null;
+  contract_prices: WorkPriceContractPrice[];
+}
+
+export interface WorkPriceFamilyRow {
+  family_id: number;
+  title: string;
+  category_id: number | null;
+  unit_id: number | null;
+  types: WorkPriceTypeStats[];
+  contracts: number;
+  lines: number;
+  period: { from: WorkPriceMonth | null; to: WorkPriceMonth | null };
+  /** По видам с обычной ценой: отношения цен договоров к ней (нетто после приведения). */
+  dots: { work_type_id: WorkPriceTypeKey; ratios: Decimal[] }[];
+  /** Наибольший `q3 / q1` среди видов с обычной ценой; `null` — обычной цены нет. */
+  spread: Decimal | null;
+  /** Только при поиске: `line` — совпала строка сметы, `family` — название семьи. */
+  match: { kind: "line" | "family"; title: string } | null;
+}
+
+export interface WorkPricesSummary {
+  families_total: number;
+  families_with_usual: number;
+  lines_total: number;
+  lines_under_usual: number;
+  contracts_by_type: { work_type_id: WorkPriceTypeKey; title: string; contracts: number }[];
+  dominant: WorkPriceDominant | null;
+}
+
+export interface WorkPricesUnitOption {
+  /** Номер единицы строкой, символ основной единицы без записи в справочнике или `other`. */
+  key: string;
+  /** Номер единицы для запроса; `null` у `other` и у основной единицы без записи в справочнике. */
+  unit_id: number | null;
+  title: string;
+  families: number;
+}
+
+export interface WorkPricesCategoryOption {
+  category_id: number | null;
+  title: string;
+  families: number;
+}
+
+export interface WorkPricesListResponse extends WorkPricesEnvelope {
+  summary: WorkPricesSummary;
+  units: WorkPricesUnitOption[];
+  categories: WorkPricesCategoryOption[];
+  families: WorkPriceFamilyRow[];
+}
+
+/** Параметры запроса списка семей. Единица — номер единицы или `other`, не символ. */
+export interface WorkPricesListParams {
+  q?: string;
+  category_id?: number;
+  unit_id?: string;
+  work_types?: string;
+  sort?: "lines" | "spread";
+  vat_mode?: ComparisonVatMode;
+  single_rate?: string;
+  inflation_series_id?: number;
+  target_month?: string;
+}

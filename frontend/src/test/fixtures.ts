@@ -94,6 +94,9 @@ import type {
   TenderCard,
   TenderRow,
   WorkType,
+  WorkPriceFamilyRow,
+  WorkPriceTypeStats,
+  WorkPricesListResponse,
   ZoneChainInfo,
 } from "@/types/domain";
 import type { Position } from "@/pages/tenders/our-price/ourPriceScreen";
@@ -4665,3 +4668,125 @@ export function waveSummaryFixture(
     }),
   };
 }
+
+
+// ---------------------------------------------------------------------------
+//  «Цены работ»: список семей (выдуманные семьи, подрядчики и цены)
+// ---------------------------------------------------------------------------
+
+function workPriceType(
+  id: number | "none",
+  title: string,
+  contracts: number,
+  usual: string | null,
+  low: string,
+  high: string
+): WorkPriceTypeStats {
+  return {
+    work_type_id: id,
+    title,
+    contracts,
+    lines: contracts * 4,
+    objects: contracts,
+    contractors: Math.max(1, contracts - 1),
+    usual,
+    q1: usual,
+    q3: usual,
+    homogeneous: true,
+    low,
+    high,
+    dominant: null,
+    contract_prices: [],
+  };
+}
+
+/** Строки списка: одна с обычной ценой, одна из двух видов, одна без обычной цены, одна с единственной ценой. */
+export const sampleWorkPriceFamilies: WorkPriceFamilyRow[] = [
+  {
+    family_id: 701,
+    title: "Устройство плит перекрытий монолитных",
+    category_id: 1,
+    unit_id: 3,
+    types: [workPriceType(1, "Генподряд", 5, "9800.00", "8900.00", "11200.00")],
+    contracts: 5,
+    lines: 120,
+    period: { from: "2024-03", to: "2026-09" },
+    dots: [{ work_type_id: 1, ratios: ["0.92", "0.97", "1", "1.04", "2.4"] }],
+    spread: "1.15",
+    match: null,
+  },
+  {
+    family_id: 702,
+    title: "Кладка стен из газобетонных блоков",
+    category_id: 1,
+    unit_id: 5,
+    types: [
+      workPriceType(1, "Генподряд", 4, "1450.50", "1300.00", "1700.00"),
+      workPriceType(2, "Отделка", 2, null, "1210.00", "1390.00"),
+    ],
+    contracts: 6,
+    lines: 54,
+    period: { from: "2025-01", to: "2026-07" },
+    dots: [{ work_type_id: 1, ratios: ["0.9", "1", "1.1", "0.4"] }],
+    spread: "1.31",
+    match: null,
+  },
+  {
+    family_id: 703,
+    title: "Окраска фасадов силикатной краской",
+    category_id: 1,
+    unit_id: 5,
+    types: [workPriceType(1, "Генподряд", 2, null, "640.00", "810.00")],
+    contracts: 2,
+    lines: 9,
+    period: { from: "2026-02", to: "2026-02" },
+    dots: [],
+    spread: null,
+    match: null,
+  },
+  {
+    family_id: 704,
+    title: "Монтаж дымовых клапанов",
+    category_id: 2,
+    unit_id: null,
+    types: [workPriceType("none", "Вид не указан", 1, null, "5200.00", "5200.00")],
+    contracts: 1,
+    lines: 1,
+    period: { from: null, to: null },
+    dots: [],
+    spread: null,
+    match: null,
+  },
+];
+
+export const sampleWorkPricesList: WorkPricesListResponse = {
+  pool_version: "pool-v1",
+  caption: { vat: "Суммы показаны без НДС (нетто).", inflation: null },
+  inflation: null,
+  target_month: null,
+  single_rate: null,
+  rate_options: ["20", "22"],
+  summary: {
+    families_total: 4,
+    families_with_usual: 2,
+    lines_total: 184,
+    lines_under_usual: 174,
+    contracts_by_type: [
+      { work_type_id: 1, title: "Генподряд", contracts: 11 },
+      { work_type_id: 2, title: "Отделка", contracts: 2 },
+      { work_type_id: "none", title: "Вид не указан", contracts: 1 },
+    ],
+    dominant: { contractor_id: 31, contractor_title: "ООО «Северный ряд»", contracts: 8 },
+  },
+  units: [
+    { key: "3", unit_id: 3, title: "м³", families: 1 },
+    { key: "5", unit_id: 5, title: "м²", families: 2 },
+    { key: "шт", unit_id: null, title: "шт", families: 0 },
+    { key: "other", unit_id: null, title: "Другие", families: 1 },
+  ],
+  categories: [
+    { category_id: 1, title: "Работа", families: 3 },
+    { category_id: 2, title: "Затраты и услуги", families: 1 },
+  ],
+  families: sampleWorkPriceFamilies,
+};

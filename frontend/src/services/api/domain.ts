@@ -154,6 +154,8 @@ import type {
   WorkFamily,
   WorkFamilyInput,
   WorkFamilyPatch,
+  WorkPricesListParams,
+  WorkPricesListResponse,
 } from "@/types/domain";
 
 // ---------------------------------------------------------------------------
@@ -1278,4 +1280,11 @@ export const semanticApi = {
 
   resumeWorker: (): Promise<{ claim_paused: boolean }> =>
     api.post<{ claim_paused: boolean }>("/v1/semantic/worker/resume").then((r) => r.data),
+};
+
+/** «Цены работ» (спека work-prices §6): чтение любому вошедшему. */
+export const workPricesApi = {
+  /** Список семей и сводка; ставка и приведение — в параметрах, деньги считает сервер. */
+  list: (params: WorkPricesListParams): Promise<WorkPricesListResponse> =>
+    api.get<WorkPricesListResponse>("/v1/work-prices/families", { params }).then((r) => r.data),
 };

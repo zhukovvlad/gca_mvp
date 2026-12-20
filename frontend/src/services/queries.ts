@@ -18,6 +18,7 @@ import {
   suspiciousApi,
   objectImagesApi,
   tendersApi,
+  workPricesApi,
   workTypesApi,
   type ContractListParams,
 } from "./api/domain";
@@ -38,6 +39,7 @@ import type {
   AcceptTargetDecisionInput,
   ActivateDiscoveryInput,
   AgreedBasis,
+  ComparisonVatMode,
   KpFilePreview,
   LineIds,
   LumpVerdict,
@@ -106,6 +108,8 @@ import type {
   TenderInput,
   WorkFamilyInput,
   WorkFamilyPatch,
+  WorkPricesListParams,
+  WorkPricesListResponse,
   WorkFamilyStatus,
 } from "@/types/domain";
 
@@ -4115,5 +4119,32 @@ export function useDecideReleasable() {
       }
       toastApiError(error);
     },
+  });
+}
+
+// ========== «Цены работ» ==========
+
+/**
+ * Ответ раздела вместе с режимом НДС, которым он запрошен: заглушка прошлого ответа (`placeholderData`) несёт
+ * режим ПРОШЛОГО запроса, и экран называет показанные цифры тем, чем они посчитаны, пока новый ответ идёт
+ * (та же идея, что у `Fetched` экранов тендера). Ставка и приведение читаются из самого ответа.
+ */
+export interface WorkPricesFetched<T> {
+  response: T;
+  vatMode: ComparisonVatMode;
+}
+
+/**
+ * Список семей раздела. Смена фильтра, НДС или месяца держит прежний ответ (`keepPreviousData`):
+ * экран показывает его под `RecalcOverlay`, пока идёт новый. `enabled` — запрос ждёт, например,
+ * список рядов индексов, когда ряд приведения ещё не выбран.
+ */
+export function useWorkPricesList(params: WorkPricesListParams, enabled = true) {
+  return useQuery({
+    queryKey: qk.workPrices.list(params),
+    queryFn: (): Promise<WorkPricesFetched<WorkPricesListResponse>> =>
+      workPricesApi.list(params).then((response) => ({ response, vatMode: params.vat_mode ?? "net" })),
+    placeholderData: keepPreviousData,
+    enabled,
   });
 }

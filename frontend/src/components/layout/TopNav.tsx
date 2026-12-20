@@ -1,12 +1,12 @@
 import { NavLink, useLocation } from "react-router-dom";
 import {
-  Home, Users, LogOut, Search, Bell, FileText, Gavel, ListChecks, BookOpen, Layers, Building2,
+  Home, Users, LogOut, Search, Bell, FileText, Gavel, ListChecks, BookOpen, Layers, Building2, Coins,
   type LucideIcon,
 } from "lucide-react";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import { cn } from "@/lib/utils";
-import { isWidePagePath, WIDE_PAGE_ROUTE } from "@/lib/pageWidth";
+import { isWidePagePath, WIDE_PAGE_ROUTE, WORK_PRICES_ROUTE } from "@/lib/pageWidth";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -24,6 +24,8 @@ const NAV: { to: string; icon: LucideIcon; label: string; end?: boolean; adminOn
   // Объект — начало цепочки «объект → тендер → договор»: пункт виден всем.
   { to: "/objects",     icon: Building2,  label: "Объекты" },
   { to: "/contracts",   icon: FileText,   label: "Договоры" },
+  // Цены работ по истории договоров (спека work-prices §8.1): чтение — и `member`, и `admin`.
+  { to: WORK_PRICES_ROUTE, icon: Coins,    label: "Цены работ" },
   // Тендер предшествует договору в самом домене (спека контура §2.13) —
   // отсюда порядок пункта: сразу после «Договоры», перед «Ручной матчинг».
   { to: "/tenders",     icon: Gavel,      label: "Тендеры" },

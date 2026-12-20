@@ -38,6 +38,7 @@ import {
   sampleTenderBasis,
   sampleTenderCard,
   sampleTenders,
+  sampleWorkPricesList,
   sampleWorkTypes,
   kpFilePreviewFixture,
   kpSentFilesFixture,
@@ -333,6 +334,8 @@ function buildStaleGroups(
  * влияла бы на статус задания в другом.
  */
 interface HandlerState {
+  /** Параметры запросов списка «Цен работ» в порядке прихода. */
+  workPricesRequests: URLSearchParams[];
   /** Последовательность статусов, которую отдаёт поллинг задания. */
   jobStatuses: ImportJobStatus[];
   /** Сколько раз опросили статус — по нему выбирается следующий статус. */
@@ -2165,6 +2168,7 @@ async function kpDecision({ request }: { request: Request }): Promise<Response> 
 }
 
 export const handlerState: HandlerState = {
+  workPricesRequests: [],
   jobStatuses: ["done"],
   jobPolls: 0,
   uploadOutcome: "created",
@@ -2897,6 +2901,7 @@ function removeSuggestionRows(shouldRemove: (suggestionId: number) => boolean) {
 }
 
 export function resetHandlerState() {
+  handlerState.workPricesRequests = [];
   resetObjectFirstState();
   handlerState.jobStatuses = ["done"];
   handlerState.jobPolls = 0;
@@ -6610,5 +6615,28 @@ export const handlers = [
     handlerState.resumeWorkerCalls += 1;
     handlerState.queueStatus.claim_paused = null;
     return HttpResponse.json({ claim_paused: false });
+  }),
+
+  // --- «Цены работ» (спека work-prices §6): список семей. Отбор — как у сервера по смыслу, не по числам. ---
+  http.get("/api/v1/work-prices/families", ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    handlerState.workPricesRequests.push(params);
+    const q = params.get("q")?.trim().toLowerCase() ?? "";
+    const category = params.get("category_id");
+    const unit = params.get("unit_id");
+    const rows = sampleWorkPricesList.families
+      .filter((row) => category === null || String(row.category_id) === category)
+      .filter((row) =>
+        unit === null ? true : unit === "other" ? row.unit_id === null : String(row.unit_id) === unit
+      )
+      .filter((row) => q === "" || row.title.toLowerCase().includes(q) || row.family_id === 702)
+      .map((row) =>
+        q === ""
+          ? row
+          : row.title.toLowerCase().includes(q)
+            ? { ...row, match: { kind: "family" as const, title: row.title } }
+            : { ...row, match: { kind: "line" as const, title: `Кладка по контуру, ${q} D500` } }
+      );
+    return HttpResponse.json({ ...sampleWorkPricesList, families: rows });
   }),
 ];
