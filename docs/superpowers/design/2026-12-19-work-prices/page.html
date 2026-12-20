@@ -50,6 +50,8 @@
   .btn-primary { background: var(--action-primary); color: var(--action-primary-text); border-color: var(--action-primary); }
   .btn-primary:hover { background: var(--action-primary-hover); }
   .btn-primary:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+  .btn-danger:hover { filter: brightness(.92); }
   .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; }
   .linkbtn { border: 0; background: none; padding: 0; color: var(--accent-primary-text); font-weight: 500; cursor: pointer; font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
   [data-theme="dark"] .linkbtn { color: var(--accent-primary); }
@@ -266,6 +268,9 @@
   table.fam .hit { display: block; margin-top: 2px; font-size: 12px; color: var(--text-secondary); font-weight: 400; }
   mark { background: var(--object-data-soft); color: inherit; padding: 0 1px; border-radius: 2px; }
   .few { color: var(--text-tertiary); font-size: 12px; }
+  .fprice { display: flex; justify-content: flex-end; align-items: center; gap: 6px; line-height: 1.45; white-space: nowrap; }
+  .fprice .swatch { width: 7px; height: 7px; }
+  .fprice .rngv { color: var(--text-secondary); font-size: 12px; }
   .cat { color: var(--text-tertiary); font-size: 12px; }
 
   /* ---------- диалог переноса ---------- */
@@ -504,7 +509,7 @@ const MIN_CONTRACTS = 3, MAX_SPREAD = 2;
 /* ---------- выдуманные договоры вида «Отделка» (только служебное состояние) ---------- */
 const FAKE = {
   d1: { number: "ПД-14/26", object: "Северный квартал, корп. 2", contractor: "ООО «Стенмонтаж»", class: "Жилые - бизнес", period: [2026, 4], type: TYPE_DIRECT, fake: true },
-  d2: { number: "ПД-22/26", object: "Парк Мира, 1 оч.", contractor: "ООО «Кладка-Профи»", class: "Жилые - бизнес", period: [2026, 6], type: TYPE_DIRECT, fake: true },
+  d2: { number: "ПД-22/26", object: "Парковая, 1 оч.", contractor: "ООО «Кладка-Профи»", class: "Жилые - бизнес", period: [2026, 6], type: TYPE_DIRECT, fake: true },
   d3: { number: "ПД-31/26", object: "Лесная, 7", contractor: "ООО «Стенмонтаж»", class: "Жилые - комфорт", period: [2026, 9], type: TYPE_DIRECT, fake: true },
 };
 function contractOf(id) { const c = D.contracts[id] || FAKE[id]; return c; }
@@ -554,13 +559,51 @@ function inflCaption() {
 }
 /* список: обычная цена — медиана медиан договоров; ставка у договора одна, поэтому пересчёт точный */
 let famsKey = null, famsCache = null;
+/* выдуманный сценарий «2 генподряда + 1 отделка»: семья с двумя договорами без карточки */
+function demoMixFamily() {
+  return D.families.find(f => f.contracts === 2 && f.category === "Работа" && !D.cards[f.id]);
+}
+function famsBase() {
+  if (!S.direct) return D.families;
+  const mix = demoMixFamily();
+  return D.families.map(f => {
+    if (f.id === 93) {   /* перегородки: три выдуманных договора отделки из карточки */
+      const fake = buildCard(93).lines.filter(l => FAKE[l.contract]);
+      const g = {}; for (const l of fake) (g[l.contract] = g[l.contract] || []).push(l.net);
+      const add = (o, fn) => ({ ...o, ...Object.fromEntries(Object.entries(g).map(([c, a]) => [c, fn(a)])) });
+      return { ...f, cm: add(f.cm, median), clo: add(f.clo, a => Math.min(...a)), chi: add(f.chi, a => Math.max(...a)), cn: add(f.cn, a => a.length),
+        contract_ids: f.contract_ids.concat(Object.keys(g)), contracts: f.contracts + Object.keys(g).length, lines: f.lines + fake.length };
+    }
+    if (mix && f.id === mix.id) {   /* сценарий из ревью: ни у одного вида нет трёх договоров */
+      const p = median(Object.values(f.cm)) * 1.14;
+      return { ...f, cm: { ...f.cm, d2: p }, clo: { ...f.clo, d2: p * 0.94 }, chi: { ...f.chi, d2: p * 1.07 }, cn: { ...f.cn, d2: 2 },
+        contract_ids: f.contract_ids.concat(["d2"]), contracts: f.contracts + 1, lines: f.lines + 2, demoMix: true };
+    }
+    return f;
+  });
+}
+/* итоги семьи по видам договоров: у каждого вида своя медиана (от трёх договоров), иначе — диапазон всех строк вида */
 function famsView() {
-  const key = [S.vat, S.rate, S.adjust, S.series, S.month].join("|");
+  const key = [S.vat, S.rate, S.adjust, S.series, S.month, S.direct].join("|");
   if (key === famsKey) return famsCache;
-  famsCache = D.families.map(f => {
-    const cm = {};
-    for (const [c, p] of Object.entries(f.cm)) cm[c] = adjPrice(p, D.contracts[c].vat, c);
-    return { ...f, cm, median: f.median == null ? null : median(Object.values(cm)) };
+  famsCache = famsBase().map(f => {
+    const vatOf = c => contractOf(c).vat ?? 22;
+    const cm = {}, lo = {}, hi = {};
+    for (const c of Object.keys(f.cm)) {
+      cm[c] = adjPrice(f.cm[c], vatOf(c), c);
+      lo[c] = adjPrice(f.clo[c], vatOf(c), c);
+      hi[c] = adjPrice(f.chi[c], vatOf(c), c);
+    }
+    const types = [TYPE_GP, TYPE_DIRECT].map(t => {
+      const ids = Object.keys(cm).filter(c => typeOf(c) === t);
+      if (!ids.length) return null;
+      const meds = ids.map(c => cm[c]);
+      return { t, ids, n: ids.length, lines: ids.reduce((s2, c) => s2 + f.cn[c], 0),
+        median: ids.length >= 3 ? median(meds) : null,
+        lo: Math.min(...ids.map(c => lo[c])), hi: Math.max(...ids.map(c => hi[c])) };
+    }).filter(Boolean);
+    const withMed = types.filter(x => x.median != null);
+    return { ...f, cm, types, hasMed: withMed.length > 0, linesMed: withMed.reduce((s2, x) => s2 + x.lines, 0) };
   });
   famsKey = key;
   return famsCache;
@@ -758,14 +801,19 @@ function familyRows() {
   }
   if (words.length) rows.sort((a, b) => b.score - a.score || b.f.lines - a.f.lines);
   else if (S.listSort === "spread") rows.sort((a, b) => spreadOf(b.f) - spreadOf(a.f));
+  if (!words.length) rows.sort((a, b) => (b.f.demoMix ? 1 : 0) - (a.f.demoMix ? 1 : 0));   /* выдуманный сценарий «2 + 1» — наверх, чтобы его было видно */
   return rows;
 }
 const MAIN_UNITS = ["м²", "м³", "шт", "м", "т"];
 function spreadOf(f) {
-  const ps = Object.values(f.cm).sort((a, b) => a - b);
-  if (ps.length < 3) return -1;
-  const [q1, q3] = quartilesIncl(ps);
-  return q3 / q1;
+  let best = -1;
+  for (const x of f.types) {
+    if (x.median == null) continue;
+    const ps = x.ids.map(c => f.cm[c]).sort((a, b) => a - b);
+    const [q1, q3] = quartilesIncl(ps);
+    best = Math.max(best, q3 / q1);
+  }
+  return best;
 }
 function hl(text, q) {
   const words = queryWords().map(stemOf);
@@ -777,29 +825,39 @@ function hl(text, q) {
   return out + (on ? "</mark>" : "");
 }
 function famPeriod(f) {
-  const ps = f.contract_ids.map(id => D.contracts[id] && D.contracts[id].period).filter(Boolean).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const ps = f.contract_ids.map(id => contractOf(id) && contractOf(id).period).filter(Boolean).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   if (!ps.length) return "—";
   const a = ym(ps[0]), b = ym(ps[ps.length - 1]);
   return a === b ? a : a + " – " + b;
 }
 /* разброс семьи: договоры на оси «во сколько раз от медианы», лог, 1/3×…3× */
 function sparkHTML(f) {
-  const ps = Object.entries(f.cm);
-  if (ps.length < 3 || f.median == null) return `<span class="few">мало договоров</span>`;
+  const withMed = f.types.filter(x => x.median != null);
+  if (!withMed.length) return `<span class="few">медианы нет: меньше трёх договоров ${f.types.length > 1 ? "у каждого вида" : ""}</span>`;
   const L = Math.log(3);
-  const x = v => 50 + Math.max(-1, Math.min(1, Math.log(v / f.median) / L)) * 50;
-  const xs = ps.map(([, p]) => x(p));
-  const tipText = ps.map(([id, p]) => `${D.contracts[id].object}: ${rub(p)} ₽`).join("\n");
-  return `<div class="spark" data-tip="${esc(tipText)}"><span class="rng" style="left:${Math.min(...xs)}%;width:${Math.max(...xs) - Math.min(...xs)}%"></span><span class="mid"></span>${ps.map(([, p]) => `<i class="${p > 2 * f.median || p < f.median / 2 ? "far" : ""}" style="left:${x(p)}%"></i>`).join("")}</div>`;
+  const pts = withMed.flatMap(x => x.ids.map(c => ({ c, t: x.t, p: f.cm[c], m: x.median })));
+  const xOf = q => 50 + Math.max(-1, Math.min(1, Math.log(q.p / q.m) / L)) * 50;
+  const xs = pts.map(xOf);
+  const tipText = pts.map(q => `${contractOf(q.c).object}${f.types.length > 1 ? ` (${TYPE_TITLE[q.t].toLowerCase()})` : ""}: ${rub(q.p)} ₽`).join("\n")
+    + (f.types.length > withMed.length ? `\nБез медианы: ${f.types.filter(x => x.median == null).map(x => TYPE_TITLE[x.t].toLowerCase()).join(", ")}` : "");
+  return `<div class="spark" data-tip="${esc(tipText)}"><span class="rng" style="left:${Math.min(...xs)}%;width:${Math.max(...xs) - Math.min(...xs)}%"></span><span class="mid"></span>${pts.map(q => `<i class="${q.p > 2 * q.m || q.p < q.m / 2 ? "far" : ""}" style="left:${xOf(q)}%;${q.p > 2 * q.m || q.p < q.m / 2 ? "" : `background:var(--type-${q.t})`}"></i>`).join("")}</div>`;
+}
+function famPriceHTML(f) {
+  const many = f.types.length > 1;
+  return f.types.map(x => {
+    const val = x.median != null ? `<span class="num">${rub(x.median)}</span>`
+      : `<span class="num rngv" title="Меньше трёх договоров: от самой дешёвой до самой дорогой строки">${rub(x.lo)}${x.hi > x.lo * 1.005 ? "–" + rub(x.hi) : ""}</span>`;
+    return `<div class="fprice">${many ? `<span class="swatch" style="background:var(--type-${x.t})" title="${esc(TYPE_TITLE[x.t])}: ${nDog(x.n)}"></span>` : ""}${val}</div>`;
+  }).join("");
 }
 function renderList() {
   const rows = familyRows();
   const cats = ["all", "Работа", "Затраты и услуги", "Инженерная система"];
   const q = S.q.trim();
   const shown = rows.slice(0, 40);
-  const fams = famsView(), withMed = fams.filter(f => f.median != null);
-  const linesAll = fams.reduce((s, f) => s + f.lines, 0), linesMed = withMed.reduce((s, f) => s + f.lines, 0);
-  const contracts = Object.values(D.contracts);
+  const fams = famsView(), withMed = fams.filter(f => f.hasMed);
+  const linesAll = fams.reduce((s, f) => s + f.lines, 0), linesMed = fams.reduce((s, f) => s + f.linesMed, 0);
+  const contracts = Object.values(D.contracts).concat(S.direct ? Object.values(FAKE) : []);
   const byC = {}; contracts.forEach(c => byC[c.contractor] = (byC[c.contractor] || 0) + 1);
   const top = Object.entries(byC).sort((a, b) => b[1] - a[1])[0];
   return `
@@ -812,11 +870,11 @@ function renderList() {
   ${pricesRow()}
   <div class="kpis plate">
     <div class="kpi"><div class="lab">Семей с обычной ценой</div><div class="v">${withMed.length} <small>из ${fams.length}</small></div>
-      <div class="meter"><i style="width:${withMed.length / fams.length * 100}%"></i></div><div class="s">У остальных меньше трёх договоров — медианы нет, видны отдельные цены</div></div>
+      <div class="meter"><i style="width:${withMed.length / fams.length * 100}%"></i></div><div class="s">Обычная цена — у вида договора с тремя договорами и больше; у остальных видна вилка строк</div></div>
     <div class="kpi"><div class="lab">Строк смет под обычной ценой</div><div class="v">${Math.round(linesMed / linesAll * 100)}&#8239;%</div>
       <div class="meter"><i style="width:${linesMed / linesAll * 100}%"></i></div><div class="s">${grp(String(linesMed))} из ${grp(String(linesAll))} строк работ</div></div>
     <div class="kpi"><div class="lab">Договоров в истории</div><div class="v">${contracts.length}</div>
-      <div class="s" style="margin-top:12px">${top[1]} из них — ${esc(top[0].replace(/"([^"]+)"/, "«$1»"))}. Пока «обычная цена» во многом его цена: все договоры — генподряд, других видов ещё нет</div></div>
+      <div class="s" style="margin-top:12px">${top[1]} из них — ${esc(top[0].replace(/"([^"]+)"/, "«$1»"))}. Пока «обычная цена» во многом его цена${S.direct ? `. По видам: ${[TYPE_GP, TYPE_DIRECT].map(t => contracts.filter(c => (c.type || TYPE_GP) === t).length + " — " + TYPE_TITLE[t].toLowerCase()).join(", ")}` : ": все договоры — генподряд, других видов ещё нет"}</div></div>
   </div>
   <div class="filters">
     <label class="search">${I.search}<input id="q" type="search" placeholder="Работа или наименование из сметы: «газобетон 100», «геотекстиль»…" value="${esc(S.q)}" autocomplete="off"></label>
@@ -834,9 +892,9 @@ function renderList() {
       <tbody>
       ${shown.map(({ f, hit, preset }) => {
         const has = !!D.cards[f.id];
-        const price = f.median == null ? `<span class="few">—</span>` : `<span class="num">${rub(f.median)}</span>`;
+        const price = famPriceHTML(f);
         return `<tr class="${has ? "has-card" : ""}" ${has ? `data-open-fam="${f.id}" data-preset="${esc(JSON.stringify(preset))}"` : `title="В макете карточка есть у трёх семей"`}>
-          <td><span class="fname">${hl(f.title, q)}</span>${hit ? `<span class="hit">в строке сметы: «${hl(hit.length > 110 ? hit.slice(0, 110) + "…" : hit, q)}»</span>` : ""}${Object.keys(preset).length ? `<span class="hit preset">откроется сразу с фильтром: ${esc(Object.entries(preset).map(([n, v]) => n.split(",")[0].toLowerCase() + " " + v + (n.includes(",") ? NB + n.split(",")[1].trim() : "")).join(", "))}</span>` : ""}${f.category !== "Работа" ? `<span class="hit cat">${esc(f.category)}</span>` : ""}</td>
+          <td><span class="fname">${hl(f.title, q)}</span>${hit ? `<span class="hit">в строке сметы: «${hl(hit.length > 110 ? hit.slice(0, 110) + "…" : hit, q)}»</span>` : ""}${Object.keys(preset).length ? `<span class="hit preset">откроется сразу с фильтром: ${esc(Object.entries(preset).map(([n, v]) => n.split(",")[0].toLowerCase() + " " + v + (n.includes(",") ? NB + n.split(",")[1].trim() : "")).join(", "))}</span>` : ""}${f.category !== "Работа" ? `<span class="hit cat">${esc(f.category)}</span>` : ""}${f.demoMix ? `<span class="hit preset">выдуман договор отделки: 2 генподряда + 1 отделка — медианы нет ни у одного вида</span>` : ""}</td>
           <td>${esc(f.unit || "—")}</td>
           <td class="r num">${f.contracts}</td>
           <td class="r num">${grp(String(f.lines))}</td>
@@ -1095,7 +1153,7 @@ function renderCard() {
       <b style="font-size:13px">Правки состава в этой сессии</b>
       ${changed.map(([id, ch]) => `<div class="row"><span>«${esc(ctxTitle(card, isNaN(+id) ? id : +id, lines))}»</span>
         <span class="muted">${ch.kind === "excluded" ? "исключён из семьи, строки ушли в «Без семьи»" : ch.created ? `перенесён в новую семью «${esc(ch.to)}»` : `переносится в «${esc(ch.to)}»`}</span>
-        ${S.role === "admin" ? `<button type="button" class="linkbtn" data-undo="${esc(id)}">Вернуть</button>` : ""}</div>`).join("")}
+        ${S.role === "admin" ? (ch.kind === "moved" && ch.pending ? `<button type="button" class="linkbtn" data-undo="${esc(id)}">Отменить перенос</button>` : `<span class="faint" style="font-size:12px">вернуть — только новым переносом</span>`) : ""}</div>`).join("")}
     </div>` : "";
 
   return `
@@ -1268,6 +1326,15 @@ function renderDialog() {
   const fams = D.families.filter(f => f.id !== S.fam && (!q || f.title.toLowerCase().includes(q))).slice(0, 8);
   const unit = card.unit;
   const creating = d.mode === "create";
+  if (d.mode === "exclude") return `<div class="scrim" data-close>
+    <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlgT" data-stop>
+      <header><h2 id="dlgT">Исключить контекст из семьи?</h2>
+        <div class="ctxname">«${esc(title)}» — сейчас в «${esc(card.title)}»</div></header>
+      <div class="body"><div class="hint" style="font-size:13px;line-height:1.5">Контекст уйдёт в «Без семьи» вместе с вариантом и значениями параметров, его строки выпадут из цен этой семьи.
+        <br><br><b>Отменить нельзя.</b> Вернуть контекст можно только новым переносом в семью — значения параметров тогда будут разобраны заново, и до разбора его строки в ценах не участвуют.</div></div>
+      <footer><button type="button" class="btn" data-close>Отмена</button>
+        <button type="button" class="btn btn-danger" data-confirm>Исключить</button></footer>
+    </div></div>`;
   return `<div class="scrim" data-close>
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgT" data-stop>
       <header><h2 id="dlgT">${creating ? "Перенести в новую семью" : "Перенести в другую семью"}</h2>
@@ -1277,7 +1344,8 @@ function renderDialog() {
           <label class="field">Название семьи<input id="newName" value="${esc(d.name || "")}" placeholder="Например: Светопрозрачные перегородки"></label>
           <label class="field">Единица<select><option>${esc(unit)}</option><option>м</option><option>шт</option><option>м³</option></select></label>
           <label class="field">Категория<select><option>Работа</option><option>Затраты и услуги</option><option>Инженерная система</option></select></label>
-          <div class="hint">Семья создаётся пустой, со статусом «черновик». Схему параметров предложит каталог, когда в семье наберутся строки; до тех пор у перенесённого контекста не будет варианта.</div>
+          <label class="field">Определение<textarea rows="2" placeholder="Что входит в семью и чем она отличается от соседних"></textarea></label>
+          <div class="hint">Семья создаётся и сразу становится действующей — одной операцией с переносом: если что-то не получится, не останется ни семьи, ни переноса. Схему параметров предложит каталог, когда в семье наберутся строки; до тех пор у перенесённого контекста не будет варианта. Отменить перенос нельзя — только новым переносом.</div>
         ` : `
           <label class="search" style="max-width:none">${I.search}<input id="dq" type="search" placeholder="Название семьи" value="${esc(d.q || "")}" autocomplete="off"></label>
           <div class="list" role="listbox">
@@ -1305,7 +1373,7 @@ function render() {
   const focusId = document.activeElement && document.activeElement.id;
   const caret = focusId && document.activeElement.selectionStart;
   page.innerHTML = S.screen === "list" ? renderList() : renderCard();
-  document.getElementById("overlay").innerHTML = renderDialog() + (S.toast ? `<div class="toast"><span>${esc(S.toast.text)}</span>${S.toast.undo ? `<button type="button" data-undo="${esc(S.toast.undo)}">Вернуть</button>` : ""}</div>` : "");
+  document.getElementById("overlay").innerHTML = renderDialog() + (S.toast ? `<div class="toast"><span>${esc(S.toast.text)}</span>${S.toast.undo ? `<button type="button" data-undo="${esc(S.toast.undo)}">Отменить перенос</button>` : ""}</div>` : "");
   if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); try { el.setSelectionRange(caret, caret); } catch (e) {} } }
 }
 function toast(text, undo) { S.toast = { text, undo }; clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = null; render(); }, 6000); }
@@ -1370,7 +1438,7 @@ document.addEventListener("click", e => {
   if (act) {
     const id = isNaN(+act.dataset.id) ? act.dataset.id : +act.dataset.id;
     S.menu = null;
-    if (act.dataset.act === "exclude") { S.changes[id] = { kind: "excluded" }; toast("Контекст исключён из семьи: его строки ушли в «Без семьи».", String(id)); }
+    if (act.dataset.act === "exclude") S.dialog = { id, mode: "exclude" };
     if (act.dataset.act === "move") S.dialog = { id, mode: "move", q: "", pick: null };
     if (act.dataset.act === "create") S.dialog = { id, mode: "create", name: S.dialog && S.dialog.q ? S.dialog.q : "" };
     return render();
@@ -1378,8 +1446,9 @@ document.addEventListener("click", e => {
   const pick = t.closest("[data-pick]"); if (pick) { S.dialog.pick = +pick.dataset.pick; return render(); }
   if (t.closest("[data-confirm]")) {
     const d = S.dialog;
-    if (d.mode === "create") { S.changes[d.id] = { kind: "moved", to: document.getElementById("newName").value || d.name, created: true, pending: false }; toast("Семья создана, контекст перенесён в неё.", String(d.id)); }
-    else { const f = D.families.find(x => x.id === d.pick); S.changes[d.id] = { kind: "moved", to: f.title, pending: true }; toast(`Перенос в «${f.title}» поставлен: ждёт разбора значений.`, String(d.id)); }
+    if (d.mode === "exclude") { S.changes[d.id] = { kind: "excluded" }; toast("Контекст исключён из семьи: его строки ушли в «Без семьи»."); }
+    else if (d.mode === "create") { S.changes[d.id] = { kind: "moved", to: document.getElementById("newName").value || d.name, created: true, pending: false }; toast("Семья создана, контекст перенесён в неё."); }
+    else { const f = D.families.find(x => x.id === d.pick); S.changes[d.id] = { kind: "moved", to: f.title, pending: true }; toast(`Перенос в «${f.title}» поставлен: ждёт разбора значений. До разбора его можно отменить.`, String(d.id)); }
     S.dialog = null; return render();
   }
   const un = t.closest("[data-undo]"); if (un) { const k = un.dataset.undo; delete S.changes[k]; delete S.changes[+k]; S.toast = null; return render(); }
