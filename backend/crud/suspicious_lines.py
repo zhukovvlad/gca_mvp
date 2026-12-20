@@ -58,6 +58,8 @@ from services.status_cache import suspicion_cache
 from services.suspicious_lines import (
     Basis,
     Fact,
+    GroupKey,
+    GroupStats,
     NeighborRow,
     OutlierBasis,
     OutlierFact,
@@ -208,6 +210,7 @@ class IndexBundle:
     index: SuspicionIndex
     contracts: Mapping[int, tuple[str, str]]  # contract_id -> (номер, объект)
     titles: Titles  # {"family": {id: название}, "unit": {id: символ}}
+    work_types: Mapping[int, str]  # work_type_id -> название вида (по договорам истории)
 
 
 def _build_bundle(db: Session) -> IndexBundle:
@@ -215,13 +218,19 @@ def _build_bundle(db: Session) -> IndexBundle:
     estimate_of = {contract.contract_id: contract.estimate_id for contract in contracts}
     lines, _ = load_work_history(db, estimate_of=estimate_of)
     neighbors = load_estimate_neighbors(db, estimate_of.values())
-    index = build_suspicion_index(lines, neighbors)
+    work_type_of = {contract.contract_id: contract.work_type_id for contract in contracts}
+    index = build_suspicion_index(lines, neighbors, work_type_of=work_type_of)
     keys = set(index.groups) | set(index.group_of.values())
     titles = _titles(db, families={k[0] for k in keys}, units={k[1] for k in keys}, details={})
     return IndexBundle(
         index=index,
         contracts={c.contract_id: (c.number, c.object_title) for c in contracts},
         titles={"family": titles["family"], "unit": titles["unit"]},
+        work_types={
+            c.work_type_id: c.work_type_title
+            for c in contracts
+            if c.work_type_id is not None and c.work_type_title is not None
+        },
     )
 
 
@@ -426,12 +435,20 @@ def _basis_key(basis: Basis) -> dict:
 
 
 def fact_view(
-    index: SuspicionIndex, fact: Fact, details: Mapping[int, LineDetails], titles: Titles
+    index: SuspicionIndex,
+    fact: Fact,
+    details: Mapping[int, LineDetails],
+    titles: Titles,
+    *,
+    item_id: int | None = None,
 ) -> dict:
-    """`FactView` спеки §4 п. 2. У двойника сосед берётся из `details` (в том числе сосед вне пула)."""
+    """`FactView` спеки §4 п. 2. У двойника сосед берётся из `details` (в том числе сосед вне пула).
+    `item_id` — строка факта: по ней находится группа выброса с учётом вида договора."""
     if isinstance(fact, OutlierFact):
         basis = fact.basis
-        group = index.groups.get((basis.family_id, basis.unit_id))
+        own = index.group_of.get(item_id) if item_id is not None else None
+        work_type_id = None if own is None else own[2]
+        group = index.groups.get((basis.family_id, basis.unit_id, work_type_id))
         return {
             "basis": _basis_key(basis),
             "kind": "outlier",
@@ -486,11 +503,9 @@ def group_prices_view(
     group = None if key is None else index.groups.get(key)
     if group is None or group.usual is None:
         return None
-    return {
-        "family_title": titles["family"].get(key[0]),
-        "unit": titles["unit"].get(key[1]),
-        "usual": _s(group.usual),
-        "contracts": [
+
+    def contracts_view(stats: GroupStats) -> list[dict]:
+        return [
             {
                 "contract_id": c.contract_id,
                 "object_title": object_titles[c.contract_id],
@@ -500,9 +515,40 @@ def group_prices_view(
                 "high": _s(c.high),
                 "is_own": c.contract_id == own_contract_id,
             }
-            for c in group.contracts
-        ],
+            for c in stats.contracts
+        ]
+
+    work_type_titles = titles.get("work_type", {})
+    other_types = []
+    for other_key in other_type_keys(index, key):
+        other = index.groups[other_key]
+        wt = other_key[2]
+        other_types.append(
+            {
+                "work_type": None if wt is None else {"id": wt, "title": work_type_titles.get(wt)},
+                "usual": _s(other.usual),
+                "homogeneous": other.homogeneous,
+                "contracts": contracts_view(other),
+            }
+        )
+    return {
+        "family_title": titles["family"].get(key[0]),
+        "unit": titles["unit"].get(key[1]),
+        "usual": _s(group.usual),
+        "contracts": contracts_view(group),
+        "other_types": other_types,
     }
+
+
+def other_type_keys(index: SuspicionIndex, key: GroupKey) -> list[GroupKey]:
+    """Группы той же семьи и единицы другого вида, в которых есть договоры; по `work_type_id`, `None` —
+    последним. Подозрение по ним не ставится — только показ рядом."""
+    others = [
+        k
+        for k, stats in index.groups.items()
+        if k[0] == key[0] and k[1] == key[1] and k[2] != key[2] and stats.contracts
+    ]
+    return sorted(others, key=lambda k: (k[2] is None, k[2] or 0))
 
 
 def analog_suspicions(db: Session, contract_of: Mapping[int, int]) -> dict[int, dict]:
@@ -537,6 +583,7 @@ def analog_suspicions(db: Session, contract_of: Mapping[int, int]) -> dict[int, 
     titles: dict[str, dict] = {
         "family": dict(bundle.titles["family"]),
         "unit": dict(bundle.titles["unit"]),
+        "work_type": dict(bundle.work_types),
         "item_title": {i: d.title for i, d in details.items()},
         "item_number": {i: d.item_number for i, d in details.items() if d.item_number is not None},
     }
@@ -557,7 +604,7 @@ def analog_suspicions(db: Session, contract_of: Mapping[int, int]) -> dict[int, 
         suspicion = None
         if facts:
             suspicion = {
-                "facts": [fact_view(index, fact, details, titles) for fact in facts],
+                "facts": [fact_view(index, fact, details, titles, item_id=item_id) for fact in facts],
                 "net": _s(index.net.get(item_id)),
                 "prices": group_prices_view(
                     index, item_id, contract_of[item_id], titles=titles, object_titles=object_titles
@@ -726,12 +773,14 @@ def suspicious_list(db: Session, *, contract_id: int | None) -> dict:
             families.add(key[0])
             units.add(key[1])
     titles = _titles(db, families=families, units=units, details=details)
+    titles["work_type"] = dict(_bundle(db).work_types)
 
     group_contracts = {
         c.contract_id
         for i in unresolved_ids
         if (key := index.group_of.get(i)) is not None and key in index.groups
-        for c in index.groups[key].contracts
+        for group_key in (key, *other_type_keys(index, key))
+        for c in index.groups[group_key].contracts
     }
     heads = _contract_heads(db, {lines[i].contract_id for i in listed} | group_contracts | set(counts))
 
@@ -768,7 +817,7 @@ def suspicious_list(db: Session, *, contract_id: int | None) -> dict:
         unresolved.append(
             {
                 **line_head(item_id),
-                "facts": [fact_view(index, f, details, titles) for f in facts if f.basis not in decided],
+                "facts": [fact_view(index, f, details, titles, item_id=item_id) for f in facts if f.basis not in decided],
                 "previous": [decision_view(record, titles) for record in records],
                 "neighbors": [
                     neighbor_row_view(
@@ -800,7 +849,7 @@ def suspicious_list(db: Session, *, contract_id: int | None) -> dict:
                 **line_head(item_id),
                 "price_error": None if mark is None else mark_view(mark),
                 "not_error": [decision_view(record, titles) for record in scene.records.get(item_id, ())],
-                "facts": [fact_view(index, f, details, titles) for f in index.facts.get(item_id, ())],
+                "facts": [fact_view(index, f, details, titles, item_id=item_id) for f in index.facts.get(item_id, ())],
             }
         )
 

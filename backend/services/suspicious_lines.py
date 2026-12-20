@@ -34,6 +34,7 @@ from services.price_votes import (
 )
 from services.price_votes import candidate_net as _candidate_net
 from services.price_votes import quartiles as _quartiles_exact
+from services.work_types_filter import WorkTypeKey
 
 #: Выброс: цена строки в столько раз и более выше или ниже обычной.
 OUTLIER_RATIO = Decimal(10)
@@ -42,7 +43,7 @@ TWIN_FOLD = Decimal(2)
 #: Соседи — на 1..TWIN_WINDOW мест раньше или позже.
 TWIN_WINDOW = 3
 
-GroupKey = tuple[int, int]  # (family_id, unit_id)
+GroupKey = tuple[int, int, WorkTypeKey]  # (family_id, unit_id, work_type_id); без вида — `None`
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,7 @@ class NeighborRow:
 class GroupStats:
     family_id: int
     unit_id: int
+    work_type_id: WorkTypeKey
     usual: Decimal | None
     homogeneous: bool
     contracts: tuple[ContractPrice, ...]
@@ -127,6 +129,7 @@ def _group_stats(
     stats = GroupStats(
         family_id=key[0],
         unit_id=key[1],
+        work_type_id=key[2],
         usual=None if votes.usual is None else _dec(votes.usual),
         homogeneous=votes.homogeneous,
         contracts=votes.contracts,
@@ -182,7 +185,16 @@ def _twin_suspects(
     return eligible
 
 
-def build_suspicion_index(lines: Sequence[WorkHistoryLine], neighbors: Sequence[NeighborRow]) -> SuspicionIndex:
+def build_suspicion_index(
+    lines: Sequence[WorkHistoryLine],
+    neighbors: Sequence[NeighborRow],
+    *,
+    work_type_of: Mapping[int, WorkTypeKey] | None = None,
+) -> SuspicionIndex:
+    """`work_type_of` — вид договора по `contract_id`: строка сравнивается только с договорами своего вида
+    (ключ группы `(семья, единица, вид)`). Без карты (или без договора в ней) вид — `None`: все договоры в
+    одной группе, как до разделения по видам."""
+    work_type_of = work_type_of or {}
     exact: dict[int, Fraction] = {}
     net: dict[int, Decimal] = {}
     candidates: dict[int, WorkHistoryLine] = {}
@@ -192,7 +204,7 @@ def build_suspicion_index(lines: Sequence[WorkHistoryLine], neighbors: Sequence[
         n = _candidate_net(line)
         if n is None or line.unit_id is None or line.unit_price is None or line.vat_base is None:
             continue
-        key = (line.family_id, line.unit_id)
+        key = (line.family_id, line.unit_id, work_type_of.get(line.contract_id))
         candidates[line.position_item_id] = line
         exact[line.position_item_id] = n
         net[line.position_item_id] = gross_to_net(line.unit_price, line.vat_base)

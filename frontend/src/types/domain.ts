@@ -4881,6 +4881,18 @@ export interface GroupPricesView {
   unit: string | null;
   usual: Decimal;
   contracts: GroupPriceContract[];
+  /** Группы той же семьи и единицы других видов работ: только для сравнения, подозрений не ставят. */
+  other_types: OtherTypeGroup[];
+}
+
+/** Группа другого вида работ рядом с группой строки («Показать другие виды»). */
+export interface OtherTypeGroup {
+  /** `null` — договоры без вида. */
+  work_type: { id: number; title: string | null } | null;
+  /** `null` — договоров меньше трёх, обычной цены нет. */
+  usual: Decimal | null;
+  homogeneous: boolean;
+  contracts: GroupPriceContract[];
 }
 
 /** Почему у отмеченной строки нет нетто (спека, раздел 4 п. 2, таблица `price_note`). */

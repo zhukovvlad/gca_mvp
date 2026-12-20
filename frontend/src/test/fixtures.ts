@@ -3555,6 +3555,7 @@ export function analogSuspicionFixture(overrides: Partial<AnalogSuspicion> = {})
         { contract_id: 102, object_title: "VEER 1 оч UB9", lines: 2, price: "1740.75", low: "1700.00", high: "1800.00", is_own: false },
         { contract_id: 103, object_title: "TOP TOWER", lines: 1, price: "1929.93", low: "1929.93", high: "1929.93", is_own: false },
       ],
+      other_types: [],
     },
     ...overrides,
   };
@@ -4105,7 +4106,30 @@ export const suspiciousGroupPrices: GroupPricesView = {
     { contract_id: 13, object_title: "TOP TOWER", lines: 3, price: "16500.00", low: "16500.00", high: "24462.10", is_own: false },
     { contract_id: 14, object_title: "VEER 1 оч UB9", lines: 1, price: "239133.50", low: "239133.50", high: "239133.50", is_own: true },
   ],
+  other_types: [],
 };
+
+/** Группы других видов рядом с `suspiciousGroupPrices`: «Отделка» (обычная цена есть) и договор без вида. */
+export const suspiciousOtherTypes: GroupPricesView["other_types"] = [
+  {
+    work_type: { id: 3, title: "Отделка" },
+    usual: "21000.00",
+    homogeneous: true,
+    contracts: [
+      { contract_id: 31, object_title: "Заря 1", lines: 1, price: "20000.00", low: "20000.00", high: "20000.00", is_own: false },
+      { contract_id: 32, object_title: "Заря 2", lines: 2, price: "21000.00", low: "20500.00", high: "21500.00", is_own: false },
+      { contract_id: 33, object_title: "Заря 3", lines: 1, price: "22000.00", low: "22000.00", high: "22000.00", is_own: false },
+    ],
+  },
+  {
+    work_type: null,
+    usual: null,
+    homogeneous: false,
+    contracts: [
+      { contract_id: 41, object_title: "Старый корпус", lines: 1, price: "15000.00", low: "15000.00", high: "15000.00", is_own: false },
+    ],
+  },
+];
 
 export const notErrorDecisionOutlier: NotErrorDecision = {
   basis: { kind: "outlier", family_id: 70, unit_id: 5, direction: "up", family_title: "Двери", unit: "шт" },
