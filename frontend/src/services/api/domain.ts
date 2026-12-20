@@ -20,6 +20,9 @@ import type {
   AcceptTransferResult,
   ArchiveContextInput,
   AssignFamilyInput,
+  NewFamilyMoveInput,
+  NewFamilyMoveResult,
+  PendingFingerprint,
   ConfirmKindInput,
   ContextCardData,
   ContextsPage,
@@ -673,7 +676,8 @@ export const tendersApi = {
     query: string,
     units: ReferenceUnits,
     seriesId: number | null,
-    singleRate: string | null = null
+    singleRate: string | null = null,
+    extraWorkTypes: string | null = null
   ): Promise<ReferenceSearchResult> =>
     api
       .get<ReferenceSearchResult>(`${lineDecisionUrl(tenderId, roundId, offerId, positionItemId)}/reference-search`, {
@@ -681,6 +685,7 @@ export const tendersApi = {
           q: query,
           units,
           ...priceParams(seriesId, singleRate),
+          ...(extraWorkTypes === null ? {} : { extra_work_types: extraWorkTypes }),
         },
       })
       .then((r) => r.data),
@@ -844,8 +849,17 @@ export const semanticApi = {
   assignFamily: (contextId: number, input: AssignFamilyInput): Promise<FamilyChangeResult> =>
     api.post<FamilyChangeResult>(`/v1/semantic/contexts/${contextId}/family`, input).then((r) => r.data),
 
-  cancelPendingFamily: (contextId: number): Promise<ContextCardData> =>
-    api.delete<ContextCardData>(`/v1/semantic/contexts/${contextId}/pending-family`).then((r) => r.data),
+  /** Без отпечатка — прежняя отмена; с отпечатком — только ожидания, которое видел оператор (`409 pending_changed`). */
+  cancelPendingFamily: (contextId: number, expected?: PendingFingerprint): Promise<ContextCardData> =>
+    api
+      .delete<ContextCardData>(`/v1/semantic/contexts/${contextId}/pending-family`, {
+        params: expected,
+      })
+      .then((r) => r.data),
+
+  /** Перенос в новую семью одной транзакцией: создать, активировать, запросить смену. */
+  createFamilyAndMove: (contextId: number, input: NewFamilyMoveInput): Promise<NewFamilyMoveResult> =>
+    api.post<NewFamilyMoveResult>(`/v1/semantic/contexts/${contextId}/new-family`, input).then((r) => r.data),
 
   markNotWork: (contextId: number): Promise<ContextCardData> =>
     api.post<ContextCardData>(`/v1/semantic/contexts/${contextId}/not-work`).then((r) => r.data),

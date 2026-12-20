@@ -6,7 +6,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { apiErrorCode, REFERENCE_QUERY_MIN } from "@/services/queries";
-import type { LineIds, ReferenceSearchResult, ReferenceSearchRow, ReferenceUnits } from "@/types/domain";
+import type {
+  LineIds,
+  ReferenceSearchResult,
+  ReferenceSearchRow,
+  ReferenceSearchTypeGroup,
+  ReferenceUnits,
+} from "@/types/domain";
 import { ZONE_LABEL } from "@/pages/families/labels";
 
 import type { VatView } from "./money";
@@ -15,6 +21,7 @@ import {
   LUMP_SEARCH_OVERRIDE,
   lumpCaption,
   MARK_KIND_LABEL,
+  OTHER_TYPES_COPY,
   REF_SEARCH,
   refSearchFound,
   refTruncated,
@@ -119,7 +126,7 @@ export function ReferenceSearch({
         <div className="space-y-2">
           {data.rows.length === 0 ? (
             <p data-testid="reference-search-empty" className="text-sm text-fg-secondary">
-              {REF_SEARCH.empty}
+              {data.other_types.length === 0 ? REF_SEARCH.empty : REF_SEARCH.emptyOwnType}
             </p>
           ) : (
             <>
@@ -146,7 +153,89 @@ export function ReferenceSearch({
               {refTruncated(SEARCH_LIMIT)}
             </p>
           )}
+          {data.other_types.map((group) => (
+            <TypeGroup
+              key={typeToken(group)}
+              group={group}
+              vat={vat}
+              kpUnit={kpUnit}
+              canChoose={canChoose}
+              busy={busy}
+              onChoose={onChoose}
+              ids={ids}
+              formLabel={formLabel}
+            />
+          ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+const typeToken = (group: ReferenceSearchTypeGroup): string =>
+  group.work_type === null ? "none" : String(group.work_type.id);
+
+/**
+ * Строки подключённого вида договоров (спека «Цены работ» §8.5): своя группа с меткой вида, под основной выдачей.
+ * Отказ приведения вида — пояснением без строк.
+ */
+function TypeGroup({
+  group,
+  vat,
+  kpUnit,
+  canChoose,
+  busy,
+  onChoose,
+  ids,
+  formLabel,
+}: {
+  group: ReferenceSearchTypeGroup;
+  vat: VatView;
+  kpUnit: string | null;
+  canChoose: boolean;
+  busy: boolean;
+  onChoose: (row: ReferenceSearchRow) => void;
+  ids: LineIds;
+  formLabel: string;
+}) {
+  const token = typeToken(group);
+  return (
+    <div
+      data-testid={`search-type-${token}`}
+      className="space-y-2 rounded-lg border border-border-subtle px-3 py-2"
+    >
+      <div className="flex flex-wrap items-center gap-1.5 text-sm">
+        <Badge variant="secondary">{group.work_type?.title ?? OTHER_TYPES_COPY.withoutType}</Badge>
+        {group.refused === null && (
+          <span className="text-xs text-fg-secondary">
+            {group.rows.length === 0 ? OTHER_TYPES_COPY.noAnalogs : refSearchFound(group.truncated ? group.total_lines : group.rows.length)}
+          </span>
+        )}
+      </div>
+      {group.refused !== null && (
+        <p role="note" data-testid={`search-type-refused-${token}`} className="text-sm text-warning-text">
+          {group.refused.message}
+        </p>
+      )}
+      {group.refused === null && group.rows.length > 0 && (
+        <ReferenceRows
+          rows={group.rows}
+          vat={vat}
+          kpUnit={kpUnit}
+          canChoose={canChoose}
+          canLump={canChoose}
+          markMenu={canChoose ? { ids, formLabel } : undefined}
+          busy={busy}
+          testPrefix={`search-type-${token}`}
+          fold={false}
+          extra={(row) => <SearchMarks row={row} />}
+          onChoose={onChoose}
+        />
+      )}
+      {group.truncated && (
+        <p data-testid={`search-type-truncated-${token}`} className="text-xs text-warning-text">
+          {refTruncated(SEARCH_LIMIT)}
+        </p>
       )}
     </div>
   );

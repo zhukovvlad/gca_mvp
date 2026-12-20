@@ -8,8 +8,11 @@ import {
 } from "react";
 import { X } from "lucide-react";
 import { useIsMutating } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 
 import { useCurrentUser } from "@/hooks/useAuth";
+import { usePriceDisplayUrl } from "@/hooks/usePriceDisplayUrl";
+import { familyHistoryHref } from "@/pages/work-prices/familyHref";
 import { Skeleton } from "@/components/ui-domain/Skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -116,6 +119,7 @@ import {
   SHEET_DESCRIPTION,
   SHEET_ERROR_LABEL,
   SHEET_FIELD,
+  FAMILY_HISTORY_LINK,
   SHEET_SECTION,
   SHEET_TITLE,
   UNIT_WARN_ALL_OUTLIERS,
@@ -558,6 +562,7 @@ function PanelContent({
   slotRef,
 }: PanelContentProps) {
   const { line } = data;
+  const display = usePriceDisplayUrl();
   // Цифры панели — в поле пары показанного кадра; ряд цели и поиска — ряд показанного ответа (при отказе — номинал).
   const vat = vatViewOf(shown);
   const seriesId = shown.seriesId;
@@ -612,6 +617,15 @@ function PanelContent({
     .filter((part): part is string => part !== null)
     .join(" · ");
   const inflation = shown.inflation;
+  // «Вся история семьи» (спека «Цены работ» §8.5): только у строки с семьёй, не в просмотре правила.
+  const historyHref =
+    line.kind === "work" && line.family_id !== null && !ruleMode
+      ? familyHistoryHref(line.family_id, {
+          zone: line.zone,
+          workType: data.tender_work_type,
+          carried: display.carry(new URLSearchParams(), shown.rate),
+        })
+      : null;
   return (
     <div>
       <header
@@ -626,6 +640,15 @@ function PanelContent({
               <FamilyLabel name={line.family} />
             )}
           </SheetDescription>
+          {historyHref !== null && (
+            <Link
+              to={historyHref}
+              data-testid="sheet-family-history"
+              className="mt-1.5 inline-block text-[13px] text-accent-text underline underline-offset-[3px] dark:text-accent"
+            >
+              {FAMILY_HISTORY_LINK}
+            </Link>
+          )}
           {line.params.length > 0 && (
             <ParamsList
               params={line.params.map((param) => ({
@@ -896,6 +919,7 @@ function PanelContent({
           data={data}
           vat={vat}
           canEdit={canEdit}
+          extraTypes={extraTypes}
         />
       )}
       {!ruleMode && data.group_lines.length > 0 && (

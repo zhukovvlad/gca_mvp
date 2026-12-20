@@ -6,9 +6,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { ZONE_LABEL } from "@/pages/families/labels";
 import { apiErrorDetail, useWorkPricesContexts } from "@/services/queries";
-import type { WorkPriceCardParams, WorkPriceTypeKey } from "@/types/domain";
+import type { WorkPriceCardParams, WorkPriceFamilyHead, WorkPriceTypeKey } from "@/types/domain";
 
+import { CompositionMenu } from "./CompositionMenu";
 import { EstimateLines } from "./EstimateLines";
+import type { SessionChanges } from "./sessionState";
 import { monthLabel, rub, timesLabel } from "./workPriceFormat";
 import {
   CTX_HEAD_CONTRACT,
@@ -18,6 +20,9 @@ import {
   CTX_NO_SECTION,
   farNote,
   pricePerUnit,
+  ROW_EXCLUDED,
+  rowMoved,
+  rowPending,
 } from "./workPricesCopy";
 import { type Expansion, type PoolGuard, usePoolGuard } from "./useWorkPricesCard";
 
@@ -52,6 +57,8 @@ export function ContextRows({
   unit,
   typeOrder,
   id,
+  family,
+  session,
 }: {
   familyId: number;
   variantId: number;
@@ -61,6 +68,10 @@ export function ContextRows({
   unit: string | null;
   typeOrder: readonly WorkPriceTypeKey[];
   id: string;
+  /** Семья карточки: меню правки состава — только при `family.can_edit`. */
+  family: WorkPriceFamilyHead;
+  /** Правки этой сессии: серая строка «в ожидании» и «ушёл» рисуется по ним. */
+  session: SessionChanges;
 }) {
   const contextsQ = useWorkPricesContexts(familyId, variantId, params);
   usePoolGuard(guard, contextsQ, () => expansion.vanishVariant(variantId));
@@ -108,6 +119,9 @@ export function ContextRows({
             <TableBody>
               {contexts.map((context) => {
                 const open = openContexts.has(context.context_id);
+                const change = session.byContext(context.context_id);
+                const waiting = change?.kind === "moved" && change.pending !== null;
+                const gone = change !== undefined && !waiting;
                 return (
                   <Fragment key={context.context_id}>
                     {context.contracts.map((row, index) => {
@@ -120,7 +134,10 @@ export function ContextRows({
                           data-context={context.context_id}
                           aria-expanded={open}
                           onClick={() => expansion.toggleContext(context.context_id, variantId)}
-                          className="cursor-pointer border-0 hover:bg-transparent has-aria-expanded:bg-transparent"
+                          className={cn(
+                            "cursor-pointer border-0 hover:bg-transparent has-aria-expanded:bg-transparent",
+                            gone && "text-fg-tertiary"
+                          )}
                         >
                           {index === 0 && (
                             <TableCell
@@ -128,6 +145,7 @@ export function ContextRows({
                               className={cn(
                                 CELL,
                                 "relative max-w-[420px] pl-[30px] font-medium",
+                                family.can_edit && "pr-11",
                                 open ? "bg-level2 shadow-[inset_3px_0_0_var(--rail-strong)]" : "hover:bg-surface-hover"
                               )}
                             >
@@ -146,7 +164,17 @@ export function ContextRows({
                                   className={cn("size-3.5 transition-transform", open && "rotate-90 text-fg")}
                                 />
                               </button>
-                              {context.title}
+                              {family.can_edit && change === undefined && (
+                                <span className="absolute top-1.5 right-1.5">
+                                  <CompositionMenu
+                                    contextId={context.context_id}
+                                    contextTitle={context.title}
+                                    family={family}
+                                    session={session}
+                                  />
+                                </span>
+                              )}
+                              <span className={cn(gone && "line-through decoration-fg-muted")}>{context.title}</span>
                               <small className="block font-normal text-fg-tertiary">
                                 {context.section ?? CTX_NO_SECTION}
                                 {context.zone !== null && (
@@ -155,6 +183,21 @@ export function ContextRows({
                                   </span>
                                 )}
                               </small>
+                              {change !== undefined && (
+                                <span
+                                  data-testid="context-state"
+                                  className={cn(
+                                    "mt-1 block text-xs font-normal",
+                                    waiting ? "text-info-text dark:text-info" : "text-fg-secondary"
+                                  )}
+                                >
+                                  {change.kind === "excluded"
+                                    ? ROW_EXCLUDED
+                                    : waiting
+                                      ? rowPending(change.toTitle ?? "")
+                                      : rowMoved(change.toTitle ?? "")}
+                                </span>
+                              )}
                             </TableCell>
                           )}
                           <TableCell className={cn(CELL, open && "bg-level2")}>

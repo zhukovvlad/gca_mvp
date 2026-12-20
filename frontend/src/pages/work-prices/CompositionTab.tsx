@@ -6,6 +6,8 @@ import type { WorkPriceCardParams, WorkPriceFamilyResponse, WorkPriceTypeKey } f
 
 import { ContextRows } from "./ContextRows";
 import { FacetBar } from "./FacetBar";
+import type { SessionChanges as Session } from "./sessionState";
+import { SessionChanges } from "./SessionChanges";
 import { type Expansion, type PoolGuard } from "./useWorkPricesCard";
 import { sortVariants, type VariantSort } from "./variantModel";
 import { ScaleHead, VariantRow } from "./VariantRow";
@@ -101,6 +103,7 @@ export function CompositionTab({
   onValues,
   sort,
   reveal,
+  session,
 }: {
   familyId: number;
   card: WorkPriceFamilyResponse;
@@ -115,6 +118,8 @@ export function CompositionTab({
   sort: VariantSort;
   /** Контекст, выбранный в облаке: к нему прокручивается список. */
   reveal: { contextId: number; n: number } | null;
+  /** Правки состава этой сессии (меню «⋯» и список внизу). */
+  session: Session;
 }) {
   const [showSingles, setShowSingles] = useState(false);
   const [showUnspecSingles, setShowUnspecSingles] = useState(false);
@@ -169,6 +174,8 @@ export function CompositionTab({
             expansion={expansion}
             unit={unit}
             typeOrder={typeOrder}
+            family={card.family}
+            session={session}
           />
         )}
       </Fragment>
@@ -216,6 +223,7 @@ export function CompositionTab({
           )}
         </>
       )}
+      <SessionChanges session={session} />
     </div>
   );
 }

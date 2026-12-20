@@ -25,6 +25,7 @@ import { FamilyHead } from "./FamilyHead";
 import { SEG_GROUP, Segment } from "./FamilyFilters";
 import { activeFilterNote } from "./filterNote";
 import { PricePlate } from "./PricePlate";
+import { useSessionChanges } from "./sessionState";
 import type { VariantSort } from "./variantModel";
 import { CardFilterBar } from "./TypeFilter";
 import {
@@ -94,6 +95,7 @@ export default function WorkPricesFamilyPage() {
   const queryClient = useQueryClient();
   const { data: currentUser } = useCurrentUser();
   const [sort, setSort] = useState<VariantSort>("contracts");
+  const session = useSessionChanges(familyId);
   const [reveal, setReveal] = useState<{ contextId: number; n: number } | null>(null);
 
   const data = cardQ.data?.response;
@@ -289,6 +291,7 @@ export default function WorkPricesFamilyPage() {
                   onValues={(value) => setKeys({ [KEY_VALUES]: value })}
                   sort={sort}
                   reveal={reveal}
+                  session={session}
                 />
               </TabsContent>
               <TabsContent

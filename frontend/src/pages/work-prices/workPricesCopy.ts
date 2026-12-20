@@ -272,3 +272,70 @@ export function worksWord(n: number): string {
   const mod10 = n % 10;
   return mod100 >= 11 && mod100 <= 14 ? "работ" : mod10 === 1 ? "работу" : mod10 >= 2 && mod10 <= 4 ? "работы" : "работ";
 }
+
+// ---- Правка состава (дизайн §6.4, макет page.html) ----
+export const MENU_LABEL = "Действия с контекстом";
+export const MENU_MOVE = "Перенести в другую семью…";
+export const MENU_CREATE = "Перенести в новую семью…";
+export const MENU_EXCLUDE = "Исключить из семьи";
+export const MENU_EXCLUDE_HINT = "Исключённый контекст уходит в «Без семьи» и выпадает из цен этой семьи";
+export const OPEN_IN_FAMILIES = "Открыть в «Семьях и контекстах»";
+
+export const DIALOG_CANCEL = "Отмена";
+export const MOVE_TITLE = "Перенести в другую семью";
+export const MOVE_CONFIRM = "Перенести";
+export const MOVE_FAMILY_LABEL = "Семья";
+export const MOVE_PLACEHOLDER = "Выбрать семью";
+export const MOVE_SEARCH = "Найти семью…";
+export const MOVE_NO_SAME_UNIT = "Нет других действующих семей этой единицы";
+export const MOVE_NOT_FOUND = "Ничего не найдено";
+export const MOVE_CREATE_LABEL = "Создать семью";
+export const MOVE_HINT =
+  "У контекста есть вариант, поэтому перенос сначала ждёт разбора значений по схеме новой семьи — так же, как на экране «Семьи и контексты». Назначение ручное: автоматика его не перебьёт.";
+
+export const NEW_TITLE = "Перенести в новую семью";
+export const NEW_CONFIRM = "Создать и перенести";
+export const NEW_NAME = "Название семьи";
+export const NEW_NAME_PLACEHOLDER = "Например: Светопрозрачные перегородки";
+export const NEW_UNIT = "Единица";
+export const NEW_UNIT_HINT = "Единица новой семьи — единица контекста";
+export const NEW_CATEGORY = "Категория";
+export const NEW_CATEGORY_PLACEHOLDER = "Выбрать категорию";
+export const NEW_DEFINITION = "Определение";
+export const NEW_DEFINITION_PLACEHOLDER = "Что входит в семью и чем она отличается от соседних";
+export const NEW_HINT =
+  "Семья создаётся и сразу становится действующей — одной операцией с переносом: если что-то не получится, не останется ни семьи, ни переноса. У контекста есть вариант, поэтому перенос ждёт: каталог построит схему новой семьи и разберёт значения, до тех пор строки считаются здесь. Пока перенос ждёт, его можно отменить; семья при этом останется.";
+export const FAMILY_EXISTS = "Такая семья уже есть: название и единица совпали с действующей семьёй.";
+export const FAMILY_EXISTS_MOVE = "Перенести в неё";
+export const NEW_INPUT_FALLBACK = "Проверьте название, определение и категорию.";
+export const CHANGE_FALLBACK = "Не удалось выполнить правку состава.";
+
+export const EXCLUDE_TITLE = "Исключить контекст из семьи?";
+export const EXCLUDE_CONFIRM = "Исключить";
+export const EXCLUDE_BODY =
+  "Контекст уйдёт в «Без семьи» вместе с вариантом и значениями параметров, его строки выпадут из цен этой семьи.";
+export const EXCLUDE_IRREVERSIBLE = "Отменить нельзя.";
+export const EXCLUDE_IRREVERSIBLE_TAIL =
+  " Вернуть контекст можно только новым переносом в семью — значения параметров тогда будут разобраны заново, и до разбора его строки в ценах не участвуют.";
+
+export const SESSION_TITLE = "Правки состава в этой сессии";
+export const SESSION_UNDO = "Отменить перенос";
+export const SESSION_NO_UNDO = "вернуть — только новым переносом";
+export const SESSION_EXCLUDED = "исключён из семьи, строки ушли в «Без семьи»";
+export const sessionMoved = (to: string, created: boolean, pending: boolean): string =>
+  created ? `перенесён в новую семью «${to}»` : pending ? `переносится в «${to}»` : `перенесён в «${to}»`;
+export const UNDO_REFUSED_APPLIED = "Отменить нельзя: перенос уже применён";
+export const UNDO_REFUSED_REPLACED = "Отменить нельзя: перенос заменён другим";
+
+export const ROW_EXCLUDED = "Исключён из семьи";
+export const rowMoved = (to: string): string => `Перенесён в «${to}»`;
+export const rowPending = (to: string): string =>
+  `Переносится в «${to}»: ждёт разбора значений по её схеме. До тех пор строки считаются здесь.`;
+
+export const toastMovePending = (to: string): string =>
+  `Перенос в «${to}» поставлен: ждёт разбора значений. До разбора его можно отменить.`;
+export const toastMoveApplied = (to: string): string => `Контекст перенесён в «${to}».`;
+export const toastCreatedPending = (to: string): string =>
+  `Семья «${to}» создана, перенос в неё поставлен: ждёт схемы и разбора значений. До разбора его можно отменить.`;
+export const toastCreatedApplied = (to: string): string => `Семья «${to}» создана, контекст перенесён в неё.`;
+export const TOAST_EXCLUDED = "Контекст исключён из семьи: его строки ушли в «Без семьи».";

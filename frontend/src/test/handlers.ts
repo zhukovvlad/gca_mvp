@@ -621,6 +621,10 @@ interface HandlerState {
   contextRefusal: { action: ContextAction; code: string; status: number } | null;
   /** Запросы `DELETE …/pending-family` и `POST …/not-work` по порядку: id контекста. */
   cancelPendingRequests: number[];
+  /** Отпечаток запроса отмены (`expected_family_id`, `expected_at` как пришли в адресе); `null` — без отпечатка. */
+  cancelPendingFingerprints: Array<{ contextId: number; expectedFamilyId: string | null; expectedAt: string | null }>;
+  /** Тела `POST …/new-family` по порядку. */
+  newFamilyRequests: Array<{ contextId: number; body: Record<string, unknown> }>;
   notWorkRequests: number[];
   /** Запросы глобальной пометки: строка каталога и вид. */
   positionKindRequests: Array<{ positionId: number; kind: string }>;
@@ -2258,6 +2262,8 @@ export const handlerState: HandlerState = {
   lastAssignFamilyRequest: null,
   contextRefusal: null,
   cancelPendingRequests: [],
+  cancelPendingFingerprints: [],
+  newFamilyRequests: [],
   notWorkRequests: [],
   positionKindRequests: [],
   positionStandards: {},
@@ -2988,6 +2994,8 @@ export function resetHandlerState() {
   handlerState.lastAssignFamilyRequest = null;
   handlerState.contextRefusal = null;
   handlerState.cancelPendingRequests = [];
+  handlerState.cancelPendingFingerprints = [];
+  handlerState.newFamilyRequests = [];
   handlerState.notWorkRequests = [];
   handlerState.positionKindRequests = [];
   handlerState.positionStandards = {};
@@ -5651,7 +5659,7 @@ export const handlers = [
       context.family_by = null;
       context.family_at = null;
       context.variant = { variant_id: null, values: [], split_hint: false, pending: null, values_job_status: null };
-      return HttpResponse.json({ outcome: "assigned", context_id: contextId, family_id: null, superseded_suggestion_id: null });
+      return HttpResponse.json({ outcome: "assigned", context_id: contextId, family_id: null, superseded_suggestion_id: null, pending_at: null });
     }
     const family = handlerState.workFamilies.find((f) => f.id === body.family_id);
     if (!family) {
@@ -5663,7 +5671,7 @@ export const handlers = [
     if (context.work_family_id === family.id) {
       // Та же семья вытесняет ожидание другой семьи (`request_family_change`, путь `unchanged`).
       if (variant.pending !== null) context.variant = { ...variant, pending: null };
-      return HttpResponse.json({ outcome: "unchanged", context_id: contextId, family_id: family.id, superseded_suggestion_id: null });
+      return HttpResponse.json({ outcome: "unchanged", context_id: contextId, family_id: family.id, superseded_suggestion_id: null, pending_at: null });
     }
     if (variant.variant_id !== null) {
       context.variant = {
@@ -5678,14 +5686,29 @@ export const handlers = [
           suggestion_id: null,
         },
       };
-      return HttpResponse.json({ outcome: "pending", context_id: contextId, family_id: family.id, superseded_suggestion_id: null });
+      return HttpResponse.json({
+        outcome: "pending",
+        context_id: contextId,
+        family_id: family.id,
+        superseded_suggestion_id: null,
+        pending_at: "2026-12-20T10:15:30.123456+00:00",
+      });
     }
     context.work_family_id = family.id;
     context.family_title = family.title;
     context.family_source = "manual";
     context.family_by = 1;
     context.family_at = isoNow();
-    return HttpResponse.json({ outcome: "assigned", context_id: contextId, family_id: family.id, superseded_suggestion_id: null });
+    return HttpResponse.json({ outcome: "assigned", context_id: contextId, family_id: family.id, superseded_suggestion_id: null, pending_at: null });
+  }),
+
+  // Перенос в новую семью (спека «Цены работ» §7.2): отвечает, как контекст с вариантом, — ожиданием.
+  http.post("/api/v1/semantic/contexts/:id/new-family", async ({ params, request }) => {
+    const contextId = Number(params.id);
+    handlerState.newFamilyRequests.push({ contextId, body: (await request.json()) as Record<string, unknown> });
+    const refused = takeContextRefusal("family");
+    if (refused) return refused;
+    return HttpResponse.json({ family_id: 9001, outcome: "pending", pending_at: "2026-12-20T10:20:00.000001+00:00" });
   }),
 
   // Закрепление назначения и запреты (спека пересмотра семей §5.2, §5.4): ответ — карточка контекста.
@@ -5721,9 +5744,15 @@ export const handlers = [
     return HttpResponse.json(toContextCard(context));
   }),
 
-  http.delete("/api/v1/semantic/contexts/:id/pending-family", ({ params }) => {
+  http.delete("/api/v1/semantic/contexts/:id/pending-family", ({ params, request }) => {
     const contextId = Number(params.id);
     handlerState.cancelPendingRequests.push(contextId);
+    const query = new URL(request.url).searchParams;
+    handlerState.cancelPendingFingerprints.push({
+      contextId,
+      expectedFamilyId: query.get("expected_family_id"),
+      expectedAt: query.get("expected_at"),
+    });
     const refused = takeContextRefusal("cancel-pending");
     if (refused) return refused;
     const context = handlerState.semanticContexts.find((c) => c.id === contextId);

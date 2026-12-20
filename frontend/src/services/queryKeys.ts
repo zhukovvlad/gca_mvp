@@ -278,7 +278,9 @@ export const qk = {
       query: string,
       units: string,
       seriesId: number | null,
-      singleRate: string | null = null
+      singleRate: string | null = null,
+      /** Подключённые виды договоров (`extra_work_types`): «3,none» или `null` без них. */
+      extraWorkTypes: string | null = null
     ) =>
       [
         "tenders",
@@ -293,6 +295,7 @@ export const qk = {
         units,
         seriesId,
         singleRate,
+        extraWorkTypes,
       ] as const,
     /** Префиксы по ряду ИПЦ: все ряды (и `null`) одного этапа, разбора, панелей. */
     ourPriceRoundAllSeries: (tenderId: number, roundId: number) =>

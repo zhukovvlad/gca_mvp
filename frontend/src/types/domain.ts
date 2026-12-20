@@ -2460,6 +2460,32 @@ export interface FamilyChangeResult {
   context_id: number;
   family_id: number | null;
   superseded_suggestion_id: number | null;
+  /** Время постановки ожидания, строка ISO как в ответе (`outcome = pending`), иначе `null`. */
+  pending_at: string | null;
+}
+
+/** Тело `POST /semantic/contexts/:id/new-family`: перенос в новую семью (единица — единица контекста). */
+export interface NewFamilyMoveInput {
+  title: string;
+  definition: string;
+  family_category_id: number;
+}
+
+export interface NewFamilyMoveResult {
+  family_id: number;
+  outcome: FamilyChangeKind;
+  pending_at: string | null;
+}
+
+/** Отпечаток ожидания для отмены: семья-цель и время постановки как в ответе переноса. */
+export interface PendingFingerprint {
+  expected_family_id: number;
+  expected_at: string;
+}
+
+/** Тело `409 pending_changed`: текущее ожидание контекста; `null` — ожидания уже нет. */
+export interface PendingChangedContext {
+  pending: { family_id: number; at: string } | null;
 }
 
 /** Допустимые значения глобальной пометки строки каталога (`POST /positions/:id/kind`). */

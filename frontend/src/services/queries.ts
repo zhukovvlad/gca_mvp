@@ -55,6 +55,8 @@ import type {
   RungScope,
   ArchiveContextInput,
   AssignFamilyInput,
+  NewFamilyMoveInput,
+  PendingFingerprint,
   ChangeGroup,
   ConfirmKindInput,
   ContextCardData,
@@ -2135,24 +2137,53 @@ export function useAssignFamily() {
   });
 }
 
+/**
+ * Перенос в новую семью одной транзакцией (спека «Цены работ» §7.2): создать, активировать, запросить смену.
+ * Исход (`pending` / `assigned`) и отказ (`family_exists`, `context_archived`, 422) показывает окно — тоста нет.
+ */
+export function useCreateFamilyAndMove() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ contextId, input }: { contextId: number; input: NewFamilyMoveInput }) =>
+      semanticApi.createFamilyAndMove(contextId, input),
+    onSuccess: (_, { contextId }) => {
+      invalidateContext(qc, contextId);
+      invalidateAfterContextChange(qc);
+    },
+  });
+}
+
 /** Что меняется на экране после смены семьи, варианта или состояния контекста: семьи, очереди, счётчики шапки. */
 function invalidateAfterContextChange(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: qk.workFamilies.all });
+  // Состав семей меняет цены раздела «Цены работ»: список и карточки перечитываются целиком.
+  qc.invalidateQueries({ queryKey: qk.workPrices.all });
   invalidateQueueAndStatus(qc);
 }
 
-/** «Отменить» ожидание семьи: карточка перечитывается, отказ — подписью по коду. */
+/**
+ * «Отменить» ожидание семьи: карточка перечитывается, отказ — подписью по коду. С отпечатком (`expected`) —
+ * только того ожидания, которое видел оператор; `409 pending_changed` разбирает экран (тоста нет).
+ */
 export function useCancelPendingFamily() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (contextId: number) => semanticApi.cancelPendingFamily(contextId),
-    onSuccess: (_, contextId) => {
-      invalidateContext(qc, contextId);
+    mutationFn: (arg: number | { contextId: number; expected: PendingFingerprint }) =>
+      typeof arg === "number"
+        ? semanticApi.cancelPendingFamily(arg)
+        : semanticApi.cancelPendingFamily(arg.contextId, arg.expected),
+    onSuccess: (_, arg) => {
+      invalidateContext(qc, typeof arg === "number" ? arg : arg.contextId);
       invalidateAfterContextChange(qc);
       toast.success("Ожидание семьи отменено.");
     },
-    onError: (error, contextId) => {
-      invalidateContext(qc, contextId);
+    onError: (error, arg) => {
+      invalidateContext(qc, typeof arg === "number" ? arg : arg.contextId);
+      if (apiErrorCode(error) === "pending_changed") {
+        // Ожидание уже другое или снято: карточка «Цен работ» перечитывается, слово об этом говорит экран.
+        qc.invalidateQueries({ queryKey: qk.workPrices.all });
+        return;
+      }
       toast.error(contextRefusalLabel(apiErrorCode(error)));
     },
   });
@@ -3660,9 +3691,11 @@ export function useReferenceSearch(
   query: string,
   units: ReferenceUnits,
   seriesId: number | null,
-  singleRate: string | null
+  singleRate: string | null,
+  extraWorkTypes: readonly WorkTypeKey[] = []
 ) {
   const text = query.trim();
+  const extra = workTypesParam(extraWorkTypes);
   return useQuery({
     queryKey: qk.tenders.ourPriceReferenceSearch(
       tenderId,
@@ -3672,11 +3705,12 @@ export function useReferenceSearch(
       text,
       units,
       seriesId,
-      singleRate
+      singleRate,
+      extra
     ),
     queryFn: () =>
       tendersApi
-        .referenceSearch(tenderId, roundId, offerId, positionItemId, text, units, seriesId, singleRate)
+        .referenceSearch(tenderId, roundId, offerId, positionItemId, text, units, seriesId, singleRate, extra)
         .then((response) => fetched(response, singleRate, seriesId)),
     enabled: text.length >= REFERENCE_QUERY_MIN,
     retry: false,
@@ -3703,7 +3737,7 @@ function readReferenceRow(
     const rows: RefRow[] =
       "reference_zones" in data
         ? [...data.reference_zones.flatMap((g) => g.rows), ...data.reference_links.flatMap((g) => g.rows)]
-        : data.rows;
+        : [...data.rows, ...data.other_types.flatMap((g) => g.rows)];
     for (const row of rows) {
       if (row.analog_id !== analogId) continue;
       if (row.conversion?.method === "link") return row;
