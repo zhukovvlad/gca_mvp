@@ -422,6 +422,7 @@ class TestHistoryComposition:
                 contractor_title=contract.contractor.title,
                 area=D("2500"),
                 period=YearMonth(2024, 3),
+                object_id=obj.id,
             )
         ]
 
@@ -597,6 +598,47 @@ class TestHistoryComposition:
         contracts, _ = _history_of(db_session, future)
 
         assert [c.year for c in contracts] == [2090]
+
+
+class TestHistoryWorkType:
+    """Вид работ и объект договора в истории (спека «Цены работ» §4.2)."""
+
+    def test_contract_carries_object_and_work_type(self, world, db_session):
+        work_type = world.f.WorkTypeFactory.create(title="Фасады")
+        contract = world.contract()
+        contract.work_type_id = work_type.id
+        world.estimate(contract)
+        db_session.flush()
+
+        (loaded,), _ = _history_of(db_session, contract)
+
+        assert loaded.object_id == contract.object_id
+        assert loaded.work_type_id == work_type.id
+        assert loaded.work_type_title == "Фасады"
+
+    def test_contract_without_work_type_has_both_fields_none(self, world, db_session):
+        contract = world.contract()
+        assert contract.work_type_id is None
+        world.estimate(contract)
+        db_session.flush()
+
+        (loaded,), _ = _history_of(db_session, contract)
+
+        assert loaded.object_id == contract.object_id
+        assert (loaded.work_type_id, loaded.work_type_title) == (None, None)
+
+    def test_contract_without_work_type_is_not_dropped_by_the_join(self, world, db_session):
+        typed = world.contract()
+        typed.work_type_id = world.f.WorkTypeFactory.create().id
+        plain = world.contract()
+        world.estimate(typed)
+        world.estimate(plain)
+        db_session.flush()
+
+        contracts, _ = load_history(db_session, exclude_object_id=-1)
+
+        ids = [c.contract_id for c in contracts if c.contract_id in (typed.id, plain.id)]
+        assert ids == sorted([typed.id, plain.id])
 
 
 class TestHistoryLineMembership:

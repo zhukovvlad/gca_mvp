@@ -57,6 +57,7 @@ from models import (
     ValueSource,
     WorkCategory,
     WorkFamily,
+    WorkType,
     WorkVariant,
     WorkVariantValue,
 )
@@ -516,7 +517,8 @@ def load_history(
     и вес проходят предикаты в SQL (у системы — предикат на сумме строки).
     Строка с неизвестной базой НДС остаётся: она нужна ядру для названия
     причины выпадения договора. Период договора (`period`) — ценовой период его последней сметы
-    без ряда ИПЦ (`_estimate_period`). Версия сметы выбирается один раз, первым запросом;
+    без ряда ИПЦ (`_estimate_period`). Договор несёт объект и вид работ (`object_id`, `work_type_id`,
+    `work_type_title`; без вида — `None`, внешнее соединение). Версия сметы выбирается один раз, первым запросом;
     строки читаются по её идентификаторам, а не по повторному выбору «последней».
     """
     latest = latest_estimates()
@@ -534,10 +536,14 @@ def load_history(
             ObjectModel.area_total_sp,
             latest.c.amendment_no,
             latest.c.data_prepared_on_date,
+            Contract.object_id,
+            Contract.work_type_id,
+            WorkType.title,
         )
         .select_from(latest)
         .join(Contract, Contract.id == latest.c.contract_id)
         .join(ObjectModel, ObjectModel.id == Contract.object_id)
+        .outerjoin(WorkType, WorkType.id == Contract.work_type_id)
         .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         .join(Contractor, Contractor.id == Contract.contractor_id)
         .order_by(Contract.id)
@@ -558,6 +564,9 @@ def load_history(
             contractor_title=row[8],
             area=row[9],
             period=_estimate_period(row[10], row[11], row[4]),
+            object_id=row[12],
+            work_type_id=row[13],
+            work_type_title=row[14],
         )
         for row in contract_rows
     ]

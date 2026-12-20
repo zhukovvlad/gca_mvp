@@ -9,7 +9,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -45,6 +48,39 @@ def round_target_month(db: Session, round_id: int) -> YearMonth | None:
     return None if chosen is None else YearMonth(chosen.year, chosen.month)
 
 
+@dataclass(frozen=True)
+class SeriesData:
+    """Ряд индексов целиком: шапка и строки по годам (`year`, `coefficient`, `source`,
+    `is_forecast`, `year_updated_at`); годов может не быть."""
+
+    name: str
+    note: str | None
+    updated_at: datetime | None
+    years: Mapping[int, Any]
+
+
+@dataclass(frozen=True)
+class EstimateDating:
+    """Датировка сметы истории для её ценового периода."""
+
+    estimate_id: int
+    amendment_no: int | None
+    prepared_on: date | None
+    signed_date: date | None
+    contract_number: str
+
+
+def _require_target(target_month: YearMonth | None) -> YearMonth:
+    if target_month is None:
+        raise DomainError(
+            422,
+            "У этапа нет даты проведения, и у КП нет даты подготовки — приведение по ИПЦ не к чему привязать.",
+            code=CODE_TARGET_MISSING,
+            context={},
+        )
+    return target_month
+
+
 def plan_history_inflation(
     db: Session,
     history_estimate_ids: Sequence[int],
@@ -52,7 +88,8 @@ def plan_history_inflation(
     series_id: int,
     target_month: YearMonth | None,
 ) -> InflationPlan:
-    """Периоды смет истории, покрытие и коэффициент на смету.
+    """Периоды смет истории, покрытие и коэффициент на смету: два чтения и
+    `build_inflation_plan`.
 
     Ряд читается ОДНИМ оператором вместе со своими годами (`LEFT JOIN`): в
     `READ COMMITTED` два `SELECT` могли бы увидеть разные редакции ряда, и имя с
@@ -91,18 +128,15 @@ def plan_history_inflation(
     if not series_rows:
         raise DomainError(404, f"Ряд индексов {series_id} не найден.")
 
-    if target_month is None:
-        raise DomainError(
-            422,
-            "У этапа нет даты проведения, и у КП нет даты подготовки — приведение по ИПЦ не к чему привязать.",
-            code=CODE_TARGET_MISSING,
-            context={},
-        )
+    # Цель проверяется до чтения смет: отказ «нет цели» приоритетнее отказа по ДС.
+    _require_target(target_month)
 
-    series_name = series_rows[0].name
-    series_note = series_rows[0].note
-    series_updated_at = series_rows[0].updated_at
-    values = {row.year: row for row in series_rows}
+    series = SeriesData(
+        name=series_rows[0].name,
+        note=series_rows[0].note,
+        updated_at=series_rows[0].updated_at,
+        years={row.year: row for row in series_rows if row.year is not None},
+    )
 
     rows = db.execute(
         sa.select(
@@ -116,15 +150,36 @@ def plan_history_inflation(
         .where(Estimate.id.in_(list(history_estimate_ids)))
         .order_by(Contract.contract_number, Estimate.amendment_no.nulls_first(), Estimate.id)
     ).all()
+    dating = [EstimateDating(*row) for row in rows]
+    return build_inflation_plan(series, dating, series_id=series_id, target_month=target_month)
+
+
+def build_inflation_plan(
+    series: SeriesData,
+    dating: Sequence[EstimateDating],
+    *,
+    series_id: int,
+    target_month: YearMonth | None,
+) -> InflationPlan:
+    """Чистая часть плана приведения: периоды смет, покрытие годов и коэффициенты.
+
+    Порядок смет — порядок `dating`; отказы и тексты те же, что у `plan_history_inflation`.
+
+    Raises:
+        DomainError 422 `inflation_target_missing`, `amendment_date_missing`,
+            `missing_inflation_years`.
+    """
+    target_month = _require_target(target_month)
+    values = series.years
 
     period_by_estimate: dict[int, YearMonth] = {}
     undated: list[tuple[int, str]] = []
-    for estimate_id, amendment_no, prepared_on, signed_date, contract_number in rows:
-        period = _estimate_period(amendment_no, prepared_on, signed_date)
+    for item in dating:
+        period = _estimate_period(item.amendment_no, item.prepared_on, item.signed_date)
         if period is None:
-            undated.append((estimate_id, _amendment_label(contract_number, amendment_no)))
+            undated.append((item.estimate_id, _amendment_label(item.contract_number, item.amendment_no)))
             continue
-        period_by_estimate[estimate_id] = period
+        period_by_estimate[item.estimate_id] = period
 
     if undated:
         listed = ", ".join(label for _estimate_id, label in undated)
@@ -169,9 +224,9 @@ def plan_history_inflation(
 
     return InflationPlan(
         series_id=series_id,
-        series_name=series_name,
-        series_note=series_note,
-        series_updated_at=iso(series_updated_at),
+        series_name=series.name,
+        series_note=series.note,
+        series_updated_at=iso(series.updated_at),
         target_month=f"{target_month.year:04d}-{target_month.month:02d}",
         has_forecast=any(values[year].is_forecast for year in required),
         used_years=used_years,
