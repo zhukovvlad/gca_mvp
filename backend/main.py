@@ -41,6 +41,7 @@ from services.maintenance import run_startup_maintenance
 from services.semantic_client import ModelClient, OpenRouterClient
 from services.semantic_runner import SemanticRunner
 from services.status_cache import status_cache, typical_rates_cache
+from services.work_prices_cache import work_prices_pool_cache
 from storage import get_storage
 
 
@@ -88,6 +89,9 @@ async def lifespan(_: FastAPI):
             recovered,
             purged,
         )
+        # Прогрев пула «Цен работ» в фоне (спека §3.2); в тестах отключён тем же флагом, что и
+        # обслуживание: lifespan работает на реальном engine, а не на тестовой базе.
+        work_prices_pool_cache.warm_in_background(SessionLocal)
     runner = None
     client = None
     if settings.RUN_SEMANTIC_WORKER:

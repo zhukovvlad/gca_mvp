@@ -27,6 +27,7 @@ from sqlalchemy.sql.selectable import TextualSelect
 
 from config import settings
 from services.status_cache import suspicion_cache, typical_rates_cache
+from services.work_prices_cache import work_prices_pool_cache
 
 T = TypeVar("T")
 
@@ -203,6 +204,8 @@ def _on_after_commit(session: Session) -> None:
         # Порядок существенен (дизайн, «Правило сброса» п. 4): ставки раньше сцен.
         typical_rates_cache.invalidate()
         stage_scene_cache.invalidate()
+        # Пул «Цен работ» читает те же данные каталога и договоров; решения по строкам КП он не меняют.
+        work_prices_pool_cache.invalidate()
     # Вид договора — часть ключа группы индекса подозрений, а сам кэш сбрасывается вручную: запись
     # `contracts` или `tenders` (правка вида, смена вида тендера, выравнивание при привязке) сбрасывает его
     # независимо от `DECISION_TABLES`. Запись только `kp_line_comments` и подобных индекс не трогает.
