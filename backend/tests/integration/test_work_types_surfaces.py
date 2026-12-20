@@ -133,3 +133,15 @@ class TestSuspiciousLinesByWorkType:
         panel = crud_suspicious.analog_suspicions(scene.db, {fx.candidate.id: own_contract})
 
         assert panel[fx.candidate.id]["suspicion"]["prices"] == row["prices"]
+
+    def test_merged_group_would_be_homogeneous_but_types_are_split(self, scene, admin_client):
+        """Против пустого прохождения: 16 генподрядов по 100 и 5 отделок по 1000 в одной группе были бы
+        однородны (Q3 = 100) и дали бы выброс ×10 по отделке; по видам отделка равна себе — подозрения нет."""
+        general = scene.f.WorkTypeFactory.create(title="Генподряд")
+        finishing = scene.f.WorkTypeFactory.create(title="Отделка")
+        for _ in range(16):
+            _item(scene, _typed_contract(scene, general.id), D("100"))
+        for _ in range(5):
+            _item(scene, _typed_contract(scene, finishing.id), D("1000"))
+
+        assert _get(admin_client, URL)["unresolved"] == []
