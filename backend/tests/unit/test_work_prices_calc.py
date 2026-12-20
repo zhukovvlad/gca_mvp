@@ -363,6 +363,30 @@ class TestPriceAndDeviation:
         # а показанные цены при этом разные
         assert results["own"][0].types[0].usual != results["net"][0].types[0].usual
 
+    def test_list_dots_are_net_and_list_matches_card_in_every_mode(self) -> None:
+        # ставки договоров разные: показанные при `own` — 100, 240, 800, нетто — 100, 200, 400
+        pool = build_pool(
+            [contract(i) for i in (1, 2, 3)],
+            [line(i, i, p, vat=v, context=i) for i, p, v in ((1, 100, "0"), (2, 200, "20"), (3, 400, "100"))],
+            series=series_2026(),
+            dating=dating_of(*((i, None, date(2025, 12, 1)) for i in (1, 2, 3))),
+        )
+        month = YearMonth(2026, 12)
+        for display in (
+            Display(),
+            Display(vat_mode="own"),
+            Display(vat_mode="single", single_rate=D(10)),
+            Display(vat_mode="own", series_id=5, target_month=month),
+        ):
+            (row,) = family_list(
+                pool, category_id=None, unit_id=None, work_types=None, q=None, sort="lines", display=display
+            ).families
+            # полоса списка — по нетто после приведения, от `vat_mode` не зависит (спека §4.2)
+            assert row.dots == {GEN: (D("0.5000"), D("1.0000"), D("2.0000"))}, display
+            # список и карточка дают одну цену вида (спека §9 п. 5)
+            (block,) = family_card(pool, 1, CARD, display).types
+            assert row.types[0].usual == block.usual, display
+
     def test_inflation_factor_is_applied_to_shown_prices_and_ratio_base(self) -> None:
         pool = build_pool(
             [contract(i) for i in (1, 2, 3)],
@@ -442,6 +466,17 @@ class TestTypes:
         assert all(t.usual is None for t in by_family[1].types)
         assert by_family[2].types[0].usual == D("110.00")
         assert by_family[1].dots == {} and len(by_family[2].dots[GEN]) == 3
+
+    def test_lines_under_usual_count_only_types_with_usual_in_a_mixed_family(self) -> None:
+        # три генподряда (обычная цена есть) и одна отделка (нет): покрыты только 3 строки из 4
+        pool = build_pool(
+            [contract(1), contract(2), contract(3), contract(4, FINISH)],
+            [line(i, i, 100 + i, context=i) for i in (1, 2, 3, 4)],
+        )
+        summary = family_list(
+            pool, category_id=None, unit_id=None, work_types=None, q=None, sort="lines", display=Display()
+        ).summary
+        assert (summary.families_with_usual, summary.lines_total, summary.lines_under_usual) == (1, 4, 3)
 
     def test_list_filters_by_type(self) -> None:
         listing = family_list(
@@ -606,6 +641,43 @@ class TestOtherFilters:
         assert lines_of(Selection(work_types=frozenset({FINISH}))) == 1
         assert lines_of(Selection(work_types=frozenset({GEN, None}))) == 4
 
+    def test_card_filter_counts_ignore_their_own_filter(self) -> None:
+        pool = build_pool(
+            [contract(1), contract(2), contract(3, FINISH, rate_class=2), contract(4, None)],
+            [
+                line(1, 1, 100, zone="underground"),
+                line(2, 2, 110, context=2, zone="aboveground"),
+                line(3, 3, 120, context=3, zone="aboveground"),
+                line(4, 4, 130, context=4, zone="aboveground"),
+            ],
+        )
+        filters = family_card(pool, 1, Selection(work_types=frozenset({FINISH}), zone="aboveground"), Display()).filters
+        # выбор вида не сужает счёт видов; зона — сужает
+        assert [(o.key, o.count) for o in filters.work_types] == [(GEN, 1), (FINISH, 1), (None, 1)]
+        # выбор зоны не сужает счёт зон; вид — сужает
+        assert [(o.key, o.count) for o in filters.zones] == [("aboveground", 1)]
+        assert [(o.key, o.count) for o in filters.rate_classes] == [(2, 1)]
+
+
+class TestListSort:
+    def test_spread_sorts_by_largest_q3_over_q1_and_families_without_usual_go_last(self) -> None:
+        contracts = [contract(i) for i in range(1, 9)]
+        lines = [
+            # семья 1: 100, 200, 400 -> Q1 150, Q3 300, разброс 2
+            *(line(i, i, p, family=1, variant=1, context=i) for i, p in ((1, 100), (2, 200), (3, 400))),
+            # семья 2: два договора, строк больше всех — по `lines` она первая
+            *(line(10 + k, 4 + k % 2, 100 + k, family=2, variant=2, context=10 + k) for k in range(5)),
+            # семья 3: 100, 110, 120 -> разброс 115/105
+            *(line(20 + i, 6 + i, p, family=3, variant=3, context=20 + i) for i, p in ((0, 100), (1, 110), (2, 120))),
+        ]
+        pool = build_pool(contracts, lines, families=[family(1), family(2, "Бетон"), family(3, "Штукатурка")])
+        args = dict(category_id=None, unit_id=None, work_types=None, q=None, display=Display())
+
+        by_spread = family_list(pool, sort="spread", **args).families
+        assert [row.family_id for row in by_spread] == [1, 3, 2]
+        assert (by_spread[0].spread, by_spread[2].spread) == (D("2.0000"), None)
+        assert [row.family_id for row in family_list(pool, sort="lines", **args).families][0] == 2
+
 
 # ---------------------------------------------------------------------------
 #  Поиск
@@ -677,6 +749,21 @@ class TestSearch:
         # поэтому список передаёт `q` в карточку только при `match.kind == "line"`
         assert family_card(pool, 1, Selection(q=("кладка",)), Display()).types == ()
         assert family_card(pool, 2, Selection(q=("бетонирование",)), Display()).types == ()
+
+    def test_card_with_q_takes_every_line_of_a_matched_context(self) -> None:
+        # в контексте 1 совпала только строка 1; строка 2 того же контекста входит тоже (спека §4.6)
+        pool = build_pool(
+            [contract(1), contract(2), contract(3)],
+            [
+                line(1, 1, 100, context=1, title="Монтаж перемычек"),
+                line(2, 2, 300, context=1, title="Установка балок"),
+                line(3, 3, 50, context=2, title="Кладка стен"),
+            ],
+        )
+        sel = Selection(q=("перемычек",))
+        (block,) = family_card(pool, 1, sel, Display()).types
+        assert (block.lines, block.contracts, block.high) == (2, 2, D("300.00"))
+        assert [r.position_item_id for r in context_lines(pool, 1, 1, sel, Display())] == [1, 2]
 
 
 # ---------------------------------------------------------------------------
