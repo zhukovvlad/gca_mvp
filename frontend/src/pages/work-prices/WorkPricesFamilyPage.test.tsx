@@ -241,6 +241,27 @@ describe("«Цены работ»: карточка семьи", () => {
     });
   });
 
+  describe("пустая выборка при заданном q", () => {
+    it("сообщение с запросом и «Снять поиск» убирает q из адреса; карточка не падает", async () => {
+      replyCard({ types: [], cloud: [], variants: [], excluded: { total: 0, by_reason: {} } });
+      renderCard("?work_types=3&q=плитки");
+      await loaded();
+      const note = screen.getByTestId("query-empty");
+      expect(note).toHaveTextContent("В выбранных видах нет строк по запросу «плитки».");
+      expect(screen.getByTestId("plate-empty")).toBeInTheDocument();
+      await userEvent.click(within(note).getByRole("button", { name: "Снять поиск" }));
+      await waitFor(() => expect(currentSearch().has("q")).toBe(false));
+      expect(currentSearch().get("work_types")).toBe("3");
+    });
+
+    it("без q сообщения нет", async () => {
+      replyCard({ types: [], cloud: [], variants: [] });
+      renderCard("?work_types=3");
+      await loaded();
+      expect(screen.queryByTestId("query-empty")).not.toBeInTheDocument();
+    });
+  });
+
   describe("облако", () => {
     it("точка на пару «контекст × договор», цвет вида; полоса и пунктир обычной цены; далёкая точка подписана выноской", async () => {
       renderCard();

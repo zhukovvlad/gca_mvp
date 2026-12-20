@@ -399,8 +399,8 @@ class TestSearchQuery:
 
 class TestSearchQueryUnderWorkTypes:
     def test_q_is_judged_on_the_lines_under_the_listed_work_types(self, scene, api, committing_db):
-        """Строка, совпавшая с `q`, есть только у договоров другого вида: под выбранным видом её нет,
-        значит `q` в карточку не идёт и выборка обычная (спека §4.6, `match.kind != "line"`)."""
+        """Строка, совпавшая с `q`, есть только у договоров другого вида: семья найдена строкой, поэтому
+        `q` остаётся в карточке, а под видом без совпадений выборка пуста (спека §4.6), а не все цены вида."""
         other = scene.world.f.WorkTypeFactory.create(title="Отделка")
         for contract in scene.contracts[:3]:
             contract.work_type_id = other.id
@@ -408,9 +408,12 @@ class TestSearchQueryUnderWorkTypes:
         family = f"/families/{scene.family.id}"
         assert _ok(api, "/families", q="подсистемы", work_types="none")["families"] == []
         card = _ok(api, family, q="подсистемы", work_types="none")
-        assert card["types"][0]["lines"] == CONTRACTS - 3
+        assert card["types"] == []
+        assert _ok(api, family, work_types="none")["types"][0]["lines"] == CONTRACTS - 3
         contracts = _ok(api, f"{family}/contracts", q="подсистемы", work_types="none")
-        assert len(contracts["early"]) == CONTRACTS - 3
+        assert contracts["contracts"] == [] and contracts["early"] == []
+        contexts = _ok(api, f"{family}/variants/{scene.variant.id}/contexts", q="подсистемы", work_types="none")
+        assert contexts["contexts"] == []
         typed = _ok(api, family, q="подсистемы", work_types=str(other.id))
         assert typed["types"][0]["lines"] == 3
 

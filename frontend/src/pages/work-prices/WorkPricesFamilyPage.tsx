@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { isInflationRefusal } from "@/components/inflation/refusalCodes";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCurrentUser } from "@/hooks/useAuth";
@@ -32,6 +33,7 @@ import {
   type CardTab,
   KEY_PERIOD_FROM,
   KEY_PERIOD_TO,
+  KEY_Q,
   KEY_RATE_CLASS,
   KEY_TAB,
   KEY_VALUES,
@@ -49,12 +51,14 @@ import {
   CAPTION_UNAVAILABLE_VAT,
   CARD_ERROR_FALLBACK,
   CARD_ERROR_TITLE,
+  CLEAR_QUERY,
   contractsTabNote,
   FAMILY_EMPTY,
   FAMILY_NOT_FOUND_TEXT,
   FAMILY_NOT_FOUND_TITLE,
   NO_DATA,
   NO_DATA_STRICT,
+  noRowsForQuery,
   RECALC_CARD,
   SORT_CHEAPER,
   SORT_CONTRACTS,
@@ -241,6 +245,16 @@ export default function WorkPricesFamilyPage() {
               onRateClass={(value) => setKeys({ [KEY_RATE_CLASS]: value === null ? null : String(value) })}
               onPeriod={(from, to) => setKeys({ [KEY_PERIOD_FROM]: from, [KEY_PERIOD_TO]: to })}
             />
+            {selection.q !== null && data.types.length === 0 && (
+              <Alert data-testid="query-empty">
+                <AlertDescription className="flex flex-wrap items-center gap-3">
+                  <span>{noRowsForQuery(selection.q)}</span>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setKeys({ [KEY_Q]: null })}>
+                    {CLEAR_QUERY}
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            )}
             <PricePlate card={data} typeOrder={typeOrder} emptyText={emptyText} onPick={pick} />
             <ExcludedLines excluded={data.excluded} />
 

@@ -91,6 +91,9 @@ export const BACK_TO_LIST = "К списку «Цены работ»";
 export const CRUMB_ROOT = "Цены работ";
 export const FAMILY_EMPTY = "В истории нет строк этой семьи";
 export const NO_DATA = "В выбранных условиях договоров нет.";
+/** Поиск по строке из списка остался в адресе, а выбранные виды строк по нему не содержат (спека §4.6). */
+export const noRowsForQuery = (q: string) => `В выбранных видах нет строк по запросу «${q}».`;
+export const CLEAR_QUERY = "Снять поиск";
 export const NO_DATA_STRICT = "Данных нет: в выбранных условиях строк нет. Цены другой зоны сюда не подставляются.";
 
 export const FILTER_TYPES = "Вид договора";

@@ -929,19 +929,17 @@ def context_lines_with_display(
     return sorted(rows, key=lambda row: (row.price, row.position_item_id)), view.display
 
 
-def effective_query(
-    pool: WorkPricesPool, family_id: int, work_types: frozenset[WorkTypeKey] | None, q: tuple[str, ...] | None
-) -> tuple[str, ...] | None:
-    """`q` для карточки семьи и её частей: только если семью нашла строка (`match.kind == "line"`).
+def effective_query(pool: WorkPricesPool, family_id: int, q: tuple[str, ...] | None) -> tuple[str, ...] | None:
+    """`q` для карточки семьи и её частей: только если семью нашла строка в пуле (`match.kind == "line"`).
 
     Семья, найденная лишь по названию, открывается обычной выборкой (спека §4.6): `q` отбросил бы
-    все её строки. Правило то же, что у `family_list`: строки семьи под отбором видов списка.
+    все её строки. Строки семьи берутся без отбора видов и других фильтров: смена вида на вид без
+    совпадений не снимает поиск молча, а даёт пустую выборку.
     """
     if not q:
         return None
     matcher = _Matcher(q)
-    lines = _select(pool, _family_lines(pool, family_id), Selection(work_types=work_types))
-    return q if any(matcher.line(line) for line in lines) else None
+    return q if any(matcher.line(line) for line in _family_lines(pool, family_id)) else None
 
 
 def family_contracts(pool: WorkPricesPool, family_id: int, selection: Selection, display: Display) -> ContractsResult:

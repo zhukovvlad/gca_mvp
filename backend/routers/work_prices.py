@@ -121,8 +121,8 @@ class _Filters:
     selection: wp.Selection
 
     def for_family(self, pool: wp.WorkPricesPool, family_id: int) -> wp.Selection:
-        """`q` остаётся, только если семью нашла строка (спека §4.6); иначе обычная выборка."""
-        q = wp.effective_query(pool, family_id, self.selection.work_types, self.selection.q)
+        """`q` остаётся, только если семью нашла строка в любом виде (спека §4.6); иначе обычная выборка."""
+        q = wp.effective_query(pool, family_id, self.selection.q)
         return dataclasses.replace(self.selection, q=q)
 
 
