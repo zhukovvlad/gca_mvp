@@ -62,7 +62,7 @@ export function FamilyRow({
       <TableCell className="border-b border-border-subtle px-3.5 py-2.5 align-top whitespace-normal">
         <Link
           to={to}
-          className="font-medium text-accent-text underline decoration-accent-border underline-offset-[3px]"
+          className="font-medium text-accent-text underline decoration-accent-border underline-offset-[3px] dark:text-accent"
         >
           {highlight(row.title, words)}
         </Link>

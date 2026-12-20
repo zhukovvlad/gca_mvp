@@ -2,11 +2,6 @@ import { Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  SEGMENTED_GROUP_CLASS,
-  SEGMENTED_ITEM_ACTIVE_CLASS,
-  SEGMENTED_ITEM_CLASS,
-} from "@/components/ui-domain/controlStyles";
 import { cn } from "@/lib/utils";
 import type { WorkPricesCategoryOption, WorkPricesUnitOption } from "@/types/domain";
 
@@ -24,6 +19,19 @@ import {
   UNIT_LABEL,
 } from "./workPricesCopy";
 
+/** Группа сегментов по макету `.seg`: серая подложка с рамкой, зазор 2 px, внутренний отступ 3 px. */
+const SEG_GROUP =
+  "inline-flex gap-0.5 rounded-lg border border-border-subtle bg-surface-sunken p-[3px]";
+/**
+ * Сегмент по макету `.seg button`: прозрачный, текст `fg-secondary` (при наведении — `fg`, фон не меняется);
+ * нажатый — светлая плашка поверхности с рамкой `border-default` (`0 0 0 1px`).
+ */
+const SEG_ITEM =
+  "h-auto cursor-pointer rounded-md border-0 bg-transparent px-2.5 py-1 text-xs font-medium whitespace-nowrap " +
+  "text-fg-secondary hover:bg-transparent hover:text-fg dark:hover:bg-transparent " +
+  "aria-pressed:bg-surface aria-pressed:text-fg aria-pressed:shadow-[0_0_0_1px_var(--border-default)] " +
+  "dark:aria-pressed:bg-surface";
+
 function Segment({
   label,
   count,
@@ -35,19 +43,10 @@ function Segment({
   pressed: boolean;
   onClick: () => void;
 }) {
-  const text = count === undefined ? label : `${label} ${count}`;
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      aria-pressed={pressed}
-      data-label={text}
-      className={cn(SEGMENTED_ITEM_CLASS, pressed && SEGMENTED_ITEM_ACTIVE_CLASS)}
-      onClick={onClick}
-    >
+    <Button type="button" variant="ghost" size="sm" aria-pressed={pressed} className={SEG_ITEM} onClick={onClick}>
       {label}
-      {count !== undefined && <span className="ml-1 font-normal opacity-70">{count}</span>}
+      {count !== undefined && <span className="ml-1 font-normal text-fg-tertiary">{count}</span>}
     </Button>
   );
 }
@@ -106,7 +105,7 @@ export function FamilyFilters({
           className="h-10 bg-surface pr-3.5 pl-9 text-sm dark:bg-surface"
         />
       </label>
-      <div role="group" aria-label={CATEGORY_LABEL} className={SEGMENTED_GROUP_CLASS}>
+      <div role="group" aria-label={CATEGORY_LABEL} className={SEG_GROUP}>
         <Segment label={CATEGORY_ALL} pressed={category === null} onClick={() => onCategory(null)} />
         {categories
           .filter((c) => c.category_id !== null && (c.families > 0 || c.category_id === category))
@@ -119,19 +118,19 @@ export function FamilyFilters({
             />
           ))}
       </div>
-      <div role="group" aria-label={UNIT_LABEL} className={SEGMENTED_GROUP_CLASS}>
+      <div role="group" aria-label={UNIT_LABEL} className={SEG_GROUP}>
         <Segment label={UNIT_ALL} count={unitTotal} pressed={unit === null} onClick={() => onUnit(null)} />
         {unitOptions.map(({ option, value }) => (
           <Segment
             key={value}
-            label={option.title}
+            label={option.title.toLowerCase()}
             count={option.families}
             pressed={unit === value}
             onClick={() => onUnit(value)}
           />
         ))}
       </div>
-      <div role="group" aria-label={SORT_LABEL} className={cn(SEGMENTED_GROUP_CLASS, "ml-auto")}>
+      <div role="group" aria-label={SORT_LABEL} className={cn(SEG_GROUP, "ml-auto")}>
         <Segment label={SORT_LINES} pressed={sort === SORT_LINES_KEY} onClick={() => onSort(SORT_LINES_KEY)} />
         <Segment label={SORT_SPREAD} pressed={sort === SORT_SPREAD_KEY} onClick={() => onSort(SORT_SPREAD_KEY)} />
       </div>

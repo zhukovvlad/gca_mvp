@@ -57,7 +57,7 @@ export function TopNav() {
 
   return (
     <header className="sticky top-0 z-40 h-14 border-b border-border-subtle bg-surface/95 backdrop-blur">
-      <div className={cn(isWidePagePath(pathname) ? "container-wide" : "container-page", "flex h-full items-center gap-6")}>
+      <div className={cn(isWidePagePath(pathname) ? "container-wide" : "container-page", "flex h-full items-center gap-3")}>
         <Logo />
         <nav className="flex flex-1 flex-wrap items-center gap-0.5">
           {navItems.map(({ to, icon: Icon, label, end }) => (
@@ -67,7 +67,7 @@ export function TopNav() {
               end={end}
               className={({ isActive }) =>
                 cn(
-                  "flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors duration-150",
+                  "flex items-center gap-1 rounded-md px-1.5 py-1.5 text-sm font-medium transition-colors duration-150",
                   isActive
                     ? "bg-surface-hover text-fg"
                     : "text-fg-secondary hover:bg-surface-hover hover:text-fg"

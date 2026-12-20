@@ -113,7 +113,7 @@ describe("«Цены работ»: список семей", () => {
       await waitFor(() => expect(currentSearch().get("unit")).toBe("5"));
       expect(lastRequest().get("unit_id")).toBe("5");
 
-      await userEvent.click(within(screen.getByRole("group", { name: "Единица" })).getByRole("button", { name: /^Другие/ }));
+      await userEvent.click(within(screen.getByRole("group", { name: "Единица" })).getByRole("button", { name: /^другие/ }));
       await waitFor(() => expect(currentSearch().get("unit")).toBe("other"));
       expect(lastRequest().get("unit_id")).toBe("other");
 
