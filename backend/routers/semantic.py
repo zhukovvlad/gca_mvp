@@ -190,6 +190,8 @@ _STATUS_CONFLICT = frozenset(
         context_operations.REFUSE_NOT_STALE,
         context_operations.REFUSE_CONFLICTED,
         context_operations.REFUSE_MEMBER_CONTEXT_CHANGED,
+        # Отмена ожидания с отпечатком: ожидание успели заменить или применить.
+        family_change.REFUSE_PENDING_CHANGED,
     }
 )
 
@@ -284,6 +286,10 @@ def _domain_error(exc: WorkFamilyError | ContextOperationError) -> DomainError:
 #: Код `409`: семья контекста сменилась между чтением и блокировкой и после
 #: повтора (`FamilyLockMismatch`) — состояние изменилось, повторить операцию.
 CODE_FAMILY_LOCK_MISMATCH = "family_lock_mismatch"
+
+#: Отпечаток ожидания неполон (`422`) и дубль действующей семьи при переносе (`409`).
+CODE_PENDING_FINGERPRINT_INCOMPLETE = "pending_fingerprint_incomplete"
+CODE_FAMILY_EXISTS = semantic_decisions.CODE_FAMILY_EXISTS
 
 
 @contextlib.contextmanager
@@ -1032,6 +1038,47 @@ def assign_family_route(
         "context_id": outcome.context_id,
         "family_id": outcome.family_id,
         "superseded_suggestion_id": outcome.superseded_suggestion_id,
+        "pending_at": outcome.pending_at,
+    }
+
+
+class NewFamilyRequest(BaseModel):
+    title: str
+    definition: str
+    family_category_id: int
+
+
+@router.post("/contexts/{context_id}/new-family")
+def new_family_route(
+    context_id: int,
+    body: NewFamilyRequest,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Перенос контекста в новую семью (единица — единица строки каталога контекста) одной
+    транзакцией: создать, активировать, запросить смену. Исход — `pending` (у контекста с
+    вариантом) либо `assigned`; при любом отказе не остаётся ничего."""
+    with _mutating(db):
+        try:
+            family_id, outcome = family_change.create_family_and_move(
+                db, context_id=context_id, title=body.title, definition=body.definition,
+                family_category_id=body.family_category_id, actor_id=admin.id,
+            )
+        except ValueError as exc:
+            raise_domain_error(DomainError(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)))
+        except WorkFamilyError as exc:
+            if exc.code != work_families.REFUSE_DUPLICATE_ACTIVE_FAMILY:
+                raise
+            raise_domain_error(
+                DomainError(
+                    status.HTTP_409_CONFLICT, "такая семья уже есть", code=CODE_FAMILY_EXISTS,
+                    context={"family_id": getattr(exc, "duplicate_family_id", None)},
+                )
+            )
+    return {
+        "family_id": family_id,
+        "outcome": outcome.kind,
+        "pending_at": outcome.pending_at,
     }
 
 
@@ -1085,11 +1132,30 @@ def remove_family_ban_route(
 @router.delete("/contexts/{context_id}/pending-family")
 def cancel_pending_family_route(
     context_id: int,
+    expected_family_id: int | None = Query(default=None),
+    expected_at: dt.datetime | None = Query(default=None),
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
+    """Без параметров — прежняя отмена. С `expected_family_id` и `expected_at` (оба) — только
+    того ожидания, которое оператор видел: иначе `409 pending_changed`."""
+    expected: family_change.PendingFingerprint | None = None
+    if (expected_family_id is None) != (expected_at is None):
+        raise_domain_error(
+            DomainError(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "отпечаток ожидания: нужны оба параметра, expected_family_id и expected_at",
+                code=CODE_PENDING_FINGERPRINT_INCOMPLETE,
+            )
+        )
+    if expected_family_id is not None and expected_at is not None:
+        if expected_at.tzinfo is None:
+            expected_at = expected_at.replace(tzinfo=dt.UTC)
+        expected = family_change.PendingFingerprint(expected_family_id, expected_at)
     with _mutating(db):
-        family_change.cancel_pending_family(db, context_id=context_id, actor_id=admin.id)
+        family_change.cancel_pending_family(
+            db, context_id=context_id, actor_id=admin.id, expected=expected
+        )
     return _read_domain_errors(crud_semantic.context_card, db, context_id=context_id)
 
 

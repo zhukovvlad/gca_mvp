@@ -90,8 +90,9 @@ VARIANT_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", f"{BASE}/auto-accept"),
     ("GET", f"{BASE}/suggestions?queue=change"),
     ("POST", f"{BASE}/contexts/1/family"),
+    ("POST", f"{BASE}/contexts/1/new-family"),
 )
-assert len(VARIANT_ROUTES) == 16
+assert len(VARIANT_ROUTES) == 17
 
 _PARAMS = ((1, "Толщина", ("50 мм", "100 мм")), (2, "Материал", ("бетон", "кирпич")))
 
@@ -1463,6 +1464,7 @@ class TestFamilyChange:
         assert response.json()["outcome"] == "pending"
         db_session.expire_all()
         context = db_session.get(CatalogContext, context_id)
+        assert dt.datetime.fromisoformat(response.json()["pending_at"]) == context.pending_at
         assert (context.work_family_id, context.work_variant_id) == (scene.family.id, variant.id)
         assert (context.pending_family_id, context.pending_family_source) == (
             scene.family_b.id, "manual",

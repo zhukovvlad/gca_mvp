@@ -431,12 +431,13 @@ WORK_VARIANT_ROUTE_TEMPLATES: frozenset[tuple[str, str]] = frozenset(
         ("GET", f"{BASE}/families/{{family_id}}/variants"),
         ("DELETE", f"{BASE}/contexts/{{context_id}}/pending-family"),
         ("POST", f"{BASE}/contexts/{{context_id}}/not-work"),
+        ("POST", f"{BASE}/contexts/{{context_id}}/new-family"),
         ("POST", f"{BASE}/positions/{{position_id}}/kind"),
         ("POST", f"{BASE}/auto-accept/preview"),
         ("POST", f"{BASE}/auto-accept"),
     }
 )
-assert len(WORK_VARIANT_ROUTE_TEMPLATES) == 14
+assert len(WORK_VARIANT_ROUTE_TEMPLATES) == 15
 
 #: Маршруты справочника категорий семей (спека `2026-10-09-catalog-discovery-design.md`
 #: §2.12) — ШАБЛОНАМИ пути, независимо от `app.routes`. Права на них перебирает

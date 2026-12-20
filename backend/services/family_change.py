@@ -56,6 +56,8 @@ from models import (
     WorkFamily,
 )
 from services.ai_journal import record_action
+from services.context_operations import ContextOperationError
+from services.family_categories import require_category
 from services.family_pins import _delete_ban, banned_families, set_pin
 from services.semantic_events import record_event
 from services.semantic_reconcile import deferred_reconcile, reconcile_or_defer
@@ -74,9 +76,14 @@ from services.work_families import (
     _lock_contexts,
     _lock_families,
     _lock_variants,
+    activate_family,
     assign_family,
     check_family_assignable,
+    create_family,
 )
+
+#: Отмена ожидания с отпечатком: ожидание уже другое или снято (`409`).
+REFUSE_PENDING_CHANGED = "pending_changed"
 
 __all__ = [
     "HUMAN_DECISION_STATES",
@@ -88,6 +95,7 @@ __all__ = [
     "FamilyChangeOutcome",
     "FamilyChangeSource",
     "FamilyLockMismatch",
+    "PendingFingerprint",
     "PendingOutcome",
     "PendingState",
     "acquire_family_locks",
@@ -96,6 +104,7 @@ __all__ = [
     "apply_publication_rules",
     "cancel_pending_family",
     "clear_pending",
+    "create_family_and_move",
     "disposition",
     "family_change_route",
     "lock_and_recheck_suggestion",
@@ -138,6 +147,17 @@ class FamilyChangeOutcome:
     context_id: int
     family_id: int | None
     superseded_suggestion_id: int | None
+    #: Время постановки ожидания (`catalog_contexts.pending_at`); заполнено при `kind == "pending"`.
+    pending_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class PendingFingerprint:
+    """Отпечаток ожидания, которое оператор видел на экране: семья и время постановки.
+    Отмена с отпечатком снимает только это ожидание, а не чужую замену."""
+
+    family_id: int
+    at: datetime
 
 
 class FamilyLockMismatch(Exception):
@@ -708,22 +728,91 @@ def request_family_change(
         payload=pending_payload,
     )
     reconcile_or_defer(db, [context_id])
-    return FamilyChangeOutcome("pending", context_id, family_id, superseded)
+    return FamilyChangeOutcome(
+        "pending", context_id, family_id, superseded, pending_at=context.pending_at
+    )
 
 
-def cancel_pending_family(db: Session, *, context_id: int, actor_id: int) -> None:
+def cancel_pending_family(
+    db: Session, *, context_id: int, actor_id: int, expected: PendingFingerprint | None = None
+) -> None:
     """«Отменить ожидание»: очищает колонки, `outcome = cancelled`; порождавшее
     предложение -> `rejected` с автором-отменившим; сверка отменяет задание
     значений по ожидаемой семье. Ожидания нет — ничего не делает.
 
+    С `expected` отмена идёт только по тому ожиданию, которое видел оператор: под
+    блокировкой контекста семья и время постановки сверяются с отпечатком; не
+    совпали или ожидания уже нет — `pending_changed` с текущим ожиданием, без записи.
+
     Raises:
         FamilyLockMismatch: семья контекста сменилась при захвате дважды.
-        WorkFamilyError: контекст не найден."""
+        WorkFamilyError: контекст не найден.
+        ContextOperationError: `pending_changed` — ожидание не то, что в отпечатке."""
     _acquire_single(db, context_id, None)
     context = _load_context(db, context_id)
+    if expected is not None and (
+        context.pending_family_id != expected.family_id or context.pending_at != expected.at
+    ):
+        current = (
+            None
+            if context.pending_family_id is None
+            else {"family_id": context.pending_family_id, "at": context.pending_at}
+        )
+        raise ContextOperationError(
+            REFUSE_PENDING_CHANGED,
+            f"ожидание контекста {context_id} уже другое или снято",
+            context_id=context_id,
+            pending=current,
+        )
     if clear_pending(db, context, outcome="cancelled", actor_id=actor_id) is None:
         return
     reconcile_or_defer(db, [context_id])
+
+
+def create_family_and_move(
+    db: Session,
+    *,
+    context_id: int,
+    title: str,
+    definition: str,
+    family_category_id: int,
+    actor_id: int,
+) -> tuple[int, FamilyChangeOutcome]:
+    """Перенос контекста в новую семью одной транзакцией вызывающего: категория
+    (`FOR SHARE`, первой), `create_family` -> `activate_family` в точке сохранения,
+    затем `request_family_change(source = manual)`. Единица новой семьи — единица
+    строки каталога контекста. Ничего не коммитит: при любом отказе вызывающий
+    откатывает транзакцию целиком, и ни семьи, ни события `family_created`, ни
+    ожидания не остаётся.
+
+    Raises:
+        ValueError: пустое определение — до любой записи.
+        WorkFamilyError: контекст не найден или архивирован (до любой записи);
+            `category_not_found`; `blank_title`; `duplicate_active_family` (с
+            `duplicate_family_id`); отказы `request_family_change`.
+        FamilyLockMismatch: семья контекста сменилась при захвате дважды."""
+    clean_title = (title or "").strip()
+    clean_definition = (definition or "").strip()
+    if not clean_definition:
+        raise ValueError("определение семьи обязательно")
+    require_category(db, family_category_id, exclusive=False)
+    context = _load_context(db, context_id)
+    if context.archived_at is not None:
+        raise WorkFamilyError(
+            REFUSE_CONTEXT_ARCHIVED, f"контекст {context_id} архивирован", context_id=context_id
+        )
+    unit_name = load_request_material(db, [context_id])[context_id].unit_code
+    with db.begin_nested():
+        family = create_family(
+            db, title=clean_title, unit_name=unit_name, definition=clean_definition,
+            actor_id=actor_id, family_category_id=family_category_id,
+        )
+        family_id = family.id
+        activate_family(db, family_id=family_id, actor_id=actor_id)
+    outcome = request_family_change(
+        db, context_id=context_id, family_id=family_id, actor_id=actor_id, source="manual"
+    )
+    return family_id, outcome
 
 
 # ---------------------------------------------------------------------------
