@@ -3243,6 +3243,16 @@ function keepOurPricePrevious<T>(
   return key.slice(0, stable).every((part, i) => part === previousKey[i]) ? previous : undefined;
 }
 
+/** Вид договоров в запросе: номер вида или `null` - договоры без вида (слово `none` в адресе). */
+export type WorkTypeKey = number | null;
+
+/** Параметр `extra_work_types`: виды через запятую, `none` - без вида; пустой набор - `null` (параметра нет). */
+export function workTypesParam(keys: readonly WorkTypeKey[]): string | null {
+  if (keys.length === 0) return null;
+  const tokens = keys.map((key) => (key === null ? "none" : String(key)));
+  return [...new Set(tokens)].sort().join(",");
+}
+
 /**
  * Экран этапа «Против нашей цены» (спека 4а §2.12). Опрашивается, пока
  * `progress.in_progress > 0`. Если новый ответ разобрал больше строк, чем прошлый
@@ -3350,8 +3360,9 @@ export function useOurPriceLine(
   seriesId: number | null,
   singleRate: string | null,
   ignore: number[] | null = null,
-  opts?: { enabled?: boolean }
+  opts?: { enabled?: boolean; extraWorkTypes?: readonly WorkTypeKey[] }
 ) {
+  const extraWorkTypes = workTypesParam(opts?.extraWorkTypes ?? []);
   const queryKey = qk.tenders.ourPriceLine(
     tenderId,
     roundId,
@@ -3361,19 +3372,31 @@ export function useOurPriceLine(
     rung?.scope ?? null,
     seriesId,
     ignore,
-    singleRate
+    singleRate,
+    extraWorkTypes
   );
   return useQuery({
     queryKey,
     queryFn: () =>
       tendersApi
-        .ourPriceLine(tenderId, roundId, offerId, positionItemId as number, rung, seriesId, singleRate, ignore)
+        .ourPriceLine(
+          tenderId,
+          roundId,
+          offerId,
+          positionItemId as number,
+          rung,
+          seriesId,
+          singleRate,
+          ignore,
+          extraWorkTypes
+        )
         .then((response) => fetched(response, singleRate, seriesId)),
     enabled: positionItemId !== null && (opts?.enabled ?? true),
     retry: false,
-    // Хвост ключа - ступень, область, ряд, правило и ставка: смена любого из них держит старые цифры под серым слоем.
+    // Хвост ключа - ступень, область, ряд, правило, ставка и подключённые виды: смена любого из них держит старые
+    // цифры под серым слоем.
     placeholderData: (previous, previousQuery) =>
-      keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 5),
+      keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 6),
   });
 }
 

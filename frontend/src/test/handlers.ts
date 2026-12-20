@@ -50,8 +50,11 @@ import type {
   ContractCandidate,
   FamilyLinkBody,
   FamilyLinkView,
+  AvailableWorkType,
+  OtherTypeLadder,
   OurPriceLineState,
   ReferenceSearchResult,
+  WorkTypeRef,
   RungLevel,
   RungScope,
   TenderAward,
@@ -505,6 +508,10 @@ interface HandlerState {
   ourPriceOfferInProgress: number[];
   /** Последовательность состояния строки в панели (`["in_progress", "comparable"]`). */
   ourPriceLineStates: OurPriceLineState[];
+  /** Вид тендера, виды истории и лестницы подключённых видов в ответе панели строки (спека «Цены работ» §2.1). */
+  ourPriceTenderWorkType: WorkTypeRef | null;
+  ourPriceAvailableWorkTypes: AvailableWorkType[];
+  ourPriceOtherTypes: OtherTypeLadder[];
   /** Все запросы трёх эндпоинтов по порядку: вид и адрес с параметрами. */
   ourPriceRequests: Array<{ kind: "round" | "offer" | "line"; url: string }>;
   /** Запросы `GET .../lines/:pid/reference-search` по порядку (адрес с параметрами) и ответ на них. */
@@ -2195,9 +2202,12 @@ export const handlerState: HandlerState = {
   ourPriceRoundInProgress: [0],
   ourPriceOfferInProgress: [0],
   ourPriceLineStates: ["comparable"],
+  ourPriceTenderWorkType: null,
+  ourPriceAvailableWorkTypes: [],
+  ourPriceOtherTypes: [],
   ourPriceRequests: [],
   referenceSearchRequests: [],
-  referenceSearchResult: { rows: [], total_lines: 0, truncated: false, single_rate: null },
+  referenceSearchResult: { rows: [], total_lines: 0, truncated: false, single_rate: null, other_types: [] },
   familyLinks: {},
   familyLinkRequests: [],
   familyLinkRefusal: null,
@@ -2920,9 +2930,12 @@ export function resetHandlerState() {
   handlerState.ourPriceRoundInProgress = [0];
   handlerState.ourPriceOfferInProgress = [0];
   handlerState.ourPriceLineStates = ["comparable"];
+  handlerState.ourPriceTenderWorkType = null;
+  handlerState.ourPriceAvailableWorkTypes = [];
+  handlerState.ourPriceOtherTypes = [];
   handlerState.ourPriceRequests = [];
   handlerState.referenceSearchRequests = [];
-  handlerState.referenceSearchResult = { rows: [], total_lines: 0, truncated: false, single_rate: null };
+  handlerState.referenceSearchResult = { rows: [], total_lines: 0, truncated: false, single_rate: null, other_types: [] };
   handlerState.familyLinks = {};
   handlerState.familyLinkRequests = [];
   handlerState.familyLinkRefusal = null;
@@ -5017,6 +5030,10 @@ export const handlers = [
           lineState: nthOf(handlerState.ourPriceLineStates, index),
           rung: level && scope ? { level, scope } : null,
           singleRate: params.get("single_rate"),
+          tenderWorkType: handlerState.ourPriceTenderWorkType,
+          availableWorkTypes: handlerState.ourPriceAvailableWorkTypes,
+          // Лестницы приходят только на запрос с `extra_work_types`, как у сервера.
+          otherTypes: params.has("extra_work_types") ? handlerState.ourPriceOtherTypes : [],
         })
       );
     }

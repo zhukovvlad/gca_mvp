@@ -47,6 +47,7 @@ from services.excel_changes_export import build_changes_export
 from services.import_pipeline import run_import_job
 from services.maintenance import purge_files_best_effort
 from services.stage_cache import mark_decision_write
+from services.work_types_filter import parse_work_types
 from storage import Storage, StorageFileNotFound, StorageKeyError, get_storage
 
 log = logging.getLogger(__name__)
@@ -193,17 +194,20 @@ def our_price_offer(tender_id: int, round_id: int, offer_id: int,
 def our_price_line(tender_id: int, round_id: int, offer_id: int, position_item_id: int,
                    level: str | None = Query(default=None), scope: str | None = Query(default=None),
                    inflation_series_id: int | None = Query(default=None), ignore: str | None = Query(default=None),
-                   single_rate: Decimal | None = Query(default=None), db: Session = Depends(get_db)):
+                   single_rate: Decimal | None = Query(default=None),
+                   extra_work_types: str | None = Query(default=None), db: Session = Depends(get_db)):
     """Панель строки и предпросмотр ступени (спека 4а §2.5, §2.12). `level` и `scope`
     разбираются как строки: неполная пара, неизвестное значение и недоступная строке
     ступень дают один код `unknown_rung` (422), а не валидационную форму FastAPI. `ignore` — правило
     подбора пользователя, главные параметры через запятую (спека А12 §2): разбирается на сервере, любой
-    отказ — `rule_not_applicable` (422)."""
+    отказ — `rule_not_applicable` (422). `extra_work_types` — подключённые виды договоров (номера через запятую
+    и `none`, спека «Цены работ» §2.1); неразборчивое — 422 `work_types_invalid`."""
     try:
         validate_single_rate(single_rate)
         return decimal_json(crud_our_price.build_line_view(
             db, tender_id, round_id, offer_id, position_item_id, level=level, scope=scope,
-            inflation_series_id=inflation_series_id, ignore=ignore, single_rate=single_rate))
+            inflation_series_id=inflation_series_id, ignore=ignore, single_rate=single_rate,
+            extra_work_types=parse_work_types(extra_work_types)))
     except DomainError as e:
         raise_domain_error(e)
 
@@ -261,15 +265,17 @@ _LINE = "/{tender_id}/rounds/{round_id}/our-price/offers/{offer_id}/lines/{posit
 def search_line_reference(tender_id: int, round_id: int, offer_id: int, position_item_id: int,
                           q: str = Query(default=""), units: Literal["all", "kp"] = Query(default="all"),
                           inflation_series_id: int | None = Query(default=None),
-                          single_rate: Decimal | None = Query(default=None), db: Session = Depends(get_db)):
+                          single_rate: Decimal | None = Query(default=None),
+                          extra_work_types: str | None = Query(default=None), db: Session = Depends(get_db)):
     """Поиск справочных строк договоров по словам из панели строки (спека справочных аналогов §2.12):
     только чтение, читает любой вошедший. Система — 422 `reference_not_applicable`, плохой запрос — 422
-    `search_query_invalid`."""
+    `search_query_invalid`. `extra_work_types` — подключённые виды договоров, как у панели строки."""
     try:
         validate_single_rate(single_rate)
         return decimal_json(crud_reference_search.search_reference(
             db, tender_id, round_id, offer_id, position_item_id, q=q, units=units,
-            inflation_series_id=inflation_series_id, single_rate=single_rate))
+            inflation_series_id=inflation_series_id, single_rate=single_rate,
+            extra_work_types=parse_work_types(extra_work_types)))
     except DomainError as e:
         raise_domain_error(e)
 

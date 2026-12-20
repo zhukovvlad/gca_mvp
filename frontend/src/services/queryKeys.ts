@@ -248,7 +248,9 @@ export const qk = {
       seriesId: number | null,
       /** Правило пользователя (спека А12 §5 п. 3): отсортированный список или `null` - правило каталога. */
       ignore: number[] | null = null,
-      singleRate: string | null = null
+      singleRate: string | null = null,
+      /** Подключённые виды договоров (`extra_work_types`): «3,none» в порядке запроса или `null` без них. */
+      extraWorkTypes: string | null = null
     ) =>
       [
         "tenders",
@@ -263,6 +265,7 @@ export const qk = {
         seriesId,
         ignore === null ? null : [...ignore].sort((a, b) => a - b),
         singleRate,
+        extraWorkTypes,
       ] as const,
     /** Поиск справочных строк строки КП: под префиксом панелей, решение по строке обновляет и его. */
     ourPriceReferenceSearch: (

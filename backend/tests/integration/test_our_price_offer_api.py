@@ -104,7 +104,7 @@ LINE_KEYS = {
 PANEL_KEYS = {
     "line", "group_lines", "contracts", "analogs", "excluded", "reference_zones", "reference_links", "parts_reference",
     "vat_dropped", "comment", "analog_columns", "zone_chain", "rule",
-    "single_rate",
+    "single_rate", "tender_work_type", "available_work_types", "other_types",
 }
 TOLERANCE = D("1e-20")
 
@@ -377,6 +377,8 @@ class TestOfferHeader:
             "node_totals",
             "lines",
             "vat_options",
+            "tender_work_type",
+            "available_work_types",
         }
         assert body["tender"] == round_body["tender"]
         assert body["round"] == round_body["round"]

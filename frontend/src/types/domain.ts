@@ -4323,6 +4323,17 @@ export interface FamilyLinkBody {
 /** Строка выдачи поиска: форма строки блока и вид пересчёта (спека §2.12). */
 export interface ReferenceSearchRow extends RefRow {
   conversion_kind: "none" | "link" | "manual_needed";
+  /** Вид работ договора строки; `null` — без вида. */
+  work_type: WorkTypeRef | null;
+}
+
+/** Группа выдачи по подключённому виду; при `refused` строк нет. */
+export interface ReferenceSearchTypeGroup {
+  work_type: WorkTypeRef | null;
+  refused: { code: string; message: string } | null;
+  rows: ReferenceSearchRow[];
+  total_lines: number;
+  truncated: boolean;
 }
 
 export interface ReferenceSearchResult {
@@ -4331,6 +4342,8 @@ export interface ReferenceSearchResult {
   truncated: boolean;
   /** Единая ставка запроса, как пришла; `null` без параметра. */
   single_rate: Decimal | null;
+  /** Группы подключённых видов (`extra_work_types`); без параметра пусто. */
+  other_types: ReferenceSearchTypeGroup[];
 }
 
 export type ReferenceUnits = "all" | "kp";
@@ -4379,6 +4392,23 @@ export interface AgreedValue extends MoneyPair {
   set_at: string;
 }
 
+/** Вид истории, кроме вида тендера, с числом договоров — для переключателя «Другие виды договоров». `work_type: null` — договоры без вида. */
+export interface AvailableWorkType {
+  work_type: WorkTypeRef | null;
+  contracts: number;
+}
+
+/** Строка КП на истории подключённого вида (спека «Цены работ» §2.1); при `refused` цен нет. */
+export interface OtherTypeLadder {
+  work_type: WorkTypeRef | null;
+  /** Ступень работы, как `line.work_rung`; `null` — ступени нет (система, нет аналогов, отказ). */
+  rung: WorkRung | null;
+  contracts: number;
+  analogs: number;
+  range: { min: MoneyPair; max: MoneyPair; median: MoneyPair } | null;
+  refused: { code: string; message: string } | null;
+}
+
 /** Ответ экрана этапа (`GET .../rounds/:id/our-price`). */
 export interface OurPriceRound {
   tender: OurPriceTender;
@@ -4390,6 +4420,9 @@ export interface OurPriceRound {
   participants: OurPriceParticipant[];
   articles: OurPriceRoundArticle[];
   total: OurPriceRoundArticle;
+  /** Вид тендера; `null` — не указан. Сравнение идёт по договорам этого вида. */
+  tender_work_type: WorkTypeRef | null;
+  available_work_types: AvailableWorkType[];
 }
 
 /** Ответ разбора участника (`GET .../our-price/offers/:id`). */
@@ -4408,6 +4441,8 @@ export interface OurPriceOffer {
   categories: OurPriceCategory[];
   node_totals: OurPriceNodeTotalsMap;
   lines: OurPriceLine[];
+  tender_work_type: WorkTypeRef | null;
+  available_work_types: AvailableWorkType[];
 }
 
 export interface OurPriceRungContract {
@@ -4462,6 +4497,10 @@ export interface OurPriceLineView {
   rule: LineRule | null;
   /** Единая ставка запроса, как пришла (эхо: `"20"`); `null` без параметра. */
   single_rate: Decimal | null;
+  tender_work_type: WorkTypeRef | null;
+  available_work_types: AvailableWorkType[];
+  /** По элементу на подключённый вид с договорами (`extra_work_types`); без параметра пусто. */
+  other_types: OtherTypeLadder[];
 }
 
 // ---------------------------------------------------------------------------

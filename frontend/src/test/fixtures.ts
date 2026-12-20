@@ -1,6 +1,9 @@
 import type { AdminUser } from "@/types/admin";
 import type {
   AppSettings,
+  AvailableWorkType,
+  OtherTypeLadder,
+  WorkTypeRef,
   ContractLine,
   GroupPricesView,
   NeighborRow,
@@ -2937,6 +2940,8 @@ export function ourPriceRoundFixture(
     { offer_id: 7003, ...cell(null) },
   ];
   return {
+    tender_work_type: null,
+    available_work_types: [],
     tender: {
       id: OUR_PRICE_TENDER_ID,
       title: "Тендер Т",
@@ -3210,6 +3215,8 @@ export function ourPriceOfferFixture(
     progress: round.progress,
     vat_options: round.vat_options,
     history: round.history,
+    tender_work_type: round.tender_work_type,
+    available_work_types: round.available_work_types,
     ...(round.inflation ? { inflation: round.inflation } : {}),
     participants: [round.participants[0]],
     articles: [
@@ -3411,6 +3418,10 @@ export function ourPriceLineViewFixture(
     rung?: { level: RungLevel; scope: RungScope } | null;
     /** Эхо единой ставки запроса, как пришла. */
     singleRate?: string | null;
+    /** Вид тендера, виды истории для переключателя и лестницы подключённых видов (спека «Цены работ» §2.1). */
+    tenderWorkType?: WorkTypeRef | null;
+    availableWorkTypes?: AvailableWorkType[];
+    otherTypes?: OtherTypeLadder[];
   } = {}
 ): OurPriceLineView {
   const rung = opts.rung ?? null;
@@ -3451,6 +3462,9 @@ export function ourPriceLineViewFixture(
     comment: { kind: "template", text: KP_FILE_TEMPLATE_TEXT, template_text: KP_FILE_TEMPLATE_TEXT },
     rule: null,
     single_rate: opts.singleRate ?? null,
+    tender_work_type: opts.tenderWorkType ?? null,
+    available_work_types: opts.availableWorkTypes ?? [],
+    other_types: opts.otherTypes ?? [],
   };
 }
 
@@ -4003,14 +4017,14 @@ export function referenceLineViewFixture(
 export function referenceSearchRowFixture(overrides: Partial<ReferenceSearchRow> = {}): ReferenceSearchRow {
   const kind = overrides.conversion_kind ?? "none";
   // `none` ровно когда пересчёт не нужен (как на сервере)
-  return { ...refRowFixture({ needs_conversion: kind !== "none" }), conversion_kind: kind, ...overrides };
+  return { ...refRowFixture({ needs_conversion: kind !== "none" }), conversion_kind: kind, work_type: null, ...overrides };
 }
 
 export function referenceSearchFixture(
   rows: ReferenceSearchRow[],
   overrides: Partial<ReferenceSearchResult> = {}
 ): ReferenceSearchResult {
-  return { rows, total_lines: rows.length, truncated: false, single_rate: null, ...overrides };
+  return { rows, total_lines: rows.length, truncated: false, single_rate: null, other_types: [], ...overrides };
 }
 
 /** Действующая справочная цель строки: по умолчанию из поиска, без пересчёта, подсказок нет. */

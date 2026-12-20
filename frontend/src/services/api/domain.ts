@@ -577,7 +577,9 @@ export const tendersApi = {
     seriesId: number | null,
     singleRate: string | null = null,
     /** Правило пользователя: id главных параметров, которые не учитываются; `null` - правило каталога. */
-    ignore: number[] | null = null
+    ignore: number[] | null = null,
+    /** Подключённые виды договоров: «3,none»; `null` - только свой вид. */
+    extraWorkTypes: string | null = null
   ): Promise<OurPriceLineView> =>
     api
       .get<OurPriceLineView>(
@@ -588,6 +590,7 @@ export const tendersApi = {
             ...priceParams(seriesId, singleRate),
             // Пустая строка - «все главные должны совпасть», не отсутствие параметра.
             ...(ignore === null ? {} : { ignore: [...ignore].sort((a, b) => a - b).join(",") }),
+            ...(extraWorkTypes === null ? {} : { extra_work_types: extraWorkTypes }),
           },
         }
       )
