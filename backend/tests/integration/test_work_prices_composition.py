@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import threading
 
 import pytest
 import sqlalchemy as sa
@@ -13,6 +14,7 @@ import sqlalchemy as sa
 import services.family_change as family_change_module
 import services.work_families as work_families_module
 from models import CatalogContext, SemanticEvent, WorkFamily
+from services.context_operations import ContextOperationError
 from tests.factories import seed_category_id
 from tests.integration.test_work_variants_core import _events, _set_pending
 from tests.integration.test_work_variants_family_change import _two_families, _with_variant
@@ -296,6 +298,23 @@ class TestCancelWithFingerprint:
         assert response.status_code == 200, response.text
         assert _context(db_session, context_id).pending_family_id is None
 
+    def test_expected_at_without_an_offset_is_read_as_utc(self, admin_client, db_session, factories):
+        """`expected_at` без пояса трактуется как UTC (решение реализации): тот же момент без
+        смещения снимает ожидание, а не уходит в `pending_changed` из-за сравнения naive с aware."""
+        scene, context_id = _scene_with_variant(db_session, factories)
+        at = _pending_with_microseconds(db_session, factories, context_id, scene.family_b)
+
+        response = admin_client.delete(
+            f"{BASE}/contexts/{context_id}/pending-family",
+            params={
+                "expected_family_id": scene.family_b.id,
+                "expected_at": at.astimezone(dt.UTC).replace(tzinfo=None).isoformat(),
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert _context(db_session, context_id).pending_family_id is None
+
     def test_one_microsecond_off_is_pending_changed(self, admin_client, db_session, factories):
         scene, context_id = _scene_with_variant(db_session, factories)
         at = _pending_with_microseconds(db_session, factories, context_id, scene.family_b)
@@ -393,6 +412,62 @@ class TestCancelWithFingerprint:
 
         assert response.status_code == 200, response.text
         assert _context(db_session, context_id).pending_family_id is None
+
+    def test_replacement_racing_the_cancel_is_seen_under_the_context_lock(
+        self, committing_session_factory, committing_db, committing_factories
+    ):
+        """Гонка: другой администратор заменил ожидание B на C и ещё не закоммитил, а отмена
+        с отпечатком B уже пришла. Сверка обязана идти под блокировкой контекста: отмена ждёт
+        замка, после коммита замены видит C и отказывает `pending_changed`, C остаётся. Сверка
+        до замка прочитала бы B, совпала бы и сняла бы чужое ожидание C."""
+        from services.family_change import PendingFingerprint, cancel_pending_family, request_family_change
+        from tests.integration.test_work_variants_concurrency import _Scene
+
+        scene = _two_families(committing_db, committing_factories)
+        context_id, user_id = scene.context_ids[0], scene.user.id
+        _with_variant(committing_db, scene, context_id, scene.family)
+        first = request_family_change(
+            committing_db,
+            context_id=context_id,
+            family_id=scene.family_b.id,
+            actor_id=user_id,
+            source="manual",
+        )
+        b_id, c_id = scene.family_b.id, scene.family_c.id
+        committing_db.commit()
+        fingerprint = PendingFingerprint(b_id, first.pending_at)
+
+        held, release = threading.Event(), threading.Event()
+        runner = _Scene(committing_session_factory)
+
+        def replace(db):
+            request_family_change(db, context_id=context_id, family_id=c_id, actor_id=user_id, source="manual")
+            held.set()
+            assert release.wait(timeout=30), "замена не отпущена"
+            return "replaced"
+
+        def cancel(db):
+            try:
+                cancel_pending_family(db, context_id=context_id, actor_id=user_id, expected=fingerprint)
+            except ContextOperationError as exc:
+                return exc.code, (exc.pending or {}).get("family_id")
+            return "cancelled"
+
+        try:
+            runner.spawn("replace", replace)
+            assert held.wait(timeout=30), "замена не встала, держа контекст"
+            runner.spawn("cancel", cancel)
+            assert (
+                runner.wait_settled("cancel", contains="FOR UPDATE") == "blocked"
+            ), "отмена не встала в очередь на замок контекста"
+            release.set()
+        finally:
+            runner.finish()
+
+        runner.assert_clean()
+        assert runner.results["cancel"] == ("pending_changed", c_id)
+        committing_db.expire_all()
+        assert committing_db.get(CatalogContext, context_id).pending_family_id == c_id
 
     def test_member_with_a_fingerprint_is_forbidden_and_pending_stays(self, member_client, db_session, factories):
         scene, context_id = _scene_with_variant(db_session, factories)
