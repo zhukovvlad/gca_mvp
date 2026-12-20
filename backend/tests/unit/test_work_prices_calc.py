@@ -1027,6 +1027,21 @@ class TestReviewFixes:
         card = family_card(pool, 1, CARD, Display(vat_mode="own"))
         assert card.types[0].homogeneous is True
 
+    def test_homogeneous_by_net_when_shown_prices_are_wide_under_own(self) -> None:
+        # нетто 100 у трёх договоров; ставки 0/100/400 % -> показанные 100, 200, 500: q3 > 2*q1, а по нетто разброса нет
+        contracts = [contract(i) for i in (1, 2, 3)]
+        lines = [line(1, 1, 100, vat="0"), line(2, 2, 100, vat="100", context=2), line(3, 3, 100, vat="400", context=3)]
+        pool = build_pool(contracts, lines)
+
+        own = Display(vat_mode="own")
+        card = family_card(pool, 1, CARD, own)
+        assert card.types[0].usual is not None
+        assert card.types[0].q3 > 2 * card.types[0].q1
+        assert card.types[0].homogeneous is True
+        listed = _list(pool, display=own)
+        assert listed.families[0].types[0].homogeneous is True
+        assert listed.summary.families_with_usual == 1
+
     def test_sort_by_spread_is_the_same_under_own(self) -> None:
         contracts = [contract(i) for i in range(1, 7)]
         lines = [
