@@ -798,6 +798,34 @@ describe("«Цены работ»: карточка семьи", () => {
       expect(requests("card")).toHaveLength(1);
     });
 
+    it("раскрытие снова и снова с чужой меткой: два пересогласования, затем «Данные раздела изменились…» в раскрытии", async () => {
+      let cardCalls = 0;
+      let contextCalls = 0;
+      server.use(
+        http.get(BASE, () => {
+          cardCalls += 1;
+          return HttpResponse.json({ ...sampleWorkPriceCard, pool_version: `card-${cardCalls}` });
+        }),
+        http.get(CONTEXTS, ({ params }) => {
+          contextCalls += 1;
+          return HttpResponse.json({
+            ...envelope(`part-${contextCalls}`),
+            contexts: sampleWorkPriceContexts[Number(params.variantId)] ?? [],
+          });
+        })
+      );
+      renderCard();
+      await loaded();
+      await openVariant(801);
+      const rows = screen.getByTestId("context-rows");
+      await waitFor(() =>
+        expect(within(rows).getByRole("alert")).toHaveTextContent("Данные раздела изменились во время загрузки — обновите страницу.")
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(cardCalls).toBe(3);
+      expect(screen.queryAllByTestId("context-row")).toHaveLength(0);
+    });
+
     it("вкладка «Договоры» с другой версией пула тоже перезапрашивает карточку", async () => {
       const calls = poolSequence({});
       server.use(

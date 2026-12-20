@@ -136,6 +136,41 @@ class TestAccess:
             assert anon_client.get(f"{BASE}{path}").status_code == 401, label
 
 
+class TestBuilderFactoryDependency:
+    def test_every_route_builds_the_pool_through_the_builder_factory_not_the_request_one(
+        self, scene, api, committing_session_factory, monkeypatch
+    ):
+        """Маршруты раздела берут фабрику сборщика зависимостью `get_pool_session_factory` (свой engine вне
+        общего пула запросов, спека §3.2), а не `get_session_factory`: здесь фабрика общего пула запрещена,
+        кэш выключен, и каждый из пяти маршрутов собирает пул через фабрику сборщика."""
+        from config import settings
+        from database import get_pool_session_factory, get_session_factory
+        from main import app
+
+        used: list[int] = []
+
+        def forbidden():
+            raise AssertionError("сборщик пула взял фабрику общего пула запросов")
+
+        def counted():
+            used.append(1)
+            return committing_session_factory()
+
+        monkeypatch.setattr(settings, "WORK_PRICES_POOL_ENABLED", False)
+        overrides = app.dependency_overrides
+        saved = {key: overrides[key] for key in (get_session_factory, get_pool_session_factory)}
+        # не monkeypatch.setitem: его откат шёл бы после очистки подмен в `committing_client`
+        overrides[get_session_factory] = lambda: forbidden
+        overrides[get_pool_session_factory] = lambda: counted
+        try:
+            for label, path in _paths(scene, None):
+                before = len(used)
+                _ok(api, path)
+                assert len(used) > before, label
+        finally:
+            overrides.update(saved)
+
+
 @contextmanager
 def _statements_after_pool(monkeypatch, db_engine):
     """Считает SQL-операторы с того мига, как `get_pool` вернул пул (до него — пользователь запроса)."""
@@ -398,7 +433,9 @@ class TestSearchQuery:
 
 
 class TestSearchQueryUnderWorkTypes:
-    def test_q_is_judged_on_the_lines_under_the_listed_work_types(self, scene, api, committing_db):
+    def test_q_is_judged_on_the_lines_of_any_type_and_the_listed_type_without_hits_gives_empty(
+        self, scene, api, committing_db
+    ):
         """Строка, совпавшая с `q`, есть только у договоров другого вида: семья найдена строкой, поэтому
         `q` остаётся в карточке, а под видом без совпадений выборка пуста (спека §4.6), а не все цены вида."""
         other = scene.world.f.WorkTypeFactory.create(title="Отделка")
