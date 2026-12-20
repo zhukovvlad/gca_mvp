@@ -383,7 +383,8 @@ devlog; если оно мешает — пункт в `docs/TECH_DEBT.md`.
 ### 7.1. Перенос и исключение — существующий `POST /api/v1/semantic/contexts/{id}/family`
 
 - `FamilyChangeOutcome` получает `pending_at: datetime | None` (заполнен при `kind == "pending"`),
-  ответ маршрута — ключ `pending_at` (ISO с микросекундами). Других изменений нет.
+  ответ маршрута — ключ `pending_at` в ISO 8601 (микросекунды при нуле опускаются; разбор —
+  `datetime.fromisoformat`, значение без пояса читается как UTC). Других изменений нет.
 
 ### 7.2. Перенос в новую семью — `POST /api/v1/semantic/contexts/{id}/new-family` (`require_admin`)
 
@@ -393,6 +394,8 @@ devlog; если оно мешает — пункт в `docs/TECH_DEBT.md`.
   `require_category(…, exclusive=False)` (категория — первой, как у `create_family_from_suggestion`);
   единица — каталожная единица контекста; `begin_nested`: `create_family` → `activate_family`;
   затем `request_family_change(source="manual")`.
+  Контекст и его семьи захватываются до создания семьи (порядок замков как у
+  `create_family_from_suggestion`).
 - Отказы: дубль действующей семьи — 409 `family_exists` с `family_id` (из
   `duplicate_active_family`); `category_not_found`, `blank_title`, отказы `request_family_change`
   (`context_archived`, `family_lock_mismatch` …) — их коды. При любом отказе транзакция маршрута

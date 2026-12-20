@@ -95,6 +95,7 @@ __all__ = [
     "FamilyChangeOutcome",
     "FamilyChangeSource",
     "FamilyLockMismatch",
+    "NewFamilyInputError",
     "PendingFingerprint",
     "PendingOutcome",
     "PendingState",
@@ -149,6 +150,11 @@ class FamilyChangeOutcome:
     superseded_suggestion_id: int | None
     #: Время постановки ожидания (`catalog_contexts.pending_at`); заполнено при `kind == "pending"`.
     pending_at: datetime | None = None
+
+
+class NewFamilyInputError(ValueError):
+    """Ввод переноса в новую семью не годится (пустое определение); маршрут отвечает `422`.
+    Прочие `ValueError` сервиса — дефекты кода, а не ввод."""
 
 
 @dataclass(frozen=True)
@@ -786,7 +792,7 @@ def create_family_and_move(
     ожидания не остаётся.
 
     Raises:
-        ValueError: пустое определение — до любой записи.
+        NewFamilyInputError: пустое определение — до любой записи.
         WorkFamilyError: контекст не найден или архивирован (до любой записи);
             `category_not_found`; `blank_title`; `duplicate_active_family` (с
             `duplicate_family_id`); отказы `request_family_change`.
@@ -794,13 +800,17 @@ def create_family_and_move(
     clean_title = (title or "").strip()
     clean_definition = (definition or "").strip()
     if not clean_definition:
-        raise ValueError("определение семьи обязательно")
+        raise NewFamilyInputError("определение семьи обязательно")
     require_category(db, family_category_id, exclusive=False)
     context = _load_context(db, context_id)
     if context.archived_at is not None:
         raise WorkFamilyError(
             REFUSE_CONTEXT_ARCHIVED, f"контекст {context_id} архивирован", context_id=context_id
         )
+    # Контекст и его семьи — до создания семьи (порядок замков как у `create_family_from_suggestion`):
+    # иначе `activate_family` берёт строку ждущей волны раньше семьи контекста и встречается с
+    # `update_family`/`archive_family`, у которых порядок обратный (взаимная блокировка).
+    _acquire_single(db, context_id, None)
     unit_name = load_request_material(db, [context_id])[context_id].unit_code
     with db.begin_nested():
         family = create_family(

@@ -246,6 +246,65 @@ class TestNewFamily:
         db_session.expire_all()
         assert db_session.scalar(sa.select(sa.func.count()).select_from(SemanticEvent)) == total_events
 
+    def test_a_foreign_value_error_is_not_masked_as_422(self, admin_client, db_session, factories, monkeypatch):
+        """В 422 переводится только ошибка ввода; прочий `ValueError` сервиса — дефект кода."""
+        _scene, context_id = _scene_with_variant(db_session, factories)
+
+        def _broken(*_args, **_kwargs):
+            raise ValueError("дефект кода")
+
+        monkeypatch.setattr(family_change_module, "request_family_change", _broken)
+
+        with pytest.raises(ValueError, match="дефект кода"):
+            admin_client.post(f"{BASE}/contexts/{context_id}/new-family", json=_body(db_session))
+        assert _families_titled(db_session, NEW_TITLE) == []
+
+    def test_move_does_not_deadlock_with_an_edit_of_the_contexts_family(
+        self, committing_session_factory, committing_db, committing_factories
+    ):
+        """Порядок замков: контекст и его семьи берутся до создания семьи. Иначе перенос раньше
+        семьи контекста ждёт строку волны (через `activate_family`), а `update_family` держит семью
+        `FOR UPDATE` и идёт к волне — взаимная блокировка."""
+        from services.family_change import create_family_and_move
+        from services.work_families import update_family
+        from tests.integration.test_work_variants_concurrency import _Scene
+
+        db = committing_db
+        scene = _two_families(db, committing_factories)
+        context_id = scene.context_ids[0]
+        _with_variant(db, scene, context_id, scene.family)
+        db.commit()
+        a_id, user_id, category_id = scene.family.id, scene.user.id, seed_category_id(db)
+        runner = _Scene(committing_session_factory)
+
+        def edit(s):
+            update_family(s, family_id=a_id, title="Переименованная A", actor_id=user_id)
+            return "edited"
+
+        def move(s):
+            return create_family_and_move(
+                s,
+                context_id=context_id,
+                title="Новая тестовая",
+                definition="Определение",
+                family_category_id=category_id,
+                actor_id=user_id,
+            )[1].kind
+
+        try:
+            runner.spawn("edit", edit, pause_on=lambda st: "FOR UPDATE" in st and "FROM work_families" in st)
+            assert runner.wait_paused("edit")
+            runner.spawn("move", move)
+            runner.wait_settled("move", contains="work_families")
+            runner.release["edit"].set()
+            runner.done["edit"].wait(timeout=30)
+            runner.done["move"].wait(timeout=30)
+        finally:
+            runner.finish()
+
+        runner.assert_clean()
+        assert runner.results == {"edit": "edited", "move": "pending"}
+
     def test_member_is_forbidden_and_writes_nothing(self, member_client, db_session, factories):
         _scene, context_id = _scene_with_variant(db_session, factories)
 

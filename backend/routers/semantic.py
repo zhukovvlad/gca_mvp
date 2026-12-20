@@ -1064,7 +1064,7 @@ def new_family_route(
                 db, context_id=context_id, title=body.title, definition=body.definition,
                 family_category_id=body.family_category_id, actor_id=admin.id,
             )
-        except ValueError as exc:
+        except family_change.NewFamilyInputError as exc:
             raise_domain_error(DomainError(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)))
         except WorkFamilyError as exc:
             if exc.code != work_families.REFUSE_DUPLICATE_ACTIVE_FAMILY:
