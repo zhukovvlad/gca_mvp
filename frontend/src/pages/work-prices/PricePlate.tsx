@@ -68,7 +68,7 @@ function TypeBlock({
               <>
                 <br />
                 {MIDDLE_HALF}{" "}
-                <span className="tabular-nums" data-testid="plate-middle">
+                <span className="whitespace-nowrap tabular-nums" data-testid="plate-middle">
                   {rub(stats.q1)}–{rub(stats.q3)}&nbsp;₽
                 </span>
               </>

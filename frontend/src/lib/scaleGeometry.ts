@@ -152,40 +152,80 @@ export function isOutOfLogRange(value: number, range: LogRange): boolean {
   return value < range.lo || value > range.hi;
 }
 
-/** Риски оси: 1, 2, 5 × 10^k; если рисок больше восьми — реже (1, 2,5, 5), затем 1, 3, затем только 1. */
-export function logTicks(range: LogRange): number[] {
-  const sets = [[1, 2, 5], [1, 2.5, 5], [1, 3], [1]];
-  let ticks: number[] = [];
-  for (const set of sets) {
-    ticks = [];
-    for (let e = Math.floor(Math.log10(range.lo)) - 1; e <= Math.ceil(Math.log10(range.hi)); e += 1) {
-      for (const m of set) {
-        const t = m * 10 ** e;
-        if (t >= range.lo && t <= range.hi) ticks.push(t);
-      }
+/** Риски ближе этой доли логарифмической ширины оси друг к другу сливаются: остаётся первая. */
+const TICK_MIN_GAP = 0.08;
+
+/** Круглые наборы множителей: от редкого к частому; частые пробуются, когда редкий даёт меньше трёх рисок. */
+const COARSE_SETS = [[1, 2, 5], [1, 2.5, 5], [1, 3], [1]];
+const FINE_SETS = [
+  [1, 1.5, 2, 3, 5, 7],
+  [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8],
+];
+
+function ticksOf(range: LogRange, set: number[]): number[] {
+  const ticks: number[] = [];
+  for (let e = Math.floor(Math.log10(range.lo)) - 1; e <= Math.ceil(Math.log10(range.hi)); e += 1) {
+    for (const m of set) {
+      const t = m * 10 ** e;
+      if (t >= range.lo && t <= range.hi) ticks.push(t);
     }
-    if (ticks.length <= 8) break;
-  }
-  if (ticks.length < 3) {
-    // Узкая ось не вмещает «круглых» рисок: пять равноудалённых по логарифму, округлённых до старшего разряда.
-    const low = Math.log(range.lo);
-    const high = Math.log(range.hi);
-    const spread = new Set<number>();
-    for (let k = 0; k <= 4; k += 1) {
-      const t = Math.exp(low + (high - low) * (0.1 + 0.2 * k));
-      const magnitude = 10 ** Math.floor(Math.log10(t));
-      spread.add(Math.round(t / magnitude) * magnitude);
-    }
-    return [...spread];
   }
   return ticks;
+}
+
+/** Убирает риску, которая ближе к предыдущей, чем `TICK_MIN_GAP` логарифмической ширины оси. */
+function thinTicks(ticks: number[], range: LogRange): number[] {
+  const width = Math.log(range.hi) - Math.log(range.lo);
+  const kept: number[] = [];
+  for (const t of ticks) {
+    const last = kept[kept.length - 1];
+    if (last === undefined || (Math.log(t) - Math.log(last)) / width >= TICK_MIN_GAP) kept.push(t);
+  }
+  return kept;
+}
+
+/**
+ * Риски оси: 1, 2, 5 × 10^k; если рисок больше восьми — реже (1, 2,5, 5), затем 1, 3, затем только 1. Узкая ось
+ * с меньше чем тремя рисками берёт пять рисок по логарифму, округлённых до старшего разряда; если округление
+ * слило соседние (900 тыс и 1 млн), пробует более частые круглые наборы. В любом наборе близкие риски (меньше 8 %
+ * ширины оси) не рисуются.
+ */
+export function logTicks(range: LogRange): number[] {
+  let ticks: number[] = [];
+  for (const set of COARSE_SETS) {
+    ticks = thinTicks(ticksOf(range, set), range);
+    if (ticks.length <= 8) break;
+  }
+  if (ticks.length >= 3) return ticks;
+  // Узкая ось не вмещает «круглых» рисок: пять равноудалённых по логарифму, округлённых до старшего разряда.
+  const low = Math.log(range.lo);
+  const high = Math.log(range.hi);
+  const spread = new Set<number>();
+  for (let k = 0; k <= 4; k += 1) {
+    const t = Math.exp(low + (high - low) * (0.1 + 0.2 * k));
+    const magnitude = 10 ** Math.floor(Math.log10(t));
+    spread.add(Math.round(t / magnitude) * magnitude);
+  }
+  const rounded = [...spread].sort((x, y) => x - y);
+  const thinned = thinTicks(rounded, range);
+  // Округление не свело риски (28 тыс – 95 тыс: 30, 40, 50, 70, 80) — оставляем как есть.
+  if (thinned.length === rounded.length) return rounded;
+  // Риски слились (900 тыс и 1 млн): сначала более частые круглые наборы.
+  for (const set of FINE_SETS) {
+    const fine = thinTicks(ticksOf(range, set), range);
+    if (fine.length >= 3 && fine.length <= 8) return fine;
+  }
+  return thinned;
 }
 
 /** Подпись риски: «20 тыс», «1 млн», меньше десяти тысяч — число как есть. */
 export function tickLabel(value: number): string {
   const nb = "\u00a0";
   const group = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, nb);
-  if (value >= 1e6) return `${group(Math.round(value / 1e6))}${nb}млн`;
+  if (value >= 1e6) {
+    const millions = Math.round((value / 1e6) * 10) / 10;
+    return `${group(millions).replace(".", ",")}${nb}млн`;
+  }
   if (value >= 1e4) return `${group(Math.round(value / 1e3))}${nb}тыс`;
   return group(Number.isInteger(value) ? value : Math.round(value * 100) / 100).replace(".", ",");
 }

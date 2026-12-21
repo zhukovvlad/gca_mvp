@@ -68,6 +68,13 @@ describe("PriceCloud: точки вне фильтра состава", () => {
     expect(screen.queryByTestId("cloud-legend-dim")).not.toBeInTheDocument();
   });
 
+  it("подпись и легенда — двумя строками друг под другом, не в одну на широком окне", () => {
+    render(<PriceCloud points={[bright]} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} />);
+    const head = screen.getByTestId("price-cloud").firstElementChild as HTMLElement;
+    expect(head.className).toContain("flex-col");
+    expect(head.className).not.toContain("justify-between");
+  });
+
   it("погасшие и яркие точки одного договора с одной ценой не сливаются; счётчик у погасшей с ≥5 работ рисуется", () => {
     const many = Array.from({ length: 6 }, (_, i) => ({ ...point(100 + i), contract_id: 7, in_filter: false }));
     const lit = { ...point(200), contract_id: 7 };

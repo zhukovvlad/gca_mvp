@@ -79,4 +79,20 @@ describe("логарифмическая ось карточки", () => {
     const ticks = logTicks({ lo: 28000, hi: 95000 });
     expect(ticks).toEqual([30000, 40000, 50000, 70000, 80000]);
   });
+
+  it("ось 850 тыс – 3,1 млн: круглые риски 1 / 1,5 / 2 / 3 млн, без слипшихся 900 тыс и 1 млн", () => {
+    const range = logRange([850_000, 3_100_000]);
+    const ticks = logTicks(range);
+    expect(ticks).toEqual([1_000_000, 1_500_000, 2_000_000, 3_000_000]);
+    const width = Math.log(range.hi) - Math.log(range.lo);
+    for (let i = 1; i < ticks.length; i += 1) {
+      expect((Math.log(ticks[i]) - Math.log(ticks[i - 1])) / width).toBeGreaterThanOrEqual(0.08);
+    }
+  });
+
+  it("подпись 1,5 млн — с запятой, целые миллионы — без дроби", () => {
+    expect(tickLabel(1_500_000)).toBe("1,5\u00a0млн");
+    expect(tickLabel(1_000_000)).toBe("1\u00a0млн");
+    expect(tickLabel(3_000_000)).toBe("3\u00a0млн");
+  });
 });

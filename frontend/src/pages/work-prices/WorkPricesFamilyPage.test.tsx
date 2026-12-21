@@ -188,6 +188,8 @@ describe("«Цены работ»: карточка семьи", () => {
       expect(within(blocks[0]).getByTestId("plate-value")).toHaveTextContent("9 800");
       expect(blocks[0]).toHaveTextContent("5 договоров, 3 подрядчика");
       expect(within(blocks[0]).getByTestId("plate-middle")).toHaveTextContent("9 100–10 400");
+      // Вилка целиком неразрывна: перенос возможен только перед ней.
+      expect(within(blocks[0]).getByTestId("plate-middle").className).toContain("whitespace-nowrap");
       expect(within(blocks[0]).getByTestId("plate-dominant")).toHaveTextContent("3 из 5 — ООО «Северный ряд»");
       // Общей цены по видам нет: «Обычная цена» — одна, у генподряда.
       expect(screen.getAllByText(/^Обычная цена,/)).toHaveLength(1);

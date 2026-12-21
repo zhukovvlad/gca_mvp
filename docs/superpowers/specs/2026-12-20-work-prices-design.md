@@ -480,7 +480,9 @@ devlog; если оно мешает — пункт в `docs/TECH_DEBT.md`.
 - Список: `WorkPricesSummary` (плита), `FamilyFilters`, `FamilyRow` (цены по видам; полоса
   «договоры вокруг медианы» — своя SVG, по образцу `PanelScale`).
 - Карточка: `FamilyHead`, `TypeFilter`, `PricePlate`, `PriceCloud` (своя SVG, логарифмическая шкала;
-  геометрия — `scaleGeometry.ts`, вынесенная в `lib/` без изменения поведения), вкладки `Tabs`
+  геометрия — `scaleGeometry.ts`, вынесенная в `lib/`; подпись «Из чего сложилась цена…» и легенда — две
+  строки друг под другом; вилка квартилей в плите неразрывна; риски оси — круглые, соседние ближе 8 %
+  ширины оси не рисуются, узкая ось пробует более частые наборы: 1 / 1,5 / 2 / 3 млн), вкладки `Tabs`
   со своим видом «разделителей папки», `CompositionTab` (`FacetBar`, `VariantRow`, `ContextRows`,
   `EstimateLines`), `ContractsTab`, `ExcludedLines`.
 - Токены: `--level1`, `--level2`, `--rail`, `--rail-strong`, цвета видов (`--work-type-1` …

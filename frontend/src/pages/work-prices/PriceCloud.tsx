@@ -88,7 +88,7 @@ export function PriceCloud({
 
   return (
     <div className="min-w-0" data-testid="price-cloud">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-fg-secondary">
+      <div className="flex flex-col gap-y-1 text-xs text-fg-secondary">
         <span>
           {CLOUD_TITLE}. {CLOUD_HINT}
         </span>
