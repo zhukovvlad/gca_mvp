@@ -5406,6 +5406,8 @@ export interface WorkPriceCloudPoint {
   lines: number;
   /** Нетто пары к обычной цене её вида; `null` — обычной цены у вида нет. */
   ratio: Decimal | null;
+  /** Строка точки проходит фильтр состава (фасеты); `false` — точка гаснет, но остаётся на шкале. */
+  in_filter: boolean;
 }
 
 export interface WorkPriceVariantValue {

@@ -300,6 +300,7 @@ def _card(pool: wp.WorkPricesPool, result: wp.FamilyCardResult, can_edit: bool, 
                 "price": p.price,
                 "lines": p.lines,
                 "ratio": p.ratio,
+                "in_filter": p.in_filter,
             }
             for p in result.cloud
         ],

@@ -150,6 +150,8 @@ export const CLOUD_TITLE = "Из чего сложилась цена";
 export const CLOUD_HINT = "Точка — как один договор назвал и оценил работу; наведите, чтобы увидеть, нажмите, чтобы найти в составе";
 export const CLOUD_BIGGER = "больше строк — крупнее";
 export const CLOUD_BAND = "средняя половина договоров";
+export const CLOUD_BAND_FACET = "средняя половина договоров по фильтру";
+export const CLOUD_DIM = "вне фильтра";
 export const CLOUD_MEDIAN = "обычная цена";
 export const CLOUD_LABEL = "Состав семьи: контексты в договорах на шкале цены";
 export function cloudOverflow(n: number): string {

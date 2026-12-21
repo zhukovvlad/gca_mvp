@@ -22,7 +22,7 @@ export interface CloudDot {
 export function groupCloud(points: WorkPriceCloudPoint[], priceKey: (price: string) => string): CloudDot[] {
   const groups = new Map<string, CloudDot>();
   for (const point of points) {
-    const key = `${point.contract_id}|${priceKey(point.price)}`;
+    const key = `${point.contract_id}|${priceKey(point.price)}|${point.in_filter}`;
     const group = groups.get(key);
     if (group === undefined) groups.set(key, { points: [point], point, lines: point.lines });
     else {

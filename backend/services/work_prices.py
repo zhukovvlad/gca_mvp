@@ -11,7 +11,7 @@ from __future__ import annotations
 import statistics
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 from fractions import Fraction
 from typing import Literal
@@ -155,6 +155,9 @@ class WorkPricesPool:
 
 #: Договоров общих вариантов меньше этого — договор в «сравнивать рано» (спека §4.4).
 MIN_SHARED_VARIANTS = 3
+
+#: Пропуски `_line_ok`, оставляющие только фасеты (`values`): для признака точки облака `in_filter`.
+_SKIP_NON_FACETS = frozenset({"work_types", "zone", "rate_class", "period"})
 #: Основных единиц в фильтре списка; остальные — «другие» (`unit_id=other`).
 MAIN_UNIT_SYMBOLS = ("м²", "м³", "шт", "м", "т")
 _UNIT_ALIASES = {"м2": "м²", "м3": "м³"}
@@ -246,6 +249,8 @@ class CloudPoint:
     lines: int
     #: Нетто пары после приведения к обычной цене нетто её вида; `None` — обычной цены нет.
     ratio: Decimal | None
+    #: Строка точки проходит фасеты (`Selection.values`); `False` — точка вне фильтра состава, фронт её гасит.
+    in_filter: bool = True
 
 
 @dataclass(frozen=True)
@@ -672,7 +677,8 @@ def _type_calcs(pool: WorkPricesPool, priced: Sequence[_Priced], vat_mode: str) 
 def _ratio_to_usual(
     pool: WorkPricesPool, calcs: Mapping[WorkTypeKey, _TypeCalc], contract_id: int, net: Fraction
 ) -> Decimal | None:
-    usual = calcs[pool.contracts[contract_id].work_type_id].usual_net
+    calc = calcs.get(pool.contracts[contract_id].work_type_id)
+    usual = None if calc is None else calc.usual_net
     return None if usual is None else _ratio(net / usual)
 
 
@@ -724,9 +730,15 @@ def _view(pool: WorkPricesPool, family_id: int, sel: Selection, display: Display
     return _View(lines, shown, priced, _type_calcs(pool, priced, shown.vat_mode))
 
 
-def _cloud(pool: WorkPricesPool, view: _View) -> list[CloudPoint]:
+def _cloud(pool: WorkPricesPool, view: _View, family_id: int, sel: Selection) -> list[CloudPoint]:
+    """Облако по выборке БЕЗ фасетов: точки вне фильтра состава гаснут, а не пропадают (дизайн §6.6).
+    Цены и `ratio` — как у обычных точек (`ratio` к обычной цене выборки с фасетами)."""
+    priced = view.priced
+    if sel.values:
+        wide = _select(pool, _family_lines(pool, family_id), replace(sel, values={}))
+        priced = _price(pool, wide, view.display)
     pairs: dict[tuple[int, int], list[_Priced]] = defaultdict(list)
-    for item in view.priced:
+    for item in priced:
         pairs[(item.line.context_id, item.line.contract_id)].append(item)
     points = []
     for (context_id, contract_id), items in sorted(pairs.items()):
@@ -740,6 +752,7 @@ def _cloud(pool: WorkPricesPool, view: _View) -> list[CloudPoint]:
                 price=_money(statistics.median(p.shown for p in items)),
                 lines=len(items),
                 ratio=_ratio_to_usual(pool, view.calcs, contract_id, net),
+                in_filter=all(_line_ok(pool, p.line, sel, _SKIP_NON_FACETS) for p in items),
             )
         )
     return points
@@ -841,7 +854,7 @@ def family_card(pool: WorkPricesPool, family_id: int, selection: Selection, disp
         family=family,
         display=view.display,
         types=tuple(calc.stats for calc in view.calcs.values()),
-        cloud=tuple(_cloud(pool, view)),
+        cloud=tuple(_cloud(pool, view, family_id, selection)),
         variants=tuple(_variant_rows(pool, view)),
         filters=_filters(pool, family_id, selection),
         excluded=_excluded(pool, family_id),

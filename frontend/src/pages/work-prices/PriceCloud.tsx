@@ -10,6 +10,8 @@ import { linesWord, worksWord } from "./workPricesCopy";
 import { rub } from "./workPriceFormat";
 import {
   CLOUD_BAND,
+  CLOUD_BAND_FACET,
+  CLOUD_DIM,
   CLOUD_BIGGER,
   CLOUD_HINT,
   CLOUD_LABEL,
@@ -43,6 +45,7 @@ export function PriceCloud({
   unit,
   typeOrder,
   onPick,
+  facetOn = false,
 }: {
   points: WorkPriceCloudPoint[];
   types: WorkPriceTypeStats[];
@@ -50,6 +53,8 @@ export function PriceCloud({
   unit: string | null;
   typeOrder: readonly WorkPriceTypeKey[];
   onPick: (point: WorkPriceCloudPoint) => void;
+  /** Выбран хоть один фасет состава: легенда называет погасшие точки, полоса — «по фильтру». */
+  facetOn?: boolean;
 }) {
   const range = logRange(points.map((p) => Number(p.price)));
   const X = (value: number) => PAD + logPosition(value, range) * (W - 2 * PAD);
@@ -60,7 +65,7 @@ export function PriceCloud({
   const legendTypes = types.filter((t) => points.some((p) => p.work_type_id === t.work_type_id));
 
   const far = placed
-    .filter((p) => p.dot.point.ratio !== null && (Number(p.dot.point.ratio) > FAR_TIMES || Number(p.dot.point.ratio) < 1 / FAR_TIMES))
+    .filter((p) => p.dot.point.in_filter && p.dot.point.ratio !== null && (Number(p.dot.point.ratio) > FAR_TIMES || Number(p.dot.point.ratio) < 1 / FAR_TIMES))
     .sort((a, b) => Math.abs(Math.log(Number(b.dot.point.ratio))) - Math.abs(Math.log(Number(a.dot.point.ratio))))
     .slice(0, MAX_CALLOUTS);
 
@@ -101,11 +106,17 @@ export function PriceCloud({
             <i className="mr-1.5 inline-block size-[9px] rounded-full border-[1.5px] border-fg-tertiary align-[-1px]" />
             {CLOUD_BIGGER}
           </span>
+          {facetOn && (
+            <span data-testid="cloud-legend-dim">
+              <i className="mr-1.5 inline-block size-[9px] rounded-full align-[-1px]" style={{ background: "var(--work-deemph)" }} />
+              {CLOUD_DIM}
+            </span>
+          )}
           {withUsual.length > 0 && (
             <>
               <span>
                 <i className="mr-1.5 inline-block h-[11px] w-4 rounded-[3px] align-[-1px]" style={{ background: "var(--work-band)" }} />
-                {CLOUD_BAND}
+                {facetOn ? CLOUD_BAND_FACET : CLOUD_BAND}
               </span>
               <span>
                 <i className="mr-[7px] inline-block h-3 w-0 border-l-[1.5px] border-dashed border-fg align-[-1px]" />
@@ -157,7 +168,8 @@ export function PriceCloud({
           />
         ))}
         {[...placed]
-          .sort((a, b) => b.r - a.r)
+          // погасшие рисуются под яркими, внутри — крупные под мелкими
+          .sort((a, b) => Number(a.dot.point.in_filter) - Number(b.dot.point.in_filter) || b.r - a.r)
           .map(({ dot, x, y, r }) => {
             const point = dot.point;
             return (
@@ -175,7 +187,7 @@ export function PriceCloud({
                   r={r.toFixed(1)}
                   onClick={() => onPick(point)}
                   style={{
-                    fill: workTypeColor(point.work_type_id, typeOrder),
+                    fill: point.in_filter ? workTypeColor(point.work_type_id, typeOrder) : "var(--work-deemph)",
                     stroke: "var(--bg-surface)",
                     strokeWidth: 2,
                     cursor: "pointer",
@@ -183,7 +195,7 @@ export function PriceCloud({
                 >
                   <title>{title(dot)}</title>
                 </circle>
-                {dot.points.length >= 5 && (
+                {point.in_filter && dot.points.length >= 5 && (
                   <text
                     data-testid="cloud-count"
                     x={x.toFixed(1)}

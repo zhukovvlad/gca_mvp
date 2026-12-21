@@ -602,7 +602,9 @@ class TestFacets:
     def test_conflict_matches_no_selected_value(self) -> None:
         card = family_card(facet_pool(), 1, Selection(values={NAME: frozenset({100, 101, None})}), Display())
         assert card.types[0].lines == 5
-        assert 4 not in {p.context_id for p in card.cloud}
+        # точка конфликтной строки остаётся в облаке, но вне фильтра (гаснет)
+        assert {p.context_id: p.in_filter for p in card.cloud}[4] is False
+        assert all(p.in_filter for p in card.cloud if p.context_id != 4)
 
     def test_inside_a_parameter_or_between_parameters_and(self) -> None:
         pool = facet_pool()

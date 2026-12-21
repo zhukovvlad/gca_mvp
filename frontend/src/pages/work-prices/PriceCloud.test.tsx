@@ -7,7 +7,7 @@ import { groupCloud, layoutCloud } from "./cloudLayout";
 import { PriceCloud } from "./PriceCloud";
 
 function point(i: number, price = "9800.00", lines = 4): WorkPriceCloudPoint {
-  return { context_id: i, contract_id: i, variant_id: 1, work_type_id: 1, price, lines, ratio: null };
+  return { context_id: i, contract_id: i, variant_id: 1, work_type_id: 1, price, lines, ratio: null, in_filter: true };
 }
 
 /** Без слияния: у каждой точки свой ключ. */
@@ -46,6 +46,34 @@ describe("PriceCloud", () => {
     expect(overflow.length).toBeGreaterThan(0);
     expect(overflow[0].textContent).toMatch(/^Ещё \d+ — не поместились: смотрите в составе ниже\+\d+$/);
     expect(screen.getAllByTestId("cloud-point").length).toBeLessThan(700);
+  });
+});
+
+describe("PriceCloud: точки вне фильтра состава", () => {
+  const bright = { ...point(1, "9000.00"), contract_id: 1 };
+  const dim = { ...point(2, "12000.00"), contract_id: 2, in_filter: false };
+
+  it("погасшая точка остаётся на шкале приглушённым цветом, под яркой; легенда «вне фильтра» — только при фасете", () => {
+    const { rerender } = render(
+      <PriceCloud points={[dim, bright]} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} facetOn />
+    );
+    const dots = screen.getAllByTestId("cloud-point");
+    expect(dots).toHaveLength(2);
+    // порядок отрисовки: погасшая раньше яркой (ниже по z)
+    expect(dots[0].getAttribute("data-contract")).toBe("2");
+    expect(dots[0].style.fill).toBe("var(--work-deemph)");
+    expect(dots[1].style.fill).not.toBe("var(--work-deemph)");
+    expect(screen.getByTestId("cloud-legend-dim")).toHaveTextContent("вне фильтра");
+    rerender(<PriceCloud points={[bright]} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} />);
+    expect(screen.queryByTestId("cloud-legend-dim")).not.toBeInTheDocument();
+  });
+
+  it("погасшие и яркие точки одного договора с одной ценой не сливаются; у погасшей нет счётчика", () => {
+    const many = Array.from({ length: 6 }, (_, i) => ({ ...point(100 + i), contract_id: 7, in_filter: false }));
+    const lit = { ...point(200), contract_id: 7 };
+    render(<PriceCloud points={[...many, lit]} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} facetOn />);
+    expect(screen.getAllByTestId("cloud-point")).toHaveLength(2);
+    expect(screen.queryByTestId("cloud-count")).not.toBeInTheDocument();
   });
 });
 

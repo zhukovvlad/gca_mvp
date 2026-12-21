@@ -405,6 +405,22 @@ class TestShapes:
         unspecified = _ok(api, family, values=f"{facet['parameter_id']}:none")
         assert unspecified["types"] == []
 
+    def test_cloud_keeps_points_outside_the_facet_dimmed_and_other_filters_stay_hard(self, scene, api):
+        family = f"/families/{scene.family.id}"
+        facet = _ok(api, family)["filters"]["facets"][0]
+        value = facet["values"][0]
+        plain = _ok(api, family)
+        assert plain["cloud"] and all(p["in_filter"] is True for p in plain["cloud"])
+        chosen = _ok(api, family, values=f"{facet['parameter_id']}:{value['value_id']}")
+        assert len(chosen["cloud"]) == len(plain["cloud"]) and all(p["in_filter"] is True for p in chosen["cloud"])
+        # фасет «не уточнено» отсекает все строки: плита пуста, а точки остаются, погасшими
+        outside = _ok(api, family, values=f"{facet['parameter_id']}:none")
+        assert outside["types"] == []
+        assert len(outside["cloud"]) == len(plain["cloud"]) and all(p["in_filter"] is False for p in outside["cloud"])
+        # вид и зона по-прежнему убирают точки
+        assert _ok(api, family, values=f"{facet['parameter_id']}:none", zone="underground")["cloud"] == []
+        assert _ok(api, family, work_types="99999")["cloud"] == []
+
 
 class TestSearchQuery:
     def test_an_explicit_q_is_always_applied_to_the_card(self, scene, api):

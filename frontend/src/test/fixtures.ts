@@ -4899,7 +4899,7 @@ function cloudPoint(
   lines: number,
   ratio: string | null
 ): WorkPriceCloudPoint {
-  return { context_id, contract_id, variant_id, work_type_id, price, lines, ratio };
+  return { context_id, contract_id, variant_id, work_type_id, price, lines, ratio, in_filter: true };
 }
 
 export const sampleWorkPriceCloud: WorkPriceCloudPoint[] = [

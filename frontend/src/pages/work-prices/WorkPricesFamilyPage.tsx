@@ -267,7 +267,7 @@ export default function WorkPricesFamilyPage() {
                 </AlertDescription>
               </Alert>
             )}
-            <PricePlate card={data} typeOrder={typeOrder} emptyText={emptyText} onPick={pick} />
+            <PricePlate card={data} typeOrder={typeOrder} emptyText={emptyText} onPick={pick} facetOn={selection.values !== null} />
             <ExcludedLines excluded={data.excluded} />
 
             <Tabs

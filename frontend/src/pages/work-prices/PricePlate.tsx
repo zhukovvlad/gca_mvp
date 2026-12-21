@@ -108,12 +108,15 @@ export function PricePlate({
   typeOrder,
   emptyText,
   onPick,
+  facetOn = false,
 }: {
   card: WorkPriceFamilyResponse;
   typeOrder: readonly WorkPriceTypeKey[];
   /** Что сказать, когда блоков видов нет: семья пуста или выбор ничего не оставил (страница знает, какой случай). */
   emptyText: string;
   onPick: (point: WorkPriceCloudPoint) => void;
+  /** Выбран хоть один фасет состава (адрес `values`). */
+  facetOn?: boolean;
 }) {
   const unit = card.family.unit;
   return (
@@ -143,6 +146,7 @@ export function PricePlate({
           unit={unit}
           typeOrder={typeOrder}
           onPick={onPick}
+          facetOn={facetOn}
         />
       )}
     </section>
