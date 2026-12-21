@@ -220,9 +220,10 @@ def _dominant(dominant: wp.Dominant | None) -> dict[str, Any] | None:
     }
 
 
-def _contract_price(price: ContractPrice, outlier: int = 0) -> dict[str, Any]:
+def _contract_price(price: ContractPrice, outlier: tuple[int, bool | None] = (0, None)) -> dict[str, Any]:
     return {
-        "outlier": outlier,
+        "outlier": outlier[0],
+        "outlier_above": outlier[1],
         "contract_id": price.contract_id,
         "lines": price.lines,
         "price": price.price,
@@ -246,7 +247,9 @@ def _type_stats(stats: wp.TypeStats) -> dict[str, Any]:
         "low": stats.low,
         "high": stats.high,
         "dominant": _dominant(stats.dominant),
-        "contract_prices": [_contract_price(p, stats.outliers.get(p.contract_id, 0)) for p in stats.contract_prices],
+        "contract_prices": [
+            _contract_price(p, stats.outliers.get(p.contract_id, (0, None))) for p in stats.contract_prices
+        ],
         "contract_low": stats.contract_low,
         "contract_high": stats.contract_high,
     }
@@ -303,6 +306,8 @@ def _card(pool: wp.WorkPricesPool, result: wp.FamilyCardResult, can_edit: bool, 
                 "price": p.price,
                 "lines": p.lines,
                 "ratio": p.ratio,
+                "outlier": p.outlier,
+                "outlier_above": p.outlier_above,
                 "in_filter": p.in_filter,
             }
             for p in result.cloud
@@ -341,7 +346,13 @@ def _family_row(row: wp.FamilyRow) -> dict[str, Any]:
         "lines": row.lines,
         "period": {"from": _ym(row.period[0]), "to": _ym(row.period[1])},
         "dots": [
-            {"work_type_id": _wt(work_type_id), "ratios": list(ratios)} for work_type_id, ratios in row.dots.items()
+            {
+                "work_type_id": _wt(work_type_id),
+                "ratios": list(ratios),
+                "outliers": [o[0] for o in row.dot_outliers[work_type_id]],
+                "outliers_above": [o[1] for o in row.dot_outliers[work_type_id]],
+            }
+            for work_type_id, ratios in row.dots.items()
         ],
         "spread": row.spread,
         "match": None if row.match is None else {"kind": row.match.kind, "title": row.match.title},

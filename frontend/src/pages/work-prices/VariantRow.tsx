@@ -114,9 +114,7 @@ function MiniAxis({
                 data-testid="mini-dot"
                 data-ring={p.outlier === 0 ? undefined : p.outlier}
                 title={
-                  p.outlier === 0 || stats.usual === null
-                    ? undefined
-                    : outlierNote(p.outlier, compareDecimalStrings(p.price, stats.usual) === 1)
+                  p.outlier === 0 ? undefined : outlierNote(p.outlier, p.outlier_above === true)
                 }
                 className={cn(
                   "absolute top-1/2 size-[9px] -translate-x-1/2 -translate-y-1/2 border border-surface",

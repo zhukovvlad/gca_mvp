@@ -7,7 +7,7 @@ import { groupCloud, layoutCloud } from "./cloudLayout";
 import { PriceCloud } from "./PriceCloud";
 
 function point(i: number, price = "9800.00", lines = 4): WorkPriceCloudPoint {
-  return { context_id: i, contract_id: i, variant_id: 1, work_type_id: 1, price, lines, ratio: null, in_filter: true };
+  return { context_id: i, contract_id: i, variant_id: 1, work_type_id: 1, price, lines, ratio: null, outlier: 0, outlier_above: null, in_filter: true };
 }
 
 /** Без слияния: у каждой точки свой ключ. */
@@ -84,7 +84,19 @@ describe("PriceCloud: точки вне фильтра состава", () => {
   });
 
   it("яркая точка с отношением 2–3× — тонкое кольцо, от 3× — толстое, 1,4× — без; погасшая — без; легенда по наличию колец", () => {
-    const at = (i: number, ratio: string, in_filter = true) => ({ ...point(300 + i), contract_id: 40 + i, ratio, in_filter, price: `${9000 + i * 700}.00` });
+    const at = (i: number, ratio: string, in_filter = true) => {
+      const times = Math.max(Number(ratio), 1 / Number(ratio));
+      const outlier = (times >= 3 ? 2 : times >= 2 ? 1 : 0) as 0 | 1 | 2;
+      return {
+        ...point(300 + i),
+        contract_id: 40 + i,
+        ratio,
+        outlier,
+        outlier_above: outlier === 0 ? null : Number(ratio) > 1,
+        in_filter,
+        price: `${9000 + i * 700}.00`,
+      };
+    };
     const { rerender } = render(
       <PriceCloud
         points={[at(1, "2.5"), at(2, "8"), at(3, "1.4"), at(4, "8", false)]}
@@ -112,6 +124,12 @@ describe("PriceCloud: точки вне фильтра состава", () => {
     rerender(<PriceCloud points={[at(3, "1.4")]} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} />);
     expect(screen.queryByTestId("cloud-ring")).not.toBeInTheDocument();
     expect(screen.queryByTestId("cloud-legend-ring")).not.toBeInTheDocument();
+  });
+
+  it("кольцо берётся из полей сервера, а не из округлённого ratio: ratio 2,0000 при outlier 0 — без кольца", () => {
+    const edge = { ...point(1), contract_id: 1, ratio: "2.0000", outlier: 0 as const, outlier_above: null };
+    render(<PriceCloud points={[edge]} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} />);
+    expect(screen.queryByTestId("cloud-ring")).not.toBeInTheDocument();
   });
 
   it("подсказка сгруппированной погасшей точки не зовёт нажимать; у яркой — зовёт", () => {

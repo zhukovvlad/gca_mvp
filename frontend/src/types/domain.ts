@@ -5271,6 +5271,8 @@ export interface WorkPriceContractPrice {
   high: Decimal;
   /** Ступень выброса: 0 — нет, 1 — в 2–3 раза от обычной цены вида, 2 — в 3 раза и больше. */
   outlier: 0 | 1 | 2;
+  /** Выше ли обычной цены вида (по нетто); `null` при ступени 0. */
+  outlier_above: boolean | null;
 }
 
 /** Блок одного вида договора. `usual`/`q1`/`q3` — `null` при договорах меньше трёх. */
@@ -5304,7 +5306,13 @@ export interface WorkPriceFamilyRow {
   lines: number;
   period: { from: WorkPriceMonth | null; to: WorkPriceMonth | null };
   /** По видам с обычной ценой: отношения цен договоров к ней (нетто после приведения). */
-  dots: { work_type_id: WorkPriceTypeKey; ratios: Decimal[] }[];
+  dots: {
+    work_type_id: WorkPriceTypeKey;
+    ratios: Decimal[];
+    /** Ступень выброса каждой точки (0, 1, 2) и «выше ли обычной цены» — с сервера, по точному нетто. */
+    outliers: (0 | 1 | 2)[];
+    outliers_above: (boolean | null)[];
+  }[];
   /** Наибольший `q3 / q1` среди видов с обычной ценой; `null` — обычной цены нет. */
   spread: Decimal | null;
   /** Только при поиске: `line` — совпала строка сметы, `family` — название семьи. */
@@ -5412,6 +5420,9 @@ export interface WorkPriceCloudPoint {
   lines: number;
   /** Нетто пары к обычной цене её вида; `null` — обычной цены у вида нет. */
   ratio: Decimal | null;
+  /** Ступень выброса (0, 1, 2) и «выше ли обычной цены» — с сервера, по точному нетто, как у варианта и списка. */
+  outlier: 0 | 1 | 2;
+  outlier_above: boolean | null;
   /** Строка точки проходит фильтр состава (фасеты); `false` — точка гаснет, но остаётся на шкале. */
   in_filter: boolean;
 }

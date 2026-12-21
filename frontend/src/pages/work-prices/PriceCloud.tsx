@@ -1,4 +1,4 @@
-import { logPosition, logRange, logTicks, outlierStep, tickLabel } from "@/lib/scaleGeometry";
+import { logPosition, logRange, logTicks, tickLabel } from "@/lib/scaleGeometry";
 import type {
   WorkPriceCloudPoint,
   WorkPriceContractRef,
@@ -77,8 +77,7 @@ export function PriceCloud({
   }
 
   /** Ступень выброса яркой точки по готовому отношению к обычной цене вида; погасшие и без обычной цены — 0. */
-  const stepOf = (dot: CloudDot): 0 | 1 | 2 =>
-    dot.point.in_filter && dot.point.ratio !== null ? outlierStep(Number(dot.point.ratio)) : 0;
+  const stepOf = (dot: CloudDot): 0 | 1 | 2 => (dot.point.in_filter ? dot.point.outlier : 0);
   const anyRing = placed.some((p) => stepOf(p.dot) > 0);
 
   const title = (dot: CloudDot): string => {
@@ -87,7 +86,7 @@ export function PriceCloud({
     const who = ref === undefined ? "" : `${ref.object_title ?? ""} — ${ref.contractor_title ?? ""}`;
     const head = `${rub(point.price)} ₽${unit === null ? "" : `/${unit}`}`;
     const step = stepOf(dot);
-    const ring = step === 0 ? "" : `\n${outlierNote(step, Number(point.ratio) > 1)}`;
+    const ring = step === 0 ? "" : `\n${outlierNote(step, point.outlier_above === true)}`;
     return dot.points.length > 1
       ? `${head} — одна цена на ${dot.points.length} ${worksWord(dot.points.length)}, ${dot.lines} ${linesWord(dot.lines)}\n${who}${point.in_filter ? "\nНажмите, чтобы открыть первую из них" : ""}${ring}`
       : `${head} · ${point.lines} ${linesWord(point.lines)}\n${who}${ring}`;

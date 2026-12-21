@@ -4720,7 +4720,14 @@ export const sampleWorkPriceFamilies: WorkPriceFamilyRow[] = [
     contracts: 5,
     lines: 120,
     period: { from: "2024-03", to: "2026-09" },
-    dots: [{ work_type_id: 1, ratios: ["0.92", "0.97", "1", "1.04", "2.4"] }],
+    dots: [
+      {
+        work_type_id: 1,
+        ratios: ["0.92", "0.97", "1", "1.04", "2.4"],
+        outliers: [0, 0, 0, 0, 1],
+        outliers_above: [null, null, null, null, true],
+      },
+    ],
     spread: "1.15",
     match: null,
   },
@@ -4736,7 +4743,14 @@ export const sampleWorkPriceFamilies: WorkPriceFamilyRow[] = [
     contracts: 6,
     lines: 54,
     period: { from: "2025-01", to: "2026-07" },
-    dots: [{ work_type_id: 1, ratios: ["0.9", "1", "1.1", "0.4"] }],
+    dots: [
+      {
+        work_type_id: 1,
+        ratios: ["0.9", "1", "1.1", "0.4"],
+        outliers: [0, 0, 0, 1],
+        outliers_above: [null, null, null, false],
+      },
+    ],
     spread: "1.31",
     match: null,
   },
@@ -4862,7 +4876,7 @@ function cardType(
     low: prices.reduce((a, p) => (Number(p[2]) < Number(a) ? p[2] : a), prices[0][2]),
     high: prices.reduce((a, p) => (Number(p[3]) > Number(a) ? p[3] : a), prices[0][3]),
     dominant: null,
-    contract_prices: prices.map(([contract_id, price, low, high]) => ({ contract_id, lines: 4, price, low, high, outlier: 0 as const })),
+    contract_prices: prices.map(([contract_id, price, low, high]) => ({ contract_id, lines: 4, price, low, high, outlier: 0 as const, outlier_above: null })),
     contract_low:
       usual === null ? null : prices.reduce((a, p) => (Number(p[1]) < Number(a) ? p[1] : a), prices[0][1]),
     contract_high:
@@ -4905,7 +4919,20 @@ function cloudPoint(
   lines: number,
   ratio: string | null
 ): WorkPriceCloudPoint {
-  return { context_id, contract_id, variant_id, work_type_id, price, lines, ratio, in_filter: true };
+  const times = ratio === null ? 1 : Math.max(Number(ratio), 1 / Number(ratio));
+  const outlier = times >= 3 ? 2 : times >= 2 ? 1 : 0;
+  return {
+    context_id,
+    contract_id,
+    variant_id,
+    work_type_id,
+    price,
+    lines,
+    ratio,
+    outlier,
+    outlier_above: outlier === 0 ? null : Number(ratio) > 1,
+    in_filter: true,
+  };
 }
 
 export const sampleWorkPriceCloud: WorkPriceCloudPoint[] = [

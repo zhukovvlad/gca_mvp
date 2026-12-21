@@ -87,8 +87,6 @@ export function stackLevels(positions: number[], minGap: number): number[] {
 
 /** Ось «договоры вокруг медианы»: от ⅓× до 3× — левый и правый край (в обе стороны во столько раз). */
 const AROUND_MEDIAN_SPAN = 3;
-/** Дальше этой кратности (в любую сторону) договор рисуется «далёким». */
-const AROUND_MEDIAN_FAR = 2;
 
 /**
  * Положение договора на логарифмической оси ⅓× … 3×, проценты 0…100 (50 — медиана). Отношение за краем
@@ -99,23 +97,6 @@ export function aroundMedianPosition(ratio: number): number {
   if (!(ratio > 0) || !Number.isFinite(ratio)) return 50;
   const share = Math.log(ratio) / Math.log(AROUND_MEDIAN_SPAN);
   return 50 + Math.max(-1, Math.min(1, share)) * 50;
-}
-
-/**
- * Ступень выброса по готовому отношению цены договора к обычной цене вида: 1 — в 2–3 раза в любую сторону,
- * 2 — в 3 раза и больше, 0 — нет. Деньги не считаются: сравнивается отношение, посчитанное сервером.
- */
-export function outlierStep(ratio: number): 0 | 1 | 2 {
-  if (!(ratio > 0) || !Number.isFinite(ratio)) return 0;
-  const times = Math.max(ratio, 1 / ratio);
-  if (times >= AROUND_MEDIAN_SPAN - 1e-9) return 2;
-  if (times >= AROUND_MEDIAN_FAR - 1e-9) return 1;
-  return 0;
-}
-
-/** Договор «далеко» от медианы: в два раза и больше в любую сторону. */
-export function isFarFromMedian(ratio: number): boolean {
-  return ratio > AROUND_MEDIAN_FAR || ratio < 1 / AROUND_MEDIAN_FAR;
 }
 
 // ---------------------------------------------------------------------------

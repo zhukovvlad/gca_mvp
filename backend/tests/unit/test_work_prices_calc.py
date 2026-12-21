@@ -426,17 +426,49 @@ class TestContractRangeAndOutliers:
         assert block.usual == D("100.00")
         assert (block.contract_low, block.contract_high) == (D("30.00"), D("220.00"))
         # договор 4 — в 2,2 раза выше (ступень 1), договор 5 — в 3,3 раза ниже (ступень 2)
-        assert dict(block.outliers) == {4: 1, 5: 2}
+        assert dict(block.outliers) == {4: (1, True), 5: (2, False)}
 
     def test_boundaries_are_inclusive_in_both_directions(self) -> None:
         block = self._stats([100, 100, 100, 200, 300, 50, D("100") / 3])
-        assert dict(block.outliers) == {4: 1, 5: 2, 6: 1, 7: 2}
+        assert dict(block.outliers) == {4: (1, True), 5: (2, True), 6: (1, False), 7: (2, False)}
 
     def test_without_usual_there_is_no_range_and_no_rings(self) -> None:
         block = self._stats([100, 500])
         assert block.usual is None
         assert (block.contract_low, block.contract_high) == (None, None)
         assert dict(block.outliers) == {}
+
+
+class TestOutlierOnThreeSurfaces:
+    def _pool(self, prices, vats=None):
+        contracts = [contract(i + 1) for i in range(len(prices))]
+        vats = vats or ["0"] * len(prices)
+        lines = [line(i + 1, i + 1, p, context=i + 1, vat=v) for i, (p, v) in enumerate(zip(prices, vats, strict=True))]
+        return build_pool(contracts, lines)
+
+    def _all(self, pool, display=Display()):
+        card = family_card(pool, 1, CARD, display)
+        row = family_list(
+            pool, category_id=None, unit_id=None, work_types=None, q=None, sort="lines", display=display
+        ).families[0]
+        cloud = {p.contract_id: (p.outlier, p.outlier_above) for p in card.cloud}
+        variant = {cid: out for cid, out in card.variants[0].types[0].outliers.items()}
+        listed = dict(zip(range(1, 100), row.dot_outliers[GEN], strict=False))
+        return cloud, listed, variant
+
+    def test_boundary_comes_from_the_exact_net_not_the_rounded_ratio(self) -> None:
+        # медиана 100 000: 199 996 — не дотягивает до 2× (округлённое отношение 2,0000 дало бы кольцо), 299 996 — ступень 1
+        pool = self._pool([100000, 100000, 100000, 100000, 199996, 299996, 300000])
+        cloud, listed, variant = self._all(pool)
+        assert cloud[5] == (0, None) and listed[5] == (0, None) and 5 not in variant
+        assert cloud[6] == (1, True) and listed[6] == (1, True) and variant[6] == (1, True)
+        assert cloud[7] == (2, True) and listed[7] == (2, True) and variant[7] == (2, True)
+
+    def test_direction_follows_the_net_when_shown_prices_are_equal_or_reversed(self) -> None:
+        # договор 4: нетто 40 (в 2,5 раза ниже), но с НДС 400 % показан 200 — выше показанной обычной цены
+        pool = self._pool([100, 100, 100, 40], ["0", "0", "0", "400"])
+        cloud, listed, variant = self._all(pool, Display(vat_mode="own"))
+        assert cloud[4] == (1, False) and listed[4] == (1, False) and variant[4] == (1, False)
 
 
 # ---------------------------------------------------------------------------

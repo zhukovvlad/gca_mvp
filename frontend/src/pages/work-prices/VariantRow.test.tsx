@@ -8,8 +8,8 @@ import { VariantRow } from "./VariantRow";
 
 const RING = "var(--outlier-ring)";
 
-function price(contract_id: number, value: string, outlier: 0 | 1 | 2): WorkPriceContractPrice {
-  return { contract_id, lines: 3, price: value, low: value, high: value, outlier };
+function price(contract_id: number, value: string, outlier: 0 | 1 | 2, above = true): WorkPriceContractPrice {
+  return { contract_id, lines: 3, price: value, low: value, high: value, outlier, outlier_above: outlier === 0 ? null : above };
 }
 
 function typed(overrides: Partial<WorkPriceTypeStats>): WorkPriceVariant {
@@ -38,7 +38,7 @@ describe("строка варианта: вилка договоров и кол
     contract_high: "1300.00",
     homogeneous: true,
     contract_prices: [
-      price(1, "366.00", 2),
+      price(1, "366.00", 2, false),
       price(2, "1042.00", 0),
       price(3, "2400.00", 1),
       price(4, "1300.00", 0),

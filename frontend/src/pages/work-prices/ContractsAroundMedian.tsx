@@ -1,4 +1,4 @@
-import { aroundMedianPosition, outlierStep } from "@/lib/scaleGeometry";
+import { aroundMedianPosition } from "@/lib/scaleGeometry";
 import type { WorkPriceFamilyRow, WorkPriceTypeKey } from "@/types/domain";
 
 import { ringStyle } from "./outlierRing";
@@ -19,7 +19,12 @@ export function ContractsAroundMedian({
   typeOrder: readonly WorkPriceTypeKey[];
 }) {
   const points = row.dots.flatMap((dot) =>
-    dot.ratios.map((ratio) => ({ type: dot.work_type_id, ratio: Number(ratio) }))
+    dot.ratios.map((ratio, i) => ({
+      type: dot.work_type_id,
+      ratio: Number(ratio),
+      step: dot.outliers[i] ?? 0,
+      above: dot.outliers_above[i] ?? null,
+    }))
   );
   if (points.length === 0) {
     return (
@@ -45,13 +50,13 @@ export function ContractsAroundMedian({
         style={{ left: `${left}%`, width: `${right - left}%` }}
       />
       {points.map((point, index) => {
-        const step = outlierStep(point.ratio);
+        const step = point.step;
         return (
           <i
             key={index}
             data-testid="around-dot"
             data-ring={step === 0 ? undefined : step}
-            title={step === 0 ? undefined : outlierNote(step, point.ratio > 1)}
+            title={step === 0 ? undefined : outlierNote(step, point.above === true)}
             className="absolute top-[5px] size-2 -translate-x-1/2 rounded-full shadow-[0_0_0_1.5px_var(--bg-surface)]"
             style={{
               left: `${positions[index]}%`,

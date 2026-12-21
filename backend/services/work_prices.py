@@ -236,7 +236,7 @@ class TypeStats:
     contract_high: Decimal | None = None
     #: Ступень выброса по договору: 1 — цена в 2–3 раза от обычной в любую сторону, 2 — в 3 раза и больше;
     #: считается по нетто после приведения, договоры без выброса не входят; без обычной цены — пусто.
-    outliers: Mapping[int, int] = field(default_factory=dict)
+    outliers: Mapping[int, tuple[int, bool | None]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -257,6 +257,10 @@ class CloudPoint:
     ratio: Decimal | None
     #: Строка точки проходит фасеты (`Selection.values`); `False` — точка вне фильтра состава, фронт её гасит.
     in_filter: bool = True
+    #: Ступень выброса точки (0, 1, 2) и направление (`True` — выше обычной цены вида, `None` при 0):
+    #: по точному нетто, той же функцией, что у варианта и списка.
+    outlier: int = 0
+    outlier_above: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -380,6 +384,8 @@ class FamilyRow:
     period: tuple[YearMonth | None, YearMonth | None]
     #: Для каждого вида с обычной ценой: отношения цен договоров к ней (нетто после приведения).
     dots: Mapping[WorkTypeKey, tuple[Decimal, ...]]
+    #: Выброс каждой точки `dots` (ступень, выше ли обычной цены) по точному нетто; тот же порядок.
+    dot_outliers: Mapping[WorkTypeKey, tuple[tuple[int, bool | None], ...]]
     #: Наибольший `q3 / q1` среди видов с обычной ценой; `None` — обычной цены нет.
     spread: Decimal | None
     match: FamilyMatch | None
@@ -641,21 +647,25 @@ OUTLIER_STEP_ONE = Fraction(2)
 OUTLIER_STEP_TWO = Fraction(3)
 
 
-def _outlier_steps(contract_nets: Mapping[int, Fraction], usual: Fraction | None) -> dict[int, int]:
-    """Ступени выбросов по договорам вида (нетто после приведения к обычной цене нетто)."""
-    if not usual:
-        return {}
-    steps: dict[int, int] = {}
-    for contract_id, net in contract_nets.items():
-        if net <= 0:
-            continue
-        ratio = net / usual
-        ratio = max(ratio, 1 / ratio)
-        if ratio >= OUTLIER_STEP_TWO:
-            steps[contract_id] = 2
-        elif ratio >= OUTLIER_STEP_ONE:
-            steps[contract_id] = 1
-    return steps
+def _outlier(net: Fraction, usual: Fraction | None) -> tuple[int, bool | None]:
+    """Ступень выброса и направление (`True` — выше обычной цены) по точному нетто после приведения.
+    Единственное место правила: облако, полоса списка и вариант берут ступень отсюда, а не из округлённого
+    `ratio`. Нет обычной цены или цена не положительная — `(0, None)`."""
+    if not usual or net <= 0:
+        return 0, None
+    ratio = net / usual
+    times = max(ratio, 1 / ratio)
+    if times >= OUTLIER_STEP_TWO:
+        return 2, ratio > 1
+    if times >= OUTLIER_STEP_ONE:
+        return 1, ratio > 1
+    return 0, None
+
+
+def _outlier_steps(contract_nets: Mapping[int, Fraction], usual: Fraction | None) -> dict[int, tuple[int, bool | None]]:
+    """Выбросы по договорам вида; договоры без выброса не входят."""
+    found = {cid: _outlier(net, usual) for cid, net in contract_nets.items()}
+    return {cid: out for cid, out in found.items() if out[0] > 0}
 
 
 def _type_calcs(pool: WorkPricesPool, priced: Sequence[_Priced], vat_mode: str) -> dict[WorkTypeKey, _TypeCalc]:
@@ -810,6 +820,8 @@ def _cloud(pool: WorkPricesPool, view: _View, family_id: int, sel: Selection) ->
     points = []
     for (context_id, contract_id), items in sorted(pairs.items()):
         net = statistics.median(p.net for p in items)
+        calc = view.calcs.get(pool.contracts[contract_id].work_type_id)
+        outlier = _outlier(net, None if calc is None else calc.usual_net)
         points.append(
             CloudPoint(
                 context_id=context_id,
@@ -819,6 +831,8 @@ def _cloud(pool: WorkPricesPool, view: _View, family_id: int, sel: Selection) ->
                 price=_money(statistics.median(p.shown for p in items)),
                 lines=len(items),
                 ratio=_ratio_to_usual(pool, view.calcs, contract_id, net),
+                outlier=outlier[0],
+                outlier_above=outlier[1],
                 in_filter=all(_line_ok(pool, p.line, sel, _SKIP_NON_FACETS) for p in items),
             )
         )
@@ -1201,6 +1215,7 @@ def family_list(
         lines = by_family[family_id]
         calcs = _type_calcs(pool, _price(pool, lines, shown), shown.vat_mode)
         dots: dict[WorkTypeKey, tuple[Decimal, ...]] = {}
+        dot_outliers: dict[WorkTypeKey, tuple[tuple[int, bool | None], ...]] = {}
         spreads: list[Fraction] = []
         for work_type_id, calc in calcs.items():
             if calc.shown.usual is None:
@@ -1208,6 +1223,9 @@ def family_list(
             if calc.usual_net:
                 dots[work_type_id] = tuple(
                     _ratio(net / calc.usual_net) for _cid, net in sorted(calc.contract_nets.items())
+                )
+                dot_outliers[work_type_id] = tuple(
+                    _outlier(net, calc.usual_net) for _cid, net in sorted(calc.contract_nets.items())
                 )
             if calc.net.q1 and calc.net.q3 is not None:
                 spreads.append(calc.net.q3 / calc.net.q1)
@@ -1223,6 +1241,7 @@ def family_list(
                 lines=len(lines),
                 period=_period_of(pool, (line.contract_id for line in lines)),
                 dots=dots,
+                dot_outliers=dot_outliers,
                 spread=_ratio(max(spreads)) if spreads else None,
                 match=matches[family_id],
             )
