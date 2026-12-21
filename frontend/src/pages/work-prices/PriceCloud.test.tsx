@@ -83,6 +83,19 @@ describe("PriceCloud: точки вне фильтра состава", () => {
     expect(onPick).toHaveBeenCalledTimes(1);
   });
 
+  it("подсказка сгруппированной погасшей точки не зовёт нажимать; у яркой — зовёт", () => {
+    const group = (in_filter: boolean) =>
+      Array.from({ length: 2 }, (_, i) => ({ ...point(200 + i), contract_id: 9, in_filter }));
+    const { rerender } = render(
+      <PriceCloud points={group(false)} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} facetOn />
+    );
+    const titleOf = () => screen.getAllByTestId("cloud-point")[0].querySelector("title")!.textContent ?? "";
+    expect(titleOf()).toContain("одна цена на 2");
+    expect(titleOf()).not.toContain("Нажмите");
+    rerender(<PriceCloud points={group(true)} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} />);
+    expect(titleOf()).toContain("Нажмите");
+  });
+
   it("подпись и легенда — двумя строками друг под другом, не в одну на широком окне", () => {
     render(<PriceCloud points={[bright]} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} />);
     const head = screen.getByTestId("price-cloud").firstElementChild as HTMLElement;

@@ -81,7 +81,7 @@ export function PriceCloud({
     const who = ref === undefined ? "" : `${ref.object_title ?? ""} — ${ref.contractor_title ?? ""}`;
     const head = `${rub(point.price)} ₽${unit === null ? "" : `/${unit}`}`;
     return dot.points.length > 1
-      ? `${head} — одна цена на ${dot.points.length} ${worksWord(dot.points.length)}, ${dot.lines} ${linesWord(dot.lines)}\n${who}\nНажмите, чтобы открыть первую из них`
+      ? `${head} — одна цена на ${dot.points.length} ${worksWord(dot.points.length)}, ${dot.lines} ${linesWord(dot.lines)}\n${who}${point.in_filter ? "\nНажмите, чтобы открыть первую из них" : ""}`
       : `${head} · ${point.lines} ${linesWord(point.lines)}\n${who}`;
   };
   const flat = [...placed].filter((p) => p.dot.points.length >= 10).sort((a, b) => b.dot.points.length - a.dot.points.length)[0];

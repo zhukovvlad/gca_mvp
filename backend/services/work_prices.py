@@ -767,7 +767,8 @@ def _view(pool: WorkPricesPool, family_id: int, sel: Selection, display: Display
 def _price_wide(pool: WorkPricesPool, lines: list[PoolLine], shown: ResolvedDisplay) -> list[_Priced]:
     """Цены строк облака без фасетов. Договоры основной выборки — по её плану приведения. Договоры, которых
     в нём нет (все их строки вне фасета), — по плану выборки без фасетов; если он не строится (нет даты ДС,
-    нет года ряда), их точки в облако не попадают: это только фон, карточка не отказывает."""
+    нет года ряда), каждый договор приводится сам по себе, а отказавший пропускается: это только фон,
+    карточка не отказывает."""
     plan = shown.plan
     if plan is None:
         return _price(pool, lines, shown)
@@ -775,17 +776,25 @@ def _price_wide(pool: WorkPricesPool, lines: list[PoolLine], shown: ResolvedDisp
     own = [ln for ln in lines if pool.contracts[ln.contract_id].estimate_id in known]
     rest = [ln for ln in lines if pool.contracts[ln.contract_id].estimate_id not in known]
     priced = _price(pool, own, shown)
-    if rest:
-        try:
-            widened = resolve_display(
-                pool,
-                {ln.contract_id for ln in lines},
-                Display(shown.vat_mode, shown.single_rate, shown.series_id, shown.target_month),
-            )
-        except DomainError:
-            return priced
-        priced += _price(pool, rest, replace(shown, plan=widened.plan))
-    return priced
+    if not rest:
+        return priced
+    display = Display(shown.vat_mode, shown.single_rate, shown.series_id, shown.target_month)
+    try:
+        # быстрый путь: один план на всю выборку без фасетов
+        widened = resolve_display(pool, {ln.contract_id for ln in lines}, display)
+    except DomainError:
+        # план отказал из-за одного договора — остальные приводятся каждый сам по себе, отказавший пропускается
+        by_contract: dict[int, list[PoolLine]] = defaultdict(list)
+        for ln in rest:
+            by_contract[ln.contract_id].append(ln)
+        for contract_id, items in sorted(by_contract.items()):
+            try:
+                alone = resolve_display(pool, {contract_id}, display)
+            except DomainError:
+                continue
+            priced += _price(pool, items, replace(shown, plan=alone.plan))
+        return priced
+    return priced + _price(pool, rest, replace(shown, plan=widened.plan))
 
 
 def _cloud(pool: WorkPricesPool, view: _View, family_id: int, sel: Selection) -> list[CloudPoint]:

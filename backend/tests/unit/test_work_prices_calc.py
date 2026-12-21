@@ -668,6 +668,26 @@ class TestFacets:
         plain = family_card(pool, 1, Selection(values={NAME: frozenset({100})}), display)
         assert card.types == plain.types and card.types[0].usual == D("220.00")
 
+    def test_one_unplannable_removed_contract_does_not_hide_the_other_removed_ones(self) -> None:
+        # A (договоры 1-3) в фасете; B (4) вне фасета, год ИПЦ есть; C (5) вне фасета, года ИПЦ нет
+        pool = build_pool(
+            [*(contract(i) for i in (1, 2, 3, 4)), contract(5, period=YearMonth(2024, 12))],
+            [
+                line(1, 1, 100, main={NAME: 100}),
+                line(2, 2, 200, main={NAME: 100}, context=2),
+                line(3, 3, 400, main={NAME: 100}, context=3),
+                line(4, 4, 300, main={NAME: 101}, context=4),
+                line(5, 5, 300, main={NAME: 101}, context=5),
+            ],
+            series=series_2026(),
+            dating=dating_of(*((i, None, date(2025, 12, 1)) for i in (1, 2, 3, 4)), (5, None, date(2024, 12, 1))),
+        )
+        card = family_card(
+            pool, 1, Selection(values={NAME: frozenset({100})}), Display(series_id=5, target_month=YearMonth(2026, 12))
+        )
+        assert {p.contract_id for p in card.cloud} == {1, 2, 3, 4}
+        assert {p.contract_id: p.price for p in card.cloud}[4] == D("330.00")
+
     def test_inside_a_parameter_or_between_parameters_and(self) -> None:
         pool = facet_pool()
         either = family_card(pool, 1, Selection(values={NAME: frozenset({100, 101})}), Display())
