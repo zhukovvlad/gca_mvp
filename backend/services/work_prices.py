@@ -730,13 +730,37 @@ def _view(pool: WorkPricesPool, family_id: int, sel: Selection, display: Display
     return _View(lines, shown, priced, _type_calcs(pool, priced, shown.vat_mode))
 
 
+def _price_wide(pool: WorkPricesPool, lines: list[PoolLine], shown: ResolvedDisplay) -> list[_Priced]:
+    """Цены строк облака без фасетов. Договоры основной выборки — по её плану приведения. Договоры, которых
+    в нём нет (все их строки вне фасета), — по плану выборки без фасетов; если он не строится (нет даты ДС,
+    нет года ряда), их точки в облако не попадают: это только фон, карточка не отказывает."""
+    plan = shown.plan
+    if plan is None:
+        return _price(pool, lines, shown)
+    known = plan.factor_by_estimate
+    own = [ln for ln in lines if pool.contracts[ln.contract_id].estimate_id in known]
+    rest = [ln for ln in lines if pool.contracts[ln.contract_id].estimate_id not in known]
+    priced = _price(pool, own, shown)
+    if rest:
+        try:
+            widened = resolve_display(
+                pool,
+                {ln.contract_id for ln in lines},
+                Display(shown.vat_mode, shown.single_rate, shown.series_id, shown.target_month),
+            )
+        except DomainError:
+            return priced
+        priced += _price(pool, rest, replace(shown, plan=widened.plan))
+    return priced
+
+
 def _cloud(pool: WorkPricesPool, view: _View, family_id: int, sel: Selection) -> list[CloudPoint]:
     """Облако по выборке БЕЗ фасетов: точки вне фильтра состава гаснут, а не пропадают (дизайн §6.6).
     Цены и `ratio` — как у обычных точек (`ratio` к обычной цене выборки с фасетами)."""
     priced = view.priced
     if sel.values:
         wide = _select(pool, _family_lines(pool, family_id), replace(sel, values={}))
-        priced = _price(pool, wide, view.display)
+        priced = _price_wide(pool, wide, view.display)
     pairs: dict[tuple[int, int], list[_Priced]] = defaultdict(list)
     for item in priced:
         pairs[(item.line.context_id, item.line.contract_id)].append(item)

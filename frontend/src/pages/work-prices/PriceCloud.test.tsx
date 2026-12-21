@@ -68,6 +68,21 @@ describe("PriceCloud: точки вне фильтра состава", () => {
     expect(screen.queryByTestId("cloud-legend-dim")).not.toBeInTheDocument();
   });
 
+  it("погасшая точка — только подсказка: не кнопка, клик выбор не вызывает; яркая — кнопка", () => {
+    const onPick = vi.fn();
+    render(<PriceCloud points={[dim, bright]} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={onPick} facetOn />);
+    const dots = screen.getAllByTestId("cloud-point");
+    const dimDot = dots.find((d) => d.getAttribute("data-contract") === "2")!;
+    const brightDot = dots.find((d) => d.getAttribute("data-contract") !== "2")!;
+    expect(dimDot).not.toHaveAttribute("role", "button");
+    expect(dimDot.style.cursor).toBe("default");
+    fireEvent.click(dimDot);
+    expect(onPick).not.toHaveBeenCalled();
+    expect(brightDot).toHaveAttribute("role", "button");
+    fireEvent.click(brightDot);
+    expect(onPick).toHaveBeenCalledTimes(1);
+  });
+
   it("подпись и легенда — двумя строками друг под другом, не в одну на широком окне", () => {
     render(<PriceCloud points={[bright]} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} />);
     const head = screen.getByTestId("price-cloud").firstElementChild as HTMLElement;

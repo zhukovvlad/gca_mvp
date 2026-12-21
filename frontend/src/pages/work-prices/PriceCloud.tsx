@@ -172,6 +172,8 @@ export function PriceCloud({
           .sort((a, b) => Number(a.dot.point.in_filter) - Number(b.dot.point.in_filter) || b.r - a.r)
           .map(({ dot, x, y, r }) => {
             const point = dot.point;
+            // погасшая точка — только подсказка: контекст вне фильтра скрыт, ссылаться на него нельзя
+            const pickable = point.in_filter;
             return (
               <g key={`${point.context_id}-${point.contract_id}`}>
                 <circle
@@ -180,17 +182,17 @@ export function PriceCloud({
                   data-contract={point.contract_id}
                   data-variant={point.variant_id}
                   data-count={dot.points.length}
-                  role="button"
+                  {...(pickable ? { role: "button" } : { role: "img" })}
                   aria-label={title(dot).replaceAll("\n", ", ")}
                   cx={x.toFixed(1)}
                   cy={(cy + y).toFixed(1)}
                   r={r.toFixed(1)}
-                  onClick={() => onPick(point)}
+                  onClick={pickable ? () => onPick(point) : undefined}
                   style={{
                     fill: point.in_filter ? workTypeColor(point.work_type_id, typeOrder) : "var(--work-deemph)",
                     stroke: "var(--bg-surface)",
                     strokeWidth: 2,
-                    cursor: "pointer",
+                    cursor: pickable ? "pointer" : "default",
                   }}
                 >
                   <title>{title(dot)}</title>

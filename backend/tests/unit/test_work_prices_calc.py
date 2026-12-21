@@ -606,6 +606,43 @@ class TestFacets:
         assert {p.context_id: p.in_filter for p in card.cloud}[4] is False
         assert all(p.in_filter for p in card.cloud if p.context_id != 4)
 
+    def _inflation_facet_pool(self, *, removed_year: int):
+        # договоры 1-3 со значением 100 (из них обычная цена), договор 4 со значением 101: фасет 100 убирает его целиком
+        removed_period = YearMonth(removed_year, 12)
+        pool = build_pool(
+            [contract(1), contract(2), contract(3), contract(4, period=removed_period)],
+            [
+                line(1, 1, 100, main={NAME: 100}),
+                line(2, 2, 200, main={NAME: 100}, context=2),
+                line(3, 3, 400, main={NAME: 100}, context=3),
+                line(4, 4, 300, main={NAME: 101}, context=4),
+            ],
+            series=series_2026(),
+            dating=dating_of(
+                (1, None, date(2025, 12, 1)),
+                (2, None, date(2025, 12, 1)),
+                (3, None, date(2025, 12, 1)),
+                (4, None, date(removed_year, 12, 1)),
+            ),
+        )
+        return pool, Selection(values={NAME: frozenset({100})}), Display(series_id=5, target_month=YearMonth(2026, 12))
+
+    def test_inflation_with_a_facet_removing_a_whole_contract_keeps_its_dim_point_priced(self) -> None:
+        pool, selection, display = self._inflation_facet_pool(removed_year=2025)
+        card = family_card(pool, 1, selection, display)
+        points = {p.contract_id: p for p in card.cloud}
+        assert points[4].in_filter is False
+        assert points[4].price == D("330.00")  # 300 x 1,10
+        assert card.types[0].contracts == 3
+
+    def test_inflation_with_a_facet_and_an_unplannable_removed_contract_drops_only_its_dim_point(self) -> None:
+        pool, selection, display = self._inflation_facet_pool(removed_year=2024)
+        card = family_card(pool, 1, selection, display)
+        assert {p.contract_id for p in card.cloud} == {1, 2, 3}
+        # плита та же, что без облака: фасет, которого нет, даёт те же три договора
+        plain = family_card(pool, 1, Selection(values={NAME: frozenset({100})}), display)
+        assert card.types == plain.types and card.types[0].usual == D("220.00")
+
     def test_inside_a_parameter_or_between_parameters_and(self) -> None:
         pool = facet_pool()
         either = family_card(pool, 1, Selection(values={NAME: frozenset({100, 101})}), Display())
