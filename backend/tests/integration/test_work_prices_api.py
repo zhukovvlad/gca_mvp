@@ -407,39 +407,54 @@ class TestShapes:
 
 
 class TestSearchQuery:
-    def test_q_goes_to_the_card_only_when_a_line_matched_the_family(self, scene, api):
+    def test_an_explicit_q_is_always_applied_to_the_card(self, scene, api):
         family = f"/families/{scene.family.id}"
         plain = _ok(api, family)
         by_title = _ok(api, family, q="фасада")
         by_line = _ok(api, family, q="подсистемы")
-        assert by_line["query_applied"] is True and by_title["query_applied"] is False
+        assert by_line["query_applied"] is True and by_title["query_applied"] is True and plain["query_applied"] is False
 
         listed = _ok(api, "/families", q="фасада")["families"][0]["match"]
         assert listed["kind"] == "family"
         assert _ok(api, "/families", q="подсистемы")["families"][0]["match"]["kind"] == "line"
 
-        def strip(body):
-            return {k: v for k, v in body.items() if k not in ("pool_version",)}
-
-        assert strip(by_title) == strip(plain)
+        # Название семьи не заменяет строку: список передаёт `q` в карточку лишь при совпадении строки (§8.2),
+        # а явный `q` ссылки применяется всегда — выборка по строкам, которых нет, пуста.
+        assert by_title["types"] == []
         assert by_line["types"][0]["lines"] == 3 and plain["types"][0]["lines"] == CONTRACTS + 3
 
     def test_the_same_rule_holds_for_the_expansions_and_the_contracts_tab(self, scene, api):
         family = scene.family.id
         title_only = _ok(api, f"/families/{family}/variants/{scene.variant.id}/contexts", q="фасада")
-        assert len(title_only["contexts"]) == 2
+        assert title_only["contexts"] == []
         line_hit = _ok(api, f"/families/{family}/variants/{scene.variant.id}/contexts", q="подсистемы")
         assert [c["title"] for c in line_hit["contexts"]] == [EXTRA_TITLE]
         body = _ok(api, f"/families/{family}/contracts", q="подсистемы")
         assert len(body["early"]) == 3
 
 
+class TestSearchQueryLinkSurvivesChanges:
+    def test_the_link_with_q_stays_empty_after_the_matched_lines_are_gone(self, scene, api, committing_db):
+        """Сценарий Codex: ссылка с q открыта, потом строки, совпавшие с q, ушли из пула (потеряли цену). Карточка по той же
+        ссылке по-прежнему пуста (`query_applied`), а не показывает цены других работ."""
+        family = f"/families/{scene.family.id}"
+        before = _ok(api, family, q="подсистемы")
+        assert before["types"][0]["lines"] == 3 and before["query_applied"] is True
+        for extra in scene.extras:
+            committing_db.get(type(extra), extra.id).unit_cost_total = None  # строка без цены уходит из пула
+        committing_db.commit()
+        after = _ok(api, family, q="подсистемы")
+        assert after["types"] == [] and after["cloud"] == [] and after["query_applied"] is True
+        contracts = _ok(api, f"{family}/contracts", q="подсистемы")
+        assert contracts["contracts"] == [] and contracts["early"] == []
+
+
 class TestSearchQueryUnderWorkTypes:
-    def test_q_is_judged_on_the_lines_of_any_type_and_the_listed_type_without_hits_gives_empty(
+    def test_q_under_a_work_type_without_hits_gives_empty(
         self, scene, api, committing_db
     ):
-        """Строка, совпавшая с `q`, есть только у договоров другого вида: семья найдена строкой, поэтому
-        `q` остаётся в карточке, а под видом без совпадений выборка пуста (спека §4.6), а не все цены вида."""
+        """Строка, совпавшая с `q`, есть только у договоров другого вида: `q` применяется всегда, а под видом
+        без совпадений выборка пуста (спека §4.6), а не все цены вида."""
         other = scene.world.f.WorkTypeFactory.create(title="Отделка")
         for contract in scene.contracts[:3]:
             contract.work_type_id = other.id

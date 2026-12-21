@@ -18,10 +18,10 @@
    пула — одни данные. Упавшая сборка оставляет в нумерации пропуск, пула с этой меткой нет.
 6. Упавшая сборка будит ждавших и поднимает ошибку в запросе, который её вёл; ждавшие
    повторяют (начинают свою). Флаг «идёт сборка» снимается в `finally`.
-7. `WORK_PRICES_POOL_ENABLED=False` — каждый `get_pool` собирает свежий пул, ничего не запоминая, а
-   метка постоянная на процесс: `f"{boot_id}:uncached"`. Согласовать части ответа (карточка тянет
-   их разными запросами) в этом режиме нечем, режим служебный; разные метки заставили бы фронт
-   перезапрашивать без конца.
+7. `WORK_PRICES_POOL_ENABLED=False` — каждый `get_pool` собирает свежий пул, ничего не запоминая; метка
+   честная и разная: `f"{boot_id}:uncached:{seq}"` (`seq` растёт на каждую сборку), чтобы снимки до и
+   после записи не выглядели согласованными. Согласования частей ответа режим не обещает: от
+   бесконечного перезапроса защищает предел пересогласований на фронте.
 
 Сборщик — параметр конструктора: тесты подставляют свой, чтобы остановить сборку посередине.
 """
@@ -87,14 +87,19 @@ class WorkPricesPoolCache:
             self._generation += 1
             self._current = None
 
-    def _next_version(self) -> str:
+    def _next_seq(self) -> int:
         # вызывается под замком
         self._seq += 1
-        return f"{self.boot_id}:{self._seq}"
+        return self._seq
+
+    def _next_version(self) -> str:
+        return f"{self.boot_id}:{self._next_seq()}"
 
     def get_pool(self, session_factory: Callable[[], Session]) -> WorkPricesPool:
         if not settings.WORK_PRICES_POOL_ENABLED:
-            return self._builder(session_factory, f"{self.boot_id}:uncached")
+            with self._cond:
+                version = f"{self.boot_id}:uncached:{self._next_seq()}"
+            return self._builder(session_factory, version)
         with self._cond:
             arrival = self._generation
             while True:

@@ -929,19 +929,6 @@ def context_lines_with_display(
     return sorted(rows, key=lambda row: (row.price, row.position_item_id)), view.display
 
 
-def effective_query(pool: WorkPricesPool, family_id: int, q: tuple[str, ...] | None) -> tuple[str, ...] | None:
-    """`q` для карточки семьи и её частей: только если семью нашла строка в пуле (`match.kind == "line"`).
-
-    Семья, найденная лишь по названию, открывается обычной выборкой (спека §4.6): `q` отбросил бы
-    все её строки. Строки семьи берутся без отбора видов и других фильтров: смена вида на вид без
-    совпадений не снимает поиск молча, а даёт пустую выборку.
-    """
-    if not q:
-        return None
-    matcher = _Matcher(q)
-    return q if any(matcher.line(line) for line in _family_lines(pool, family_id)) else None
-
-
 def family_contracts(pool: WorkPricesPool, family_id: int, selection: Selection, display: Display) -> ContractsResult:
     """«Договоры»: отклонение договора от остальных договоров ТОГО ЖЕ вида по общим вариантам.
 

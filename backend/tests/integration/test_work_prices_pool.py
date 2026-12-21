@@ -395,7 +395,7 @@ class TestLabels:
             == "abc:1"
         )
 
-    def test_disabled_cache_builds_a_fresh_pool_every_time_with_one_constant_label(self, monkeypatch):
+    def test_disabled_cache_builds_a_fresh_pool_every_time_with_honest_distinct_labels(self, monkeypatch):
         monkeypatch.setattr(settings, "WORK_PRICES_POOL_ENABLED", False)
         gate = Gate(hold=False)
         cache = WorkPricesPoolCache(builder=gate)
@@ -404,7 +404,8 @@ class TestLabels:
 
         assert first is not second
         assert gate.calls == 2
-        assert first.version == second.version == f"{cache.boot_id}:uncached"
+        assert first.version != second.version
+        assert first.version.startswith(f"{cache.boot_id}:uncached:")
 
 
 class TestOneBuildAtATime:
