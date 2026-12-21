@@ -184,11 +184,25 @@ function thinTicks(ticks: number[], range: LogRange): number[] {
   return kept;
 }
 
+/** Пять равноудалённых по логарифму рисок, округлённых до `digits` значащих цифр; вне оси — отброшены. */
+function evenTicks(range: LogRange, digits: number): number[] {
+  const low = Math.log(range.lo);
+  const high = Math.log(range.hi);
+  const found = new Set<number>();
+  for (let k = 0; k <= 4; k += 1) {
+    const t = Math.exp(low + (high - low) * (0.1 + 0.2 * k));
+    const unit = 10 ** (Math.floor(Math.log10(t)) - digits + 1);
+    found.add(Math.round(t / unit) * unit);
+  }
+  return [...found].filter((t) => t >= range.lo && t <= range.hi).sort((x, y) => x - y);
+}
+
 /**
  * Риски оси: 1, 2, 5 × 10^k; если рисок больше восьми — реже (1, 2,5, 5), затем 1, 3, затем только 1. Узкая ось
- * с меньше чем тремя рисками берёт пять рисок по логарифму, округлённых до старшего разряда; если округление
- * слило соседние (900 тыс и 1 млн), пробует более частые круглые наборы. В любом наборе близкие риски (меньше 8 %
- * ширины оси) не рисуются.
+ * с меньше чем тремя рисками берёт пять рисок по логарифму, округлённых до старшего разряда; риска, округлённая
+ * за край оси, отбрасывается (край подписан только тем, что на нём есть). Если округление слило соседние
+ * (900 тыс и 1 млн) или рисок осталось меньше трёх, пробуются более частые круглые наборы, затем округление
+ * до двух значащих цифр. В любом наборе близкие риски (меньше 8 % ширины оси) не рисуются.
  */
 export function logTicks(range: LogRange): number[] {
   let ticks: number[] = [];
@@ -197,25 +211,16 @@ export function logTicks(range: LogRange): number[] {
     if (ticks.length <= 8) break;
   }
   if (ticks.length >= 3) return ticks;
-  // Узкая ось не вмещает «круглых» рисок: пять равноудалённых по логарифму, округлённых до старшего разряда.
-  const low = Math.log(range.lo);
-  const high = Math.log(range.hi);
-  const spread = new Set<number>();
-  for (let k = 0; k <= 4; k += 1) {
-    const t = Math.exp(low + (high - low) * (0.1 + 0.2 * k));
-    const magnitude = 10 ** Math.floor(Math.log10(t));
-    spread.add(Math.round(t / magnitude) * magnitude);
-  }
-  const rounded = [...spread].sort((x, y) => x - y);
-  const thinned = thinTicks(rounded, range);
-  // Округление не свело риски (28 тыс – 95 тыс: 30, 40, 50, 70, 80) — оставляем как есть.
-  if (thinned.length === rounded.length) return rounded;
-  // Риски слились (900 тыс и 1 млн): сначала более частые круглые наборы.
+  const rounded = evenTicks(range, 1);
+  // Округление ничего не потеряло (28 тыс – 95 тыс: 30, 40, 50, 70, 80) — оставляем как есть.
+  if (rounded.length >= 3 && thinTicks(rounded, range).length === rounded.length) return rounded;
   for (const set of FINE_SETS) {
     const fine = thinTicks(ticksOf(range, set), range);
     if (fine.length >= 3 && fine.length <= 8) return fine;
   }
-  return thinned;
+  const precise = thinTicks(evenTicks(range, 2), range);
+  const coarse = thinTicks(rounded, range);
+  return precise.length > coarse.length ? precise : coarse;
 }
 
 /** Подпись риски: «20 тыс», «1 млн», меньше десяти тысяч — число как есть. */

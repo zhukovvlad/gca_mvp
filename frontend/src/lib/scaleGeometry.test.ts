@@ -90,6 +90,22 @@ describe("логарифмическая ось карточки", () => {
     }
   });
 
+  it.each([
+    ["одна цена 1,8 млн", [1_800_000]],
+    ["цены 112 и 122 ₽", [112, 122]],
+    ["850 тыс – 3,1 млн", [850_000, 3_100_000]],
+    ["прежняя узкая ось", [28_000, 95_000]],
+    ["широкая ось", [900, 120_000]],
+  ])("%s: каждая риска лежит внутри оси, подписей не меньше двух", (_name, prices) => {
+    const range = logRange(prices);
+    const ticks = logTicks(range);
+    expect(ticks.length).toBeGreaterThanOrEqual(2);
+    for (const t of ticks) {
+      expect(t).toBeGreaterThanOrEqual(range.lo);
+      expect(t).toBeLessThanOrEqual(range.hi);
+    }
+  });
+
   it("подпись 1,5 млн — с запятой, целые миллионы — без дроби", () => {
     expect(tickLabel(1_500_000)).toBe("1,5\u00a0млн");
     expect(tickLabel(1_000_000)).toBe("1\u00a0млн");
