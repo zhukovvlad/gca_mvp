@@ -14,7 +14,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 from fractions import Fraction
-from typing import Literal
+from typing import Any, Literal
 
 from crud.common import DomainError
 from crud.comparison import (
@@ -1003,6 +1003,46 @@ def _list_dominant(pool: WorkPricesPool, contract_ids: set[int]) -> Dominant | N
     return Dominant(top_id, title, top_count)
 
 
+SORT_KEYS = ("title", "contracts", "lines", "usual", "spread", "period")
+SORT_DIRS = ("asc", "desc")
+
+
+def _first_usual(row: FamilyRow) -> Decimal | None:
+    """Обычная цена первого вида, у которого она есть, — в порядке, в котором строка списка рисует виды."""
+    return next((stats.usual for stats in row.types if stats.usual is not None), None)
+
+
+def _sort_value(row: FamilyRow, sort: str) -> Any:
+    """Значение столбца для порядка; `None` — пусто (такие строки идут в конце при любом направлении)."""
+    if sort == "title":
+        return row.title.casefold()
+    if sort == "contracts":
+        return row.contracts
+    if sort == "lines":
+        return row.lines
+    if sort == "usual":
+        return _first_usual(row)
+    if sort == "spread":
+        return row.spread
+    if sort == "period":
+        first, last = row.period
+        if last is None:
+            return None
+        return (last.year, last.month, (first.year, first.month) if first is not None else (0, 0))
+    raise ValueError(f"unknown sort {sort!r}")
+
+
+def _sorted_rows(rows: list[FamilyRow], sort: str, sort_dir: str) -> list[FamilyRow]:
+    """Порядок списка по столбцу; при равенстве — больше строк, затем название, затем номер семьи."""
+    ordered = sorted(rows, key=lambda r: (-r.lines, r.title, r.family_id))
+    values = [(row, _sort_value(row, sort)) for row in ordered]
+    present = [(row, value) for row, value in values if value is not None]
+    absent = [row for row, value in values if value is None]
+    # устойчивая сортировка: при `reverse=True` равные значения сохраняют порядок вторичного ключа
+    present.sort(key=lambda item: item[1], reverse=sort_dir == "desc")
+    return [row for row, _value in present] + absent
+
+
 def family_list(
     pool: WorkPricesPool,
     *,
@@ -1012,6 +1052,7 @@ def family_list(
     q: tuple[str, ...] | None,
     sort: str,
     display: Display,
+    sort_dir: str = "desc",
 ) -> FamilyListResult:
     """Список семей и сводка (спека §4.4, §6). Блоки видов — без фильтров карточки, с `work_types`."""
     by_family: dict[int, list[PoolLine]] = defaultdict(list)
@@ -1119,10 +1160,7 @@ def family_list(
                 match=matches[family_id],
             )
         )
-    if sort == "spread":
-        rows.sort(key=lambda r: (r.spread is None, -(r.spread or 0), -r.lines, r.family_id))
-    else:
-        rows.sort(key=lambda r: (-r.lines, r.title, r.family_id))
+    rows = _sorted_rows(rows, sort, sort_dir)
 
     contracts_of_type: dict[WorkTypeKey, set[int]] = defaultdict(set)
     for f in chosen:

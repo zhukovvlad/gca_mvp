@@ -285,6 +285,10 @@ class TestRefusals:
         assert _get(api, family, period_from="x").status_code == 400
         assert _get(api, family, zone="nowhere").status_code == 422
         assert _get(api, "/families", sort="best").status_code == 422
+        assert _get(api, "/families", dir="up").status_code == 422
+        for key in ("title", "contracts", "lines", "usual", "spread", "period"):
+            for direction in ("asc", "desc"):
+                assert _get(api, "/families", sort=key, dir=direction).status_code == 200, (key, direction)
         for path, params, code in (
             ("/families", {"unit_id": "abc"}, "unit_id_invalid"),
             (family, {"values": "7"}, "values_invalid"),
@@ -428,7 +432,9 @@ class TestSearchQuery:
         plain = _ok(api, family)
         by_title = _ok(api, family, q="фасада")
         by_line = _ok(api, family, q="подсистемы")
-        assert by_line["query_applied"] is True and by_title["query_applied"] is True and plain["query_applied"] is False
+        assert (
+            by_line["query_applied"] is True and by_title["query_applied"] is True and plain["query_applied"] is False
+        )
 
         listed = _ok(api, "/families", q="фасада")["families"][0]["match"]
         assert listed["kind"] == "family"
@@ -466,9 +472,7 @@ class TestSearchQueryLinkSurvivesChanges:
 
 
 class TestSearchQueryUnderWorkTypes:
-    def test_q_under_a_work_type_without_hits_gives_empty(
-        self, scene, api, committing_db
-    ):
+    def test_q_under_a_work_type_without_hits_gives_empty(self, scene, api, committing_db):
         """Строка, совпавшая с `q`, есть только у договоров другого вида: `q` применяется всегда, а под видом
         без совпадений выборка пуста (спека §4.6), а не все цены вида."""
         other = scene.world.f.WorkTypeFactory.create(title="Отделка")

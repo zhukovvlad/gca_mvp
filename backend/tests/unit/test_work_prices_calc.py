@@ -681,6 +681,67 @@ class TestListSort:
         assert [row.family_id for row in family_list(pool, sort="lines", **args).families][0] == 2
 
 
+def _sort_pool() -> WorkPricesPool:
+    contracts = [
+        *(contract(i, period=YearMonth(2025, i)) for i in (1, 2, 3)),
+        *(contract(i, period=None) for i in (4, 5)),
+        *(contract(i, period=YearMonth(2025, 3)) for i in (6, 7, 8)),
+    ]
+    lines = [
+        # семья 1 («бетон», со строчной): 3 договора, 3 строки, обычная цена 200, разброс 2
+        *(line(i, i, p, family=1, variant=1, context=i) for i, p in ((1, 100), (2, 200), (3, 400))),
+        # семья 2 («Арматура»): два договора, пять строк — обычной цены, разброса и периода нет
+        *(line(10 + k, 4 + k % 2, 100 + k, family=2, variant=2, context=10 + k) for k in range(5)),
+        # семья 3 («Штукатурка»): 3 договора, 4 строки, цены близки, период в один месяц
+        *(line(20 + i, 6 + i, p, family=3, variant=3, context=20 + i) for i, p in ((0, 100), (1, 110), (2, 120))),
+        line(30, 6, 105, family=3, variant=3, context=30),
+    ]
+    return build_pool(contracts, lines, families=[family(1, "бетон"), family(2, "Арматура"), family(3, "Штукатурка")])
+
+
+class TestListSortColumns:
+    @pytest.mark.parametrize(
+        ("sort", "asc", "desc"),
+        [
+            ("title", [2, 1, 3], [3, 1, 2]),
+            ("contracts", [2, 3, 1], [3, 1, 2]),
+            ("lines", [1, 3, 2], [2, 3, 1]),
+            ("usual", [3, 1, 2], [1, 3, 2]),
+            ("spread", [3, 1, 2], [1, 3, 2]),
+            ("period", [1, 3, 2], [3, 1, 2]),
+        ],
+    )
+    def test_each_key_both_ways_and_empty_values_always_last(self, sort, asc, desc) -> None:
+        pool = _sort_pool()
+        args = dict(category_id=None, unit_id=None, work_types=None, q=None, display=Display())
+        assert [r.family_id for r in family_list(pool, sort=sort, sort_dir="asc", **args).families] == asc
+        assert [r.family_id for r in family_list(pool, sort=sort, sort_dir="desc", **args).families] == desc
+
+    def test_sort_without_direction_is_descending_as_before(self) -> None:
+        pool = _sort_pool()
+        args = dict(category_id=None, unit_id=None, work_types=None, q=None, display=Display())
+        assert [r.family_id for r in family_list(pool, sort="spread", **args).families] == [1, 3, 2]
+        assert [r.family_id for r in family_list(pool, sort="lines", **args).families] == [2, 3, 1]
+
+    def test_usual_of_a_multi_type_family_is_the_first_shown_type_with_one(self) -> None:
+        # семья 1: у генподряда договоров меньше трёх (цены нет), у отделки обычная цена есть — берётся она
+        contracts = [contract(1, GEN), contract(2, GEN), *(contract(i, FINISH) for i in (3, 4, 5))]
+        lines = [
+            *(line(i, i, 1000, family=1, variant=1, context=i) for i in (1, 2)),
+            *(line(i, i, p, family=1, variant=1, context=i) for i, p in ((3, 50), (4, 60), (5, 70))),
+            *(line(10 + i, 5 + i, p, family=2, variant=2, context=10 + i) for i, p in ((1, 80), (2, 90), (3, 100))),
+        ]
+        pool = build_pool(
+            [*contracts, *(contract(i, GEN) for i in (6, 7, 8))],
+            lines,
+            families=[family(1, "Раз"), family(2, "Два")],
+        )
+        args = dict(category_id=None, unit_id=None, work_types=None, q=None, display=Display())
+        rows = family_list(pool, sort="usual", sort_dir="asc", **args).families
+        assert [r.family_id for r in rows] == [1, 2]
+        assert [next(t.usual for t in r.types if t.usual is not None) for r in rows] == [D(60), D(90)]
+
+
 # ---------------------------------------------------------------------------
 #  Поиск
 # ---------------------------------------------------------------------------

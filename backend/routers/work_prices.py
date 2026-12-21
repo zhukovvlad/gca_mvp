@@ -404,7 +404,8 @@ def list_families(
     category_id: int | None = Query(default=None),
     unit_id: str | None = Query(default=None),
     work_types: str | None = Query(default=None),
-    sort: Literal["lines", "spread"] = Query(default="lines"),
+    sort: Literal["title", "contracts", "lines", "usual", "spread", "period"] = Query(default="lines"),
+    dir: Literal["asc", "desc"] = Query(default="desc"),
     display: wp.Display = Depends(_display),
     session_factory=Depends(get_pool_session_factory),
 ):
@@ -416,7 +417,14 @@ def list_families(
 
     def build():
         result = wp.family_list(
-            pool, category_id=category_id, unit_id=unit, work_types=types, q=words, sort=sort, display=display
+            pool,
+            category_id=category_id,
+            unit_id=unit,
+            work_types=types,
+            q=words,
+            sort=sort,
+            sort_dir=dir,
+            display=display,
         )
         return _list(pool, result)
 

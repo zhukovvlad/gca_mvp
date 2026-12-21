@@ -17,7 +17,8 @@ import { RecalcOverlay } from "@/pages/tenders/our-price/RecalcOverlay";
 
 import { FamilyFilters } from "./FamilyFilters";
 import { FamilyRow } from "./FamilyRow";
-import { type ListSort, SORT_LINES_KEY, SORT_SPREAD_KEY } from "./listSelection";
+import { DEFAULT_DIR, DEFAULT_SORT, type ListSort, parseDir, parseSort, type SortDir } from "./listSelection";
+import { SortHead } from "./SortHead";
 import { count } from "./workPriceFormat";
 import {
   CAPTION_NO_INFLATION,
@@ -47,6 +48,7 @@ import { WorkPricesSummary } from "./WorkPricesSummary";
 const KEY_CATEGORY = "category";
 const KEY_UNIT = "unit";
 const KEY_SORT = "sort";
+const KEY_DIR = "dir";
 const KEY_WORK_TYPES = "work_types";
 const KEY_Q = "q";
 /** Пауза набора перед запросом поиска (спека work-prices §8.3). */
@@ -55,6 +57,8 @@ const SEARCH_DEBOUNCE_MS = 300;
 const MIN_QUERY = 2;
 /** Строк списка на экран: остальные открываются кнопкой «Показать ещё». */
 const PAGE_SIZE = 100;
+/** Ячейка заголовка столбца списка. */
+const HEAD = "px-3.5 pt-3 text-xs text-fg-secondary";
 const WORK_TYPES_RE = /^(\d+|none)(,(\d+|none))*$/;
 const UNIT_RE = /^(\d+|other)$/;
 
@@ -75,7 +79,8 @@ export default function WorkPricesListPage() {
   const category = parseId(searchParams.get(KEY_CATEGORY));
   const rawUnit = searchParams.get(KEY_UNIT);
   const unit = rawUnit !== null && UNIT_RE.test(rawUnit) ? rawUnit : null;
-  const sort: ListSort = searchParams.get(KEY_SORT) === SORT_SPREAD_KEY ? SORT_SPREAD_KEY : SORT_LINES_KEY;
+  const sort = parseSort(searchParams.get(KEY_SORT));
+  const dir = parseDir(searchParams.get(KEY_DIR));
   const rawTypes = searchParams.get(KEY_WORK_TYPES);
   const workTypes = rawTypes !== null && WORK_TYPES_RE.test(rawTypes) ? rawTypes : null;
   const urlQ = searchParams.get(KEY_Q) ?? "";
@@ -118,6 +123,7 @@ export default function WorkPricesListPage() {
   const params: WorkPricesListParams = {
     ...display.request,
     sort,
+    dir,
     ...(q !== "" ? { q } : {}),
     ...(category !== null ? { category_id: category } : {}),
     ...(unit !== null ? { unit_id: unit } : {}),
@@ -160,6 +166,19 @@ export default function WorkPricesListPage() {
   const words = wordsOf(q);
   const rows = data?.families ?? [];
   const shownRows = rows.slice(0, visible);
+
+  /** Порядок столбца пишется в адрес; порядок по умолчанию (больше строк сверху) ключей не оставляет. */
+  function setSort(key: ListSort, direction: SortDir) {
+    const next = new URLSearchParams(searchParams);
+    if (key === DEFAULT_SORT && direction === DEFAULT_DIR) {
+      next.delete(KEY_SORT);
+      next.delete(KEY_DIR);
+    } else {
+      next.set(KEY_SORT, key);
+      next.set(KEY_DIR, direction);
+    }
+    display.setSearchParams(next, { replace: true });
+  }
 
   /** Адрес карточки: показ едет как есть, ставка — та, что применена в списке; `q` — только у найденной по строке. */
   function cardHref(familyId: number, matchKind: "line" | "family" | null): string {
@@ -237,22 +256,30 @@ export default function WorkPricesListPage() {
               units={data.units}
               unit={unit}
               onUnit={(value) => setParam(KEY_UNIT, value)}
-              sort={sort}
-              onSort={(next) => setParam(KEY_SORT, next === SORT_LINES_KEY ? null : next)}
             />
             <section className="rounded-lg border border-border-subtle bg-surface">
               <Table className="text-[13px]">
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
-                    <TableHead className="px-3.5 pt-3 text-xs text-fg-secondary">{COL_FAMILY}</TableHead>
-                    <TableHead className="px-3.5 pt-3 text-xs text-fg-secondary">{COL_UNIT}</TableHead>
-                    <TableHead className="px-3.5 pt-3 text-right text-xs text-fg-secondary">{COL_CONTRACTS}</TableHead>
-                    <TableHead className="px-3.5 pt-3 text-right text-xs text-fg-secondary">{COL_LINES}</TableHead>
-                    <TableHead className="px-3.5 pt-3 text-right text-xs text-fg-secondary">{COL_PRICE}</TableHead>
-                    <TableHead className="px-3.5 pt-3 text-xs text-fg-secondary">
+                    <SortHead sortKey="title" active={sort} dir={dir} onSort={setSort} className={HEAD}>
+                      {COL_FAMILY}
+                    </SortHead>
+                    <TableHead className={HEAD}>{COL_UNIT}</TableHead>
+                    <SortHead sortKey="contracts" active={sort} dir={dir} onSort={setSort} className={`${HEAD} text-right`}>
+                      {COL_CONTRACTS}
+                    </SortHead>
+                    <SortHead sortKey="lines" active={sort} dir={dir} onSort={setSort} className={`${HEAD} text-right`}>
+                      {COL_LINES}
+                    </SortHead>
+                    <SortHead sortKey="usual" active={sort} dir={dir} onSort={setSort} className={`${HEAD} text-right`}>
+                      {COL_PRICE}
+                    </SortHead>
+                    <SortHead sortKey="spread" active={sort} dir={dir} onSort={setSort} className={HEAD}>
                       {COL_AROUND} <span className="text-fg-tertiary">{COL_AROUND_SCALE}</span>
-                    </TableHead>
-                    <TableHead className="px-3.5 pt-3 text-xs text-fg-secondary">{COL_PERIOD}</TableHead>
+                    </SortHead>
+                    <SortHead sortKey="period" active={sort} dir={dir} onSort={setSort} className={HEAD}>
+                      {COL_PERIOD}
+                    </SortHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>

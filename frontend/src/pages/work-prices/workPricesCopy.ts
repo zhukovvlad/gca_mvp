@@ -15,9 +15,8 @@ export const CATEGORY_LABEL = "Категория";
 export const CATEGORY_ALL = "Все";
 export const UNIT_LABEL = "Единица";
 export const UNIT_ALL = "любая ед.";
-export const SORT_LABEL = "Порядок";
-export const SORT_LINES = "больше строк";
-export const SORT_SPREAD = "больше разброс";
+export const SORT_ASC = "По возрастанию";
+export const SORT_DESC = "По убыванию";
 
 export const KPI_FAMILIES = "Семей с обычной ценой";
 export const KPI_FAMILIES_NOTE =

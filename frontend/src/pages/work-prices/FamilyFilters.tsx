@@ -2,19 +2,15 @@ import { Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
 import type { WorkPricesCategoryOption, WorkPricesUnitOption } from "@/types/domain";
 
-import { type ListSort, SORT_LINES_KEY, SORT_SPREAD_KEY, unitParam } from "./listSelection";
+import { unitParam } from "./listSelection";
 
 import {
   CATEGORY_ALL,
   CATEGORY_LABEL,
   SEARCH_LABEL,
   SEARCH_PLACEHOLDER,
-  SORT_LABEL,
-  SORT_LINES,
-  SORT_SPREAD,
   UNIT_ALL,
   UNIT_LABEL,
 } from "./workPricesCopy";
@@ -52,7 +48,7 @@ export function Segment({
 }
 
 /**
- * Фильтры списка (дизайн §6.2): поиск по словам, категория, единица и порядок. Выбор живёт в адресе —
+ * Фильтры списка (дизайн §6.2): поиск по словам, категория и единица. Выбор живёт в адресе —
  * страница передаёт значения и обработчики; здесь только вид.
  */
 export function FamilyFilters({
@@ -64,8 +60,6 @@ export function FamilyFilters({
   units,
   unit,
   onUnit,
-  sort,
-  onSort,
 }: {
   search: string;
   onSearch: (value: string) => void;
@@ -77,8 +71,6 @@ export function FamilyFilters({
   /** Выбранная единица (номер строкой или `other`); `null` — любая. */
   unit: string | null;
   onUnit: (value: string | null) => void;
-  sort: ListSort;
-  onSort: (sort: ListSort) => void;
 }) {
   const unitOptions = units
     .map((option) => ({ option, value: unitParam(option) }))
@@ -129,10 +121,6 @@ export function FamilyFilters({
             onClick={() => onUnit(value)}
           />
         ))}
-      </div>
-      <div role="group" aria-label={SORT_LABEL} className={cn(SEG_GROUP, "ml-auto")}>
-        <Segment label={SORT_LINES} pressed={sort === SORT_LINES_KEY} onClick={() => onSort(SORT_LINES_KEY)} />
-        <Segment label={SORT_SPREAD} pressed={sort === SORT_SPREAD_KEY} onClick={() => onSort(SORT_SPREAD_KEY)} />
       </div>
     </div>
   );

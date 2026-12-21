@@ -50,6 +50,12 @@ function rowOf(title: string): HTMLElement {
   return row;
 }
 
+function columnHeader(title: string): HTMLElement {
+  const head = screen.getAllByRole("columnheader").find((h) => h.textContent?.startsWith(title));
+  if (!head) throw new Error(`нет столбца «${title}»`);
+  return head;
+}
+
 function replyWith(patch: Partial<WorkPricesListResponse>) {
   server.use(http.get(PATH, () => HttpResponse.json({ ...sampleWorkPricesList, ...patch })));
 }
@@ -63,7 +69,7 @@ describe("«Цены работ»: список семей", () => {
     it("НДС, приведение, категория, единица, порядок, виды и поиск из адреса уходят в запрос и в вид выбора", async () => {
       renderPage(
         "?vat_mode=single&single_rate=22&inflation=adjust&series=2&target_month=2026-05" +
-          "&category=1&unit=3&sort=spread&work_types=1,none&q=плит"
+          "&category=1&unit=3&sort=usual&dir=asc&work_types=1,none&q=плит"
       );
       await loaded();
       const sent = lastRequest();
@@ -73,7 +79,8 @@ describe("«Цены работ»: список семей", () => {
       expect(sent.get("target_month")).toBe("2026-05");
       expect(sent.get("category_id")).toBe("1");
       expect(sent.get("unit_id")).toBe("3");
-      expect(sent.get("sort")).toBe("spread");
+      expect(sent.get("sort")).toBe("usual");
+      expect(sent.get("dir")).toBe("asc");
       expect(sent.get("work_types")).toBe("1,none");
       expect(sent.get("q")).toBe("плит");
       expect(screen.getByRole("searchbox")).toHaveValue("плит");
@@ -85,10 +92,7 @@ describe("«Цены работ»: список семей", () => {
         "aria-pressed",
         "true"
       );
-      expect(within(screen.getByRole("group", { name: "Порядок" })).getByRole("button", { name: "больше разброс" })).toHaveAttribute(
-        "aria-pressed",
-        "true"
-      );
+      expect(columnHeader("Обычная цена, ₽")).toHaveAttribute("aria-sort", "ascending");
     });
 
     it("без ключей запрос — без НДС, по числу строк, без лишних параметров", async () => {
@@ -97,12 +101,13 @@ describe("«Цены работ»: список семей", () => {
       const sent = lastRequest();
       expect(sent.get("vat_mode")).toBe("net");
       expect(sent.get("sort")).toBe("lines");
+      expect(sent.get("dir")).toBe("desc");
       for (const key of ["single_rate", "inflation_series_id", "target_month", "category_id", "unit_id", "work_types", "q"]) {
         expect(sent.has(key)).toBe(false);
       }
     });
 
-    it("выбор категории, единицы и порядка пишется в адрес; единица уходит номером, а не символом", async () => {
+    it("выбор категории и единицы пишется в адрес; единица уходит номером, а не символом", async () => {
       renderPage();
       await loaded();
       await userEvent.click(within(screen.getByRole("group", { name: "Категория" })).getByRole("button", { name: "Затраты и услуги" }));
@@ -117,11 +122,6 @@ describe("«Цены работ»: список семей", () => {
       await waitFor(() => expect(currentSearch().get("unit")).toBe("other"));
       expect(lastRequest().get("unit_id")).toBe("other");
 
-      await userEvent.click(within(screen.getByRole("group", { name: "Порядок" })).getByRole("button", { name: "больше разброс" }));
-      await waitFor(() => expect(currentSearch().get("sort")).toBe("spread"));
-      expect(lastRequest().get("sort")).toBe("spread");
-      await userEvent.click(within(screen.getByRole("group", { name: "Порядок" })).getByRole("button", { name: "больше строк" }));
-      await waitFor(() => expect(currentSearch().has("sort")).toBe(false));
       // Остальной выбор при этом не потерян.
       expect(currentSearch().get("category")).toBe("2");
       expect(currentSearch().get("unit")).toBe("other");
@@ -399,7 +399,7 @@ describe("«Цены работ»: список семей", () => {
 
     it("НДС, приведение и виды из адреса переезжают в карточку; ставку, выбранную сервером, список переносит сам", async () => {
       replyWith({ single_rate: "22" });
-      renderPage("?vat_mode=single&inflation=adjust&series=2&target_month=2026-05&work_types=1&category=1&unit=3&sort=spread");
+      renderPage("?vat_mode=single&inflation=adjust&series=2&target_month=2026-05&work_types=1&category=1&unit=3&sort=spread&dir=asc");
       await loaded();
       const href = within(rowOf("Устройство плит перекрытий монолитных")).getByRole("link").getAttribute("href")!;
       const url = new URL(href, "http://x");
@@ -411,7 +411,7 @@ describe("«Цены работ»: список семей", () => {
       expect(url.searchParams.get("target_month")).toBe("2026-05");
       expect(url.searchParams.get("work_types")).toBe("1");
       // Фильтры списка в карточку не едут.
-      for (const key of ["category", "unit", "sort"]) expect(url.searchParams.has(key)).toBe(false);
+      for (const key of ["category", "unit", "sort", "dir"]) expect(url.searchParams.has(key)).toBe(false);
     });
 
     it("без режима «Единая» ставка ответа в адрес не добавляется", async () => {
@@ -428,6 +428,67 @@ describe("«Цены работ»: список семей", () => {
       await loaded();
       await userEvent.click(within(rowOf("Устройство плит перекрытий монолитных")).getAllByRole("cell")[2]);
       await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/work-prices/701"));
+    });
+  });
+
+  describe("порядок по столбцам", () => {
+    const SORTABLE = ["Семья работ", "Договоров", "Строк", "Обычная цена, ₽", "Договоры вокруг медианы", "Период цен"];
+
+    it("переключателя «больше строк / больше разброс» нет; «Ед.» не сортируется", async () => {
+      renderPage();
+      await loaded();
+      expect(screen.queryByRole("group", { name: "Порядок" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "больше разброс" })).not.toBeInTheDocument();
+      expect(within(columnHeader("Ед.")).queryByRole("button")).not.toBeInTheDocument();
+      for (const title of SORTABLE) expect(within(columnHeader(title)).getByRole("button")).toBeInTheDocument();
+    });
+
+    it("порядок по умолчанию — больше строк сверху: столбец «Строк» помечен, адрес без ключей", async () => {
+      renderPage();
+      await loaded();
+      expect(columnHeader("Строк")).toHaveAttribute("aria-sort", "descending");
+      for (const title of SORTABLE.filter((t) => t !== "Строк")) expect(columnHeader(title)).not.toHaveAttribute("aria-sort");
+      expect(currentSearch().has("sort")).toBe(false);
+      expect(currentSearch().has("dir")).toBe(false);
+    });
+
+    it("меню столбца ставит sort и dir в адрес и в запрос, помечает столбец и возвращает к умолчанию", async () => {
+      renderPage();
+      await loaded();
+      await userEvent.click(within(columnHeader("Период цен")).getByRole("button"));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "По возрастанию" }));
+      await waitFor(() => expect(currentSearch().get("sort")).toBe("period"));
+      expect(currentSearch().get("dir")).toBe("asc");
+      await waitFor(() => expect(lastRequest().get("dir")).toBe("asc"));
+      expect(lastRequest().get("sort")).toBe("period");
+      expect(columnHeader("Период цен")).toHaveAttribute("aria-sort", "ascending");
+      expect(columnHeader("Строк")).not.toHaveAttribute("aria-sort");
+
+      await userEvent.click(within(columnHeader("Семья работ")).getByRole("button"));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "По убыванию" }));
+      await waitFor(() => expect(currentSearch().get("sort")).toBe("title"));
+      expect(currentSearch().get("dir")).toBe("desc");
+      expect(columnHeader("Семья работ")).toHaveAttribute("aria-sort", "descending");
+
+      await userEvent.click(within(columnHeader("Строк")).getByRole("button"));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "По убыванию" }));
+      await waitFor(() => expect(currentSearch().has("sort")).toBe(false));
+      expect(currentSearch().has("dir")).toBe(false);
+    });
+
+    it("прежняя ссылка sort=spread без dir — по убыванию; смена порядка возвращает «Показать ещё» к первым ста", async () => {
+      const many = Array.from({ length: 130 }, (_, i) => family({ family_id: 900 + i, title: `Семья ${i}` }));
+      replyWith({ families: many });
+      renderPage("?sort=spread");
+      await waitFor(() => expect(screen.getAllByTestId("family-row")).toHaveLength(100));
+      expect(columnHeader("Договоры вокруг медианы")).toHaveAttribute("aria-sort", "descending");
+      await userEvent.click(screen.getByRole("button", { name: /Показать ещё/ }));
+      expect(screen.getAllByTestId("family-row")).toHaveLength(130);
+
+      await userEvent.click(within(columnHeader("Договоров")).getByRole("button"));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "По возрастанию" }));
+      await waitFor(() => expect(currentSearch().get("sort")).toBe("contracts"));
+      await waitFor(() => expect(screen.getAllByTestId("family-row")).toHaveLength(100));
     });
   });
 

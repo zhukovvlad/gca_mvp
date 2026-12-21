@@ -366,7 +366,7 @@ devlog; если оно мешает — пункт в `docs/TECH_DEBT.md`.
 
 | Маршрут | Параметры сверх §4.2 | Ответ |
 |---|---|---|
-| `GET /families` | `q`, `category_id`, `unit_id` (`other` — прочие единицы), `work_types`, `sort` (`lines` по умолчанию, `spread`) | `summary` (§4.4), `units` (единицы с числом семей), `categories`, `families` — строки (§4.4), `match` при `q` |
+| `GET /families` | `q`, `category_id`, `unit_id` (`other` — прочие единицы), `work_types`, `sort` (`lines` по умолчанию, `title`, `contracts`, `usual`, `spread`, `period`), `dir` (`desc` по умолчанию, `asc`) | `summary` (§4.4), `units` (единицы с числом семей), `categories`, `families` — строки (§4.4), `match` при `q` |
 | `GET /families/{family_id}` | фильтры §4.3 | `family` (название, единица, категория, `can_edit` = роль `admin`), `filters` (виды справочника с числом договоров в семье, зоны, классы, период, фасеты §4.5), `types` (`TypeStats` по выбранным видам), `cloud` (точки с `in_filter`, §4.3), `variants`, `excluded`, `query_applied` (`q` задан и применён, §4.6; на пустой выборке по виду фронт говорит «В выбранных видах нет строк по запросу…» только при `true` и без других фильтров) |
 | `GET /families/{family_id}/variants/{variant_id}/contexts` | фильтры §4.3 | `contexts` (§4.4) |
 | `GET /families/{family_id}/contexts/{context_id}/lines` | фильтры §4.3 | `lines`: `position_item_id`, `title`, `contract` (`id`, номер, объект, подрядчик, месяц), `section`, `quantity`, `unit`, `price`; от дешёвой к дорогой |
@@ -376,7 +376,7 @@ devlog; если оно мешает — пункт в `docs/TECH_DEBT.md`.
   (экран говорит «В истории нет строк этой семьи»). Вариант или контекст, которых нет в пуле
   текущей версии, — 404 `not_in_pool` с `pool_version` (клиент по нему перезапрашивает карточку,
   дизайн §7 п. 5).
-- `sort=spread`: по наибольшему `q3/q1` среди видов с `usual`; семьи без `usual` — в конце.
+- `sort` — столбец списка, `dir` — направление (`desc` по умолчанию; прежняя ссылка `sort=spread` без `dir` идёт по убыванию, как раньше). Ключи: `title` — название без учёта регистра; `contracts` — «Договоров» (число договоров семьи, то же, что в столбце); `lines` — «Строк»; `usual` — «Обычная цена»: обычная цена первого вида с `usual` в порядке, в котором строка семьи рисует виды; `spread` — наибольший `q3/q1` среди видов с `usual`; `period` — «Период цен»: по последнему месяцу периода, при равенстве по первому. Значения сравниваются числами (`Decimal`), не строками. Строки без значения (нет `usual`, разброса или периода) — всегда в конце, при любом направлении. Вторичный ключ при равенстве, одинаковый в обе стороны: больше строк, затем название, затем номер семьи.
 
 Формы ответа, уточнённые реализацией (задача 6):
 
@@ -394,7 +394,7 @@ devlog; если оно мешает — пункт в `docs/TECH_DEBT.md`.
   `contracts[]` и `early[]` договор лежит вложенным `contract` с теми же полями.
 - Ошибки параметров: `values` не по форме — 422 `values_invalid`; `unit_id` не число и не `other`
   — 422 `unit_id_invalid`; неверные `target_month`, `period_from`, `period_to`, `vat_mode` — 400
-  текстом (как у сравнения); `zone` и `sort` вне набора — 422 проверки FastAPI.
+  текстом (как у сравнения); `zone`, `sort` и `dir` вне набора — 422 проверки FastAPI.
 - Отказ приведения (§9 п. 5): 422 `amendment_date_missing` того же вида, что у сравнения — номер
   договора в тексте `message`, в контексте `estimate_ids`.
 
@@ -451,7 +451,7 @@ devlog; если оно мешает — пункт в `docs/TECH_DEBT.md`.
   `inflation=adjust`, `target_month` — те же имена, что у `useTenderPriceUrl`, плюс `target_month`
   (у тендера месяц из этапа). `useTenderPriceUrl` остаётся как есть; объединять их — не в этой фиче.
 - Фильтры и вкладка: `work_types`, `zone`, `rate_class`, `period_from`, `period_to`, `values`, `q`,
-  `tab` (`composition` по умолчанию, `contracts`), в списке — `category`, `unit`, `sort`.
+  `tab` (`composition` по умолчанию, `contracts`), в списке — `category`, `unit`, `sort`, `dir`.
   Переход из списка в карточку переносит НДС и приведение; `q` — только у семьи, найденной по строке
   (`match.kind == "line"`), найденная по названию открывается без `q` (§4.6).
 

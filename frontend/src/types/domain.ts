@@ -5343,7 +5343,8 @@ export interface WorkPricesListParams {
   category_id?: number;
   unit_id?: string;
   work_types?: string;
-  sort?: "lines" | "spread";
+  sort?: "title" | "contracts" | "lines" | "usual" | "spread" | "period";
+  dir?: "asc" | "desc";
   vat_mode?: ComparisonVatMode;
   single_rate?: string;
   inflation_series_id?: number;
