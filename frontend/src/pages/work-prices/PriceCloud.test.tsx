@@ -68,12 +68,19 @@ describe("PriceCloud: точки вне фильтра состава", () => {
     expect(screen.queryByTestId("cloud-legend-dim")).not.toBeInTheDocument();
   });
 
-  it("погасшие и яркие точки одного договора с одной ценой не сливаются; у погасшей нет счётчика", () => {
+  it("погасшие и яркие точки одного договора с одной ценой не сливаются; счётчик у погасшей с ≥5 работ рисуется", () => {
     const many = Array.from({ length: 6 }, (_, i) => ({ ...point(100 + i), contract_id: 7, in_filter: false }));
     const lit = { ...point(200), contract_id: 7 };
     render(<PriceCloud points={[...many, lit]} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} facetOn />);
     expect(screen.getAllByTestId("cloud-point")).toHaveLength(2);
-    expect(screen.queryByTestId("cloud-count")).not.toBeInTheDocument();
+    expect(screen.getByTestId("cloud-count")).toHaveTextContent("6");
+  });
+
+  it("выноска «в N раз выше» строится и от погасшей дальней точки", () => {
+    const usual = { ...point(1, "1000.00"), contract_id: 1, ratio: "1" };
+    const far = { ...point(2, "9000.00"), contract_id: 2, ratio: "9", in_filter: false };
+    render(<PriceCloud points={[usual, far]} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} facetOn />);
+    expect(screen.getAllByTestId("cloud-callout")).toHaveLength(1);
   });
 });
 

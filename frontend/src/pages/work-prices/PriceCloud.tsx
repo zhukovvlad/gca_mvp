@@ -65,7 +65,7 @@ export function PriceCloud({
   const legendTypes = types.filter((t) => points.some((p) => p.work_type_id === t.work_type_id));
 
   const far = placed
-    .filter((p) => p.dot.point.in_filter && p.dot.point.ratio !== null && (Number(p.dot.point.ratio) > FAR_TIMES || Number(p.dot.point.ratio) < 1 / FAR_TIMES))
+    .filter((p) => p.dot.point.ratio !== null && (Number(p.dot.point.ratio) > FAR_TIMES || Number(p.dot.point.ratio) < 1 / FAR_TIMES))
     .sort((a, b) => Math.abs(Math.log(Number(b.dot.point.ratio))) - Math.abs(Math.log(Number(a.dot.point.ratio))))
     .slice(0, MAX_CALLOUTS);
 
@@ -195,7 +195,7 @@ export function PriceCloud({
                 >
                   <title>{title(dot)}</title>
                 </circle>
-                {point.in_filter && dot.points.length >= 5 && (
+                {dot.points.length >= 5 && (
                   <text
                     data-testid="cloud-count"
                     x={x.toFixed(1)}
