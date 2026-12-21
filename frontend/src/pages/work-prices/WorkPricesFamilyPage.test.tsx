@@ -243,7 +243,7 @@ describe("«Цены работ»: карточка семьи", () => {
 
   describe("пустая выборка при заданном q", () => {
     it("сообщение с запросом и «Снять поиск» убирает q из адреса; карточка не падает", async () => {
-      replyCard({ types: [], cloud: [], variants: [], excluded: { total: 0, by_reason: {} } });
+      replyCard({ types: [], cloud: [], variants: [], excluded: { total: 0, by_reason: {} }, query_applied: true });
       renderCard("?work_types=3&q=плитки");
       await loaded();
       const note = screen.getByTestId("query-empty");
@@ -252,6 +252,18 @@ describe("«Цены работ»: карточка семьи", () => {
       await userEvent.click(within(note).getByRole("button", { name: "Снять поиск" }));
       await waitFor(() => expect(currentSearch().has("q")).toBe(false));
       expect(currentSearch().get("work_types")).toBe("3");
+    });
+
+    it("сервер q не применил или пусто из-за зоны — обычное пустое состояние, без сообщения о запросе", async () => {
+      replyCard({ types: [], cloud: [], variants: [], query_applied: false });
+      const view = renderCard("?work_types=3&q=плитки");
+      await loaded();
+      expect(screen.queryByTestId("query-empty")).not.toBeInTheDocument();
+      view.unmount();
+      replyCard({ types: [], cloud: [], variants: [], query_applied: true });
+      renderCard("?zone=underground&q=плитки");
+      await loaded();
+      expect(screen.queryByTestId("query-empty")).not.toBeInTheDocument();
     });
 
     it("без q сообщения нет", async () => {
@@ -649,6 +661,33 @@ describe("«Цены работ»: карточка семьи", () => {
   });
 
   describe("версия пула", () => {
+    it("одно раскрытие согласно, другое — нет: пересогласования всё равно ограничены, пометка у несогласной части остаётся", async () => {
+      let cardCalls = 0;
+      let foreign = 0;
+      server.use(
+        http.get(BASE, () => {
+          cardCalls += 1;
+          return HttpResponse.json({ ...sampleWorkPriceCard, pool_version: `card-${cardCalls}` });
+        }),
+        http.get(CONTEXTS, ({ params }) => {
+          const variant = Number(params.variantId);
+          // 801 читает тот же снимок, что и карточка; 802 — всегда следующий (записи идут подряд).
+          foreign += variant === 802 ? 1 : 0;
+          const version = variant === 802 ? `foreign-${foreign}` : `card-${cardCalls}`;
+          return HttpResponse.json({ ...envelope(version), contexts: sampleWorkPriceContexts[variant] ?? [] });
+        })
+      );
+      renderCard();
+      await loaded();
+      await openVariant(801);
+      await userEvent.click(variantRow(802));
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(cardCalls).toBeLessThanOrEqual(4);
+      expect(within(screen.getAllByTestId("context-rows").at(-1) as HTMLElement).getByRole("alert")).toHaveTextContent(
+        "Данные раздела изменились"
+      );
+    });
+
     function poolSequence(options: { cardVersions?: string[]; card2?: Partial<WorkPriceFamilyResponse> }) {
       const calls = { card: 0 };
       const versions = options.cardVersions ?? ["pool-v1", "pool-v2"];

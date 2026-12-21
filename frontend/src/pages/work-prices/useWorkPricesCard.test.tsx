@@ -24,7 +24,7 @@ function notInPool(version: string | undefined): unknown {
 
 function guardOf(version: string | null) {
   const refresh = vi.fn();
-  const guard: PoolGuard = { poolVersion: version, refresh, settle: vi.fn(), stale: false };
+  const guard: PoolGuard = { poolVersion: version, refresh, report: vi.fn(), join: vi.fn(), forget: vi.fn(), stale: false };
   return { guard, refresh };
 }
 
@@ -139,25 +139,37 @@ describe("usePoolGuard: согласие частей по версии пула
     }
     await waitFor(() => expect(result.current.guard.stale).toBe(true));
     expect(cards() - before).toBe(2);
-    // Согласие части сбрасывает счёт и убирает ошибку.
-    act(() => result.current.guard.settle());
+    // Согласие одной части из двух ошибку не снимает; согласие всех — снимает и обнуляет счёт.
+    act(() => {
+      result.current.guard.join("a");
+      result.current.guard.join("b");
+      result.current.guard.report("a", "v", true);
+    });
+    expect(result.current.guard.stale).toBe(true);
+    act(() => result.current.guard.report("b", "v", false));
+    expect(result.current.guard.stale).toBe(true);
+    act(() => result.current.guard.report("b", "v", true));
     expect(result.current.guard.stale).toBe(false);
     act(() => result.current.guard.refresh("part:c1->c2"));
     await waitFor(() => expect(cards() - before).toBe(3));
   });
 
-  it("usePoolGuard отдаёт stale карточки и зовёт settle при согласии", () => {
-    const settle = vi.fn();
+  it("usePoolGuard отдаёт stale карточки, называет итог части и закрывает её при размонтировании", () => {
     const refresh = vi.fn();
+    const report = vi.fn();
+    const join = vi.fn();
+    const forget = vi.fn();
     const view = renderHook(() =>
       usePoolGuard(
-        { poolVersion: "v1", refresh, settle, stale: true },
+        { poolVersion: "v1", refresh, report, join, forget, stale: true },
         { data: { pool_version: "v1" }, error: null, isFetching: false }
       )
     );
     expect(view.result.current.stale).toBe(true);
-    expect(settle).toHaveBeenCalled();
+    expect(report).toHaveBeenCalledWith(expect.any(String), "v1", true);
     expect(refresh).not.toHaveBeenCalled();
+    view.unmount();
+    expect(forget).toHaveBeenCalled();
   });
 
   it("другие ошибки раскрытия версию пула не трогают", () => {

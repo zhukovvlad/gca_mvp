@@ -1,5 +1,5 @@
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { usePriceDisplayUrl } from "@/hooks/usePriceDisplayUrl";
 import { parseId } from "@/lib/urlParams";
@@ -79,8 +79,15 @@ export interface PoolGuard {
    * Больше `MAX_POOL_REFRESHES` пересогласований подряд не делается: вместо этого `stale` становится истинным.
    */
   refresh: (token: string) => void;
-  /** Часть согласилась с меткой карточки (или раскрытие честно исчезло): счёт пересогласований обнуляется. */
-  settle: () => void;
+  /**
+   * Часть сообщает итог сверки с меткой карточки `version`: согласна или нет. Счёт пересогласований и `stale`
+   * обнуляются только когда согласны ВСЕ открытые части (согласие одной другую не выручает).
+   */
+  report: (partId: string, version: string, agrees: boolean) => void;
+  /** Часть открылась: до первого итога она считается несогласованной. */
+  join: (partId: string) => void;
+  /** Часть закрылась (раскрытие свёрнуто): её итог больше не учитывается. */
+  forget: (partId: string) => void;
   /** Версии частей расходятся и после предела пересогласований: части показывают `POOL_CHANGED`. */
   stale: boolean;
 }
@@ -102,7 +109,8 @@ interface GuardedQuery {
  * прошлой версии, который уже перезапрашивается, перезапрос не вызывает.
  */
 export function usePoolGuard(guard: PoolGuard, query: GuardedQuery, onVanished?: () => void): { stale: boolean } {
-  const { poolVersion, refresh, settle, stale } = guard;
+  const { poolVersion, refresh, report, join, forget, stale } = guard;
+  const partId = useId();
   const version = query.data?.pool_version;
   const code = apiErrorCode(query.error);
   const errorVersion = apiErrorContext<{ pool_version?: string }>(query.error)?.pool_version;
@@ -110,20 +118,33 @@ export function usePoolGuard(guard: PoolGuard, query: GuardedQuery, onVanished?:
   useEffect(() => {
     vanished.current = onVanished;
   });
+  useEffect(() => {
+    join(partId);
+    return () => forget(partId);
+  }, [join, forget, partId]);
   const settled = !query.isFetching;
   useEffect(() => {
     if (poolVersion === null || !settled) return;
     if (code === "not_in_pool") {
       if (errorVersion === poolVersion) {
-        settle();
+        report(partId, poolVersion, true);
         vanished.current?.();
-      } else refresh(`404:${poolVersion}->${errorVersion ?? "?"}`);
+      } else {
+        report(partId, poolVersion, false);
+        refresh(`404:${poolVersion}->${errorVersion ?? "?"}`);
+      }
       return;
     }
-    if (version === undefined) return;
-    if (version !== poolVersion) refresh(`part:${poolVersion}->${version}`);
-    else settle();
-  }, [poolVersion, settled, code, errorVersion, version, refresh, settle]);
+    if (version === undefined) {
+      // Другая ошибка версию пула не трогает; загрузка без данных итога не даёт.
+      if (code !== undefined || query.error != null) report(partId, poolVersion, true);
+      return;
+    }
+    if (version !== poolVersion) {
+      report(partId, poolVersion, false);
+      refresh(`part:${poolVersion}->${version}`);
+    } else report(partId, poolVersion, true);
+  }, [poolVersion, settled, code, errorVersion, version, query.error, partId, refresh, report]);
   return { stale };
 }
 
@@ -209,12 +230,22 @@ export function useWorkPricesCard(familyId: number | null) {
   const poolVersion = cardQ.data?.response.pool_version ?? null;
   const handled = useRef(new Set<string>());
   const streak = useRef(0);
-  const [stale, setStale] = useState(false);
+  // `stale` помнит, при каком выборе (семья + запрос) предел исчерпан: смена выбора снимает его сама.
+  const resetKey = `${familyId ?? "none"}|${JSON.stringify(params)}`;
+  const [staleKey, setStaleKey] = useState<string | null>(null);
+  const stale = staleKey === resetKey;
+  const resetKeyRef = useRef(resetKey);
+  const parts = useRef(new Map<string, { version: string; agrees: boolean } | null>());
+  useEffect(() => {
+    resetKeyRef.current = resetKey;
+    streak.current = 0;
+    handled.current.clear();
+  }, [resetKey]);
   const refresh = useCallback(
     (token: string) => {
       if (familyId === null || handled.current.has(token)) return;
       if (streak.current >= MAX_POOL_REFRESHES) {
-        setStale(true);
+        setStaleKey(resetKeyRef.current);
         return;
       }
       streak.current += 1;
@@ -223,13 +254,38 @@ export function useWorkPricesCard(familyId: number | null) {
     },
     [familyId, queryClient]
   );
-  const settle = useCallback(() => {
+  // Круг согласован, когда каждая открытая часть сверила свой ответ с ТЕКУЩЕЙ меткой карточки и согласна.
+  const evaluate = useCallback(() => {
+    const verdicts = [...parts.current.values()];
+    if (verdicts.length === 0) return;
+    const first = verdicts[0];
+    if (first === null) return;
+    for (const verdict of verdicts) {
+      if (verdict === null || verdict.version !== first.version || !verdict.agrees) return;
+    }
     streak.current = 0;
-    setStale(false);
+    setStaleKey(null);
   }, []);
+  const join = useCallback((partId: string) => {
+    parts.current.set(partId, null);
+  }, []);
+  const report = useCallback(
+    (partId: string, version: string, agrees: boolean) => {
+      parts.current.set(partId, { version, agrees });
+      evaluate();
+    },
+    [evaluate]
+  );
+  const forget = useCallback(
+    (partId: string) => {
+      parts.current.delete(partId);
+      evaluate();
+    },
+    [evaluate]
+  );
   const guard = useMemo<PoolGuard>(
-    () => ({ poolVersion, refresh, settle, stale }),
-    [poolVersion, refresh, settle, stale]
+    () => ({ poolVersion, refresh, report, join, forget, stale }),
+    [poolVersion, refresh, report, join, forget, stale]
   );
 
   // Пересчёт: что-то из карточки, раскрытий и вкладки перезапрашивается поверх уже показанных цифр.

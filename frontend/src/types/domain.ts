@@ -5450,6 +5450,8 @@ export interface WorkPriceFamilyResponse extends WorkPricesEnvelope {
   cloud: WorkPriceCloudPoint[];
   variants: WorkPriceVariant[];
   excluded: WorkPriceExcluded;
+  /** Сервер оставил поиск `q` в выборке (спека §4.6): семья, найденная лишь названием, открывается без него. */
+  query_applied: boolean;
   /** Карта «id договора строкой → договор». */
   contract_refs: Record<string, WorkPriceContractRef>;
 }

@@ -267,7 +267,7 @@ def _family_head(pool: wp.WorkPricesPool, family: wp.FamilyInfo, can_edit: bool)
     }
 
 
-def _card(pool: wp.WorkPricesPool, result: wp.FamilyCardResult, can_edit: bool) -> dict[str, Any]:
+def _card(pool: wp.WorkPricesPool, result: wp.FamilyCardResult, can_edit: bool, query_applied: bool) -> dict[str, Any]:
     filters = result.filters
     contract_ids = {point.contract_id for point in result.cloud}
     for stats in result.types:
@@ -321,6 +321,8 @@ def _card(pool: wp.WorkPricesPool, result: wp.FamilyCardResult, can_edit: bool) 
             for v in result.variants
         ],
         "excluded": {"total": result.excluded.total, "by_reason": dict(result.excluded.by_reason)},
+        # Оставил ли сервер `q` (§4.6): семья, найденная лишь названием, открывается без поиска.
+        "query_applied": query_applied,
         "contract_refs": _refs(pool, contract_ids),
     }
 
@@ -434,8 +436,9 @@ def get_family(
     pool = _pool(session_factory)
 
     def build():
-        result = wp.family_card(pool, family_id, filters.for_family(pool, family_id), display)
-        return _card(pool, result, can_edit)
+        selection = filters.for_family(pool, family_id)
+        result = wp.family_card(pool, family_id, selection, display)
+        return _card(pool, result, can_edit, selection.q is not None)
 
     return _respond(build)
 

@@ -153,6 +153,18 @@ export default function WorkPricesFamilyPage() {
     selection.q !== null;
   const emptyText = selection.zone !== null ? NO_DATA_STRICT : filtered ? NO_DATA : FAMILY_EMPTY;
 
+  // Сообщение «нет строк по запросу» — только когда сервер оставил `q` и пусто из-за выбора видов (не зоны и пр.).
+  const queryEmpty =
+    selection.q !== null &&
+    data !== undefined &&
+    data.query_applied &&
+    data.types.length === 0 &&
+    selection.zone === null &&
+    selection.rateClass === null &&
+    selection.periodFrom === null &&
+    selection.periodTo === null &&
+    selection.values === null;
+
   function pick(point: WorkPriceCloudPoint) {
     expansion.reveal(point.variant_id, point.context_id);
     setKeys({ [KEY_TAB]: null });
@@ -245,10 +257,10 @@ export default function WorkPricesFamilyPage() {
               onRateClass={(value) => setKeys({ [KEY_RATE_CLASS]: value === null ? null : String(value) })}
               onPeriod={(from, to) => setKeys({ [KEY_PERIOD_FROM]: from, [KEY_PERIOD_TO]: to })}
             />
-            {selection.q !== null && data.types.length === 0 && (
+            {queryEmpty && (
               <Alert data-testid="query-empty">
                 <AlertDescription className="flex flex-wrap items-center gap-3">
-                  <span>{noRowsForQuery(selection.q)}</span>
+                  <span>{noRowsForQuery(selection.q ?? "")}</span>
                   <Button type="button" size="sm" variant="outline" onClick={() => setKeys({ [KEY_Q]: null })}>
                     {CLEAR_QUERY}
                   </Button>

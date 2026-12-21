@@ -4999,6 +4999,7 @@ export const sampleWorkPriceCard: WorkPriceFamilyResponse = {
   cloud: sampleWorkPriceCloud,
   variants: sampleWorkPriceVariants,
   excluded: { total: 14, by_reason: { lump: 6, no_unit: 5, archived: 3 } },
+  query_applied: false,
   contract_refs: sampleWorkPriceContracts,
 };
 

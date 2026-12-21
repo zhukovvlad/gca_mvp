@@ -361,6 +361,7 @@ class TestShapes:
         ref = next(iter(body["contract_refs"].values()))
         assert {"id", "number", "object_title", "contractor_title", "month"} <= set(ref)
         assert body["excluded"] == {"total": 0, "by_reason": {}}
+        assert body["query_applied"] is False
         (variant,) = body["variants"]
         assert variant["variant_id"] == scene.variant.id and variant["values"][0]["text"] == "50 мм"
         assert body["filters"]["work_types"] and "period" in body["filters"]
@@ -411,6 +412,7 @@ class TestSearchQuery:
         plain = _ok(api, family)
         by_title = _ok(api, family, q="фасада")
         by_line = _ok(api, family, q="подсистемы")
+        assert by_line["query_applied"] is True and by_title["query_applied"] is False
 
         listed = _ok(api, "/families", q="фасада")["families"][0]["match"]
         assert listed["kind"] == "family"
@@ -445,7 +447,7 @@ class TestSearchQueryUnderWorkTypes:
         family = f"/families/{scene.family.id}"
         assert _ok(api, "/families", q="подсистемы", work_types="none")["families"] == []
         card = _ok(api, family, q="подсистемы", work_types="none")
-        assert card["types"] == []
+        assert card["types"] == [] and card["query_applied"] is True
         assert _ok(api, family, work_types="none")["types"][0]["lines"] == CONTRACTS - 3
         contracts = _ok(api, f"{family}/contracts", q="подсистемы", work_types="none")
         assert contracts["contracts"] == [] and contracts["early"] == []
