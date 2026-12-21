@@ -41,6 +41,16 @@ export const SUSPICION_CHANGED_NOTICE = "Подозрение по строке 
 
 export const BLOCK_NEIGHBORS = "Строки рядом в смете";
 export const BLOCK_PRICES = "Цены этой работы в договорах";
+export const OTHER_TYPES_TOGGLE = "Показать другие виды";
+export const NO_WORK_TYPE = "Вид не указан";
+
+/** Заголовок группы другого вида: «Отделка: обычная цена 21 000 · 3 договора». */
+export function otherTypeHeading(title: string | null, usual: string | null, contracts: number): string {
+  const name = title ?? NO_WORK_TYPE;
+  const price = usual === null ? "обычной цены нет" : `обычная цена ${formatMoney(usual)}`;
+  const n = contracts % 10 === 1 && contracts % 100 !== 11 ? "договор" : contracts % 10 >= 2 && contracts % 10 <= 4 && (contracts % 100 < 12 || contracts % 100 > 14) ? "договора" : "договоров";
+  return `${name}: ${price} · ${contracts} ${n}`;
+}
 
 export const NEIGHBOR_HEADERS = {
   number: "п.",

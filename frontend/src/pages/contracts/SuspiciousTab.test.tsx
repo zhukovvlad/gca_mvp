@@ -11,6 +11,7 @@ import {
   suspectOutlierFixture,
   suspectTwinFixture,
   suspiciousListFixture,
+  suspiciousOtherTypes,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { createTestQueryClient, renderWithProviders, waitForDialogFocus } from "@/test/utils";
@@ -550,5 +551,37 @@ describe("«Открыть в смете» у подозрительной ст�
     expect(link).toHaveAttribute("href", "/contracts/14/lines/5001");
     expect(link).toHaveAttribute("target", "_blank");
     expect(link.getAttribute("rel")).toContain("noopener");
+  });
+});
+
+describe("«Показать другие виды» в блоке цен группы", () => {
+  it("пустой other_types: переключателя нет", async () => {
+    installServer();
+    renderTab("/contracts?tab=suspicious&line=5001");
+    const item = await screen.findByTestId("suspect-5001");
+    expect(within(item).getByTestId("block-prices-5001")).toBeInTheDocument();
+    expect(within(item).queryByTestId("other-types-toggle")).not.toBeInTheDocument();
+  });
+
+  it("по умолчанию выключен и других видов не показывает; включённый — таблица того же вида под заголовком вида", async () => {
+    const { state } = installServer();
+    state.list.unresolved[0].prices!.other_types = suspiciousOtherTypes;
+    renderTab("/contracts?tab=suspicious&line=5001");
+    const item = await screen.findByTestId("suspect-5001");
+    const toggle = within(item).getByRole("switch", { name: "Показать другие виды" });
+    expect(toggle).not.toBeChecked();
+    expect(within(item).queryByTestId("other-type-3")).not.toBeInTheDocument();
+
+    await userEvent.click(toggle);
+
+    const finishing = within(item).getByTestId("other-type-3");
+    expect(finishing).toHaveTextContent(/Отделка: обычная цена 21\s000,00\s₽ · 3 договора/);
+    expect(within(finishing).getByTestId("group-contract-32")).toHaveTextContent("Заря 2");
+    expect(within(finishing).getByRole("table")).toHaveClass("min-w-[760px]");
+    const none = within(item).getByTestId("other-type-none");
+    expect(none).toHaveTextContent("Вид не указан: обычной цены нет · 1 договор");
+
+    await userEvent.click(toggle);
+    expect(within(item).queryByTestId("other-type-3")).not.toBeInTheDocument();
   });
 });

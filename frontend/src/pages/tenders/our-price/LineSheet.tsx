@@ -8,11 +8,16 @@ import {
 } from "react";
 import { X } from "lucide-react";
 import { useIsMutating } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 
 import { useCurrentUser } from "@/hooks/useAuth";
+import { usePriceDisplayUrl } from "@/hooks/usePriceDisplayUrl";
+import { familyHistoryHref } from "@/pages/work-prices/familyHref";
 import { Skeleton } from "@/components/ui-domain/Skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Toggle } from "@/components/ui/toggle";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Sheet,
   SheetClose,
@@ -27,9 +32,12 @@ import {
   useDeleteTarget,
   useOurPriceLine,
   usePutTarget,
+  type WorkTypeKey,
 } from "@/services/queries";
 import type {
   Decimal,
+  OtherTypeLadder,
+  WorkTypeRef,
   LineRulePreview,
   OurPriceInflation,
   OurPriceLine,
@@ -67,6 +75,7 @@ import {
   formatMoney,
   formatUnitPrice,
   pick,
+  priceUnitLabel,
   type VatView,
 } from "./money";
 import {
@@ -110,6 +119,7 @@ import {
   SHEET_DESCRIPTION,
   SHEET_ERROR_LABEL,
   SHEET_FIELD,
+  FAMILY_HISTORY_LINK,
   SHEET_SECTION,
   SHEET_TITLE,
   UNIT_WARN_ALL_OUTLIERS,
@@ -127,6 +137,8 @@ import {
   VAT_DROPPED_NOTE,
   markFormLabel,
   nearestWhy,
+  OTHER_TYPES_COPY,
+  workRungLabel as rungLabelOf,
 } from "./ourPriceCopy";
 import { ExportBlock } from "./ExportBlock";
 import { LineStateText } from "./LineStateText";
@@ -237,6 +249,8 @@ function LineSheetBody({
   // Правило пользователя (спека А12 §5 п. 3): id снятых главных параметров; `null` - правило каталога.
   // Живёт с телом панели (смена строки и закрытие сбрасывают его), в адрес не пишется.
   const [ignore, setIgnore] = useState<number[] | null>(null);
+  // Подключённые виды договоров (спека «Цены работ» §8.5): уходят в `extra_work_types` запроса панели.
+  const [extraTypes, setExtraTypes] = useState<WorkTypeKey[]>([]);
   const { data: currentUser } = useCurrentUser();
   const canEdit = currentUser?.role === "admin";
   const saving =
@@ -271,7 +285,7 @@ function LineSheetBody({
         seriesId,
         singleRate,
         ignore,
-        opts,
+        { ...opts, extraWorkTypes: extraTypes },
       ),
   });
   // Свой показанный кадр панели (спека §3.1а): цифры и подписи — того ответа, что показан, пока новый не пришёл.
@@ -451,6 +465,8 @@ function LineSheetBody({
             ignored={ignore}
             onToggleParam={toggleParam}
             onResetRule={resetRule}
+            extraTypes={extraTypes}
+            onExtraTypes={setExtraTypes}
             slotRef={slotRef}
           />
         </RecalcOverlay>
@@ -516,6 +532,9 @@ interface PanelContentProps {
   ignored: number[] | null;
   onToggleParam: (parameterId: number, ignored: boolean) => void;
   onResetRule: () => void;
+  /** Подключённые виды договоров из состояния панели. */
+  extraTypes: WorkTypeKey[];
+  onExtraTypes: (types: WorkTypeKey[]) => void;
   /** Блок вывода: за ним следит наблюдатель закреплённой шапки. */
   slotRef: RefObject<HTMLDivElement | null>;
 }
@@ -538,9 +557,12 @@ function PanelContent({
   ignored,
   onToggleParam,
   onResetRule,
+  extraTypes,
+  onExtraTypes,
   slotRef,
 }: PanelContentProps) {
   const { line } = data;
+  const display = usePriceDisplayUrl();
   // Цифры панели — в поле пары показанного кадра; ряд цели и поиска — ряд показанного ответа (при отказе — номинал).
   const vat = vatViewOf(shown);
   const seriesId = shown.seriesId;
@@ -595,6 +617,15 @@ function PanelContent({
     .filter((part): part is string => part !== null)
     .join(" · ");
   const inflation = shown.inflation;
+  // «Вся история семьи» (спека «Цены работ» §8.5): только у строки с семьёй, не в просмотре правила.
+  const historyHref =
+    line.kind === "work" && line.family_id !== null && !ruleMode
+      ? familyHistoryHref(line.family_id, {
+          zone: line.zone,
+          workType: data.tender_work_type,
+          carried: display.carry(new URLSearchParams(), shown.rate),
+        })
+      : null;
   return (
     <div>
       <header
@@ -609,6 +640,15 @@ function PanelContent({
               <FamilyLabel name={line.family} />
             )}
           </SheetDescription>
+          {historyHref !== null && (
+            <Link
+              to={historyHref}
+              data-testid="sheet-family-history"
+              className="mt-1.5 inline-block text-[13px] text-accent-text underline underline-offset-[3px] dark:text-accent"
+            >
+              {FAMILY_HISTORY_LINK}
+            </Link>
+          )}
           {line.params.length > 0 && (
             <ParamsList
               params={line.params.map((param) => ({
@@ -842,6 +882,15 @@ function PanelContent({
           openHref={openHref}
         />
       )}
+      {line.kind === "work" && !ruleMode && (
+        <OtherWorkTypes
+          data={data}
+          line={line}
+          vat={vat}
+          selected={extraTypes}
+          onChange={onExtraTypes}
+        />
+      )}
       {/* У строки со ступенью блок поправки стоит в «Сравнении» сразу под карточками (макет, состояние 3). */}
       {!ruleMode &&
         line.state !== "lump_sum" &&
@@ -870,6 +919,7 @@ function PanelContent({
           data={data}
           vat={vat}
           canEdit={canEdit}
+          extraTypes={extraTypes}
         />
       )}
       {!ruleMode && data.group_lines.length > 0 && (
@@ -1249,6 +1299,139 @@ function WorkComparison({
         openHref={openHref}
       />
     </Section>
+  );
+}
+
+const typeToken = (key: WorkTypeKey): string => (key === null ? "none" : String(key));
+
+function typeLabel(type: WorkTypeRef | null): string {
+  if (type === null) return OTHER_TYPES_COPY.withoutType;
+  return type.title;
+}
+
+/**
+ * «Другие виды договоров» (спека «Цены работ» §8.5): кнопки видов истории, кроме вида тендера, и под ними
+ * лестница строки по каждому подключённому виду. Основное сравнение выше от них не зависит. Нет других видов —
+ * переключатель выключен с подсказкой. Деньги — только из ответа.
+ */
+function OtherWorkTypes({
+  data,
+  line,
+  vat,
+  selected,
+  onChange,
+}: {
+  data: OurPriceLineView;
+  line: OurPriceLine;
+  vat: VatView;
+  selected: WorkTypeKey[];
+  onChange: (types: WorkTypeKey[]) => void;
+}) {
+  const available = data.available_work_types;
+  const tenderType = data.tender_work_type;
+  return (
+    <Section title={OTHER_TYPES_COPY.title} testId="sheet-other-types">
+      {available.length === 0 ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <Toggle
+            variant="outline"
+            size="sm"
+            disabled
+            pressed={false}
+            aria-label={OTHER_TYPES_COPY.title}
+            data-testid="other-types-toggle-off"
+          >
+            {OTHER_TYPES_COPY.title}
+          </Toggle>
+          <span data-testid="other-types-hint" className="text-fg-secondary">
+            {OTHER_TYPES_COPY.onlyOwn(tenderType?.title ?? null)}
+          </span>
+        </div>
+      ) : (
+        <ToggleGroup
+          multiple
+          variant="outline"
+          size="sm"
+          spacing={1}
+          aria-label={OTHER_TYPES_COPY.title}
+          className="flex-wrap"
+          value={selected.map(typeToken)}
+          onValueChange={(tokens) =>
+            onChange(
+              tokens.map((token) => (token === "none" ? null : Number(token))),
+            )
+          }
+        >
+          {available.map((item) => {
+            const key = item.work_type?.id ?? null;
+            return (
+              <ToggleGroupItem
+                key={typeToken(key)}
+                value={typeToken(key)}
+                data-testid={`other-type-toggle-${typeToken(key)}`}
+                className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+              >
+                {`${typeLabel(item.work_type)} · ${item.contracts}`}
+              </ToggleGroupItem>
+            );
+          })}
+        </ToggleGroup>
+      )}
+      {tenderType === null && (
+        <p data-testid="tender-without-type" className="text-[13px] text-fg-secondary">
+          {OTHER_TYPES_COPY.tenderWithoutType}
+        </p>
+      )}
+      {data.other_types.map((item) => (
+        <OtherTypeCard
+          key={typeToken(item.work_type?.id ?? null)}
+          item={item}
+          line={line}
+          vat={vat}
+        />
+      ))}
+    </Section>
+  );
+}
+
+function OtherTypeCard({
+  item,
+  line,
+  vat,
+}: {
+  item: OtherTypeLadder;
+  line: OurPriceLine;
+  vat: VatView;
+}) {
+  const token = typeToken(item.work_type?.id ?? null);
+  const range = item.range;
+  return (
+    <div
+      data-testid={`other-type-${token}`}
+      className="grid gap-1.5 rounded-lg border border-border-subtle px-3 py-2 text-sm"
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge variant="secondary">{typeLabel(item.work_type)}</Badge>
+        {item.rung !== null && (
+          <Badge variant="secondary">{rungLabelOf(item.rung)}</Badge>
+        )}
+        <span className="text-fg-secondary">
+          {item.refused !== null || item.analogs === 0
+            ? OTHER_TYPES_COPY.noAnalogs
+            : analogsInContracts(item.analogs, item.contracts)}
+        </span>
+      </div>
+      {item.refused !== null && (
+        <p role="note" data-testid={`other-type-refused-${token}`} className="text-warning-text">
+          {item.refused.message}
+        </p>
+      )}
+      {item.refused === null && range !== null && (
+        <p data-testid={`other-type-range-${token}`}>
+          {`${OTHER_TYPES_COPY.range} ${formatUnitPrice(pick(range.min, vat) ?? "")}–${formatUnitPrice(pick(range.max, vat) ?? "")} ${priceUnitLabel(line.unit)} · ${OTHER_TYPES_COPY.median} ${formatUnitPrice(pick(range.median, vat) ?? "")}`}
+        </p>
+      )}
+    </div>
   );
 }
 

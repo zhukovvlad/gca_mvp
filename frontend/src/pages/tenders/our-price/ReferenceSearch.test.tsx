@@ -256,6 +256,7 @@ describe("поиск по договорам: выбор цели", () => {
       {
         ...refLinkRowFixture({ analog_id: 9501, ids: [9501] }),
         conversion_kind: "link",
+        work_type: null,
       },
     ]);
     renderSheet();

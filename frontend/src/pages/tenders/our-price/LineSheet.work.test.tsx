@@ -26,15 +26,27 @@ import {
   workLineViewFixture,
   zoneChainFixture,
   panelPosition,
+  referenceSearchFixture,
+  referenceSearchRowFixture,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
 import { ANALOG_UNAVAILABLE_TOAST } from "@/services/queries";
-import type { LumpView, MoneyPair, OurPriceLine, OurPriceLineView, TargetChoice } from "@/types/domain";
+import type {
+  AvailableWorkType,
+  LumpView,
+  MoneyPair,
+  OtherTypeLadder,
+  OurPriceLine,
+  OurPriceLineView,
+  ReferenceSearchTypeGroup,
+  TargetChoice,
+} from "@/types/domain";
 
 import { LineSheet, type LineSheetProps } from "./LineSheet";
+import { formatUnitPrice } from "./money";
 import { PARAMS_COPY } from "./paramsCopy";
-import { PANEL_SCALE, REF_SEARCH, SAVING_LABEL, SHEET_SECTION, UNIT_WARN_ALL_OUTLIERS, zoneQueueHref } from "./ourPriceCopy";
+import { OTHER_TYPES_COPY, PANEL_SCALE, REF_SEARCH, SAVING_LABEL, SHEET_SECTION, UNIT_WARN_ALL_OUTLIERS, zoneQueueHref } from "./ourPriceCopy";
 
 const LINE_PATH = "/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId/lines/:positionItemId";
 const ADMIN = { id: 1, email: "admin@example.test", role: "admin" } as const;
@@ -433,6 +445,7 @@ describe("панель работы: ширина и порядок секций
       PANEL_SCALE.title,
       SHEET_SECTION.comparison,
       SHEET_SECTION.analogs,
+      OTHER_TYPES_COPY.title,
       REF_SEARCH.title,
       SHEET_SECTION.export,
     ]);
@@ -448,6 +461,7 @@ describe("панель работы: ширина и порядок секций
       PARAMS_COPY.sectionTitle,
       PANEL_SCALE.title,
       SHEET_SECTION.comparison,
+      OTHER_TYPES_COPY.title,
       SHEET_SECTION.parts,
       REF_SEARCH.title,
       SHEET_SECTION.export,
@@ -1146,5 +1160,270 @@ describe("панель строки-работы: исключённые из а
       ])
     );
     await waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(2));
+  });
+});
+
+describe("панель строки: другие виды договоров", () => {
+  const general = { id: 3, title: "Генподряд" };
+  const finishing = { id: 12, title: "Отделка" };
+  const finishingLadder = (over: Partial<OtherTypeLadder> = {}): OtherTypeLadder => ({
+    work_type: finishing,
+    rung: { no: 1, released: [], nearest: [], other_class: false, zone_scope: "own" },
+    contracts: 2,
+    analogs: 3,
+    range: { min: pair("1000", "1220"), max: pair("2000", "2440"), median: pair("1500", "1830") },
+    refused: null,
+    ...over,
+  });
+
+  /** Панель со своим ответом: виды истории и лестницы подключённых видов приходят, как у сервера, по параметру. */
+  function serveTypes(opts: {
+    tender: OurPriceLineView["tender_work_type"];
+    available: AvailableWorkType[];
+    other?: OtherTypeLadder[];
+  }) {
+    const asked: string[] = [];
+    server.use(
+      http.get(LINE_PATH, ({ request }) => {
+        asked.push(request.url);
+        const withExtra = new URL(request.url).searchParams.has("extra_work_types");
+        return HttpResponse.json({
+          ...workLineViewFixture(),
+          tender_work_type: opts.tender,
+          available_work_types: opts.available,
+          other_types: withExtra ? (opts.other ?? []) : [],
+        });
+      })
+    );
+    return asked;
+  }
+  const extraOf = (url: string) => new URL(url).searchParams.get("extra_work_types");
+
+  it("в истории нет других видов: переключатель выключен, подсказка называет вид тендера", async () => {
+    serveTypes({ tender: general, available: [] });
+    renderSheet();
+    const section = await screen.findByTestId("sheet-other-types");
+    expect(within(section).getByRole("heading", { name: OTHER_TYPES_COPY.title })).toBeInTheDocument();
+    expect(within(section).getByTestId("other-types-toggle-off")).toBeDisabled();
+    expect(within(section).getByTestId("other-types-hint")).toHaveTextContent("В истории только договоры вида «Генподряд»");
+  });
+
+  it("выбранные виды попадают в extra_work_types запроса панели; без выбора параметра нет", async () => {
+    const asked = serveTypes({
+      tender: general,
+      available: [
+        { work_type: finishing, contracts: 2 },
+        { work_type: null, contracts: 1 },
+      ],
+      other: [finishingLadder()],
+    });
+    renderSheet();
+    const user = userEvent.setup();
+    await screen.findByTestId("sheet-other-types");
+    expect(extraOf(asked[0])).toBeNull();
+
+    await user.click(screen.getByTestId("other-type-toggle-12"));
+    await waitFor(() => expect(extraOf(asked[asked.length - 1])).toBe("12"));
+    await user.click(screen.getByTestId("other-type-toggle-none"));
+    await waitFor(() => expect(extraOf(asked[asked.length - 1])).toBe("12,none"));
+    await user.click(screen.getByTestId("other-type-toggle-12"));
+    await waitFor(() => expect(extraOf(asked[asked.length - 1])).toBe("none"));
+  });
+
+  it("блок вида: название, ступень, число аналогов и договоров, вилка и медиана", async () => {
+    serveTypes({
+      tender: general,
+      available: [{ work_type: finishing, contracts: 2 }],
+      other: [finishingLadder()],
+    });
+    renderSheet();
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId("other-type-toggle-12"));
+    const card = await screen.findByTestId("other-type-12");
+    expect(card).toHaveTextContent("Отделка");
+    expect(card).toHaveTextContent("тот же вариант");
+    expect(card).toHaveTextContent("3 аналога в 2 договорах");
+    expect(within(card).getByTestId("other-type-range-12")).toHaveTextContent("Вилка");
+    expect(within(card).getByTestId("other-type-range-12")).toHaveTextContent("медиана");
+    expect(within(card).getByTestId("other-type-range-12").textContent).toContain(formatUnitPrice("1500"));
+  });
+
+  it("отказ приведения вида — текстом отказа, без цен", async () => {
+    serveTypes({
+      tender: general,
+      available: [{ work_type: finishing, contracts: 2 }],
+      other: [
+        finishingLadder({
+          rung: null,
+          contracts: 0,
+          analogs: 0,
+          range: null,
+          refused: { code: "amendment_date_missing", message: "У допсоглашений нет собственной даты подготовки: Д-7." },
+        }),
+      ],
+    });
+    renderSheet();
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId("other-type-toggle-12"));
+    expect(await screen.findByTestId("other-type-refused-12")).toHaveTextContent(
+      "У допсоглашений нет собственной даты подготовки: Д-7."
+    );
+    expect(screen.queryByTestId("other-type-range-12")).not.toBeInTheDocument();
+  });
+
+  it("тендер без вида: подсказка и кнопка вида «без вида» с подписью", async () => {
+    serveTypes({
+      tender: null,
+      available: [
+        { work_type: general, contracts: 4 },
+        { work_type: null, contracts: 1 },
+      ],
+    });
+    renderSheet();
+    expect(await screen.findByTestId("tender-without-type")).toHaveTextContent(OTHER_TYPES_COPY.tenderWithoutType);
+    expect(screen.getByTestId("other-type-toggle-none")).toHaveTextContent(`${OTHER_TYPES_COPY.withoutType} · 1`);
+    expect(screen.getByTestId("other-type-toggle-3")).toHaveTextContent("Генподряд · 4");
+  });
+});
+
+describe("панель строки: «Вся история семьи» (спека «Цены работ» §8.5)", () => {
+  const general = { id: 3, title: "Генподряд" };
+  const withFamily = (over: Partial<OurPriceLine>, tender: OurPriceLineView["tender_work_type"] = general) =>
+    serve(() => ({ ...workLineViewFixture({ line: over }), tender_work_type: tender }));
+  const link = () => screen.findByTestId("sheet-family-history");
+
+  it("ссылка ведёт на карточку семьи с зоной строки и видом договора тендера", async () => {
+    withFamily({ family_id: 72, zone: "underground" });
+    renderSheet();
+    const anchor = await link();
+    expect(anchor).toHaveTextContent("Вся история семьи");
+    const url = new URL(anchor.getAttribute("href") ?? "", "http://x");
+    expect(url.pathname).toBe("/work-prices/72");
+    expect(url.searchParams.get("zone")).toBe("underground");
+    expect(url.searchParams.get("work_types")).toBe("3");
+  });
+
+  it("показ цен экрана едет в адрес карточки", async () => {
+    withFamily({ family_id: 72, zone: "aboveground" });
+    renderWithProviders(<LineSheet {...baseProps} />, {
+      initialUser: ADMIN,
+      initialRoute: "/tenders/1?vat_mode=single&single_rate=20",
+    });
+    const url = new URL((await link()).getAttribute("href") ?? "", "http://x");
+    expect(url.searchParams.get("vat_mode")).toBe("single");
+    expect(url.searchParams.get("single_rate")).toBe("20");
+  });
+
+  it("тендер без вида — work_types=none; строка без зоны — без zone", async () => {
+    withFamily({ family_id: 72, zone: null }, null);
+    renderSheet();
+    const url = new URL((await link()).getAttribute("href") ?? "", "http://x");
+    expect(url.searchParams.get("work_types")).toBe("none");
+    expect(url.searchParams.has("zone")).toBe(false);
+  });
+
+  it("у строки без семьи ссылки нет", async () => {
+    withFamily({ family_id: null });
+    renderSheet();
+    await screen.findByTestId("sheet-comparison");
+    expect(screen.queryByTestId("sheet-family-history")).not.toBeInTheDocument();
+  });
+});
+
+describe("поиск по договорам: подключённые виды договоров", () => {
+  const finishing = { id: 12, title: "Отделка" };
+  const group = (over: Partial<ReferenceSearchTypeGroup> = {}): ReferenceSearchTypeGroup => ({
+    work_type: finishing,
+    refused: null,
+    rows: [referenceSearchRowFixture({ analog_id: 7701, title: "Шпатлёвка стен (отделка)", work_type: finishing })],
+    total_lines: 1,
+    truncated: false,
+    ...over,
+  });
+
+  async function connectAndSearch(result: ReturnType<typeof referenceSearchFixture>) {
+    server.use(
+      http.get(LINE_PATH, () =>
+        HttpResponse.json({
+          ...workLineViewFixture(),
+          tender_work_type: { id: 3, title: "Генподряд" },
+          available_work_types: [{ work_type: finishing, contracts: 2 }],
+        })
+      )
+    );
+    handlerState.referenceSearchResult = result;
+    renderSheet();
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId("other-type-toggle-12"));
+    await user.type(await screen.findByTestId("reference-search-input"), "шпатл");
+    await user.click(screen.getByRole("button", { name: "Найти" }));
+    return user;
+  }
+
+  const asked = () => handlerState.referenceSearchRequests.map((u) => new URL(u).searchParams);
+
+  it("подключённый вид уходит в extra_work_types поиска; без подключения параметра нет", async () => {
+    handlerState.referenceSearchResult = referenceSearchFixture([]);
+    server.use(http.get(LINE_PATH, () => HttpResponse.json(workLineViewFixture())));
+    renderSheet();
+    await userEvent.type(await screen.findByTestId("reference-search-input"), "шпатл");
+    await userEvent.click(screen.getByRole("button", { name: "Найти" }));
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0].has("extra_work_types")).toBe(false);
+  });
+
+  it("группа вида под основной выдачей: метка вида, строки, число", async () => {
+    await connectAndSearch(
+      referenceSearchFixture([referenceSearchRowFixture({ analog_id: 7700, title: "Шпатлёвка стен" })], {
+        other_types: [group()],
+      })
+    );
+    const block = await screen.findByTestId("search-type-12");
+    expect(block).toHaveTextContent("Отделка");
+    expect(block).toHaveTextContent("Шпатлёвка стен (отделка)");
+    expect(block).toHaveTextContent("1 строка");
+    await waitFor(() => expect(asked().at(-1)?.get("extra_work_types")).toBe("12"));
+    // Основная выдача осталась своей.
+    expect(screen.getByTestId("reference-search-found")).toBeInTheDocument();
+  });
+
+  it("группа другого вида только для просмотра: нет выбора цели, а в своей группе он есть", async () => {
+    await connectAndSearch(
+      referenceSearchFixture([referenceSearchRowFixture({ analog_id: 7701, title: "Шпатлёвка своя" })], {
+        other_types: [group()],
+      })
+    );
+    const block = await screen.findByTestId("search-type-12");
+    expect(block).toHaveTextContent("Шпатлёвка стен (отделка)");
+    expect(within(block).queryByRole("button")).not.toBeInTheDocument();
+    const own = screen.getByTestId("reference-search-found").parentElement as HTMLElement;
+    expect(within(own).getAllByRole("button", { name: "сделать целью" }).length).toBeGreaterThan(0);
+    expect(within(block).queryByRole("button", { name: "сделать целью" })).not.toBeInTheDocument();
+  });
+
+  it("свой вид пуст, а подключённый нашёл: пояснение о своём виде и группа", async () => {
+    await connectAndSearch(referenceSearchFixture([], { other_types: [group()] }));
+    expect(await screen.findByTestId("search-type-12")).toBeInTheDocument();
+    expect(screen.getByTestId("reference-search-empty")).toHaveTextContent(REF_SEARCH.emptyOwnType);
+  });
+
+  it("отказ приведения вида — пояснение без строк; обрезка группы названа", async () => {
+    await connectAndSearch(
+      referenceSearchFixture([], {
+        other_types: [
+          group({
+            rows: [],
+            total_lines: 0,
+            refused: { code: "amendment_date_missing", message: "У допсоглашений нет собственной даты подготовки: Д-7." },
+          }),
+        ],
+      })
+    );
+    expect(await screen.findByTestId("search-type-refused-12")).toHaveTextContent("Д-7");
+  });
+
+  it("группа обрезана — подпись «показаны первые»", async () => {
+    await connectAndSearch(referenceSearchFixture([], { other_types: [group({ truncated: true, total_lines: 80 })] }));
+    expect(await screen.findByTestId("search-type-truncated-12")).toHaveTextContent("показаны первые");
   });
 });

@@ -8,7 +8,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
@@ -18,7 +19,15 @@ from sqlalchemy.orm import Session
 from crud.common import DomainError
 from crud.lump_sum import typical_rates
 from crud.not_analog import load_not_analog_marks
-from crud.our_price import reference_lump_view, reference_row_view, search_context, show_rate
+from crud.our_price import (
+    _TYPE_REFUSAL_CODES,
+    _type_order,
+    _work_type_view,
+    reference_lump_view,
+    reference_row_view,
+    search_context,
+    show_rate,
+)
 from crud.our_price_inflation import plan_history_inflation, round_target_month
 from crud.our_price_load import (
     KpLineRow,
@@ -30,6 +39,7 @@ from crud.our_price_load import (
 )
 from crud.reference_lines import ReferenceLine, load_link_values, reference_lines_from_rows, reference_lines_query
 from models import CatalogPosition, PositionItem
+from money.inflation import YearMonth
 from parser.sanitize_text import NormalizationUnavailableError, normalize_job_title_with_lemmatization
 from services.analog_ladder import WorkHistory
 from services.context_routing import chapter_steps
@@ -48,6 +58,7 @@ from services.reference_blocks import (
     zone_groups,
 )
 from services.reference_math import price_in_kp_unit, units_equal
+from services.work_types_filter import WorkTypeKey, contracts_of_types
 
 #: Предел выдачи — строк после свёртки (спека §2.12).
 SEARCH_LIMIT = 50
@@ -154,8 +165,17 @@ def search_reference(
     units: Literal["all", "kp"],
     inflation_series_id: int | None,
     single_rate: Decimal | None = None,
+    extra_work_types: Collection[WorkTypeKey] | None = None,
+    split_work_types: bool = True,
 ) -> dict:
-    """Выдача поиска `{rows, total_lines, truncated, single_rate}` по строке КП `pid` оффера `offer_id`.
+    """Выдача поиска `{rows, total_lines, truncated, single_rate, other_types}` по строке КП `pid` оффера `offer_id`.
+
+    Договоры и план приведения — своего вида тендера (спека «Цены работ» §2.1); у строки выдачи есть `work_type`.
+    `extra_work_types` — подключённые виды: каждый вид с договорами даёт в `other_types` группу
+    `{work_type, refused, rows, total_lines, truncated}` из строк его договоров, приведённых по плану этого вида;
+    отказ плана вида (`amendment_date_missing`, `missing_inflation_years`) — группа с `refused` без строк.
+    Лестница, блоки и пометки выбросов — по своему виду. `split_work_types=False` — внутренний выключатель
+    тестов равенства: история целиком, как до разбиения по видам.
 
     `single_rate` — единая ставка показа (спека экранов тендера §2.2): `price`, `nominal` и прочие деньги
     строк идут в ней, `export_nominal` и `export_kp_unit_nominal` — в ставке КП; ответ называет ставку
@@ -179,7 +199,8 @@ def search_reference(
     row = _find_row(db, context.estimate_id, offer_id, pid, zone_required)
     kp_family = None if row.line.key is None else row.line.key.family_id
 
-    contracts, _history_lines = load_history(db, exclude_object_id=head.object_id)
+    all_contracts, _history_lines = load_history(db, exclude_object_id=head.object_id)
+    contracts = contracts_of_types(all_contracts, {head.work_type_id} if split_work_types else None)
     target_month = round_target_month(db, head.round_id)
     factors = None
     if inflation_series_id is not None:
@@ -199,6 +220,10 @@ def search_reference(
     history = WorkHistory(work_lines, families, contract_of, factors=factors, zone_required=zone_required)
 
     lines = _find_lines(db, contracts, words, row, units, factors)
+    groups = _extra_groups(
+        db, all_contracts, head.work_type_id, extra_work_types, words, row, units, inflation_series_id, target_month
+    )
+    view_contract_of = {c.contract_id: c for c in all_contracts}
 
     tender_marks = load_not_analog_marks(db, head.tender_id)
     not_analog = {key: frozenset(marks) for key, marks in tender_marks.items()}
@@ -217,7 +242,7 @@ def search_reference(
     blocks_open = kp is not None and ladder is not None and ladder.rung_no is None
 
     pairs: set[tuple[int, int]] = set()
-    for line in lines.values():
+    for line in (*lines.values(), *(item for group in groups for item in group.lines.values())):
         param_id = link_param_id(states, line.family_id, kp_family)
         if param_id is not None:
             pairs.add((line.position_item_id, param_id))
@@ -250,102 +275,173 @@ def search_reference(
                 target_month=target_month,
             )
     marks = reference_marks(ladder, zones, links)
-
-    built: list[tuple[ReferenceLine, RefRow, str]] = []
-    for line in lines.values():
-        conversion, reason, needed = conversion_for(
-            contract_unit_id=line.unit_id,
-            kp_unit_id=row.unit_id,
-            contract_family_id=line.family_id,
-            kp_family_id=kp_family,
-            links=states,
-            units=link_unit_symbols,
-            values=values,
-            position_item_id=line.position_item_id,
-        )
-        if conversion is not None:
-            kp_unit_net: Decimal | None = price_in_kp_unit(line.net, conversion.factor)
-            kind = "link"
-        else:
-            kp_unit_net = None if needed else line.net
-            kind = "manual_needed" if needed else "none"
-        param_id = link_param_id(states, line.family_id, kp_family)
-        text = None if param_id is None else values.get((line.position_item_id, param_id))
-        ref = RefRow(
-            position_item_id=line.position_item_id,
-            contract_id=line.contract_id,
-            zone=line.zone,
-            unit_id=line.unit_id,
-            nominal=line.nominal,
-            net=line.net,
-            conversion=conversion,
-            no_conversion_reason=reason,
-            kp_unit_net=kp_unit_net,
-            outlier_ratio=marks.get(line.position_item_id),
-            param_value=None if text is None else text.text,
-            family_id=line.family_id,
-        )
-        built.append((line, ref, kind))
-
-    def order(item: tuple[ReferenceLine, RefRow, str]) -> tuple:
-        line, _ref, _kind = item
-        same_unit = units_equal(line.unit_id, row.unit_id)
-        same_zone = line.zone is not None and line.zone == row.line.zone
-        return (
-            not same_unit,
-            not same_zone,
-            -len(row.line.chain_titles & line.chain_titles),
-            line.net,
-            line.position_item_id,
-        )
-
-    built.sort(key=order)
-    kind_of = {ref.position_item_id: kind for _line, ref, kind in built}
-    titles = {line.position_item_id: line.title for line, _ref, _kind in built}
-    # строка с поправкой не сворачивается ни с кем: меню поправки работает с представителем
-    # и строка с отметкой, действующей для строки КП: метка и закрытый выбор цели не должны достаться представителю
-    marks_of = {
-        line.position_item_id: (
-            *line.marks,
-            *((tender,) if (tender := kp_tender_marks.get(line.position_item_id)) is not None else ()),
-        )
-        for line, _ref, _kind in built
-    }
-    decision = {
-        line.position_item_id: (_lump_key(line), line.position_item_id if marks_of[line.position_item_id] else None)
-        for line, _ref, _kind in built
-    }
-    folded = fold_group_rows([ref for _line, ref, _kind in built], titles, decision)
-    shown = folded[:SEARCH_LIMIT]
-
-    line_of = {line.position_item_id: line for line, _ref, _kind in built}
     unit_labels = typical_rates(db).unit_labels
-    details = load_analog_details(db, [pid_ for _row, ids in shown for pid_ in ids])
-    chapter_ids = {details[pid_][4] for _row, ids in shown for pid_ in ids} - {None}
-    steps = chapter_steps(db, chapter_ids)
-    rows = []
-    for ref, ids in shown:
-        view = reference_row_view(
-            ref,
-            ids,
-            contract=contract_of[ref.contract_id],
-            participant=participant,
-            kp_unit_net=kp_net,
-            kp_unit_id=row.unit_id,
-            details=details,
-            steps=steps,
-            lump=reference_lump_view(line_of[ref.position_item_id], show_rate(participant, single_rate), unit_labels),
-            marks=marks_of[ref.position_item_id],
-            single_rate=single_rate,
+
+    def rows_for(group_lines: Mapping[int, ReferenceLine]) -> tuple[list[dict], int, bool]:
+        """Строки выдачи по справочным строкам одного вида: порядок, свёртка, предел и вид строки."""
+        built: list[tuple[ReferenceLine, RefRow, str]] = []
+        for line in group_lines.values():
+            conversion, reason, needed = conversion_for(
+                contract_unit_id=line.unit_id,
+                kp_unit_id=row.unit_id,
+                contract_family_id=line.family_id,
+                kp_family_id=kp_family,
+                links=states,
+                units=link_unit_symbols,
+                values=values,
+                position_item_id=line.position_item_id,
+            )
+            if conversion is not None:
+                kp_unit_net: Decimal | None = price_in_kp_unit(line.net, conversion.factor)
+                kind = "link"
+            else:
+                kp_unit_net = None if needed else line.net
+                kind = "manual_needed" if needed else "none"
+            param_id = link_param_id(states, line.family_id, kp_family)
+            text = None if param_id is None else values.get((line.position_item_id, param_id))
+            ref = RefRow(
+                position_item_id=line.position_item_id,
+                contract_id=line.contract_id,
+                zone=line.zone,
+                unit_id=line.unit_id,
+                nominal=line.nominal,
+                net=line.net,
+                conversion=conversion,
+                no_conversion_reason=reason,
+                kp_unit_net=kp_unit_net,
+                outlier_ratio=marks.get(line.position_item_id),
+                param_value=None if text is None else text.text,
+                family_id=line.family_id,
+            )
+            built.append((line, ref, kind))
+
+        def order(item: tuple[ReferenceLine, RefRow, str]) -> tuple:
+            line, _ref, _kind = item
+            same_unit = units_equal(line.unit_id, row.unit_id)
+            same_zone = line.zone is not None and line.zone == row.line.zone
+            return (
+                not same_unit,
+                not same_zone,
+                -len(row.line.chain_titles & line.chain_titles),
+                line.net,
+                line.position_item_id,
+            )
+
+        built.sort(key=order)
+        kind_of = {ref.position_item_id: kind for _line, ref, kind in built}
+        titles = {line.position_item_id: line.title for line, _ref, _kind in built}
+        # строка с поправкой не сворачивается ни с кем: меню поправки работает с представителем
+        # и строка с отметкой, действующей для строки КП: метка и закрытый выбор цели не должны достаться представителю
+        marks_of = {
+            line.position_item_id: (
+                *line.marks,
+                *((tender,) if (tender := kp_tender_marks.get(line.position_item_id)) is not None else ()),
+            )
+            for line, _ref, _kind in built
+        }
+        decision = {
+            line.position_item_id: (
+                _lump_key(line),
+                line.position_item_id if marks_of[line.position_item_id] else None,
+            )
+            for line, _ref, _kind in built
+        }
+        folded = fold_group_rows([ref for _line, ref, _kind in built], titles, decision)
+        shown = folded[:SEARCH_LIMIT]
+
+        line_of = {line.position_item_id: line for line, _ref, _kind in built}
+        details = load_analog_details(db, [pid_ for _row, ids in shown for pid_ in ids])
+        chapter_ids = {details[pid_][4] for _row, ids in shown for pid_ in ids} - {None}
+        steps = chapter_steps(db, chapter_ids)
+        rows = []
+        for ref, ids in shown:
+            contract = view_contract_of[ref.contract_id]
+            view = reference_row_view(
+                ref,
+                ids,
+                contract=contract,
+                participant=participant,
+                kp_unit_net=kp_net,
+                kp_unit_id=row.unit_id,
+                details=details,
+                steps=steps,
+                lump=reference_lump_view(
+                    line_of[ref.position_item_id], show_rate(participant, single_rate), unit_labels
+                ),
+                marks=marks_of[ref.position_item_id],
+                single_rate=single_rate,
+            )
+            view["conversion_kind"] = kind_of[ref.position_item_id]
+            view["work_type"] = _work_type_view(contract.work_type_id, contract.work_type_title)
+            rows.append(view)
+        return rows, len(built), len(folded) > SEARCH_LIMIT
+
+    rows, total_lines, truncated = rows_for(lines)
+    other_types = []
+    for group in groups:
+        group_rows, group_total, group_truncated = rows_for(group.lines)
+        other_types.append(
+            {
+                "work_type": group.work_type,
+                "refused": group.refused,
+                "rows": group_rows,
+                "total_lines": group_total,
+                "truncated": group_truncated,
+            }
         )
-        view["conversion_kind"] = kind_of[ref.position_item_id]
-        rows.append(view)
     return {
         "rows": rows,
-        "total_lines": len(built),
-        "truncated": len(folded) > SEARCH_LIMIT,
+        "total_lines": total_lines,
+        "truncated": truncated,
         "single_rate": None if single_rate is None else str(single_rate),
+        "other_types": other_types,
     }
+
+
+@dataclass(frozen=True)
+class _ExtraGroup:
+    """Справочные строки одного подключённого вида; отказ плана вида — группа без строк."""
+
+    work_type: dict | None
+    lines: dict[int, ReferenceLine]
+    refused: dict | None
+
+
+def _extra_groups(
+    db: Session,
+    all_contracts: Sequence[HistoryContract],
+    own_type: WorkTypeKey,
+    extra: Collection[WorkTypeKey] | None,
+    words: Sequence[str],
+    row: KpLineRow,
+    units: Literal["all", "kp"],
+    inflation_series_id: int | None,
+    target_month: YearMonth | None,
+) -> list[_ExtraGroup]:
+    """Группы подключённых видов: строки их договоров, приведённые по плану своего вида. Свой вид и виды без
+    договоров пропускаются; порядок — по номеру вида, «вид не указан» последним."""
+    if not extra:
+        return []
+    groups: list[_ExtraGroup] = []
+    for key in sorted((k for k in extra if k != own_type), key=_type_order):
+        contracts = contracts_of_types(all_contracts, {key})
+        if not contracts:
+            continue
+        ref = _work_type_view(key, contracts[0].work_type_title)
+        factors = None
+        if inflation_series_id is not None:
+            try:
+                plan = plan_history_inflation(
+                    db, [c.estimate_id for c in contracts], series_id=inflation_series_id, target_month=target_month
+                )
+            except DomainError as error:
+                if error.code not in _TYPE_REFUSAL_CODES:
+                    raise
+                groups.append(_ExtraGroup(ref, {}, {"code": error.code, "message": error.detail}))
+                continue
+            factors = plan.factor_by_estimate
+        groups.append(_ExtraGroup(ref, _find_lines(db, contracts, words, row, units, factors), None))
+    return groups
 
 
 def _find_lines(

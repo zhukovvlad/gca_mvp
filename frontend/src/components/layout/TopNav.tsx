@@ -1,12 +1,12 @@
 import { NavLink, useLocation } from "react-router-dom";
 import {
-  Home, Users, LogOut, Search, Bell, FileText, Gavel, ListChecks, BookOpen, Layers, Building2,
+  Home, Users, LogOut, Search, Bell, FileText, Gavel, ListChecks, BookOpen, Layers, Building2, Coins,
   type LucideIcon,
 } from "lucide-react";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import { cn } from "@/lib/utils";
-import { isWidePagePath, WIDE_PAGE_ROUTE } from "@/lib/pageWidth";
+import { isWidePagePath, WIDE_PAGE_ROUTE, WORK_PRICES_ROUTE } from "@/lib/pageWidth";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -24,6 +24,8 @@ const NAV: { to: string; icon: LucideIcon; label: string; end?: boolean; adminOn
   // Объект — начало цепочки «объект → тендер → договор»: пункт виден всем.
   { to: "/objects",     icon: Building2,  label: "Объекты" },
   { to: "/contracts",   icon: FileText,   label: "Договоры" },
+  // Цены работ по истории договоров (спека work-prices §8.1): чтение — и `member`, и `admin`.
+  { to: WORK_PRICES_ROUTE, icon: Coins,    label: "Цены работ" },
   // Тендер предшествует договору в самом домене (спека контура §2.13) —
   // отсюда порядок пункта: сразу после «Договоры», перед «Ручной матчинг».
   { to: "/tenders",     icon: Gavel,      label: "Тендеры" },
@@ -55,7 +57,7 @@ export function TopNav() {
 
   return (
     <header className="sticky top-0 z-40 h-14 border-b border-border-subtle bg-surface/95 backdrop-blur">
-      <div className={cn(isWidePagePath(pathname) ? "container-wide" : "container-page", "flex h-full items-center gap-6")}>
+      <div className={cn(isWidePagePath(pathname) ? "container-wide" : "container-page", "flex h-full items-center gap-3")}>
         <Logo />
         <nav className="flex flex-1 flex-wrap items-center gap-0.5">
           {navItems.map(({ to, icon: Icon, label, end }) => (
@@ -65,7 +67,7 @@ export function TopNav() {
               end={end}
               className={({ isActive }) =>
                 cn(
-                  "flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors duration-150",
+                  "flex items-center gap-1 rounded-md px-1.5 py-1.5 text-sm font-medium transition-colors duration-150",
                   isActive
                     ? "bg-surface-hover text-fg"
                     : "text-fg-secondary hover:bg-surface-hover hover:text-fg"

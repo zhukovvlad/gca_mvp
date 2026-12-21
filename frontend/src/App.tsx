@@ -17,7 +17,7 @@ import ContractsPage from "@/pages/contracts/ContractsPage";
 import FamiliesPage from "@/pages/families/FamiliesPage";
 import ObjectCardPage from "@/pages/objects/ObjectCardPage";
 import ObjectsPage from "@/pages/objects/ObjectsPage";
-import { WIDE_PAGE_ROUTE } from "@/lib/pageWidth";
+import { WIDE_PAGE_ROUTE, WORK_PRICES_ROUTE } from "@/lib/pageWidth";
 import MatrixPage from "@/pages/matrix/MatrixPage";
 import ProjectPassportPage from "@/pages/passport/ProjectPassportPage";
 import ReportsPage from "@/pages/reports/ReportsPage";
@@ -30,6 +30,8 @@ import OurPriceRoundPage from "@/pages/tenders/our-price/OurPriceRoundPage";
 import StageSummaryPage from "@/pages/tenders/summary/StageSummaryPage";
 import TenderCardPage from "@/pages/tenders/TenderCardPage";
 import TendersPage from "@/pages/tenders/TendersPage";
+import WorkPricesFamilyPage from "@/pages/work-prices/WorkPricesFamilyPage";
+import WorkPricesListPage from "@/pages/work-prices/WorkPricesListPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -91,6 +93,9 @@ export default function App() {
                 <Route path="/objects/:objectId" element={<ObjectCardPage />} />
                 <Route path="/contracts" element={<ContractsPage />} />
                 <Route path="/contracts/:contractId" element={<ContractCardPage />} />
+                {/* Цены работ (спека work-prices §8.1): чтение — любому вошедшему, не под `RequireAdmin`. */}
+                <Route path={WORK_PRICES_ROUTE} element={<WorkPricesListPage />} />
+                <Route path={`${WORK_PRICES_ROUTE}/:familyId`} element={<WorkPricesFamilyPage />} />
                 {/* Строка в смете договора: ветка строки, цены считает сервер (спека 2026-12-04). */}
                 <Route
                   path="/contracts/:contractId/lines/:positionItemId"

@@ -57,6 +57,7 @@ from models import (
     ValueSource,
     WorkCategory,
     WorkFamily,
+    WorkType,
     WorkVariant,
     WorkVariantValue,
 )
@@ -516,7 +517,8 @@ def load_history(
     и вес проходят предикаты в SQL (у системы — предикат на сумме строки).
     Строка с неизвестной базой НДС остаётся: она нужна ядру для названия
     причины выпадения договора. Период договора (`period`) — ценовой период его последней сметы
-    без ряда ИПЦ (`_estimate_period`). Версия сметы выбирается один раз, первым запросом;
+    без ряда ИПЦ (`_estimate_period`). Договор несёт объект и вид работ (`object_id`, `work_type_id`,
+    `work_type_title`; без вида — `None`, внешнее соединение). Версия сметы выбирается один раз, первым запросом;
     строки читаются по её идентификаторам, а не по повторному выбору «последней».
     """
     latest = latest_estimates()
@@ -534,10 +536,14 @@ def load_history(
             ObjectModel.area_total_sp,
             latest.c.amendment_no,
             latest.c.data_prepared_on_date,
+            Contract.object_id,
+            Contract.work_type_id,
+            WorkType.title,
         )
         .select_from(latest)
         .join(Contract, Contract.id == latest.c.contract_id)
         .join(ObjectModel, ObjectModel.id == Contract.object_id)
+        .outerjoin(WorkType, WorkType.id == Contract.work_type_id)
         .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
         .join(Contractor, Contractor.id == Contract.contractor_id)
         .order_by(Contract.id)
@@ -558,6 +564,9 @@ def load_history(
             contractor_title=row[8],
             area=row[9],
             period=_estimate_period(row[10], row[11], row[4]),
+            object_id=row[12],
+            work_type_id=row[13],
+            work_type_title=row[14],
         )
         for row in contract_rows
     ]
@@ -729,7 +738,11 @@ def _zone_required_families(db: Session) -> frozenset[int]:
 
 
 def load_work_history(
-    db: Session, *, estimate_of: Mapping[int, int], family_ids: Collection[int] | None = None
+    db: Session,
+    *,
+    estimate_of: Mapping[int, int],
+    family_ids: Collection[int] | None = None,
+    variant_infos_out: dict[int, _VariantInfo] | None = None,
 ) -> tuple[list[WorkHistoryLine], dict[int, FamilyLadderInfo]]:
     """Строки смет договоров по работам для лестницы аналогов и сведения семей.
 
@@ -744,7 +757,8 @@ def load_work_history(
     неизвестной базой НДС остаётся — ядро называет по ней выпавший договор. Строки читаются
     по идентификаторам смет. Число запросов фиксировано: строки, три запроса вариантов,
     конфликтные параметры контекстов, семьи. `family_ids` — только строки этих семей (поиск
-    справочных строк берёт семью строки КП и связанные с ней); `None` — все семьи.
+    справочных строк берёт семью строки КП и связанные с ней); `None` — все семьи. `variant_infos_out` — если дан, в него кладутся сведения вариантов строк (те
+    же, что прочитал загрузчик): вызывающему не нужно читать их вторым разом.
     """
     contract_of = {estimate_id: contract_id for contract_id, estimate_id in estimate_of.items()}
     is_system = CatalogContext.semantic_kind == "SYSTEM"
@@ -784,6 +798,8 @@ def load_work_history(
         .order_by(Estimate.contract_id, PositionItem.id)
     ).all()
     infos = _variant_infos(db, [row[5] for row in rows])
+    if variant_infos_out is not None:
+        variant_infos_out.update(infos)
     conflicts = _conflicted_parameters(db, [row[6] for row in rows])
     # «комплект или ставка» (спека строк-сумм §1 п. 4): строка с семьёй и вариантом; цена, вес и единица —
     # по `lump_check`; база — та же, что у нетто. Ставки и поправки — одним запросом на набор.

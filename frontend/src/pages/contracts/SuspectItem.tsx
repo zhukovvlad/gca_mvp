@@ -2,6 +2,8 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
@@ -10,7 +12,7 @@ import { MarkDialog } from "@/pages/tenders/our-price/MarkDialog";
 import { formatMoney, formatQuantity } from "@/pages/tenders/our-price/money";
 import { MARK_DIALOG_TITLE, markFormLabel, markScopeText } from "@/pages/tenders/our-price/ourPriceCopy";
 import { apiErrorCode, SUSPICION_CHANGED_CODE, useSetNotError, useSetPriceErrorFromList } from "@/services/queries";
-import type { FactView, GroupPricesView, NeighborRow, SuspectView } from "@/types/domain";
+import type { FactView, GroupPriceContract, GroupPricesView, NeighborRow, SuspectView } from "@/types/domain";
 
 import { PriceStrip } from "./PriceStrip";
 import {
@@ -30,6 +32,8 @@ import {
   NEIGHBORS_NOTE_GROSS,
   NOT_ERROR_SUBMIT,
   NOT_ERROR_TITLE,
+  OTHER_TYPES_TOGGLE,
+  otherTypeHeading,
   notErrorScopeText,
   previousText,
   PREVIOUS_LABEL,
@@ -99,39 +103,85 @@ function NeighborsTable({ rows }: { rows: NeighborRow[] }) {
   );
 }
 
-function GroupPricesTable({ prices }: { prices: GroupPricesView }) {
+function ContractsTable({ contracts }: { contracts: GroupPriceContract[] }) {
+  return (
+    <Table className="min-w-[760px] text-xs">
+      <TableHeader>
+        <TableRow>
+          <TableHead className="h-auto px-1.5 py-1">{PRICES_HEADERS.contract}</TableHead>
+          <TableHead className="h-auto px-1.5 py-1 text-right">{PRICES_HEADERS.lines}</TableHead>
+          <TableHead className="h-auto px-1.5 py-1 text-right">{PRICES_HEADERS.price}</TableHead>
+          <TableHead className="h-auto px-1.5 py-1 text-right">{PRICES_HEADERS.range}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {contracts.map((c) => (
+          <TableRow
+            key={c.contract_id}
+            data-testid={`group-contract-${c.contract_id}`}
+            data-own={c.is_own || undefined}
+            className={cn(c.is_own && "bg-info-soft")}
+          >
+            <TableCell className="px-1.5 py-1 whitespace-normal">{c.object_title}</TableCell>
+            <TableCell className={cn("px-1.5 py-1", NUM)}>{c.lines}</TableCell>
+            <TableCell className={cn("px-1.5 py-1", NUM)}>{formatMoney(c.price, "")}</TableCell>
+            <TableCell className={cn("px-1.5 py-1", NUM)}>
+              {formatMoney(c.low, "")} — {formatMoney(c.high, "")}
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+function GroupPricesTable({
+  prices,
+  itemId,
+  showOtherTypes,
+  onShowOtherTypesChange,
+}: {
+  prices: GroupPricesView;
+  itemId: number;
+  showOtherTypes: boolean;
+  onShowOtherTypesChange: (next: boolean) => void;
+}) {
+  const toggleId = `other-types-${itemId}`;
   return (
     <>
-      <Table className="min-w-[760px] text-xs">
-        <TableHeader>
-          <TableRow>
-            <TableHead className="h-auto px-1.5 py-1">{PRICES_HEADERS.contract}</TableHead>
-            <TableHead className="h-auto px-1.5 py-1 text-right">{PRICES_HEADERS.lines}</TableHead>
-            <TableHead className="h-auto px-1.5 py-1 text-right">{PRICES_HEADERS.price}</TableHead>
-            <TableHead className="h-auto px-1.5 py-1 text-right">{PRICES_HEADERS.range}</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {prices.contracts.map((c) => (
-            <TableRow
-              key={c.contract_id}
-              data-testid={`group-contract-${c.contract_id}`}
-              data-own={c.is_own || undefined}
-              className={cn(c.is_own && "bg-info-soft")}
-            >
-              <TableCell className="px-1.5 py-1 whitespace-normal">{c.object_title}</TableCell>
-              <TableCell className={cn("px-1.5 py-1", NUM)}>{c.lines}</TableCell>
-              <TableCell className={cn("px-1.5 py-1", NUM)}>{formatMoney(c.price, "")}</TableCell>
-              <TableCell className={cn("px-1.5 py-1", NUM)}>
-                {formatMoney(c.low, "")} — {formatMoney(c.high, "")}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <ContractsTable contracts={prices.contracts} />
       <p data-testid="group-note" className="text-2xs text-fg-tertiary">
         {pricesNote(prices.family_title, prices.unit, prices.usual)}
       </p>
+      {prices.other_types.length > 0 && (
+        <>
+          <div className="flex items-center gap-2" data-print="hide">
+            <Switch
+              id={toggleId}
+              size="sm"
+              data-testid="other-types-toggle"
+              checked={showOtherTypes}
+              onCheckedChange={onShowOtherTypesChange}
+            />
+            <Label htmlFor={toggleId} className="text-xs font-normal text-fg-secondary">
+              {OTHER_TYPES_TOGGLE}
+            </Label>
+          </div>
+          {showOtherTypes &&
+            prices.other_types.map((group) => (
+              <div
+                key={group.work_type?.id ?? "none"}
+                data-testid={`other-type-${group.work_type?.id ?? "none"}`}
+                className="grid gap-1"
+              >
+                <p className="text-xs font-semibold text-fg-secondary">
+                  {otherTypeHeading(group.work_type?.title ?? null, group.usual, group.contracts.length)}
+                </p>
+                <ContractsTable contracts={group.contracts} />
+              </div>
+            ))}
+        </>
+      )}
     </>
   );
 }
@@ -167,10 +217,13 @@ export interface SuspectItemProps {
   focused: boolean;
   /** Подозрение изменилось (`409 suspicion_changed`): список перечитан, сверху — сообщение. */
   onChanged: () => void;
+  /** «Показать другие виды» — состояние вкладки: одно на все пункты списка. */
+  showOtherTypes: boolean;
+  onShowOtherTypesChange: (next: boolean) => void;
 }
 
 /** Пункт «Не разобраны» (спека 2026-11-24-suspicious-lines-design.md, раздел 5 п. 1; макет, раздел 1). */
-export function SuspectItem({ item, focused, onChanged }: SuspectItemProps) {
+export function SuspectItem({ item, focused, onChanged, showOtherTypes, onShowOtherTypesChange }: SuspectItemProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [neighborsOpen, setNeighborsOpen] = useState(focused);
   const [pricesOpen, setPricesOpen] = useState(focused);
@@ -287,7 +340,12 @@ export function SuspectItem({ item, focused, onChanged }: SuspectItemProps) {
       )}
       {item.prices !== null && (
         <Block title={BLOCK_PRICES} open={pricesOpen} onOpenChange={setPricesOpen} testId={`block-prices-${item.position_item_id}`}>
-          <GroupPricesTable prices={item.prices} />
+          <GroupPricesTable
+            prices={item.prices}
+            itemId={item.position_item_id}
+            showOtherTypes={showOtherTypes}
+            onShowOtherTypesChange={onShowOtherTypesChange}
+          />
         </Block>
       )}
 

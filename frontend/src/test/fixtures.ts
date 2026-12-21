@@ -1,6 +1,9 @@
 import type { AdminUser } from "@/types/admin";
 import type {
   AppSettings,
+  AvailableWorkType,
+  OtherTypeLadder,
+  WorkTypeRef,
   ContractLine,
   GroupPricesView,
   NeighborRow,
@@ -91,6 +94,16 @@ import type {
   TenderCard,
   TenderRow,
   WorkType,
+  WorkPriceCloudPoint,
+  WorkPriceContext,
+  WorkPriceContractDeviation,
+  WorkPriceContractRef,
+  WorkPriceFamilyResponse,
+  WorkPriceFamilyRow,
+  WorkPriceLine,
+  WorkPriceTypeStats,
+  WorkPriceVariant,
+  WorkPricesListResponse,
   ZoneChainInfo,
 } from "@/types/domain";
 import type { Position } from "@/pages/tenders/our-price/ourPriceScreen";
@@ -2937,6 +2950,8 @@ export function ourPriceRoundFixture(
     { offer_id: 7003, ...cell(null) },
   ];
   return {
+    tender_work_type: null,
+    available_work_types: [],
     tender: {
       id: OUR_PRICE_TENDER_ID,
       title: "Тендер Т",
@@ -3210,6 +3225,8 @@ export function ourPriceOfferFixture(
     progress: round.progress,
     vat_options: round.vat_options,
     history: round.history,
+    tender_work_type: round.tender_work_type,
+    available_work_types: round.available_work_types,
     ...(round.inflation ? { inflation: round.inflation } : {}),
     participants: [round.participants[0]],
     articles: [
@@ -3411,6 +3428,10 @@ export function ourPriceLineViewFixture(
     rung?: { level: RungLevel; scope: RungScope } | null;
     /** Эхо единой ставки запроса, как пришла. */
     singleRate?: string | null;
+    /** Вид тендера, виды истории для переключателя и лестницы подключённых видов (спека «Цены работ» §2.1). */
+    tenderWorkType?: WorkTypeRef | null;
+    availableWorkTypes?: AvailableWorkType[];
+    otherTypes?: OtherTypeLadder[];
   } = {}
 ): OurPriceLineView {
   const rung = opts.rung ?? null;
@@ -3451,6 +3472,9 @@ export function ourPriceLineViewFixture(
     comment: { kind: "template", text: KP_FILE_TEMPLATE_TEXT, template_text: KP_FILE_TEMPLATE_TEXT },
     rule: null,
     single_rate: opts.singleRate ?? null,
+    tender_work_type: opts.tenderWorkType ?? null,
+    available_work_types: opts.availableWorkTypes ?? [],
+    other_types: opts.otherTypes ?? [],
   };
 }
 
@@ -3555,6 +3579,7 @@ export function analogSuspicionFixture(overrides: Partial<AnalogSuspicion> = {})
         { contract_id: 102, object_title: "VEER 1 оч UB9", lines: 2, price: "1740.75", low: "1700.00", high: "1800.00", is_own: false },
         { contract_id: 103, object_title: "TOP TOWER", lines: 1, price: "1929.93", low: "1929.93", high: "1929.93", is_own: false },
       ],
+      other_types: [],
     },
     ...overrides,
   };
@@ -4002,14 +4027,14 @@ export function referenceLineViewFixture(
 export function referenceSearchRowFixture(overrides: Partial<ReferenceSearchRow> = {}): ReferenceSearchRow {
   const kind = overrides.conversion_kind ?? "none";
   // `none` ровно когда пересчёт не нужен (как на сервере)
-  return { ...refRowFixture({ needs_conversion: kind !== "none" }), conversion_kind: kind, ...overrides };
+  return { ...refRowFixture({ needs_conversion: kind !== "none" }), conversion_kind: kind, work_type: null, ...overrides };
 }
 
 export function referenceSearchFixture(
   rows: ReferenceSearchRow[],
   overrides: Partial<ReferenceSearchResult> = {}
 ): ReferenceSearchResult {
-  return { rows, total_lines: rows.length, truncated: false, single_rate: null, ...overrides };
+  return { rows, total_lines: rows.length, truncated: false, single_rate: null, other_types: [], ...overrides };
 }
 
 /** Действующая справочная цель строки: по умолчанию из поиска, без пересчёта, подсказок нет. */
@@ -4105,7 +4130,30 @@ export const suspiciousGroupPrices: GroupPricesView = {
     { contract_id: 13, object_title: "TOP TOWER", lines: 3, price: "16500.00", low: "16500.00", high: "24462.10", is_own: false },
     { contract_id: 14, object_title: "VEER 1 оч UB9", lines: 1, price: "239133.50", low: "239133.50", high: "239133.50", is_own: true },
   ],
+  other_types: [],
 };
+
+/** Группы других видов рядом с `suspiciousGroupPrices`: «Отделка» (обычная цена есть) и договор без вида. */
+export const suspiciousOtherTypes: GroupPricesView["other_types"] = [
+  {
+    work_type: { id: 3, title: "Отделка" },
+    usual: "21000.00",
+    homogeneous: true,
+    contracts: [
+      { contract_id: 31, object_title: "Заря 1", lines: 1, price: "20000.00", low: "20000.00", high: "20000.00", is_own: false },
+      { contract_id: 32, object_title: "Заря 2", lines: 2, price: "21000.00", low: "20500.00", high: "21500.00", is_own: false },
+      { contract_id: 33, object_title: "Заря 3", lines: 1, price: "22000.00", low: "22000.00", high: "22000.00", is_own: false },
+    ],
+  },
+  {
+    work_type: null,
+    usual: null,
+    homogeneous: false,
+    contracts: [
+      { contract_id: 41, object_title: "Старый корпус", lines: 1, price: "15000.00", low: "15000.00", high: "15000.00", is_own: false },
+    ],
+  },
+];
 
 export const notErrorDecisionOutlier: NotErrorDecision = {
   basis: { kind: "outlier", family_id: 70, unit_id: 5, direction: "up", family_title: "Двери", unit: "шт" },
@@ -4627,3 +4675,448 @@ export function waveSummaryFixture(
     }),
   };
 }
+
+
+// ---------------------------------------------------------------------------
+//  «Цены работ»: список семей (выдуманные семьи, подрядчики и цены)
+// ---------------------------------------------------------------------------
+
+function workPriceType(
+  id: number | "none",
+  title: string,
+  contracts: number,
+  usual: string | null,
+  low: string,
+  high: string
+): WorkPriceTypeStats {
+  return {
+    work_type_id: id,
+    title,
+    contracts,
+    lines: contracts * 4,
+    objects: contracts,
+    contractors: Math.max(1, contracts - 1),
+    usual,
+    q1: usual,
+    q3: usual,
+    homogeneous: true,
+    low,
+    high,
+    dominant: null,
+    contract_prices: [],
+    contract_low: null,
+    contract_high: null,
+  };
+}
+
+/** Строки списка: одна с обычной ценой, одна из двух видов, одна без обычной цены, одна с единственной ценой. */
+export const sampleWorkPriceFamilies: WorkPriceFamilyRow[] = [
+  {
+    family_id: 701,
+    title: "Устройство плит перекрытий монолитных",
+    category_id: 1,
+    unit_id: 3,
+    types: [workPriceType(1, "Генподряд", 5, "9800.00", "8900.00", "11200.00")],
+    contracts: 5,
+    lines: 120,
+    period: { from: "2024-03", to: "2026-09" },
+    dots: [
+      {
+        work_type_id: 1,
+        ratios: ["0.92", "0.97", "1", "1.04", "2.4"],
+        outliers: [0, 0, 0, 0, 1],
+        outliers_above: [null, null, null, null, true],
+      },
+    ],
+    spread: "1.15",
+    match: null,
+  },
+  {
+    family_id: 702,
+    title: "Кладка стен из газобетонных блоков",
+    category_id: 1,
+    unit_id: 5,
+    types: [
+      workPriceType(1, "Генподряд", 4, "1450.50", "1300.00", "1700.00"),
+      workPriceType(2, "Отделка", 2, null, "1210.00", "1390.00"),
+    ],
+    contracts: 6,
+    lines: 54,
+    period: { from: "2025-01", to: "2026-07" },
+    dots: [
+      {
+        work_type_id: 1,
+        ratios: ["0.9", "1", "1.1", "0.4"],
+        outliers: [0, 0, 0, 1],
+        outliers_above: [null, null, null, false],
+      },
+    ],
+    spread: "1.31",
+    match: null,
+  },
+  {
+    family_id: 703,
+    title: "Окраска фасадов силикатной краской",
+    category_id: 1,
+    unit_id: 5,
+    types: [workPriceType(1, "Генподряд", 2, null, "640.00", "810.00")],
+    contracts: 2,
+    lines: 9,
+    period: { from: "2026-02", to: "2026-02" },
+    dots: [],
+    spread: null,
+    match: null,
+  },
+  {
+    family_id: 704,
+    title: "Монтаж дымовых клапанов",
+    category_id: 2,
+    unit_id: null,
+    types: [workPriceType("none", "Вид не указан", 1, null, "5200.00", "5200.00")],
+    contracts: 1,
+    lines: 1,
+    period: { from: null, to: null },
+    dots: [],
+    spread: null,
+    match: null,
+  },
+];
+
+export const sampleWorkPricesList: WorkPricesListResponse = {
+  pool_version: "pool-v1",
+  caption: { vat: "Суммы показаны без НДС (нетто).", inflation: null },
+  inflation: null,
+  target_month: null,
+  single_rate: null,
+  rate_options: ["20", "22"],
+  summary: {
+    families_total: 4,
+    families_with_usual: 2,
+    lines_total: 184,
+    lines_under_usual: 174,
+    contracts_by_type: [
+      { work_type_id: 1, title: "Генподряд", contracts: 11 },
+      { work_type_id: 2, title: "Отделка", contracts: 2 },
+      { work_type_id: "none", title: "Вид не указан", contracts: 1 },
+    ],
+    dominant: { contractor_id: 31, contractor_title: "ООО «Северный ряд»", contracts: 8 },
+  },
+  units: [
+    { key: "3", unit_id: 3, title: "м³", families: 1 },
+    { key: "5", unit_id: 5, title: "м²", families: 2 },
+    { key: "шт", unit_id: null, title: "шт", families: 0 },
+    { key: "other", unit_id: null, title: "Другие", families: 1 },
+  ],
+  categories: [
+    { category_id: 1, title: "Работа", families: 3 },
+    { category_id: 2, title: "Затраты и услуги", families: 1 },
+  ],
+  families: sampleWorkPriceFamilies,
+};
+
+
+// ---------------------------------------------------------------------------
+//  «Цены работ»: карточка семьи (выдуманные семья, подрядчики, объекты, номера и цены)
+// ---------------------------------------------------------------------------
+
+function contractRef(
+  id: number,
+  object: string,
+  contractor: string,
+  number: string,
+  month: string,
+  type: { id: number | "none"; title: string }
+): WorkPriceContractRef {
+  return {
+    id,
+    number,
+    object_id: id * 10,
+    object_title: object,
+    contractor_id: contractor === "ООО «Северный ряд»" ? 31 : id * 100,
+    contractor_title: contractor,
+    month,
+    work_type_id: type.id,
+    work_type_title: type.title,
+  };
+}
+
+const GP = { id: 1, title: "Генподряд" };
+const FINISH = { id: 2, title: "Отделка" };
+
+/** Договоры карточки: пять генподряда (трое — «Северный ряд») и два отделки. */
+export const sampleWorkPriceContracts: Record<string, WorkPriceContractRef> = {
+  "11": contractRef(11, "Квартал «Озёрный», корпус 1", "ООО «Северный ряд»", "ГП-11/24", "2024-03", GP),
+  "12": contractRef(12, "Квартал «Озёрный», корпус 2", "ООО «Северный ряд»", "ГП-12/24", "2024-09", GP),
+  "13": contractRef(13, "Дом на набережной", "ООО «Северный ряд»", "ГП-13/25", "2025-02", GP),
+  "14": contractRef(14, "Школа в Липовой роще", "АО «Строй-Вест»", "ГП-14/25", "2025-08", GP),
+  "15": contractRef(15, "Бизнес-парк «Ривьера»", "ООО «Опора»", "ГП-15/26", "2026-04", GP),
+  "21": contractRef(21, "Офис на Тихой", "ООО «Лада-Отделка»", "ОТ-21/26", "2026-01", FINISH),
+  "22": contractRef(22, "Клуб «Маяк»", "ИП Орлов", "ОТ-22/26", "2026-06", FINISH),
+};
+
+function cardType(
+  id: number | "none",
+  title: string,
+  contracts: number,
+  prices: Array<[number, string, string, string]>,
+  usual: string | null,
+  extra: Partial<WorkPriceTypeStats> = {}
+): WorkPriceTypeStats {
+  return {
+    work_type_id: id,
+    title,
+    contracts,
+    lines: prices.length * 4,
+    objects: contracts,
+    contractors: Math.max(1, contracts - 1),
+    usual,
+    q1: usual === null ? null : extra.q1 ?? "9100.00",
+    q3: usual === null ? null : extra.q3 ?? "10400.00",
+    homogeneous: true,
+    low: prices.reduce((a, p) => (Number(p[2]) < Number(a) ? p[2] : a), prices[0][2]),
+    high: prices.reduce((a, p) => (Number(p[3]) > Number(a) ? p[3] : a), prices[0][3]),
+    dominant: null,
+    contract_prices: prices.map(([contract_id, price, low, high]) => ({ contract_id, lines: 4, price, low, high, outlier: 0 as const, outlier_above: null })),
+    contract_low:
+      usual === null ? null : prices.reduce((a, p) => (Number(p[1]) < Number(a) ? p[1] : a), prices[0][1]),
+    contract_high:
+      usual === null ? null : prices.reduce((a, p) => (Number(p[1]) > Number(a) ? p[1] : a), prices[0][1]),
+    ...extra,
+  };
+}
+
+const gpType = cardType(
+  1,
+  "Генподряд",
+  5,
+  [
+    [11, "9200.00", "8900.00", "9500.00"],
+    [12, "9600.00", "9400.00", "9900.00"],
+    [13, "9800.00", "9800.00", "9800.00"],
+    [14, "10300.00", "10000.00", "10700.00"],
+    [15, "11000.00", "10800.00", "11200.00"],
+  ],
+  "9800.00",
+  { contractors: 3, dominant: { contractor_id: 31, contractor_title: "ООО «Северный ряд»", contracts: 3 } }
+);
+const finishType = cardType(
+  2,
+  "Отделка",
+  2,
+  [
+    [21, "7400.00", "7200.00", "7600.00"],
+    [22, "7900.00", "7700.00", "8100.00"],
+  ],
+  null
+);
+
+function cloudPoint(
+  context_id: number,
+  contract_id: number,
+  variant_id: number,
+  work_type_id: number,
+  price: string,
+  lines: number,
+  ratio: string | null
+): WorkPriceCloudPoint {
+  const times = ratio === null ? 1 : Math.max(Number(ratio), 1 / Number(ratio));
+  const outlier = times >= 3 ? 2 : times >= 2 ? 1 : 0;
+  return {
+    context_id,
+    contract_id,
+    variant_id,
+    work_type_id,
+    price,
+    lines,
+    ratio,
+    outlier,
+    outlier_above: outlier === 0 ? null : Number(ratio) > 1,
+    in_filter: true,
+  };
+}
+
+export const sampleWorkPriceCloud: WorkPriceCloudPoint[] = [
+  cloudPoint(501, 11, 801, 1, "9200.00", 4, "0.94"),
+  cloudPoint(501, 12, 801, 1, "9600.00", 4, "0.98"),
+  cloudPoint(502, 13, 801, 1, "9800.00", 6, "1"),
+  cloudPoint(502, 14, 801, 1, "10300.00", 3, "1.05"),
+  cloudPoint(503, 15, 802, 1, "11000.00", 2, "1.12"),
+  cloudPoint(504, 11, 801, 1, "34300.00", 1, "3.5"),
+  cloudPoint(505, 13, 803, 1, "9900.00", 2, "1.01"),
+  cloudPoint(506, 21, 801, 2, "7400.00", 2, null),
+  cloudPoint(506, 22, 801, 2, "7900.00", 3, null),
+];
+
+function variant(
+  id: number,
+  values: Array<[string, string | null]>,
+  contracts: number,
+  lines: number,
+  types: WorkPriceTypeStats[],
+  flags: { single?: boolean; unspecified?: boolean } = {}
+): WorkPriceVariant {
+  return {
+    variant_id: id,
+    label: `Семья · ${values.map((v) => v[1] ?? "не уточнено").join(" · ")}`,
+    values: values.map(([name, text], index) => ({
+      parameter_id: 12 + index,
+      name,
+      value_id: text === null ? null : id,
+      text,
+    })),
+    contracts,
+    lines,
+    types,
+    single_contract: flags.single === true,
+    unspecified: flags.unspecified === true,
+  };
+}
+
+export const sampleWorkPriceVariants: WorkPriceVariant[] = [
+  variant(801, [["Толщина, мм", "150"]], 4, 34, [gpType, finishType]),
+  variant(802, [["Толщина, мм", "200"]], 3, 12, [gpType]),
+  variant(803, [["Толщина, мм", "250"]], 1, 2, [cardType(1, "Генподряд", 1, [[13, "9900.00", "9800.00", "10000.00"]], null)], {
+    single: true,
+  }),
+  variant(804, [["Толщина, мм", "300"]], 1, 2, [cardType(1, "Генподряд", 1, [[14, "12500.00", "12400.00", "12600.00"]], null)], {
+    single: true,
+  }),
+  variant(805, [["Толщина, мм", null]], 2, 5, [cardType(1, "Генподряд", 2, [[11, "9000.00", "8800.00", "9300.00"], [12, "9100.00", "9000.00", "9200.00"]], null)], {
+    unspecified: true,
+  }),
+];
+
+export const sampleWorkPriceCard: WorkPriceFamilyResponse = {
+  pool_version: "pool-v1",
+  caption: { vat: "Суммы показаны без НДС (нетто).", inflation: null },
+  inflation: null,
+  target_month: null,
+  single_rate: null,
+  rate_options: ["20", "22"],
+  family: {
+    id: 701,
+    title: "Устройство плит перекрытий монолитных",
+    unit_id: 3,
+    unit: "м³",
+    category_id: 1,
+    category: "Работа",
+    can_edit: true,
+  },
+  filters: {
+    work_types: [
+      { key: 1, title: "Генподряд", count: 5 },
+      { key: 2, title: "Отделка", count: 2 },
+      { key: 3, title: "Инженерные системы", count: 0 },
+    ],
+    zones: [
+      { key: "underground", title: "Подземная", count: 40 },
+      { key: "aboveground", title: "Надземная", count: 12 },
+    ],
+    rate_classes: [{ key: 7, title: "Комфорт", count: 36 }],
+    period: { from: "2024-03", to: "2026-06" },
+    facets: [
+      {
+        parameter_id: 12,
+        name: "Толщина, мм",
+        values: [
+          { key: "801", value_id: 801, text: "150", lines: 34 },
+          { key: "802", value_id: 802, text: "200", lines: 12 },
+          { key: "803", value_id: 803, text: "250", lines: 2 },
+          { key: "none", value_id: null, text: null, lines: 5 },
+          { key: "conflict", value_id: null, text: null, lines: 1 },
+        ],
+      },
+    ],
+  },
+  types: [gpType, finishType],
+  cloud: sampleWorkPriceCloud,
+  variants: sampleWorkPriceVariants,
+  excluded: { total: 14, by_reason: { lump: 6, no_unit: 5, archived: 3 } },
+  query_applied: false,
+  contract_refs: sampleWorkPriceContracts,
+};
+
+export const sampleWorkPriceContexts: Record<number, WorkPriceContext[]> = {
+  801: [
+    {
+      context_id: 501,
+      title: "Плита перекрытия, бетон B25, 150 мм",
+      section: "Монолитные работы",
+      zone: "underground",
+      contracts: [
+        { contract_id: 11, contract: sampleWorkPriceContracts["11"], price: "9200.00", lines: 4, ratio: "0.94" },
+        { contract_id: 12, contract: sampleWorkPriceContracts["12"], price: "9600.00", lines: 4, ratio: "0.98" },
+      ],
+    },
+    {
+      context_id: 504,
+      title: "Плита покрытия технического этажа",
+      section: null,
+      zone: null,
+      contracts: [
+        { contract_id: 11, contract: sampleWorkPriceContracts["11"], price: "34300.00", lines: 1, ratio: "3.5" },
+      ],
+    },
+  ],
+  802: [
+    {
+      context_id: 503,
+      title: "Плита 200 мм, надземная часть",
+      section: "Монолитные работы",
+      zone: "aboveground",
+      contracts: [{ contract_id: 15, contract: sampleWorkPriceContracts["15"], price: "11000.00", lines: 2, ratio: "1.12" }],
+    },
+  ],
+};
+
+export const sampleWorkPriceLines: Record<number, WorkPriceLine[]> = {
+  501: [
+    {
+      position_item_id: 9001,
+      title: "Устройство плиты перекрытия толщиной 150 мм",
+      contract: sampleWorkPriceContracts["11"],
+      section: "Монолитные работы",
+      quantity: "120.500",
+      unit: "м³",
+      price: "8900.00",
+      ratio: "0.91",
+    },
+    {
+      position_item_id: 9002,
+      title: "Бетонирование плиты, B25",
+      contract: sampleWorkPriceContracts["12"],
+      section: "Монолитные работы",
+      quantity: "80.000",
+      unit: "м³",
+      price: "9800.00",
+      ratio: "1",
+    },
+  ],
+  504: [
+    {
+      position_item_id: 9010,
+      title: "Плита покрытия технического этажа",
+      contract: sampleWorkPriceContracts["11"],
+      section: "Покрытие",
+      quantity: "4.000",
+      unit: "м³",
+      price: "34300.00",
+      ratio: "3.5",
+    },
+  ],
+};
+
+function deviation(id: number, value: string | null, shared: number): WorkPriceContractDeviation {
+  return {
+    contract_id: id,
+    contract: sampleWorkPriceContracts[String(id)],
+    work_type_id: sampleWorkPriceContracts[String(id)].work_type_id,
+    deviation: value,
+    shared,
+  };
+}
+
+export const sampleWorkPriceContractsTab = {
+  contracts: [deviation(11, "-0.12", 4), deviation(15, "0.18", 3)],
+  early: [deviation(13, "0.04", 2), deviation(14, null, 0)],
+};

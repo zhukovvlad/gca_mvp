@@ -42,6 +42,10 @@ class HistoryContract:
     area: Decimal | None
     #: Период цены последней сметы договора (лестница работ); `None` — даты нет.
     period: YearMonth | None = None
+    #: Объект договора и вид работ договора (`None` — вида нет); нужны пулу цен работ.
+    object_id: int | None = None
+    work_type_id: int | None = None
+    work_type_title: str | None = None
 
 
 def median(values: Sequence[Decimal]) -> Decimal:

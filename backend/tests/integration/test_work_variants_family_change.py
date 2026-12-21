@@ -447,8 +447,10 @@ class TestRequestFamilyChangePathTwo:
             threshold=threshold,
         )
 
-        assert outcome == FamilyChangeOutcome("pending", context_id, scene.family_b.id, None)
         context = _ctx(db_session, context_id)
+        assert outcome == FamilyChangeOutcome(
+            "pending", context_id, scene.family_b.id, None, pending_at=context.pending_at
+        )
         assert (context.work_family_id, context.work_variant_id) == (scene.family.id, variant.id)
         assert _pending_columns(context) == (
             scene.family_b.id, source, suggestion.id if suggestion else None,

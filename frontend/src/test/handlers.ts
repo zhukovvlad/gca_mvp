@@ -38,6 +38,11 @@ import {
   sampleTenderBasis,
   sampleTenderCard,
   sampleTenders,
+  sampleWorkPriceCard,
+  sampleWorkPriceContexts,
+  sampleWorkPriceContractsTab,
+  sampleWorkPriceLines,
+  sampleWorkPricesList,
   sampleWorkTypes,
   kpFilePreviewFixture,
   kpSentFilesFixture,
@@ -50,8 +55,11 @@ import type {
   ContractCandidate,
   FamilyLinkBody,
   FamilyLinkView,
+  AvailableWorkType,
+  OtherTypeLadder,
   OurPriceLineState,
   ReferenceSearchResult,
+  WorkTypeRef,
   RungLevel,
   RungScope,
   TenderAward,
@@ -330,6 +338,10 @@ function buildStaleGroups(
  * влияла бы на статус задания в другом.
  */
 interface HandlerState {
+  /** Параметры запросов списка «Цен работ» в порядке прихода. */
+  workPricesRequests: URLSearchParams[];
+  /** Запросы карточки «Цен работ» и её частей: часть (`card`, `contexts`, `lines`, `contracts`), номер и параметры. */
+  workPriceCardRequests: Array<{ part: string; id: number | null; params: URLSearchParams }>;
   /** Последовательность статусов, которую отдаёт поллинг задания. */
   jobStatuses: ImportJobStatus[];
   /** Сколько раз опросили статус — по нему выбирается следующий статус. */
@@ -505,6 +517,10 @@ interface HandlerState {
   ourPriceOfferInProgress: number[];
   /** Последовательность состояния строки в панели (`["in_progress", "comparable"]`). */
   ourPriceLineStates: OurPriceLineState[];
+  /** Вид тендера, виды истории и лестницы подключённых видов в ответе панели строки (спека «Цены работ» §2.1). */
+  ourPriceTenderWorkType: WorkTypeRef | null;
+  ourPriceAvailableWorkTypes: AvailableWorkType[];
+  ourPriceOtherTypes: OtherTypeLadder[];
   /** Все запросы трёх эндпоинтов по порядку: вид и адрес с параметрами. */
   ourPriceRequests: Array<{ kind: "round" | "offer" | "line"; url: string }>;
   /** Запросы `GET .../lines/:pid/reference-search` по порядку (адрес с параметрами) и ответ на них. */
@@ -605,6 +621,10 @@ interface HandlerState {
   contextRefusal: { action: ContextAction; code: string; status: number } | null;
   /** Запросы `DELETE …/pending-family` и `POST …/not-work` по порядку: id контекста. */
   cancelPendingRequests: number[];
+  /** Отпечаток запроса отмены (`expected_family_id`, `expected_at` как пришли в адресе); `null` — без отпечатка. */
+  cancelPendingFingerprints: Array<{ contextId: number; expectedFamilyId: string | null; expectedAt: string | null }>;
+  /** Тела `POST …/new-family` по порядку. */
+  newFamilyRequests: Array<{ contextId: number; body: Record<string, unknown> }>;
   notWorkRequests: number[];
   /** Запросы глобальной пометки: строка каталога и вид. */
   positionKindRequests: Array<{ positionId: number; kind: string }>;
@@ -2158,6 +2178,8 @@ async function kpDecision({ request }: { request: Request }): Promise<Response> 
 }
 
 export const handlerState: HandlerState = {
+  workPricesRequests: [],
+  workPriceCardRequests: [],
   jobStatuses: ["done"],
   jobPolls: 0,
   uploadOutcome: "created",
@@ -2195,9 +2217,12 @@ export const handlerState: HandlerState = {
   ourPriceRoundInProgress: [0],
   ourPriceOfferInProgress: [0],
   ourPriceLineStates: ["comparable"],
+  ourPriceTenderWorkType: null,
+  ourPriceAvailableWorkTypes: [],
+  ourPriceOtherTypes: [],
   ourPriceRequests: [],
   referenceSearchRequests: [],
-  referenceSearchResult: { rows: [], total_lines: 0, truncated: false, single_rate: null },
+  referenceSearchResult: { rows: [], total_lines: 0, truncated: false, single_rate: null, other_types: [] },
   familyLinks: {},
   familyLinkRequests: [],
   familyLinkRefusal: null,
@@ -2237,6 +2262,8 @@ export const handlerState: HandlerState = {
   lastAssignFamilyRequest: null,
   contextRefusal: null,
   cancelPendingRequests: [],
+  cancelPendingFingerprints: [],
+  newFamilyRequests: [],
   notWorkRequests: [],
   positionKindRequests: [],
   positionStandards: {},
@@ -2887,6 +2914,8 @@ function removeSuggestionRows(shouldRemove: (suggestionId: number) => boolean) {
 }
 
 export function resetHandlerState() {
+  handlerState.workPricesRequests = [];
+  handlerState.workPriceCardRequests = [];
   resetObjectFirstState();
   handlerState.jobStatuses = ["done"];
   handlerState.jobPolls = 0;
@@ -2920,9 +2949,12 @@ export function resetHandlerState() {
   handlerState.ourPriceRoundInProgress = [0];
   handlerState.ourPriceOfferInProgress = [0];
   handlerState.ourPriceLineStates = ["comparable"];
+  handlerState.ourPriceTenderWorkType = null;
+  handlerState.ourPriceAvailableWorkTypes = [];
+  handlerState.ourPriceOtherTypes = [];
   handlerState.ourPriceRequests = [];
   handlerState.referenceSearchRequests = [];
-  handlerState.referenceSearchResult = { rows: [], total_lines: 0, truncated: false, single_rate: null };
+  handlerState.referenceSearchResult = { rows: [], total_lines: 0, truncated: false, single_rate: null, other_types: [] };
   handlerState.familyLinks = {};
   handlerState.familyLinkRequests = [];
   handlerState.familyLinkRefusal = null;
@@ -2962,6 +2994,8 @@ export function resetHandlerState() {
   handlerState.lastAssignFamilyRequest = null;
   handlerState.contextRefusal = null;
   handlerState.cancelPendingRequests = [];
+  handlerState.cancelPendingFingerprints = [];
+  handlerState.newFamilyRequests = [];
   handlerState.notWorkRequests = [];
   handlerState.positionKindRequests = [];
   handlerState.positionStandards = {};
@@ -5017,6 +5051,10 @@ export const handlers = [
           lineState: nthOf(handlerState.ourPriceLineStates, index),
           rung: level && scope ? { level, scope } : null,
           singleRate: params.get("single_rate"),
+          tenderWorkType: handlerState.ourPriceTenderWorkType,
+          availableWorkTypes: handlerState.ourPriceAvailableWorkTypes,
+          // Лестницы приходят только на запрос с `extra_work_types`, как у сервера.
+          otherTypes: params.has("extra_work_types") ? handlerState.ourPriceOtherTypes : [],
         })
       );
     }
@@ -5621,7 +5659,7 @@ export const handlers = [
       context.family_by = null;
       context.family_at = null;
       context.variant = { variant_id: null, values: [], split_hint: false, pending: null, values_job_status: null };
-      return HttpResponse.json({ outcome: "assigned", context_id: contextId, family_id: null, superseded_suggestion_id: null });
+      return HttpResponse.json({ outcome: "assigned", context_id: contextId, family_id: null, superseded_suggestion_id: null, pending_at: null });
     }
     const family = handlerState.workFamilies.find((f) => f.id === body.family_id);
     if (!family) {
@@ -5633,7 +5671,7 @@ export const handlers = [
     if (context.work_family_id === family.id) {
       // Та же семья вытесняет ожидание другой семьи (`request_family_change`, путь `unchanged`).
       if (variant.pending !== null) context.variant = { ...variant, pending: null };
-      return HttpResponse.json({ outcome: "unchanged", context_id: contextId, family_id: family.id, superseded_suggestion_id: null });
+      return HttpResponse.json({ outcome: "unchanged", context_id: contextId, family_id: family.id, superseded_suggestion_id: null, pending_at: null });
     }
     if (variant.variant_id !== null) {
       context.variant = {
@@ -5648,14 +5686,29 @@ export const handlers = [
           suggestion_id: null,
         },
       };
-      return HttpResponse.json({ outcome: "pending", context_id: contextId, family_id: family.id, superseded_suggestion_id: null });
+      return HttpResponse.json({
+        outcome: "pending",
+        context_id: contextId,
+        family_id: family.id,
+        superseded_suggestion_id: null,
+        pending_at: "2026-12-20T10:15:30.123456+00:00",
+      });
     }
     context.work_family_id = family.id;
     context.family_title = family.title;
     context.family_source = "manual";
     context.family_by = 1;
     context.family_at = isoNow();
-    return HttpResponse.json({ outcome: "assigned", context_id: contextId, family_id: family.id, superseded_suggestion_id: null });
+    return HttpResponse.json({ outcome: "assigned", context_id: contextId, family_id: family.id, superseded_suggestion_id: null, pending_at: null });
+  }),
+
+  // Перенос в новую семью (спека «Цены работ» §7.2): отвечает, как контекст с вариантом, — ожиданием.
+  http.post("/api/v1/semantic/contexts/:id/new-family", async ({ params, request }) => {
+    const contextId = Number(params.id);
+    handlerState.newFamilyRequests.push({ contextId, body: (await request.json()) as Record<string, unknown> });
+    const refused = takeContextRefusal("family");
+    if (refused) return refused;
+    return HttpResponse.json({ family_id: 9001, outcome: "pending", pending_at: "2026-12-20T10:20:00.000001+00:00" });
   }),
 
   // Закрепление назначения и запреты (спека пересмотра семей §5.2, §5.4): ответ — карточка контекста.
@@ -5691,9 +5744,15 @@ export const handlers = [
     return HttpResponse.json(toContextCard(context));
   }),
 
-  http.delete("/api/v1/semantic/contexts/:id/pending-family", ({ params }) => {
+  http.delete("/api/v1/semantic/contexts/:id/pending-family", ({ params, request }) => {
     const contextId = Number(params.id);
     handlerState.cancelPendingRequests.push(contextId);
+    const query = new URL(request.url).searchParams;
+    handlerState.cancelPendingFingerprints.push({
+      contextId,
+      expectedFamilyId: query.get("expected_family_id"),
+      expectedAt: query.get("expected_at"),
+    });
     const refused = takeContextRefusal("cancel-pending");
     if (refused) return refused;
     const context = handlerState.semanticContexts.find((c) => c.id === contextId);
@@ -6593,5 +6652,93 @@ export const handlers = [
     handlerState.resumeWorkerCalls += 1;
     handlerState.queueStatus.claim_paused = null;
     return HttpResponse.json({ claim_paused: false });
+  }),
+
+  // --- «Цены работ» (спека work-prices §6): список семей. Отбор — как у сервера по смыслу, не по числам. ---
+  http.get("/api/v1/work-prices/families", ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    handlerState.workPricesRequests.push(params);
+    const q = params.get("q")?.trim().toLowerCase() ?? "";
+    const category = params.get("category_id");
+    const unit = params.get("unit_id");
+    const rows = sampleWorkPricesList.families
+      .filter((row) => category === null || String(row.category_id) === category)
+      .filter((row) =>
+        unit === null ? true : unit === "other" ? row.unit_id === null : String(row.unit_id) === unit
+      )
+      .filter((row) => q === "" || row.title.toLowerCase().includes(q) || row.family_id === 702)
+      .map((row) =>
+        q === ""
+          ? row
+          : row.title.toLowerCase().includes(q)
+            ? { ...row, match: { kind: "family" as const, title: row.title } }
+            : { ...row, match: { kind: "line" as const, title: `Кладка по контуру, ${q} D500` } }
+      );
+    return HttpResponse.json({ ...sampleWorkPricesList, families: rows });
+  }),
+
+  // --- «Цены работ»: карточка семьи и её части. Ответы — фиксированные выдуманные, фильтры не применяются. ---
+  http.get("/api/v1/work-prices/families/:familyId", ({ request, params }) => {
+    handlerState.workPriceCardRequests.push({
+      part: "card",
+      id: Number(params.familyId),
+      params: new URL(request.url).searchParams,
+    });
+    if (Number(params.familyId) === 999) {
+      return HttpResponse.json(
+        { detail: { code: "family_not_found", message: "Семья 999 не найдена." } },
+        { status: 404 }
+      );
+    }
+    return HttpResponse.json(sampleWorkPriceCard);
+  }),
+  http.get("/api/v1/work-prices/families/:familyId/variants/:variantId/contexts", ({ request, params }) => {
+    handlerState.workPriceCardRequests.push({
+      part: "contexts",
+      id: Number(params.variantId),
+      params: new URL(request.url).searchParams,
+    });
+    const contexts = sampleWorkPriceContexts[Number(params.variantId)] ?? [];
+    return HttpResponse.json({
+      pool_version: sampleWorkPriceCard.pool_version,
+      caption: sampleWorkPriceCard.caption,
+      inflation: sampleWorkPriceCard.inflation,
+      target_month: null,
+      single_rate: null,
+      rate_options: sampleWorkPriceCard.rate_options,
+      contexts,
+    });
+  }),
+  http.get("/api/v1/work-prices/families/:familyId/contexts/:contextId/lines", ({ request, params }) => {
+    handlerState.workPriceCardRequests.push({
+      part: "lines",
+      id: Number(params.contextId),
+      params: new URL(request.url).searchParams,
+    });
+    return HttpResponse.json({
+      pool_version: sampleWorkPriceCard.pool_version,
+      caption: sampleWorkPriceCard.caption,
+      inflation: sampleWorkPriceCard.inflation,
+      target_month: null,
+      single_rate: null,
+      rate_options: sampleWorkPriceCard.rate_options,
+      lines: sampleWorkPriceLines[Number(params.contextId)] ?? [],
+    });
+  }),
+  http.get("/api/v1/work-prices/families/:familyId/contracts", ({ request, params }) => {
+    handlerState.workPriceCardRequests.push({
+      part: "contracts",
+      id: Number(params.familyId),
+      params: new URL(request.url).searchParams,
+    });
+    return HttpResponse.json({
+      pool_version: sampleWorkPriceCard.pool_version,
+      caption: sampleWorkPriceCard.caption,
+      inflation: sampleWorkPriceCard.inflation,
+      target_month: null,
+      single_rate: null,
+      rate_options: sampleWorkPriceCard.rate_options,
+      ...sampleWorkPriceContractsTab,
+    });
   }),
 ];
