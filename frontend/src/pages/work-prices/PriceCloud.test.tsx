@@ -83,6 +83,37 @@ describe("PriceCloud: точки вне фильтра состава", () => {
     expect(onPick).toHaveBeenCalledTimes(1);
   });
 
+  it("яркая точка с отношением 2–3× — тонкое кольцо, от 3× — толстое, 1,4× — без; погасшая — без; легенда по наличию колец", () => {
+    const at = (i: number, ratio: string, in_filter = true) => ({ ...point(300 + i), contract_id: 40 + i, ratio, in_filter, price: `${9000 + i * 700}.00` });
+    const { rerender } = render(
+      <PriceCloud
+        points={[at(1, "2.5"), at(2, "8"), at(3, "1.4"), at(4, "8", false)]}
+        types={[]}
+        refs={{}}
+        unit="м³"
+        typeOrder={[1]}
+        onPick={vi.fn()}
+        facetOn
+      />
+    );
+    const rings = screen.getAllByTestId("cloud-ring");
+    expect(rings.map((r) => r.getAttribute("data-ring")).sort()).toEqual(["1", "2"]);
+    const thin = rings.find((r) => r.getAttribute("data-ring") === "1")!;
+    const thick = rings.find((r) => r.getAttribute("data-ring") === "2")!;
+    expect(thin.style.strokeWidth).toBe("1.5");
+    expect(thick.style.strokeWidth).toBe("3");
+    expect(thin.style.stroke).toBe("var(--outlier-ring-on-plate)");
+    expect(screen.getByTestId("cloud-legend-ring")).toHaveTextContent("в 2–3 раза от обычной");
+    const dimDot = screen.getAllByTestId("cloud-point").find((d) => d.style.fill === "var(--work-deemph)")!;
+    expect(dimDot.querySelector("title")!.textContent).not.toContain("обычной цены");
+    const titles = screen.getAllByTestId("cloud-point").map((d) => d.querySelector("title")!.textContent ?? "");
+    expect(titles.some((t) => t.includes("в 2–3 раза выше обычной цены"))).toBe(true);
+    expect(titles.some((t) => t.includes("в 3 раза и больше выше обычной цены"))).toBe(true);
+    rerender(<PriceCloud points={[at(3, "1.4")]} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} />);
+    expect(screen.queryByTestId("cloud-ring")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("cloud-legend-ring")).not.toBeInTheDocument();
+  });
+
   it("подсказка сгруппированной погасшей точки не зовёт нажимать; у яркой — зовёт", () => {
     const group = (in_filter: boolean) =>
       Array.from({ length: 2 }, (_, i) => ({ ...point(200 + i), contract_id: 9, in_filter }));

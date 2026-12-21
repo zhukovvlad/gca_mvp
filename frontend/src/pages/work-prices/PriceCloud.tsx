@@ -1,4 +1,4 @@
-import { logPosition, logRange, logTicks, tickLabel } from "@/lib/scaleGeometry";
+import { logPosition, logRange, logTicks, outlierStep, tickLabel } from "@/lib/scaleGeometry";
 import type {
   WorkPriceCloudPoint,
   WorkPriceContractRef,
@@ -6,7 +6,8 @@ import type {
   WorkPriceTypeStats,
 } from "@/types/domain";
 
-import { linesWord, worksWord } from "./workPricesCopy";
+import { ringStyle, ringWidth } from "./outlierRing";
+import { CLOUD_RING_ONE, CLOUD_RING_TWO, linesWord, outlierNote, worksWord } from "./workPricesCopy";
 import { rub } from "./workPriceFormat";
 import {
   CLOUD_BAND,
@@ -75,14 +76,21 @@ export function PriceCloud({
     bins.set(bin, (bins.get(bin) ?? 0) + 1);
   }
 
+  /** Ступень выброса яркой точки по готовому отношению к обычной цене вида; погасшие и без обычной цены — 0. */
+  const stepOf = (dot: CloudDot): 0 | 1 | 2 =>
+    dot.point.in_filter && dot.point.ratio !== null ? outlierStep(Number(dot.point.ratio)) : 0;
+  const anyRing = placed.some((p) => stepOf(p.dot) > 0);
+
   const title = (dot: CloudDot): string => {
     const point = dot.point;
     const ref = refs[String(point.contract_id)];
     const who = ref === undefined ? "" : `${ref.object_title ?? ""} — ${ref.contractor_title ?? ""}`;
     const head = `${rub(point.price)} ₽${unit === null ? "" : `/${unit}`}`;
+    const step = stepOf(dot);
+    const ring = step === 0 ? "" : `\n${outlierNote(step, Number(point.ratio) > 1)}`;
     return dot.points.length > 1
-      ? `${head} — одна цена на ${dot.points.length} ${worksWord(dot.points.length)}, ${dot.lines} ${linesWord(dot.lines)}\n${who}${point.in_filter ? "\nНажмите, чтобы открыть первую из них" : ""}`
-      : `${head} · ${point.lines} ${linesWord(point.lines)}\n${who}`;
+      ? `${head} — одна цена на ${dot.points.length} ${worksWord(dot.points.length)}, ${dot.lines} ${linesWord(dot.lines)}\n${who}${point.in_filter ? "\nНажмите, чтобы открыть первую из них" : ""}${ring}`
+      : `${head} · ${point.lines} ${linesWord(point.lines)}\n${who}${ring}`;
   };
   const flat = [...placed].filter((p) => p.dot.points.length >= 10).sort((a, b) => b.dot.points.length - a.dot.points.length)[0];
 
@@ -110,6 +118,19 @@ export function PriceCloud({
             <span data-testid="cloud-legend-dim">
               <i className="mr-1.5 inline-block size-[9px] rounded-full align-[-1px]" style={{ background: "var(--work-deemph)" }} />
               {CLOUD_DIM}
+            </span>
+          )}
+          {anyRing && (
+            <span data-testid="cloud-legend-ring">
+              {([1, 2] as const).map((step) => (
+                <span key={step} className="mr-3.5 last:mr-0">
+                  <i
+                    className="mr-2.5 ml-1 inline-block size-[9px] rounded-full bg-fg-tertiary align-[-1px]"
+                    style={ringStyle(step, "var(--outlier-ring-on-plate)")}
+                  />
+                  {step === 1 ? CLOUD_RING_ONE : CLOUD_RING_TWO}
+                </span>
+              ))}
             </span>
           )}
           {withUsual.length > 0 && (
@@ -197,6 +218,21 @@ export function PriceCloud({
                 >
                   <title>{title(dot)}</title>
                 </circle>
+                {stepOf(dot) > 0 && (
+                  <circle
+                    data-testid="cloud-ring"
+                    data-ring={stepOf(dot)}
+                    cx={x.toFixed(1)}
+                    cy={(cy + y).toFixed(1)}
+                    r={(r + 2 + ringWidth(stepOf(dot) as 1 | 2) / 2).toFixed(2)}
+                    style={{
+                      fill: "none",
+                      stroke: "var(--outlier-ring-on-plate)",
+                      strokeWidth: ringWidth(stepOf(dot) as 1 | 2),
+                      pointerEvents: "none",
+                    }}
+                  />
+                )}
                 {dot.points.length >= 5 && (
                   <text
                     data-testid="cloud-count"

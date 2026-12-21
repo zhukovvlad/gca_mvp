@@ -202,6 +202,8 @@ export const SPREAD_BIG_SHORT = "разброс большой";
 export const CONTRACTS_RANGE_HINT = "Цены договоров (медиана строк каждого договора): от самого дешёвого до самого дорогого";
 export const RING_STEP_ONE = "в 2–3 раза";
 export const RING_STEP_TWO = "в 3 раза и больше";
+export const CLOUD_RING_ONE = "в 2–3 раза от обычной";
+export const CLOUD_RING_TWO = "в 3 раза и больше";
 export const RING_LEGEND = "Кольцо вокруг точки — договор в 2–3 раза от обычной цены; толстое кольцо — в 3 раза и больше";
 /** Подсказка точки-выброса: во сколько раз цена договора выше или ниже обычной цены вида. */
 export function outlierNote(step: 1 | 2, above: boolean): string {
