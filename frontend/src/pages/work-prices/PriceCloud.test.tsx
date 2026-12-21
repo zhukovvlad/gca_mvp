@@ -132,6 +132,21 @@ describe("PriceCloud: точки вне фильтра состава", () => {
     expect(screen.queryByTestId("cloud-ring")).not.toBeInTheDocument();
   });
 
+  it("точки одного договора с одинаковой подписью цены, но разной ступенью выброса не сливаются — при любом порядке входа", () => {
+    const below = { ...point(1, "199.99"), contract_id: 5, ratio: "1.9999", outlier: 0 as const, outlier_above: null };
+    const above = { ...point(2, "200.01"), contract_id: 5, ratio: "2.0001", outlier: 1 as const, outlier_above: true };
+    for (const order of [[below, above], [above, below]]) {
+      const { unmount } = render(
+        <PriceCloud points={order} types={[]} refs={{}} unit="м³" typeOrder={[1]} onPick={vi.fn()} />
+      );
+      expect(screen.getAllByTestId("cloud-point")).toHaveLength(2);
+      const rings = screen.getAllByTestId("cloud-ring");
+      expect(rings).toHaveLength(1);
+      expect(rings[0].getAttribute("data-ring")).toBe("1");
+      unmount();
+    }
+  });
+
   it("подсказка сгруппированной погасшей точки не зовёт нажимать; у яркой — зовёт", () => {
     const group = (in_filter: boolean) =>
       Array.from({ length: 2 }, (_, i) => ({ ...point(200 + i), contract_id: 9, in_filter }));

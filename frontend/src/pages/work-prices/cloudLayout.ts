@@ -18,11 +18,11 @@ export interface CloudDot {
   lines: number;
 }
 
-/** Слияние точек одного договора с одной ценой в рублях (как цена видна на экране). */
+/** Слияние точек одного договора с одной ценой в рублях (как цена видна на экране), одним фасетом, ступенью и направлением выброса. */
 export function groupCloud(points: WorkPriceCloudPoint[], priceKey: (price: string) => string): CloudDot[] {
   const groups = new Map<string, CloudDot>();
   for (const point of points) {
-    const key = `${point.contract_id}|${priceKey(point.price)}|${point.in_filter}`;
+    const key = `${point.contract_id}|${priceKey(point.price)}|${point.in_filter}|${point.outlier}|${point.outlier_above}`;
     const group = groups.get(key);
     if (group === undefined) groups.set(key, { points: [point], point, lines: point.lines });
     else {
