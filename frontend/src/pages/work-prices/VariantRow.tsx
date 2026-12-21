@@ -5,11 +5,15 @@ import { isOutOfLogRange, type LogRange, logPosition, logTicks, tickLabel } from
 import { cn } from "@/lib/utils";
 import type { WorkPriceTypeKey, WorkPriceTypeStats, WorkPriceVariant } from "@/types/domain";
 
+import { ringStyle } from "./outlierRing";
 import { VARIANT_GRID, variantTitle } from "./variantModel";
 import { count, rub } from "./workPriceFormat";
 import {
+  CONTRACTS_RANGE_HINT,
   contractsWord,
   linesWord,
+  outlierNote,
+  RING_LEGEND,
   SPREAD_BIG_SHORT,
   VARIANT_RANGE_HINT,
 } from "./workPricesCopy";
@@ -23,6 +27,17 @@ function TypePrice({ stats }: { stats: WorkPriceTypeStats }) {
         <span className="font-semibold tabular-nums" data-testid="variant-usual">
           {rub(stats.usual)}
         </span>
+        {stats.contract_low !== null && stats.contract_high !== null && (
+          <span
+            className="block text-[11px] font-normal text-fg-secondary tabular-nums"
+            title={CONTRACTS_RANGE_HINT}
+            data-testid="variant-contracts-range"
+          >
+            {compareDecimalStrings(stats.contract_low, stats.contract_high) === 0
+              ? rub(stats.contract_low)
+              : `${rub(stats.contract_low)}–${rub(stats.contract_high)}`}
+          </span>
+        )}
         {!stats.homogeneous && (
           <span className="block text-[11px]" style={{ color: "var(--warning-text)" }}>
             {SPREAD_BIG_SHORT}
@@ -53,7 +68,13 @@ function MiniAxis({
   const ticks = logTicks(axis);
   const single = types.length === 1;
   return (
-    <div role="img" aria-label="Цены договоров варианта на шкале" className="relative h-[26px]" data-testid="mini-axis">
+    <div
+      role="img"
+      aria-label="Цены договоров варианта на шкале"
+      title={RING_LEGEND}
+      className="relative h-[26px]"
+      data-testid="mini-axis"
+    >
       <div className="pointer-events-none absolute inset-0">
         {ticks.map((t) => (
           <i key={t} className="absolute top-0 bottom-0 w-px bg-border-subtle" style={{ left: `${logPosition(t, axis) * 100}%` }} />
@@ -91,11 +112,17 @@ function MiniAxis({
               <span
                 key={`dot-${p.contract_id}`}
                 data-testid="mini-dot"
+                data-ring={p.outlier === 0 ? undefined : p.outlier}
+                title={
+                  p.outlier === 0 || stats.usual === null
+                    ? undefined
+                    : outlierNote(p.outlier, compareDecimalStrings(p.price, stats.usual) === 1)
+                }
                 className={cn(
                   "absolute top-1/2 size-[9px] -translate-x-1/2 -translate-y-1/2 border border-surface",
                   isOutOfLogRange(Number(p.price), axis) ? "rounded-[2px]" : "rounded-full"
                 )}
-                style={{ left: `${pct(p.price)}%`, background: color }}
+                style={{ left: `${pct(p.price)}%`, background: color, ...ringStyle(p.outlier) }}
               />
             ))}
             {stats.usual !== null && (

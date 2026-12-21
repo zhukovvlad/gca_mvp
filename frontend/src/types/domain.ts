@@ -5269,6 +5269,8 @@ export interface WorkPriceContractPrice {
   price: Decimal;
   low: Decimal;
   high: Decimal;
+  /** Ступень выброса: 0 — нет, 1 — в 2–3 раза от обычной цены вида, 2 — в 3 раза и больше. */
+  outlier: 0 | 1 | 2;
 }
 
 /** Блок одного вида договора. `usual`/`q1`/`q3` — `null` при договорах меньше трёх. */
@@ -5287,6 +5289,9 @@ export interface WorkPriceTypeStats {
   high: Decimal;
   dominant: WorkPriceDominant | null;
   contract_prices: WorkPriceContractPrice[];
+  /** Вилка цен договоров (медианы договоров); `null`, пока обычной цены нет. */
+  contract_low: Decimal | null;
+  contract_high: Decimal | null;
 }
 
 export interface WorkPriceFamilyRow {

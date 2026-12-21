@@ -1,12 +1,13 @@
-import { aroundMedianPosition, isFarFromMedian } from "@/lib/scaleGeometry";
+import { aroundMedianPosition, outlierStep } from "@/lib/scaleGeometry";
 import type { WorkPriceFamilyRow, WorkPriceTypeKey } from "@/types/domain";
 
-import { NO_MEDIAN_EACH } from "./workPricesCopy";
+import { ringStyle } from "./outlierRing";
+import { NO_MEDIAN_EACH, outlierNote, RING_LEGEND } from "./workPricesCopy";
 import { workTypeColor } from "./workTypeColor";
 
 /**
  * «Договоры вокруг медианы» (дизайн §6.2): точки договоров на логарифмической оси ⅓× … 3×, каждая — от
- * обычной цены своего вида и цветом вида; далёкие (в два раза и больше) — рыжие. Виды без обычной цены
+ * обычной цены своего вида; заливка — цвет вида, выброс (от двух раз) — кольцо в две ступени. Виды без обычной цены
  * точек не дают; если её нет ни у одного вида — подпись «медианы нет…». Отношения приходят с сервера
  * (`dots`), здесь они только становятся положением на оси.
  */
@@ -35,6 +36,7 @@ export function ContractsAroundMedian({
       data-testid="around-median"
       role="img"
       aria-label={`Договоры вокруг медианы: ${points.length}`}
+      title={RING_LEGEND}
       className="relative h-[18px] w-[180px]"
     >
       <span className="absolute top-0.5 bottom-0.5 left-1/2 w-px bg-border-strong" />
@@ -43,16 +45,18 @@ export function ContractsAroundMedian({
         style={{ left: `${left}%`, width: `${right - left}%` }}
       />
       {points.map((point, index) => {
-        const far = isFarFromMedian(point.ratio);
+        const step = outlierStep(point.ratio);
         return (
           <i
             key={index}
             data-testid="around-dot"
-            data-far={far ? "true" : undefined}
+            data-ring={step === 0 ? undefined : step}
+            title={step === 0 ? undefined : outlierNote(step, point.ratio > 1)}
             className="absolute top-[5px] size-2 -translate-x-1/2 rounded-full shadow-[0_0_0_1.5px_var(--bg-surface)]"
             style={{
               left: `${positions[index]}%`,
-              background: far ? "var(--delta-up)" : workTypeColor(point.type, typeOrder),
+              background: workTypeColor(point.type, typeOrder),
+              ...ringStyle(step),
             }}
           />
         );

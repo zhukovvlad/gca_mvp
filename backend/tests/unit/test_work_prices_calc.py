@@ -414,6 +414,31 @@ class TestPriceAndDeviation:
         assert (block.contracts, block.lines) == (2, 4)
 
 
+class TestContractRangeAndOutliers:
+    def _stats(self, prices):
+        contracts = [contract(i + 1) for i in range(len(prices))]
+        lines = [line(i + 1, i + 1, p, context=i + 1) for i, p in enumerate(prices)]
+        (block,) = family_card(build_pool(contracts, lines), 1, CARD, Display()).variants[0].types
+        return block
+
+    def test_range_of_contract_prices_and_outlier_steps(self) -> None:
+        block = self._stats([100, 100, 100, 220, 30])
+        assert block.usual == D("100.00")
+        assert (block.contract_low, block.contract_high) == (D("30.00"), D("220.00"))
+        # договор 4 — в 2,2 раза выше (ступень 1), договор 5 — в 3,3 раза ниже (ступень 2)
+        assert dict(block.outliers) == {4: 1, 5: 2}
+
+    def test_boundaries_are_inclusive_in_both_directions(self) -> None:
+        block = self._stats([100, 100, 100, 200, 300, 50, D("100") / 3])
+        assert dict(block.outliers) == {4: 1, 5: 2, 6: 1, 7: 2}
+
+    def test_without_usual_there_is_no_range_and_no_rings(self) -> None:
+        block = self._stats([100, 500])
+        assert block.usual is None
+        assert (block.contract_low, block.contract_high) == (None, None)
+        assert dict(block.outliers) == {}
+
+
 # ---------------------------------------------------------------------------
 #  Виды договоров
 # ---------------------------------------------------------------------------

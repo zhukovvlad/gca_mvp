@@ -207,19 +207,21 @@ describe("«Цены работ»: список семей", () => {
       expect(within(single).queryByTestId("type-label")).not.toBeInTheDocument();
     });
 
-    it("«договоры вокруг медианы»: точка на оси по отношению, далёкая — рыжая, цвет — вида", async () => {
+    it("«договоры вокруг медианы»: точка на оси по отношению, выброс — кольцо, заливка — цвет вида", async () => {
       renderPage();
       await loaded();
       const row = rowOf("Устройство плит перекрытий монолитных");
       const dots = within(row).getAllByTestId("around-dot");
       expect(dots).toHaveLength(5);
-      // 1,00 — середина оси; 2,4 — далёкая (больше чем в два раза), у края 3× она ещё не прижата.
+      // 1,00 — середина оси; 2,4 — кольцо ступени 1 (2–3 раза), у края 3× она ещё не прижата.
       expect(dots[2].style.left).toBe("50%");
       expect(dots[2].style.background).toBe("var(--work-type-1)");
-      expect(dots[4]).toHaveAttribute("data-far", "true");
-      expect(dots[4].style.background).toBe("var(--delta-up)");
+      expect(dots[4]).toHaveAttribute("data-ring", "1");
+      expect(dots[4].style.boxShadow).toContain("var(--outlier-ring)");
+      expect(dots[4].style.background).toBe("var(--work-type-1)");
       expect(parseFloat(dots[4].style.left)).toBeGreaterThan(50);
-      expect(dots[0]).not.toHaveAttribute("data-far");
+      expect(dots[0]).not.toHaveAttribute("data-ring");
+      expect(dots[0].style.boxShadow).not.toContain("outlier");
     });
 
     it("единица — символ из справочника по номеру, без номера — прочерк; категория, кроме «Работа», называется под семьёй", async () => {

@@ -220,8 +220,9 @@ def _dominant(dominant: wp.Dominant | None) -> dict[str, Any] | None:
     }
 
 
-def _contract_price(price: ContractPrice) -> dict[str, Any]:
+def _contract_price(price: ContractPrice, outlier: int = 0) -> dict[str, Any]:
     return {
+        "outlier": outlier,
         "contract_id": price.contract_id,
         "lines": price.lines,
         "price": price.price,
@@ -245,7 +246,9 @@ def _type_stats(stats: wp.TypeStats) -> dict[str, Any]:
         "low": stats.low,
         "high": stats.high,
         "dominant": _dominant(stats.dominant),
-        "contract_prices": [_contract_price(p) for p in stats.contract_prices],
+        "contract_prices": [_contract_price(p, stats.outliers.get(p.contract_id, 0)) for p in stats.contract_prices],
+        "contract_low": stats.contract_low,
+        "contract_high": stats.contract_high,
     }
 
 

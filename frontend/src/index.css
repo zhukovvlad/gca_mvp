@@ -132,6 +132,7 @@
   --plate:       #2D3A30;
   --work-band:   #E3EFE6;
   --work-deemph: #CFCBC0;
+  --outlier-ring: #E0457B;
   --tab-idle:    #E9E6DC;
   --tab-hover:   #F1EFE8;
 }
@@ -236,6 +237,7 @@
   --plate:       #252B28;
   --work-band:   #2B3A30;
   --work-deemph: #4A4F58;
+  --outlier-ring: #F06A95;
   --tab-idle:    #1E2129;
   --tab-hover:   #262A33;
 

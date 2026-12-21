@@ -4704,6 +4704,8 @@ function workPriceType(
     high,
     dominant: null,
     contract_prices: [],
+    contract_low: null,
+    contract_high: null,
   };
 }
 
@@ -4860,7 +4862,11 @@ function cardType(
     low: prices.reduce((a, p) => (Number(p[2]) < Number(a) ? p[2] : a), prices[0][2]),
     high: prices.reduce((a, p) => (Number(p[3]) > Number(a) ? p[3] : a), prices[0][3]),
     dominant: null,
-    contract_prices: prices.map(([contract_id, price, low, high]) => ({ contract_id, lines: 4, price, low, high })),
+    contract_prices: prices.map(([contract_id, price, low, high]) => ({ contract_id, lines: 4, price, low, high, outlier: 0 as const })),
+    contract_low:
+      usual === null ? null : prices.reduce((a, p) => (Number(p[1]) < Number(a) ? p[1] : a), prices[0][1]),
+    contract_high:
+      usual === null ? null : prices.reduce((a, p) => (Number(p[1]) > Number(a) ? p[1] : a), prices[0][1]),
     ...extra,
   };
 }

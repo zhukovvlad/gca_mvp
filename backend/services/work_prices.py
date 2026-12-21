@@ -231,6 +231,12 @@ class TypeStats:
     dominant: Dominant | None
     #: Цены договоров (медиана его строк, минимум и максимум) — для мини-шкалы.
     contract_prices: tuple[ContractPrice, ...]
+    #: Вилка цен договоров (медианы договоров в показанных ценах); `None`, пока обычной цены нет.
+    contract_low: Decimal | None = None
+    contract_high: Decimal | None = None
+    #: Ступень выброса по договору: 1 — цена в 2–3 раза от обычной в любую сторону, 2 — в 3 раза и больше;
+    #: считается по нетто после приведения, договоры без выброса не входят; без обычной цены — пусто.
+    outliers: Mapping[int, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -630,6 +636,28 @@ class _TypeCalc:
     contract_nets: Mapping[int, Fraction]
 
 
+#: Выброс: цена договора в 2 раза и больше (ступень 1) или в 3 раза и больше (ступень 2) от обычной цены вида.
+OUTLIER_STEP_ONE = Fraction(2)
+OUTLIER_STEP_TWO = Fraction(3)
+
+
+def _outlier_steps(contract_nets: Mapping[int, Fraction], usual: Fraction | None) -> dict[int, int]:
+    """Ступени выбросов по договорам вида (нетто после приведения к обычной цене нетто)."""
+    if not usual:
+        return {}
+    steps: dict[int, int] = {}
+    for contract_id, net in contract_nets.items():
+        if net <= 0:
+            continue
+        ratio = net / usual
+        ratio = max(ratio, 1 / ratio)
+        if ratio >= OUTLIER_STEP_TWO:
+            steps[contract_id] = 2
+        elif ratio >= OUTLIER_STEP_ONE:
+            steps[contract_id] = 1
+    return steps
+
+
 def _type_calcs(pool: WorkPricesPool, priced: Sequence[_Priced], vat_mode: str) -> dict[WorkTypeKey, _TypeCalc]:
     """`TypeStats` по видам на показанных ценах; вид без строк блока не получает."""
     groups: dict[WorkTypeKey, list[_Priced]] = defaultdict(list)
@@ -648,6 +676,9 @@ def _type_calcs(pool: WorkPricesPool, priced: Sequence[_Priced], vat_mode: str) 
         if 2 * top_count > len(contract_ids):
             title = next(c.contractor_title for c in contracts if c.contractor_id == top_id)
             dominant = Dominant(top_id, title, top_count)
+        contract_nets = _contract_medians((p.line.contract_id, p.net) for p in group)
+        contract_prices = tuple(_money_price(price) for price in shown.contracts)
+        prices = [price.price for price in contract_prices]
         stats = TypeStats(
             work_type_id=work_type_id,
             title=_type_title(pool, work_type_id),
@@ -662,14 +693,17 @@ def _type_calcs(pool: WorkPricesPool, priced: Sequence[_Priced], vat_mode: str) 
             low=_money(shown.low),
             high=_money(shown.high),
             dominant=dominant,
-            contract_prices=tuple(_money_price(price) for price in shown.contracts),
+            contract_prices=contract_prices,
+            contract_low=min(prices) if prices and shown.usual is not None else None,
+            contract_high=max(prices) if prices and shown.usual is not None else None,
+            outliers=_outlier_steps(contract_nets, net.usual),
         )
         result[work_type_id] = _TypeCalc(
             stats=stats,
             shown=shown,
             net=net,
             usual_net=net.usual,
-            contract_nets=_contract_medians((p.line.contract_id, p.net) for p in group),
+            contract_nets=contract_nets,
         )
     return result
 

@@ -41,7 +41,7 @@ export const NO_UNIT = "—";
 export const EMPTY_LIST = "Ничего не нашлось. Попробуйте часть слова: «газобет», «гидроиз».";
 export const SHOW_MORE = "Показать ещё";
 export const LIST_FOOT_LEGEND =
-  "Точка — договор; рыжая — в два раза и больше от медианы. Узкое облако — цены договоров сходятся, широкое — в семье разные работы или не хватает параметра. Отклонения считаются без НДС при любом режиме НДС.";
+  "Точка — договор; кольцо вокруг неё — в 2–3 раза от медианы, толстое кольцо — в 3 раза и больше. Узкое облако — цены договоров сходятся, широкое — в семье разные работы или не хватает параметра. Отклонения считаются без НДС при любом режиме НДС.";
 
 export const MATCH_LINE_PREFIX = "в строке сметы: ";
 
@@ -199,6 +199,14 @@ export const VARIANT_UNSPECIFIED = "Главные параметры не ут�
 export const GROUP_UNSPECIFIED = "Главные параметры не уточнены: эти строки не совпадают ни с одним значением выше";
 export const VARIANT_RANGE_HINT = "Все строки: от самой дешёвой до самой дорогой";
 export const SPREAD_BIG_SHORT = "разброс большой";
+export const CONTRACTS_RANGE_HINT = "Цены договоров (медиана строк каждого договора): от самого дешёвого до самого дорогого";
+export const RING_STEP_ONE = "в 2–3 раза";
+export const RING_STEP_TWO = "в 3 раза и больше";
+export const RING_LEGEND = "Кольцо вокруг точки — договор в 2–3 раза от обычной цены; толстое кольцо — в 3 раза и больше";
+/** Подсказка точки-выброса: во сколько раз цена договора выше или ниже обычной цены вида. */
+export function outlierNote(step: 1 | 2, above: boolean): string {
+  return `${step === 1 ? RING_STEP_ONE : RING_STEP_TWO} ${above ? "выше" : "ниже"} обычной цены`;
+}
 export const FACET_LESS = "свернуть";
 export const SINGLES_COLLAPSE = "Свернуть варианты с одним договором";
 export function singlesMore(n: number): { before: string; bold: string; after: string } {

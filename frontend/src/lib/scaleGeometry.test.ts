@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   aroundMedianPosition,
   isFarFromMedian,
+  outlierStep,
   isOutOfLogRange,
   logPosition,
   logRange,
@@ -25,6 +26,15 @@ describe("aroundMedianPosition: ось «договоры вокруг меди�
 
   it("не число, ноль и отрицательное — середина, а не NaN", () => {
     for (const bad of [Number.NaN, 0, -2, Number.POSITIVE_INFINITY]) expect(aroundMedianPosition(bad)).toBe(50);
+  });
+});
+
+describe("outlierStep", () => {
+  it("2–3 раза в любую сторону — ступень 1, от 3 раз — ступень 2, остальное — без кольца", () => {
+    expect([1, 1.99, 0.51].map(outlierStep)).toEqual([0, 0, 0]);
+    expect([2, 2.4, 2.99, 0.5, 0.4].map(outlierStep)).toEqual([1, 1, 1, 1, 1]);
+    expect([3, 3.5, 0.3333, 0.2].map(outlierStep)).toEqual([2, 2, 2, 2]);
+    expect([0, -1, Number.NaN].map(outlierStep)).toEqual([0, 0, 0]);
   });
 });
 
