@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { handlerState } from "@/test/handlers";
-import { AllProviders } from "@/test/utils";
+import { AllProviders, createTestQueryClient } from "@/test/utils";
 
 import { type PoolGuard, useExpansion, usePoolGuard, useWorkPricesCard } from "./useWorkPricesCard";
 
@@ -152,6 +152,35 @@ describe("usePoolGuard: согласие частей по версии пула
     expect(result.current.guard.stale).toBe(false);
     act(() => result.current.guard.refresh("part:c1->c2"));
     await waitFor(() => expect(cards() - before).toBe(3));
+  });
+
+  it("смена семьи снимает пометку и обнуляет счёт: тот же токен у новой семьи снова перезапрашивает", async () => {
+    // Клиент запросов один на тест: `AllProviders` без него заводит новый на каждый `rerender`.
+    const client = createTestQueryClient();
+    const { result, rerender } = renderHook(({ id }: { id: number }) => useWorkPricesCard(id), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <AllProviders queryClient={client} initialRoute="/work-prices/701">
+          {children}
+        </AllProviders>
+      ),
+      initialProps: { id: 701 },
+    });
+    await waitFor(() => expect(result.current.cardQ.data).toBeDefined());
+    for (const token of ["part:a1->b1", "part:a2->b2", "part:a3->b3"]) {
+      act(() => result.current.guard.refresh(token));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+    await waitFor(() => expect(result.current.guard.stale).toBe(true));
+
+    rerender({ id: 702 });
+    expect(result.current.guard.stale).toBe(false);
+    await waitFor(() => expect(result.current.cardQ.data).toBeDefined());
+    const of702 = () => handlerState.workPriceCardRequests.filter((r) => r.part === "card" && r.id === 702).length;
+    await waitFor(() => expect(of702()).toBe(1));
+    // Токен уже встречался у прежней семьи и счёт там исчерпан — у новой он снова в силе.
+    act(() => result.current.guard.refresh("part:a1->b1"));
+    await waitFor(() => expect(of702()).toBe(2));
+    expect(result.current.guard.stale).toBe(false);
   });
 
   it("usePoolGuard отдаёт stale карточки, называет итог части и закрывает её при размонтировании", () => {
