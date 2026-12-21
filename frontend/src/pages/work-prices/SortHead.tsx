@@ -45,7 +45,7 @@ export function SortHead({
           {children}
           <ChevronsUpDown size={14} className={isActive ? "text-accent" : "text-fg-muted"} aria-hidden />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" sideOffset={4} className="min-w-36">
+        <DropdownMenuContent align="start" sideOffset={4} className="w-auto min-w-40 whitespace-nowrap">
           <DropdownMenuItem className="flex items-center gap-2" onClick={() => onSort(sortKey, "asc")}>
             <ArrowUp size={13} className="text-fg-tertiary" aria-hidden />
             {SORT_ASC}
