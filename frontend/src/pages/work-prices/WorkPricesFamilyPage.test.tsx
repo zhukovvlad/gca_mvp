@@ -560,7 +560,7 @@ describe("«Цены работ»: карточка семьи", () => {
       renderCard();
       await loaded();
       const group = screen.getByTestId("group-unspecified");
-      expect(group).toHaveTextContent("Главные параметры не уточнены");
+      expect(group).toHaveTextContent("Уточнены не все главные параметры");
       const rows = screen.getAllByTestId("variant-row");
       const last = rows[rows.length - 1];
       expect(last).toHaveAttribute("data-variant", "805");
