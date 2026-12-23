@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import io
 from contextlib import contextmanager
 from decimal import Decimal
 
@@ -290,6 +291,8 @@ def test_populated_database_goes_up_down_up_and_matches_the_models():
                 command.upgrade(cfg, "head")
                 assert set(NEW_TABLES) <= _tables(engine)
                 # расхождение метаданных моделей и схемы — исключение из check
+                # stdout alembic запоминает при импорте, а pytest его к этому времени закрывает
+                cfg.stdout = io.StringIO()
                 command.check(cfg)
             finally:
                 f._register_session(None)
