@@ -10,6 +10,10 @@
 
 **Редакция 1, 23.12.2026.**
 
+**Редакция 2, 23.12.2026** — по ревью Codex к `ac1c1155`: объект истории по ID и охват при `min_objects = 2` (задача 4), базы НДС
+всех участников этапа в разборе (задача 4), путь фонового запроса до экрана и администратора (задачи 5–7), проверки задач 4 и 5
+разведены, команды полные. `main` влит в ветку: `object_id` и `work_type_id` договора и вид работ тендера уже в коде.
+
 **Goal:** на нулевом цикле раздел КП сравнивается с договорами целиком, ставкой за главный объём; объём называет модель, арифметика
 сверяет, администратор подтверждает спорное.
 
@@ -54,7 +58,7 @@
   `test_semantic_queue_worker.py` — 77, `test_semantic_queue_cost.py` — 34, `test_semantic_queue_runner.py` — 27,
   `test_provider_budget_pause.py` — 60; unit: `test_breakdown_totals.py` — 9, `test_analog_totals.py` — 56,
   `test_our_price_systems.py` — 38, `test_semantic_queue_privacy.py` — 100.
-- Фронт: `OurPriceOfferPage` — 116, `LineSheet.work` — 95, `OfferTree` — 29, `ParticipantCard` — 26, `breakdownModel` — 25,
+- Фронт: `OurPriceOfferPage` — 116, `OurPriceRoundPage` — 66, `LineSheet.work` — 95, `OfferTree` — 29, `ParticipantCard` — 26, `breakdownModel` — 25,
   `OfferComposition` — 10, `VerdictCard` — 8, `offerFilter` — 4.
 - Модель: 20 разных запросов на 92 пары «смета × статья», 0,12 $; место раздела понадобилось 4 запросам.
 
@@ -74,6 +78,7 @@
 Фронт (`frontend/src/pages/tenders/our-price/`):
 
 - Create: `SectionKindRow.tsx`, `SectionDetails.tsx`, `SectionKindDialog.tsx`, `sectionModel.ts` и тесты к ним.
+- Create в задаче 7: `SectionRequestDialog.tsx`.
 - Edit: `OfferArticlesTable.tsx`, `OfferTree.tsx`, `OfferComposition.tsx`, `breakdownModel.ts`, `offerFilter.ts`,
   `VerdictCard.tsx`, `ParticipantCard.tsx`, `LineSheet.tsx`, `ourPriceCopy.ts`; `types/domain.ts`, `services/queries.ts`,
   `services/queryKeys.ts`, `services/api/domain.ts`, `test/handlers.ts`, `test/fixtures.ts`.
@@ -85,14 +90,14 @@
 1. **Порядок**: данные → чистый расчёт → очередь → деньги → маршруты → таблица → окно и приёмка. Итоги (задача 4) проверяются
    до появления экрана.
 2. **Разделы грузятся по всем участникам этапа и в разборе одного участника.** Сцена разбора читает строки КП только своей
-   сметы, а правило «цену дал другой участник» требует всех. Поэтому `build_section_scene` получает все сметы этапа отдельно от
-   `kp_ids`.
+   сметы, а правило «цену дал другой участник» и медианы частей требуют всех. Поэтому `build_section_scene` получает все сметы
+   этапа отдельно от `kp_ids` и **сам читает их базы НДС** (`kp_vat_bases`): словарь сцены разбора знает только свою смету.
 3. **`crud/section_scene.py`** — отдельный модуль: в `crud/our_price.py` уже 3 009 строк. Сцена зовёт его одной функцией.
 4. **Итоги принимают разделы аргументом** `sections` со значением по умолчанию «пусто»: прежние вызовы и тесты не меняются.
 5. **Счётчик `unit_mismatch_lines` ячейки статьи** (`_cell_of`) тоже исключает строки сравнённых разделов: иначе сумма по
    статьям разойдётся с «Итого».
-6. **Поле `request_status`** (`pending`, `privacy_hold`, `failed` или `null`) у строки статьи: по нему экран пишет «объём
-   считается», «запрос задержан» или «модель не ответила». В §6 спеки оно не названо.
+6. **Путь фонового запроса до экрана** — `request_status` и `request_id` у строки статьи, счётчики `section_requests` в обоих
+   ответах (спека §6, §7). Опрос идёт только при включённом потоке: иначе страница опрашивала бы сервер бесконечно.
 7. **Условие «—» в ячейках «дороже» и «ниже»** (P2 Codex к `b87f9a52`): ячейка пуста, если такой разницы нет ни у строк, ни у
    сравнённых разделов статьи. `below_lines` остаётся счётчиком строк.
 8. **Компонент строки вида — `SectionKindRow`**: имя `SectionRow` на фронте занято (`UnallocatedWorkbench.tsx`).
@@ -104,8 +109,11 @@
 
 ## Перед задачей 1
 
-Оркестратор вливает `origin/main` в ветку (`git merge`, без переписывания истории), сверяет голову миграций (0040) и ждёт
-зелёный прогон CI.
+`main` уже влит в ветку. Если он с тех пор ушёл, оркестратор вливает его снова, сверяет голову миграций (0040) и ждёт зелёный
+прогон CI.
+
+**Числа «ПОСЛЕ»** в разделах «Проверка» — нижняя граница по перечисленным случаям. Меньше — часть утверждений не проверена.
+Точное число исполнитель пишет в отчёт задачи.
 
 ## Задачи
 
@@ -176,8 +184,9 @@ def move_family(db: Session, *, source_family_id: int, target_family_id: int) ->
 - Существуют, проверено `grep`-ом: `merge_families`, `archive_family`, `WorkFamilyError`, `load_seed`, `_guard`.
 
 **Проверка**
-- `cd backend && uv run pytest -n 0 tests/integration/test_section_kinds_schema.py` — ДО 0, ПОСЛЕ — новые.
-- В конце: `tests/integration/test_work_families.py tests/integration/test_work_variants_family_merge.py` — 168 без правок.
+- `cd backend && uv run pytest -n 0 tests/integration/test_section_kinds_schema.py` — ДО 0, ПОСЛЕ ≥ 20.
+- В конце, без правок: `cd backend && uv run pytest -n 0 tests/integration/test_work_families.py
+  tests/integration/test_work_variants_family_merge.py` — 168 и 168.
 
 ### Task 2: чистый расчёт — строки, запрос, владельцы, объём, цена
 
@@ -317,7 +326,8 @@ def fingerprint(kind: KindSpec, ownership: Ownership, request: SectionRequest, a
 - Существуют, проверено `grep`-ом: `Settings`. `row_volume`, `has_rate`, `section_rows` в коде свободны.
 
 **Проверка**
-- `cd backend && uv run pytest tests/unit -k "section_rows or section_volume"` — ДО 0, ПОСЛЕ — все новые.
+- `cd backend && uv run pytest tests/unit/test_section_rows.py tests/unit/test_section_volume_request.py
+  tests/unit/test_section_volume.py` — ДО 0, ПОСЛЕ ≥ 65.
 
 ### Task 3: загрузка строк и очередь запросов
 
@@ -389,9 +399,10 @@ class SectionVolumeRunner:
   `SemanticRunner`, `_make_semantic_client`, `SEMANTIC_DAILY_BUDGET_USD`, `SEMANTIC_MAX_ATTEMPTS`, `generation`.
 
 **Проверка**
-- `cd backend && uv run pytest -n 0 tests/integration/test_section_volume_queue.py` — ДО 0, ПОСЛЕ — новые.
-- В конце: `test_semantic_queue_worker.py`, `test_semantic_queue_cost.py`, `test_semantic_queue_runner.py`,
-  `test_provider_budget_pause.py`, `tests/unit/test_semantic_queue_privacy.py` — 298 без правок.
+- `cd backend && uv run pytest -n 0 tests/integration/test_section_volume_queue.py` — ДО 0, ПОСЛЕ ≥ 28.
+- В конце, без правок: `cd backend && uv run pytest -n 0 tests/integration/test_semantic_queue_worker.py
+  tests/integration/test_semantic_queue_cost.py tests/integration/test_semantic_queue_runner.py
+  tests/integration/test_provider_budget_pause.py tests/unit/test_semantic_queue_privacy.py` — 298 и 298.
 - `just check-agents-index`.
 
 ### Task 4: сравнение разделов и итоги без двойного счёта
@@ -405,7 +416,8 @@ class SectionVolumeRunner:
 
 **Interfaces**
 - Потребляет: задачи 1–3; `offer_totals`, `lines_totals`, `outside_amount`, `rate_range`, `_freshest_rate`, `ContractRate`,
-  `HistoryIndex`, `OfferEvaluation`, `OfferTotals` (существуют).
+  `HistoryIndex`, `OfferEvaluation`, `OfferTotals`, `kp_vat_bases`, `_load_participants`, `contracts_of_types`;
+  `HistoryContract.object_id`, `HistoryContract.work_type_id`, `HistoryContract.rate_class_id`, `_Head.work_type_id` (существуют).
 - Производит:
 
 ```python
@@ -441,6 +453,7 @@ class SectionResult:
     over_freshest: Decimal | None
     below: Decimal | None              # со знаком минус
 
+# объект и класс договора — из history.contract(contract_id): object_id, rate_class_id
 def section_history(kind: KindSpec, contracts: Mapping[int, SectionFigures], history: HistoryIndex, *,
                     tender_class_id: int, target_month: YearMonth | None) -> SectionHistory | None
 def compare_section(kind: KindSpec, figures: SectionFigures, history: SectionHistory | None) -> SectionResult
@@ -450,7 +463,7 @@ def compare_section(kind: KindSpec, figures: SectionFigures, history: SectionHis
 class EstimateSections:
     results: tuple[SectionResult, ...]
     rest_ids: Mapping[int, tuple[int, ...]]           # статья вида -> остальные строки
-    request_status: Mapping[int, str | None]          # статья вида -> pending | privacy_hold | failed | None
+    requests: Mapping[int, tuple[str | None, int | None]]   # статья вида -> (request_status, request_id)
 
 @dataclass(frozen=True)
 class SectionScene:
@@ -458,8 +471,9 @@ class SectionScene:
     offers: Mapping[int, EstimateSections]            # estimate_id -> …
     contracts: Mapping[int, Mapping[int, SectionFigures]]
 
-def build_section_scene(db: Session, *, work_type_id: int | None, round_estimates: Sequence[int],
-                        bases: Mapping[int, Decimal | None], history: HistoryIndex,
+# work_type_id — head.work_type_id; round_estimates — сметы ВСЕХ участников этапа; их базы НДС читает сама.
+# history — индекс сцены: договоры своего вида работ, без объекта тендера.
+def build_section_scene(db: Session, *, work_type_id: int | None, round_estimates: Sequence[int], history: HistoryIndex,
                         factors: Mapping[int, Decimal] | None, tender_class_id: int,
                         target_month: YearMonth | None) -> SectionScene | None
 
@@ -475,8 +489,10 @@ def lines_totals(evaluation, position_item_ids, sections: Sequence[SectionResult
   цикла то же верно для тендера генподряда со статьёй 2.6.
 - *Условия.* Раздел КП с каждой причиной §5.1 не сравнён, его строки в итогах прежние; порядок причин — из спеки. В историю не
   попадают договоры с `check` объёма, `check` или `none` цены и неизвестной базой.
-- *История.* Два договора одного объекта — `objects = 1`; при `min_objects = 2` — `no_history`. Есть договор класса — берётся
-  только он; нет — все классы, `scope = other_class`. Свой объект тендера и другой вид работ в историю не входят.
+- *История.* Два договора одного объекта — `objects = 1`; два объекта **с одинаковым названием** — `objects = 2`. Договоры класса
+  набирают `min_objects` — берутся только они (`class`). Не набирают — все классы (`other_class`): при `min_objects = 2` так
+  будет и с одним объектом своего класса и одним другого. Не набирают и все — `no_history`. Свой объект тендера и договор
+  другого вида работ в историю не входят; тендер без вида работ разделов не имеет.
 - *Числа.* 100 единиц по 1 200 против наименьшей 1 000: `over_lowest = 20 000`, `below = None`. По 900: `over_lowest = 0`,
   `below = −10 000`. Ставка равна наименьшей — `below = None`. ИПЦ умножает ставки договоров и не трогает КП.
 - *Знак.* Строка и раздел по 100 тыс. ₽ ниже наименьшей — `below = −200 000`.
@@ -488,8 +504,9 @@ def lines_totals(evaluation, position_item_ids, sections: Sequence[SectionResult
 - *Счётчики* строк — без строк сравнённых разделов; `compared_sections` и `compared_section_lines` — отдельно.
   `unit_mismatch_lines` статей в сумме равны «Итого». `over_freshest` пуст, только если свежей ставки нет ни у строк, ни у
   разделов.
-- *Два экрана.* Итоги участника на этапе и в разборе равны. Случай: строку Jet оценил другой участник — `price.state = check` в
-  обоих ответах.
+- *Два экрана.* Два КП со ставками НДС 20 % и 10 %: `SectionScene.contracts` и разделы **каждого** участника в сцене этапа и в
+  сцене разбора равны целиком, вместе с нетто-суммами чужого КП. Публичные итоги участника в двух ответах равны. Строку Jet
+  оценил другой участник — `price.state = check` в обеих сценах (поле публичного ответа проверяет задача 5).
 - *Статья только с разделами*: единственный сравнённый раздел на 100 тыс. ₽ ниже наименьшей — `lines_totals` статьи даёт
   `below = −100 000`, `below_lines = 0`, `compared_sections = 1`.
 - *Нарушенный инвариант владельцев* — запись в журнал уровня ERROR, статья целиком построчно, ответ 200.
@@ -502,11 +519,13 @@ def lines_totals(evaluation, position_item_ids, sections: Sequence[SectionResult
   `_line_part`, `outside_amount`, `kp_vat_bases`, `load_history`.
 
 **Проверка**
-- `cd backend && uv run pytest tests/unit -k "section_compare or section_totals"` и
-  `uv run pytest -n 0 tests/integration/test_section_scene.py` — ДО 0, ПОСЛЕ — новые.
-- В конце: `test_our_price_offer_api.py`, `test_our_price_round_api.py`, `test_our_price_single_rate.py`,
-  `test_our_price_inflation.py`, `test_stage_cache_api.py` — 341 без правок; unit `test_breakdown_totals.py`,
-  `test_analog_totals.py`, `test_our_price_systems.py` — 103 без правок.
+- `cd backend && uv run pytest tests/unit/test_section_compare.py tests/unit/test_section_totals.py` — ДО 0, ПОСЛЕ ≥ 20.
+- `cd backend && uv run pytest -n 0 tests/integration/test_section_scene.py` — ДО 0, ПОСЛЕ ≥ 14.
+- В конце, без правок: `cd backend && uv run pytest -n 0 tests/integration/test_our_price_offer_api.py
+  tests/integration/test_our_price_round_api.py tests/integration/test_our_price_single_rate.py
+  tests/integration/test_our_price_inflation.py tests/integration/test_stage_cache_api.py` — 341 и 341;
+  `cd backend && uv run pytest tests/unit/test_breakdown_totals.py tests/unit/test_analog_totals.py
+  tests/unit/test_our_price_systems.py` — 103 и 103.
 
 ### Task 5: ответы и маршруты видов
 
@@ -540,6 +559,9 @@ def section_rows_view(scene: SectionScene, estimate_id: int, *, base: Decimal | 
 def kind_estimates_view(db: Session, *, kind_id: int, tender_id: int, round_id: int) -> dict
 
 # services/section_kinds.py
+def request_view(db, request_id: int) -> dict
+def retry_request(db, request_id: int) -> None
+def release_request(db, request_id: int, *, actor_id: int) -> None
 def preview_kind(db, kind_id: int, changes: KindChanges, *, settings) -> KindPreview     # requests: int, reserve_usd: Decimal
 def update_kind(db, kind_id: int, changes: KindChanges, *, version: int, actor_id: int) -> KindSpec
 def confirm_volume(db, ...) -> None
@@ -547,7 +569,7 @@ def confirm_price(db, ...) -> None
 def withdraw_confirmation(db, ...) -> None
 ```
 
-Маршруты, отказы и поля ответа — спека §6; у строки статьи дополнительно `request_status`.
+Маршруты, отказы и поля ответа — спека §6, включая `request_status`, `request_id` и `section_requests`.
 
 **Утверждения**
 - *Форма.* Строки `section_rows` под корнем покрывают каждую строку корня ровно один раз; сумма их `net_total` равна сумме строк
@@ -566,8 +588,15 @@ def withdraw_confirmation(db, ...) -> None
   409 `coverage_changed`. `manual` с 0, отрицательным или нечисловым объёмом — `volume_invalid`; `check` без сверки —
   `source_has_no_volume`. `inside` при вынесенной строке — `excluded_unpriced`, при `no_total` — `total_missing`, без строк без
   цены — `nothing_unpriced`. До ответа модели подтвердить нельзя. Повторная запись заменяет прежнюю.
-- *Окно* показывает снятое подтверждение с тем, что изменилось; денег в ответе нет ни под одной ролью.
-- *Запросы.* `retry` — только из `failed`, `release` — только из `privacy_hold`, иначе 409 `wrong_status`.
+- *Окно* показывает у каждой сметы, в том числе у договора, `request_status` и `request_id`; показывает снятое подтверждение с тем, что изменилось; денег в ответе нет ни под одной ролью.
+- *Состояние цены в ответе.* Строку Jet оценил другой участник: в ответе разбора `price_state = check` и Jet назван в `unpriced`, в
+  ответе этапа сумма этого раздела не входит в `comparable_amount` участника и `compared_sections` меньше на один.
+- *Запросы.* `retry` — только из `failed`, `release` — только из `privacy_hold`, иначе 409 `wrong_status`. `GET
+  /requests/{id}` под `member` — 403: в нём имена из словаря.
+- *Путь до экрана.* До ответа модели статья несёт `request_status` и `request_id` и не имеет строк-видов; несозданный запрос —
+  `pending` и `null`. `section_requests` этапа и разбора: по случаю на `waiting`, `held`, `failed`; `running` входит в `waiting`;
+  два КП с одним запросом — 1; ждёт только запрос договора истории или другого участника — `waiting = 1` в обоих ответах; `worker_on` повторяет настройку. Запрос выполнен — следующий ответ без изменений в
+  каталоге имеет `waiting` меньше и строку вида. `release` и `retry` по `request_id` из ответа разбора возвращают `waiting`.
 
 **Имена**
 - Заводятся этой задачей: `KindChanges`, `KindPreview` и перечисленное выше; префикс `/api/v1/section-kinds`.
@@ -576,16 +605,18 @@ def withdraw_confirmation(db, ...) -> None
 
 **Проверка**
 - `cd backend && uv run pytest -n 0 tests/integration/test_section_kinds_api.py tests/integration/test_section_scene.py` — ДО —
-  тесты задачи 4, ПОСЛЕ — плюс новые; `tests/unit -k section_compare` — плюс состав.
-- В конце — те же 341, что в задаче 4.
+  14 или больше (задача 4), ПОСЛЕ — на 45 больше или ещё больше.
+- `cd backend && uv run pytest tests/unit/test_section_compare.py` — ПОСЛЕ на 7 или больше тестов больше, чем ДО.
+- В конце, без правок, первая команда «В конце» задачи 4 — 341 и 341.
 
 ### Task 6: таблица статей и раскрытие раздела
 
 **Files**
 - Create: `frontend/src/pages/tenders/our-price/SectionKindRow.tsx`, `SectionDetails.tsx`, `sectionModel.ts`
 - Edit: `OfferArticlesTable.tsx`, `OfferTree.tsx`, `OfferComposition.tsx`, `breakdownModel.ts`, `offerFilter.ts`,
-  `ourPriceCopy.ts`, `types/domain.ts`, `test/handlers.ts`, `test/fixtures.ts`
+  `ourPriceCopy.ts`, `types/domain.ts`, `services/queries.ts` (опрос), `test/handlers.ts`, `test/fixtures.ts`
 - Test: `SectionKindRow.test.tsx`, `SectionDetails.test.tsx`, `sectionModel.test.ts`, `OurPriceOfferPage.test.tsx`,
+  `OurPriceRoundPage.test.tsx`,
   `breakdownModel.test.ts`, `offerFilter.test.ts`
 
 **Interfaces**
@@ -608,7 +639,12 @@ export function articleSectionRows(offer: OurPriceOffer, rootId: number | null):
   у разделов — «—».
 - Строка вида: каждое состояние объёма, цены и причина — свой текст из `ourPriceCopy.ts`; несравнённый раздел подписан «в итогах —
   строки», отклонения нет. Один объект истории — «по 1 договору», цвета нет. `other_class` — «другой класс».
-- `request_status` статьи: «объём считается», «запрос задержан: …», «модель не ответила».
+- `request_status` статьи: «объём считается», «запрос задержан: …», «модель не ответила»; при `worker_on = false` — «объём не
+  посчитан: запросы выключены».
+- *Обновление без перезагрузки*, поддельные часы, `progress.in_progress = 0`: первый ответ с `waiting = 1`, второй со строкой вида —
+  она появляется на этапе (итоги участника) и в разборе сама; после `waiting = 0` запросов больше нет. `waiting = 1` при
+  `worker_on = false`, а также только `held` или `failed` — опроса нет. Ответ без `section_requests` опрашивается как раньше.
+  Уменьшение `waiting` на этапе помечает устаревшими разборы его участников.
 - Переключатель НДС меняет раздел и его строки вместе; клиент ставку не считает.
 - Раскрытие: основание, три полосы, плашка «нет части», таблица частей, вынесенное, строки. `parts: null` — без полос и таблицы.
   Отклонения строк сравнённого раздела — серые, с подписью «для справки: раздел сравнён целиком».
@@ -622,23 +658,29 @@ export function articleSectionRows(offer: OurPriceOffer, rootId: number | null):
   `formatBelow`, `absDecimal`. `SectionRow` занято — не использовать.
 
 **Проверка**
-- Из `C:\…\frontend`: `npx vitest run src/pages/tenders/our-price` по файлам «Test» — ДО 145 (116 + 25 + 4), ПОСЛЕ — плюс новые.
-- `OfferTree.test.tsx`, `OfferComposition.test.tsx` — 39 без правок; `tsc`, `eslint`.
+Из `C:\Users\…\frontend`, `P = src/pages/tenders/our-price`:
+
+- `npx vitest run P/OurPriceOfferPage.test.tsx P/OurPriceRoundPage.test.tsx P/breakdownModel.test.ts P/offerFilter.test.ts
+  P/SectionKindRow.test.tsx P/SectionDetails.test.tsx P/sectionModel.test.ts` — ДО 211 (116 + 66 + 25 + 4), ПОСЛЕ ≥ 256.
+- Без правок: `npx vitest run P/OfferTree.test.tsx P/OfferComposition.test.tsx` — 39 и 39.
+- `npx tsc -b --noEmit`, `npm run lint`.
 - Снимок с данными фикстуры рядом с макетом той же ширины, светлая и тёмная тема.
 
 ### Task 7: окно вида, карточки, панель; документы и приёмка
 
 **Files**
-- Create: `frontend/src/pages/tenders/our-price/SectionKindDialog.tsx`, `docs/devlog/2026-12-23-article-main-volume.md`
-- Edit: `VerdictCard.tsx`, `ParticipantCard.tsx`, `LineSheet.tsx`, `ourPriceCopy.ts`, `services/queries.ts`,
+- Create: `frontend/src/pages/tenders/our-price/SectionKindDialog.tsx`, `SectionRequestDialog.tsx`,
+  `docs/devlog/2026-12-23-article-main-volume.md`
+- Edit: `OfferArticlesTable.tsx` (вход к запросу), `VerdictCard.tsx`, `ParticipantCard.tsx`, `LineSheet.tsx`, `ourPriceCopy.ts`,
+  `services/queries.ts`,
   `services/queryKeys.ts`, `services/api/domain.ts`, `test/handlers.ts`; `AGENTS.md` (роли), `docs/reference/schema.md`,
   `screens.md`, `money-axes.md`, `docs/product-roadmap.md`, `docs/TECH_DEBT.md`
-- Test: `SectionKindDialog.test.tsx`, `VerdictCard.test.tsx`, `ParticipantCard.test.tsx`, `LineSheet.work.test.tsx`
+- Test: `SectionKindDialog.test.tsx`, `SectionRequestDialog.test.tsx`, `VerdictCard.test.tsx`, `ParticipantCard.test.tsx`, `LineSheet.work.test.tsx`
 
 **Interfaces**
 - Потребляет: маршруты задачи 5, `SectionDetails` (задача 6), `Dialog`, `useAuth` (существуют).
 - Производит: `useSectionKindEstimates`, `usePreviewSectionKind`, `useUpdateSectionKind`, `useConfirmSection`,
-  `useWithdrawSection`, `useSectionRequestAction`.
+  `useWithdrawSection`, `useSectionRequest`, `useSectionRequestAction`.
 
 **Утверждения**
 - Администратор правит описание и семьи; перед сохранением видны число запросов и цена. `member` видит то же окно без кнопок
@@ -647,22 +689,30 @@ export function articleSectionRows(offer: OurPriceOffer, rootId: number | null):
   вынесенной строке и при `no_total`, причина подписана.
 - 409 `coverage_changed` и `kind_changed` — окно перечитано, введённое описание не потеряно, запись не повторена сама.
 - После записи обновляются окно, разбор и экран этапа; старые цифры видны под `RecalcOverlay`.
+- *Задержанный и неудавшийся запрос*, строк-видов ещё нет: у статьи администратор открывает «Что с запросом», видит имена или
+  ошибку, «Отпустить» шлёт `release`, «Спросить ещё раз» — `retry` с `request_id` этой статьи. После записи подпись — «объём
+  считается», опрос возобновлён, строка вида появляется без перезагрузки. `member` видит подпись без кнопки. 409 — окно
+  перечитано. Запрос договора доступен так же из таблицы смет окна вида.
 - Карточки: «и N разделов целиком» при N > 0 с верным склонением; при 0 тексты прежние.
 - Панель строки: плашка только у строки сравнённого раздела; цели, решения и аналоги прежние.
 - *Документы* — по §8 спеки; долг №96 остаётся открытым для строк.
 - *Стенд* — отдельная копия `gca_dev` (`gca_sections`) со своим портом бэкенда: миграция, `seed-section-kinds`, поток запросов.
   В `gca_dev` не пишется ничего; её миграция — после мержа, по слову пользователя.
 - *Воспроизведение замера* новым кодом: 28 % по строкам, 37 % до подтверждений. Отличие объяснено в devlog до показа.
+- *Путь запроса на стенде*: при законченном каталоге новый запрос доходит до открытой страницы без перезагрузки; имя из словаря в
+  копии базы задерживает запрос, администратор отпускает его из статьи.
 - *Показ*: `admin` и `member`, обе темы, снимки рядом с макетом той же ширины, наведение и курсор. Время сцены, число запросов и
   цена — в devlog.
 - *Сметчик* сверяет объёмы и состав: стену с вынесенными работами, сваи с двумя равными марками, разделы с одним договором.
 
 **Имена**
-- Заводятся этой задачей: хуки выше, `SectionKindDialog`.
+- Заводятся этой задачей: хуки выше, `SectionKindDialog`, `SectionRequestDialog`.
 - Существуют, проверено `grep`-ом: `VerdictCard`, `ParticipantCard`, `LineSheet`, `RecalcOverlay`.
 
 **Проверка**
-- Из `C:\…\frontend`: файлы «Test» — ДО 129 (8 + 26 + 95), ПОСЛЕ — плюс новые; `tsc`, `eslint`.
+- Из `C:\Users\…\frontend`, `P = src/pages/tenders/our-price`: `npx vitest run P/VerdictCard.test.tsx P/ParticipantCard.test.tsx
+  P/LineSheet.work.test.tsx P/SectionKindDialog.test.tsx P/SectionRequestDialog.test.tsx` — ДО 129 (8 + 26 + 95), ПОСЛЕ ≥ 157;
+  `npx tsc -b --noEmit`, `npm run lint`.
 - `just check-agents-index`; приёмка на стенде.
 
 ## Команды проверки
