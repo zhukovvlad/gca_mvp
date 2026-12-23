@@ -21,7 +21,7 @@ def row(**kw) -> SectionRow:
         position_item_id=1, lot_key="lot_1", position_key="1.1", chapter_item_id=10,
         chapter_chain=(10,), path=("Раздел",), title="Устройство форшахты", unit_code="M3",
         customer_qty=None, own_qty=None, unit_price=None, total=None, is_system=False,
-        family_id=None, family_title=None, thickness_mm=None, vat_base=None, comment=None,
+        family_id=None, family_title=None, thickness_mm=None, vat_base=None, comment=None, work_category_id=5,
     )
     values.update(kw)
     return SectionRow(**values)

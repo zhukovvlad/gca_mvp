@@ -45,6 +45,7 @@ def row(rid=1, chapter=10, chain=(1, 10), path=("Стена",), **kw) -> Section
         customer_qty=D("987654"), own_qty=D("12.5"), unit_price=D("7777.77"),
         total=D("5555.55"), is_system=False, family_id=100,
         family_title="Семья-метка", thickness_mm=D("600"), vat_base=D("20"), comment="заметка-метка",
+        work_category_id=5,
     )
     values.update(kw)
     return SectionRow(**values)

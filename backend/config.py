@@ -182,7 +182,10 @@ class Settings(BaseSettings):
     # Модель и тарифы задания - `SEMANTIC_SCHEMA_*`.
     SEMANTIC_RELEASABLE_AUTO_ACCEPT_THRESHOLD: Decimal = Field(Decimal("0.95"), gt=0, le=1)
 
-    # Главный объём статьи: модель, рассуждение и предел ответа запроса разделов.
+    # Главный объём статьи. Поток запросов разделов (один) требует того же, что
+    # опросчик очереди: ключа и `RUN_STARTUP_MAINTENANCE`. Модель, рассуждение и предел
+    # ответа запроса разделов; тарифы — `SEMANTIC_VALUES_PRICE_*`, бюджет общий.
+    RUN_SECTION_VOLUME_WORKER: bool = False
     SECTION_VOLUME_MODEL: str = "anthropic/claude-sonnet-5.5"
     SECTION_VOLUME_REASONING_EFFORT: Literal["low", "medium", "high"] = "low"
     SECTION_VOLUME_MAX_TOKENS: int = Field(6000, ge=1)

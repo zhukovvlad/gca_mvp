@@ -54,7 +54,7 @@ def row(rid, chapter=10, *, qty="300", unit="M3", family=CONCRETE, thickness="60
         unit_code=unit, customer_qty=None, own_qty=None if qty is None else D(qty),
         unit_price=D("10"), total=D("100"), is_system=False, family_id=family,
         family_title=None, thickness_mm=None if thickness is None else D(thickness),
-        vat_base=None, comment=None,
+        vat_base=None, comment=None, work_category_id=5,
     )
     values.update(kw)
     return SectionRow(**values)

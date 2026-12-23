@@ -41,6 +41,8 @@ class SectionRow:
     thickness_mm: Decimal | None
     vat_base: Decimal | None
     comment: str | None
+    #: Статья вида, в ветке которой лежит строка (не собственная статья строки).
+    work_category_id: int
 
 
 def canonical_number(value: Decimal) -> str:

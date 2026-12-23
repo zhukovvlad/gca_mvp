@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import sqlalchemy as sa
@@ -68,7 +69,7 @@ def _replace_quotes_with_space(text: str) -> str:
     кавычек пробелом применяется и к номеру договора или тендера в словаре
     (`_normalize_plain`; имена объектов и подрядчиков `normalize_org_name` делит
     по любому небуквенному символу, кавычки там — разделитель), и к тексту тела,
-    который запись ищет (`_scan`) — иначе имя с апострофом
+    который запись ищет (`scan_texts`) — иначе имя с апострофом
     или слитной кавычкой держится словарём как несколько слов, а текст под
     поиском видит их слипшимися, и `\\s+` между словами записи не совпадает
     ни с чем."""
@@ -109,7 +110,7 @@ def _normalize_plain(text: str) -> str:
     значения, а не текста для отсечения) — но кавычки/апостроф заменяются ТЕМ
     ЖЕ пробелом, что и в `normalize_org_name`: без
     этого шага номер с кавычкой в записи словаря не совпал бы с тем же
-    номером, написанным в тексте, — искомый текст в `_scan` уже проходит эту
+    номером, написанным в тексте, — искомый текст в `scan_texts` уже проходит эту
     замену, а запись словаря обязана быть построена той же нормализацией.
     После неё — свёртка пробелов, обрезка краёв, регистр."""
     despaced = _replace_quotes_with_space(text)
@@ -239,8 +240,8 @@ def _matches_any(entry: PrivacyEntry, prepared_texts: tuple[str, ...]) -> bool:
     return any(pattern.search(text) is not None for text in texts)
 
 
-def _scan(
-    dictionary: PrivacyDictionary, texts: tuple[str, ...], where: str
+def scan_texts(
+    dictionary: PrivacyDictionary, texts: Sequence[str], where: str
 ) -> list[PrivacyMatch]:
     """Одно совпадение на запись словаря, найденную хотя бы в одном из
     `texts` — порядок результата уже верен, потому что `dictionary.entries`
@@ -293,9 +294,9 @@ def find_privacy_matches(
         else:
             prompt_texts.append(text)
 
-    result: list[PrivacyMatch] = _scan(dictionary, (user_text,), "context")
-    result.extend(_scan(dictionary, tuple(prompt_texts), "prompt"))
+    result: list[PrivacyMatch] = scan_texts(dictionary, (user_text,), "context")
+    result.extend(scan_texts(dictionary, tuple(prompt_texts), "prompt"))
     for family_id in sorted(family_lines):
-        result.extend(_scan(dictionary, (family_lines[family_id],), f"family:{family_id}"))
+        result.extend(scan_texts(dictionary, (family_lines[family_id],), f"family:{family_id}"))
 
     return tuple(result)

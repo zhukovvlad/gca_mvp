@@ -47,6 +47,14 @@ _TASK = """Сделай две вещи.
 
 Ответ только JSON: {"sections": {"S1": "вид"}, "kinds": {"вид": {"groups": [{"row": 1, "thickness_mm": null, "thickness_from": null}], "reason": "до 30 слов"}}}"""
 
+_KINDS_HEADER = "Виды разделов и их главный объём:\n"
+#: Название вида в строке списка видов и номер раздела в заголовке — для разбора тела.
+_KIND_LINE_RE = re.compile(r'^- "(.*?)", единица ', re.MULTILINE)
+_SECTION_LINE_RE = re.compile(r"^Раздел S(\d+)", re.MULTILINE)
+
+#: Строка работы в теле: порядковый номер впереди и объём (или «—») в конце.
+_ROW_LINE_RE = re.compile(r"^\d+\. (.*) \| (?:—|\d+(?:\.\d+)?)$", re.MULTILINE)
+
 #: Весь ответ одним блоком ```` ``` ````, с меткой `json` или без.
 _FENCE_RE = re.compile(r"^```(?:json)?[ \t]*\n(.*)\n```$", re.DOTALL | re.IGNORECASE)
 
@@ -158,7 +166,7 @@ def build_request(
     parts = [_INTRO]
     if labels:
         parts.append(_PLACE_NOTE)
-    parts.append("Виды разделов и их главный объём:\n" + "\n".join(kind_lines))
+    parts.append(_KINDS_HEADER + "\n".join(kind_lines))
     parts.append(_TASK)
     parts.append("\n".join(lines))
     body = {
@@ -213,22 +221,64 @@ def parse_answer(
         AnswerShapeError: не та форма, неизвестный вид, пропущен раздел запроса или вид,
             получивший разделы.
     """
+    titles = {_collapse(k.title): k.title for k in kinds}
+    return _checked(_load(content), len(request.chapter_ids), titles)
+
+
+def scanned_text(body: Mapping) -> str:
+    """Текст тела для сверки со словарём приватности: всё, кроме порядковых номеров
+    строк и их объёмов, — числа программы не должны совпадать с номером договора."""
+    return _ROW_LINE_RE.sub(r"\1", body["messages"][0]["content"])
+
+
+def check_stored_answer(content: str, body: Mapping) -> dict:
+    """Ответ на сохранённое тело: та же проверка формы, что в `parse_answer`, по
+    разделам и видам самого тела. Возвращает JSON-объект ответа для записи.
+
+    Raises:
+        AnswerShapeError: как `parse_answer`, а также значения, которых не примет `jsonb`.
+    """
+    text = body["messages"][0]["content"]
+    kinds_block = text.split(_KINDS_HEADER, 1)[1].split("\n\n", 1)[0]
+    titles = {title: title for title in _KIND_LINE_RE.findall(kinds_block)}
+    sections = max(int(number) for number in _SECTION_LINE_RE.findall(text))
+    data = _load(content)
+    _checked(data, sections, titles)
+    dumped = json.dumps(data, ensure_ascii=False)
+    if "\\u0000" in dumped:
+        raise AnswerShapeError("в ответе нулевой символ")
+    try:
+        dumped.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise AnswerShapeError("в ответе одиночный суррогат") from exc
+    return data
+
+
+def _reject_constant(name: str) -> None:
+    raise ValueError(f"не число: {name}")
+
+
+def _load(content: str) -> object:
     text = content.strip()
     fenced = _FENCE_RE.match(text)
     try:
-        data = json.loads(fenced.group(1) if fenced else text)
-    except ValueError as exc:
+        return json.loads(
+            fenced.group(1) if fenced else text, parse_constant=_reject_constant
+        )
+    except (ValueError, RecursionError) as exc:
         raise AnswerShapeError("ответ — не JSON") from exc
+
+
+def _checked(data: object, section_count: int, titles: Mapping[str, str]) -> SectionAnswer:
     if not isinstance(data, dict):
         raise AnswerShapeError("ответ — не объект")
     raw_sections, raw_kinds = data.get("sections"), data.get("kinds")
     if not isinstance(raw_sections, dict) or not isinstance(raw_kinds, dict):
         raise AnswerShapeError("нет объектов sections и kinds")
 
-    titles = {_collapse(k.title): k.title for k in kinds}
-    verdicts = titles | {SECTION_OTHER: SECTION_OTHER, SECTION_UNCLEAR: SECTION_UNCLEAR}
+    verdicts = dict(titles) | {SECTION_OTHER: SECTION_OTHER, SECTION_UNCLEAR: SECTION_UNCLEAR}
     sections: dict[str, str] = {}
-    for number in range(1, len(request.chapter_ids) + 1):
+    for number in range(1, section_count + 1):
         key = f"S{number}"
         value = raw_sections.get(key)
         if not isinstance(value, str) or value not in verdicts:
