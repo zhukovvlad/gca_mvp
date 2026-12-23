@@ -182,6 +182,11 @@ class Settings(BaseSettings):
     # Модель и тарифы задания - `SEMANTIC_SCHEMA_*`.
     SEMANTIC_RELEASABLE_AUTO_ACCEPT_THRESHOLD: Decimal = Field(Decimal("0.95"), gt=0, le=1)
 
+    # Главный объём статьи: модель, рассуждение и предел ответа запроса разделов.
+    SECTION_VOLUME_MODEL: str = "anthropic/claude-sonnet-5.5"
+    SECTION_VOLUME_REASONING_EFFORT: Literal["low", "medium", "high"] = "low"
+    SECTION_VOLUME_MAX_TOKENS: int = Field(6000, ge=1)
+
     @field_validator(
         "SEMANTIC_AUTO_ACCEPT_THRESHOLD", "SEMANTIC_SYSTEM_AUTO_ACCEPT_THRESHOLD", mode="before"
     )
