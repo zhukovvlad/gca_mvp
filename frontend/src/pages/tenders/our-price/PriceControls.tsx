@@ -54,8 +54,15 @@ export interface PriceControlsProps {
   /** `vat_options.rates` ответа; на файле подрядчику пусто. */
   rateOptions: Decimal[];
   unavailable: UnavailableModes;
-  /** Месяц этапа ответа (`round.target_month`, на файле — `header.target_month`); `null` — поле пусто. */
+  /**
+   * Месяц поля «В ценах». `locked` (по умолчанию, экраны тендера) — месяц этапа ответа (`round.target_month`, на
+   * файле — `header.target_month`), поле не правится; `free` («Цены работ», у раздела нет этапа) — месяц
+   * приведения, который выбирает человек, поле правится, `onMonth` получает `YYYY-MM` или пустую строку.
+   * `null` — поле пусто.
+   */
   targetMonth: string | null;
+  monthMode?: "locked" | "free";
+  onMonth?: (month: string) => void;
   series: InflationSeries[];
   seriesListFailed: boolean;
   /** Название выбранного ряда из ответа: запасное, когда список рядов не загрузился. */
@@ -97,6 +104,8 @@ export function PriceControls({
   rateOptions,
   unavailable,
   targetMonth,
+  monthMode = "locked",
+  onMonth,
   series,
   seriesListFailed,
   selectedSeriesName,
@@ -128,15 +137,15 @@ export function PriceControls({
       selectedSeriesName={selectedSeriesName}
       listFailed={seriesListFailed}
       enabled={position.adjust}
-      targetMonth=""
-      lockedMonth={{ value: targetMonth, hint: HINT_MONTH_LOCKED }}
+      targetMonth={monthMode === "free" ? (targetMonth ?? "") : ""}
+      lockedMonth={monthMode === "free" ? undefined : { value: targetMonth, hint: HINT_MONTH_LOCKED }}
       // Без пункта «Выберите ряд»: ряд по умолчанию — первый активный, снять его нельзя.
       allowNoSeries={false}
       onSelectSeries={(id) => {
         if (id !== null) onSeries(id);
       }}
       onToggle={onAdjust}
-      onChangeMonth={() => {}}
+      onChangeMonth={(month) => onMonth?.(month)}
     />
   );
   const captionLine = (

@@ -83,8 +83,9 @@ def _kp_scene(stage, price=D("144")):
 
 def _without_kind(row: dict) -> dict:
     """Строка выдачи без полей, которых нет у строки блока панели: вид пересчёта поиска и признак «комплект»
-    (у строк блоков панели он `null`: комплектов среди кандидатов нет, спека строк-сумм §6 п. 2, §7 п. 3)."""
-    return {key: value for key, value in row.items() if key not in ("conversion_kind", "lump")}
+    (у строк блоков панели он `null`: комплектов среди кандидатов нет, спека строк-сумм §6 п. 2, §7 п. 3) и `work_type`
+    (вид договора есть только у строки выдачи, спека «Цены работ» §2.1)."""
+    return {key: value for key, value in row.items() if key not in ("conversion_kind", "lump", "work_type")}
 
 
 @pytest.fixture

@@ -105,6 +105,7 @@ export function SuspiciousTab() {
   const [params] = useSearchParams();
   const contractId = positiveInt(params.get("contract"));
   const lineId = positiveInt(params.get("line"));
+  const [showOtherTypes, setShowOtherTypes] = useState(false);
   const [changed, setChanged] = useState(false);
   const listQ = useSuspiciousLines(contractId, true);
   const data = listQ.data;
@@ -143,6 +144,8 @@ export function SuspiciousTab() {
               item={item}
               focused={item.position_item_id === lineId}
               onChanged={() => setChanged(true)}
+              showOtherTypes={showOtherTypes}
+              onShowOtherTypesChange={setShowOtherTypes}
             />
           ))}
 

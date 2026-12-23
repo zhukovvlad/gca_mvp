@@ -6,6 +6,7 @@ import {
   apiErrorContext,
   usePutReferenceTarget,
   useReferenceSearch,
+  type WorkTypeKey,
 } from "@/services/queries";
 import type {
   OurPriceLineView,
@@ -42,6 +43,8 @@ export interface ReferencePanelProps {
   vat: VatView;
   /** Запись цели и диалог выбора — только `admin`; остальные видят блоки и поиск без кнопок. */
   canEdit: boolean;
+  /** Подключённые виды договоров панели: поиск несёт их в `extra_work_types` и показывает группой под своим видом. */
+  extraTypes?: readonly WorkTypeKey[];
 }
 
 /**
@@ -58,6 +61,7 @@ export function ReferencePanel({
   data,
   vat,
   canEdit,
+  extraTypes = [],
 }: ReferencePanelProps) {
   const { line } = data;
   const [committed, setCommitted] = useState("");
@@ -71,7 +75,8 @@ export function ReferencePanel({
     committed,
     units,
     seriesId,
-    singleRate
+    singleRate,
+    extraTypes
   );
   const put = usePutReferenceTarget(tenderId, roundId, offerId, seriesId);
   if (line.kind !== "work") return null;
@@ -100,6 +105,7 @@ export function ReferencePanel({
       ...data.reference_zones.map((g) => g.rows),
       ...data.reference_links.map((g) => g.rows),
       search.data?.response.rows ?? [],
+      ...(search.data?.response.other_types.map((g) => g.rows) ?? []),
     ];
     for (const rows of pools) {
       const found = rows.find((r) => r.analog_id === analogId);

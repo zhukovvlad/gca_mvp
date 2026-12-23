@@ -14,7 +14,7 @@ from responses import DecimalJSONResponse
 setup_logging()
 logger = logging.getLogger(__name__)
 
-from database import SessionLocal
+from database import PoolSessionLocal, SessionLocal
 from routers import admin as admin_router
 from routers import analytics as analytics_router
 from routers import auth as auth_router
@@ -37,10 +37,12 @@ from routers import settings as settings_router
 from routers import suspicious_lines as suspicious_lines_router
 from routers import tenders as tenders_router
 from routers import units
+from routers import work_prices as work_prices_router
 from services.maintenance import run_startup_maintenance
 from services.semantic_client import ModelClient, OpenRouterClient
 from services.semantic_runner import SemanticRunner
 from services.status_cache import status_cache, typical_rates_cache
+from services.work_prices_cache import work_prices_pool_cache
 from storage import get_storage
 
 
@@ -88,6 +90,10 @@ async def lifespan(_: FastAPI):
             recovered,
             purged,
         )
+        # Прогрев пула «Цен работ» в фоне (спека §3.2); в тестах отключён тем же флагом, что и
+        # обслуживание: lifespan работает на реальном engine, а не на тестовой базе.
+        if settings.WORK_PRICES_POOL_ENABLED:
+            work_prices_pool_cache.warm_in_background(PoolSessionLocal)
     runner = None
     client = None
     if settings.RUN_SEMANTIC_WORKER:
@@ -256,6 +262,8 @@ app.include_router(not_analog_router.router, dependencies=_auth_dep)
 # Подозрительные строки договоров (спека 2026-11-24): список и счётчики — только admin.
 app.include_router(suspicious_lines_router.router, dependencies=_auth_dep)
 app.include_router(suspicious_lines_router.decisions_router, dependencies=_auth_dep)
+# «Цены работ» (спека 2026-12-20): чтение любому вошедшему; ответы строятся из пула в памяти.
+app.include_router(work_prices_router.router, dependencies=_auth_dep)
 
 
 @app.get("/api/health")

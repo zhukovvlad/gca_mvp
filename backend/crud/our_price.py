@@ -67,6 +67,7 @@ from models import (
     RateClass,
     Tender,
     TenderRound,
+    WorkType,
 )
 from money.inflation import YearMonth, adjust_amount
 from money.price import is_price
@@ -77,6 +78,7 @@ from services.analog_ladder import (
     KpWork,
     NearestParam,
     WorkHistory,
+    WorkHistoryLine,
     WorkLadder,
     _releasable_ids,
     excluded_trace,
@@ -94,6 +96,7 @@ from services.our_price import (
     RUNG_ORDER,
     HistoryContract,
     HistoryIndex,
+    HistoryLine,
     KpLine,
     LineResult,
     LineState,
@@ -146,6 +149,7 @@ from services.reference_blocks import (
 from services.reference_math import Conversion, factor_shown, price_in_kp_unit, units_equal
 from services.stage_cache import SceneKey, is_dirty, stage_scene_cache
 from services.value_scale import Scale
+from services.work_types_filter import WorkTypeKey, contracts_of_types
 
 logger = logging.getLogger(__name__)
 
@@ -168,6 +172,9 @@ class _Head:
     stage_no: int
     label: str | None
     held_on: object
+    #: Вид работ тендера и его название; `None` — вид не указан (своя группа договоров истории).
+    work_type_id: int | None
+    work_type_title: str | None
 
 
 @dataclass(frozen=True)
@@ -238,6 +245,11 @@ class _Scene:
     not_analog: Mapping[FormKey, Mapping[int, Mark]] = field(default_factory=dict)
     #: Подписи каталожных единиц (`unit_id -> подпись`) — для признака «комплект» строки (спека строк-сумм §7).
     unit_labels: Mapping[int, str] = field(default_factory=dict)
+    #: Договоры других видов работ и их строки (спека «Цены работ» §2.1): сцена их не использует, они нужны
+    #: панели строки и подключённым видам. Приведение и индексы для них строятся по запросу панели.
+    other_contracts: list[HistoryContract] = field(default_factory=list)
+    other_history_lines: list[HistoryLine] = field(default_factory=list)
+    other_work_lines: list[WorkHistoryLine] = field(default_factory=list)
 
 
 def _load_head(db: Session, tender_id: int, round_id: int) -> _Head:
@@ -250,10 +262,13 @@ def _load_head(db: Session, tender_id: int, round_id: int) -> _Head:
             ObjectModel.area_total_sp,
             ObjectModel.rate_class_id,
             RateClass.title,
+            Tender.work_type_id,
+            WorkType.title,
         )
         .select_from(Tender)
         .join(ObjectModel, ObjectModel.id == Tender.object_id)
         .join(RateClass, RateClass.id == ObjectModel.rate_class_id)
+        .outerjoin(WorkType, WorkType.id == Tender.work_type_id)
         .where(Tender.id == tender_id)
     ).one_or_none()
     if tender is None:
@@ -277,6 +292,8 @@ def _load_head(db: Session, tender_id: int, round_id: int) -> _Head:
         stage_no=rnd[1],
         label=rnd[2],
         held_on=rnd[3],
+        work_type_id=tender[7],
+        work_type_title=tender[8],
     )
 
 
@@ -437,12 +454,18 @@ def _build_scene(
     *,
     inflation_series_id: int | None,
     require_line: int | None = None,
+    split_work_types: bool = True,
 ) -> _Scene:
     """Общая выборка трёх ответов: база НДС КП, история (с приведением, если задан
     ряд), строки КП и суммы статей. Ответ этапа и разбор участника строятся из
     неё одним путём, поэтому цифры участника в них совпадают. `require_line` —
     строка, которая обязана быть среди строк КП: её отсутствие (404) проверяется
-    раньше любой работы по ИПЦ."""
+    раньше любой работы по ИПЦ.
+
+    История читается один раз и сразу делится по виду работ тендера (спека «Цены работ» §2.1): всё, что
+    считает сцена, берёт договоры своего вида; другие виды лежат в `other_*` для панели строки.
+    `split_work_types=False` — внутренний выключатель для тестов равенства: история целиком, как до разбиения
+    по видам."""
     kp_ids = [estimate_id for *_rest, estimate_id in participants_raw if estimate_id is not None]
     bases = kp_vat_bases(db, kp_ids)
     participants = [_Participant(*raw, base=bases.get(raw[3])) for raw in participants_raw]
@@ -454,10 +477,15 @@ def _build_scene(
     ):
         raise _line_not_in_kp(require_line, participants_raw[0][0])
 
-    contracts, history_lines = load_history(db, exclude_object_id=head.object_id)
-    work_history, families = load_work_history(
-        db, estimate_of={contract.contract_id: contract.estimate_id for contract in contracts}
+    all_contracts, all_history_lines = load_history(db, exclude_object_id=head.object_id)
+    all_work_lines, families = load_work_history(
+        db, estimate_of={contract.contract_id: contract.estimate_id for contract in all_contracts}
     )
+    contracts = contracts_of_types(all_contracts, {head.work_type_id} if split_work_types else None)
+    own_ids = {contract.contract_id for contract in contracts}
+    other_contracts = [contract for contract in all_contracts if contract.contract_id not in own_ids]
+    history_lines = [line for line in all_history_lines if line.contract_id in own_ids]
+    work_history = [line for line in all_work_lines if line.contract_id in own_ids]
     target_month = round_target_month(db, head.round_id)
     plan: InflationPlan | None = None
     if inflation_series_id is not None:
@@ -499,6 +527,9 @@ def _build_scene(
         sent_files=_sent_files_counts(db, [raw[0] for raw in participants_raw]),
         not_analog=load_not_analog_marks(db, head.tender_id),
         unit_labels=typical_rates(db).unit_labels,
+        other_contracts=other_contracts,
+        other_history_lines=[line for line in all_history_lines if line.contract_id not in own_ids],
+        other_work_lines=[line for line in all_work_lines if line.contract_id not in own_ids],
     )
 
 
@@ -708,6 +739,34 @@ def _tender_view(head: _Head) -> dict:
     }
 
 
+def _work_type_view(work_type_id: int | None, title: str | None) -> dict | None:
+    """Вид работ в ответе: `{id, title}`; `None` — вид не указан."""
+    return None if work_type_id is None else {"id": work_type_id, "title": title}
+
+
+def _type_order(key: WorkTypeKey) -> tuple[int, int]:
+    """Порядок видов в ответе: по номеру, «вид не указан» последним."""
+    return (1, 0) if key is None else (0, key)
+
+
+def _work_types_fields(scene: _Scene) -> dict:
+    """Поля `tender_work_type` и `available_work_types` ответов сцены и панели (спека «Цены работ» §2.1):
+    вид тендера и виды истории, кроме своего, с числом договоров — для переключателя панели."""
+    head = scene.head
+    counts: dict[WorkTypeKey, int] = {}
+    titles: dict[WorkTypeKey, str | None] = {}
+    for contract in scene.other_contracts:
+        counts[contract.work_type_id] = counts.get(contract.work_type_id, 0) + 1
+        titles[contract.work_type_id] = contract.work_type_title
+    return {
+        "tender_work_type": _work_type_view(head.work_type_id, head.work_type_title),
+        "available_work_types": [
+            {"work_type": _work_type_view(key, titles[key]), "contracts": counts[key]}
+            for key in sorted(counts, key=_type_order)
+        ],
+    }
+
+
 def _round_view(head: _Head, target_month: YearMonth | None) -> dict:
     """Этап; `target_month` — та же цель, что у приведения по ИПЦ (спека экранов тендера §2.6), `ГГГГ-ММ`."""
     return {
@@ -825,6 +884,7 @@ def build_round_view(
         "articles": articles,
         "total": total_row,
         "vat_options": _vat_options_view(db, head.round_id, single_rate),
+        **_work_types_fields(scene),
     }
     if scene.plan is not None:
         result["inflation"] = _inflation_view(scene.plan)
@@ -1105,6 +1165,19 @@ def _contracts_count(ladder: WorkLadder | None) -> int:
     return 0 if ladder is None else len({analog.contract_id for analog in ladder.analogs})
 
 
+def _work_rung_view(ladder: WorkLadder | None) -> dict | None:
+    """Ступень работы в ответе (`work_rung`): номер, снятые параметры, ближайшие значения, класс и область."""
+    if ladder is None or ladder.rung_no is None:
+        return None
+    return {
+        "no": ladder.rung_no,
+        "released": list(ladder.released),
+        "nearest": nearest_view(ladder.nearest),
+        "other_class": ladder.other_class,
+        "zone_scope": ladder.zone_scope,
+    }
+
+
 def _line_view(
     row: KpLineRow,
     result: LineResult,
@@ -1176,17 +1249,7 @@ def _line_view(
             "unit_price": money_pair(result.kp_unit_net, rate, unit=True),
             "total": money_pair(result.kp_total_net, rate, unit=False),
         },
-        "work_rung": (
-            None
-            if ladder is None or ladder.rung_no is None
-            else {
-                "no": ladder.rung_no,
-                "released": list(ladder.released),
-                "nearest": nearest_view(ladder.nearest),
-                "other_class": ladder.other_class,
-                "zone_scope": ladder.zone_scope,
-            }
-        ),
+        "work_rung": _work_rung_view(ladder),
         "rung": (
             None
             if result.rung is None
@@ -1752,6 +1815,7 @@ def build_offer_view(
             for row in rows
         ],
         "vat_options": _vat_options_view(db, head.round_id, single_rate),
+        **_work_types_fields(scene),
     }
     if scene.plan is not None:
         result["inflation"] = _inflation_view(scene.plan)
@@ -2532,6 +2596,116 @@ def _rule_view(info: FamilyLadderInfo, ignored: frozenset[int] | None) -> dict:
     return {"catalog_ignored": list(_releasable_ids(info)), "preview": preview}
 
 
+@dataclass(frozen=True)
+class WorkTypeRef:
+    """Вид работ договоров: номер и название."""
+
+    id: int
+    title: str | None
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """Отказ приведения одного подключённого вида: код и текст, как у отказа всего ответа."""
+
+    code: str
+    message: str
+
+
+@dataclass(frozen=True)
+class OtherTypeLadder:
+    """Строка КП на истории подключённого вида (спека «Цены работ» §2.1): та же лестница, тот же порядок
+    ступеней, но по договорам одного вида и по его плану приведения. Общей медианы видов нет.
+
+    `rung` — ступень работы в форме `work_rung` строки (у системы и у строки без ступени — `None`);
+    `refused` — отказ плана вида: тогда цен нет."""
+
+    work_type: WorkTypeRef | None
+    rung: dict | None
+    contracts: int
+    analogs: int
+    range: RateRange | None
+    refused: Refusal | None
+
+
+#: Отказы плана приведения, которые отказывают одному подключённому виду, а не всему ответу.
+_TYPE_REFUSAL_CODES = frozenset({"amendment_date_missing", "missing_inflation_years"})
+
+
+def _other_type_ladders(
+    db: Session,
+    scene: _Scene,
+    participant: _Participant,
+    row: KpLineRow,
+    extra: Collection[WorkTypeKey],
+    *,
+    inflation_series_id: int | None,
+) -> list[OtherTypeLadder]:
+    """Лестница строки по каждому подключённому виду, у которого в истории есть договоры (свой вид и виды без
+    договоров пропускаются). План приведения — свой на вид, тот же ряд и месяц этапа; отказ плана отказывает
+    только этот вид. Строится на запрос панели, в кэш сцены не попадает."""
+    by_type: dict[WorkTypeKey, list[HistoryContract]] = {}
+    for contract in scene.other_contracts:
+        by_type.setdefault(contract.work_type_id, []).append(contract)
+    found: list[OtherTypeLadder] = []
+    for key in sorted((key for key in extra if key in by_type), key=_type_order):
+        contracts = by_type[key]
+        ids = {contract.contract_id for contract in contracts}
+        ref = None if key is None else WorkTypeRef(key, contracts[0].work_type_title)
+        plan: InflationPlan | None = None
+        if inflation_series_id is not None:
+            try:
+                plan = plan_history_inflation(
+                    db,
+                    [contract.estimate_id for contract in contracts],
+                    series_id=inflation_series_id,
+                    target_month=scene.target_month,
+                )
+            except DomainError as error:
+                if error.code not in _TYPE_REFUSAL_CODES:
+                    raise
+                found.append(OtherTypeLadder(ref, None, 0, 0, None, Refusal(error.code, error.detail)))
+                continue
+        factors = plan.factor_by_estimate if plan is not None else None
+        index = HistoryIndex(
+            contracts,
+            [line for line in scene.other_history_lines if line.contract_id in ids],
+            factor_by_estimate=factors,
+        )
+        work_history = WorkHistory(
+            [line for line in scene.other_work_lines if line.contract_id in ids],
+            scene.families,
+            index.contracts,
+            factors=factors,
+            zone_required=scene.work_history.zone_required,
+        )
+        typed = replace(scene, contracts=contracts, plan=plan, index=index, work_history=work_history)
+        result = _evaluate(typed, participant, only=row.line).lines[row.line.position_item_id]
+        ladder = result.ladder
+        found.append(
+            OtherTypeLadder(
+                work_type=ref,
+                rung=_work_rung_view(ladder),
+                contracts=_contracts_count(ladder) if ladder is not None else len(result.contracts),
+                analogs=len(ladder.analogs) if ladder is not None else 0,
+                range=result.range,
+                refused=None,
+            )
+        )
+    return found
+
+
+def _other_type_view(item: OtherTypeLadder, rate: Decimal | None) -> dict:
+    return {
+        "work_type": None if item.work_type is None else {"id": item.work_type.id, "title": item.work_type.title},
+        "rung": item.rung,
+        "contracts": item.contracts,
+        "analogs": item.analogs,
+        "range": _range_view(item.range, rate),
+        "refused": None if item.refused is None else {"code": item.refused.code, "message": item.refused.message},
+    }
+
+
 def build_line_view(
     db: Session,
     tender_id: int,
@@ -2544,6 +2718,7 @@ def build_line_view(
     inflation_series_id: int | None,
     ignore: str | None = None,
     single_rate: Decimal | None = None,
+    extra_work_types: Collection[WorkTypeKey] | None = None,
 ) -> dict:
     """Панель строки: строка на выбранной ступени (без `level`/`scope` — авто, и она
     равна строке разбора), строки её группы системы, договоры ступени и договоры
@@ -2556,6 +2731,10 @@ def build_line_view(
     `single_rate` — единая ставка показа (спека экранов тендера §2.2): деньги панели считаются в ней, кроме
     `file_ours`, `export_agreed` и справочных `export_*`, которые остаются в ставке КП. Ответ называет её в
     верхнем поле `single_rate`.
+
+    `extra_work_types` — подключённые виды договоров (спека «Цены работ» §2.1): для каждого вида с договорами в
+    истории в ответе `other_types` лежит та же лестница строки по договорам этого вида. Основной ответ от них
+    не зависит; в просмотре правила подбора `other_types` пуст.
 
     Raises:
         DomainError 404: тендера, этапа, оффера или строки этого КП нет (глава — не
@@ -2715,6 +2894,17 @@ def build_line_view(
         },
         "rule": None if info is None else _rule_view(info, ignored),
         "single_rate": None if single_rate is None else str(single_rate),
+        **_work_types_fields(scene),
+        "other_types": (
+            []
+            if in_preview or not extra_work_types
+            else [
+                _other_type_view(item, rate)
+                for item in _other_type_ladders(
+                    db, scene, participant, row, extra_work_types, inflation_series_id=inflation_series_id
+                )
+            ]
+        ),
     }
     # приведение по ИПЦ — тот же блок, что у страницы; без ряда ключа нет (номинал)
     if scene.plan is not None:

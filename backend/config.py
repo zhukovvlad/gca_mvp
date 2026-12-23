@@ -120,6 +120,10 @@ class Settings(BaseSettings):
     # Сколько сцен держать (вытесняется самая давно использованная).
     STAGE_SCENE_CACHE_SIZE: int = Field(8, ge=1)
 
+    # Пул раздела «Цены работ» (спека 2026-12-20-work-prices-design.md §3.2): False — пул
+    # собирается на каждый запрос (тесты, где кэш мешает).
+    WORK_PRICES_POOL_ENABLED: bool = True
+
     # Варианты работ (спека 2026-10-02-catalog-variants-design.md §2.3, §2.5):
     # профиль модели и тарифы по виду задания. Предложения семей остаются на
     # SEMANTIC_MODEL / SEMANTIC_MAX_TOKENS / SEMANTIC_PRICE_*. Рассуждение у

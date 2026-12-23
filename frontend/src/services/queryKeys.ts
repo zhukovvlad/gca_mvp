@@ -15,6 +15,8 @@ import type {
   SectionChainsParams,
   SuggestionsParams,
   WorkFamilyStatus,
+  WorkPriceCardParams,
+  WorkPricesListParams,
 } from "@/types/domain";
 
 /**
@@ -248,7 +250,9 @@ export const qk = {
       seriesId: number | null,
       /** Правило пользователя (спека А12 §5 п. 3): отсортированный список или `null` - правило каталога. */
       ignore: number[] | null = null,
-      singleRate: string | null = null
+      singleRate: string | null = null,
+      /** Подключённые виды договоров (`extra_work_types`): «3,none» в порядке запроса или `null` без них. */
+      extraWorkTypes: string | null = null
     ) =>
       [
         "tenders",
@@ -263,6 +267,7 @@ export const qk = {
         seriesId,
         ignore === null ? null : [...ignore].sort((a, b) => a - b),
         singleRate,
+        extraWorkTypes,
       ] as const,
     /** Поиск справочных строк строки КП: под префиксом панелей, решение по строке обновляет и его. */
     ourPriceReferenceSearch: (
@@ -273,7 +278,9 @@ export const qk = {
       query: string,
       units: string,
       seriesId: number | null,
-      singleRate: string | null = null
+      singleRate: string | null = null,
+      /** Подключённые виды договоров (`extra_work_types`): «3,none» или `null` без них. */
+      extraWorkTypes: string | null = null
     ) =>
       [
         "tenders",
@@ -288,6 +295,7 @@ export const qk = {
         units,
         seriesId,
         singleRate,
+        extraWorkTypes,
       ] as const,
     /** Префиксы по ряду ИПЦ: все ряды (и `null`) одного этапа, разбора, панелей. */
     ourPriceRoundAllSeries: (tenderId: number, roundId: number) =>
@@ -393,5 +401,21 @@ export const qk = {
     /** Очередь «Можно отпустить»: префикс и ключ страницы. */
     releasableAll: ["semantic-queue", "releasable"] as const,
     releasable: (page: number) => ["semantic-queue", "releasable", page] as const,
+  },
+
+  /** «Цены работ»: правка состава инвалидирует `all` — и список, и карточки сразу. */
+  workPrices: {
+    all: ["work-prices"] as const,
+    list: (params: WorkPricesListParams) => ["work-prices", "list", params] as const,
+    /** Всё, что карточка семьи держит в кэше: сама карточка, раскрытия и вкладка — один сброс при смене версии пула. */
+    familyAll: (familyId: number) => ["work-prices", "family", familyId] as const,
+    family: (familyId: number, params: WorkPriceCardParams) =>
+      ["work-prices", "family", familyId, "card", params] as const,
+    contexts: (familyId: number, variantId: number, params: WorkPriceCardParams) =>
+      ["work-prices", "family", familyId, "contexts", variantId, params] as const,
+    lines: (familyId: number, contextId: number, params: WorkPriceCardParams) =>
+      ["work-prices", "family", familyId, "lines", contextId, params] as const,
+    contracts: (familyId: number, params: WorkPriceCardParams) =>
+      ["work-prices", "family", familyId, "contracts", params] as const,
   },
 };

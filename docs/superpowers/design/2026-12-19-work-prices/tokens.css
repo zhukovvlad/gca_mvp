@@ -1,0 +1,167 @@
+/* Общие токены макетов редизайна «КП против нашей цены», 11.12.2026.
+   Основа — frontend/src/index.css; поверх — предложения записки
+   samples/redesign/«Предложение по изменению токенов дизайна.pdf»:
+   Inter для всего интерфейса, --text-tertiary контрастнее, семейство --delta-*,
+   заголовки разделов без засечек (засечки только у H1 через --font-display),
+   числа основным шрифтом с tabular-nums (класс .num), моноширинный только для кодов. */
+
+@font-face { font-family: "Inter Variable"; font-weight: 100 900; font-display: swap; src: url(fonts/Inter-400-cyrillic.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: "Inter Variable"; font-weight: 100 900; font-display: swap; src: url(fonts/Inter-400-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Inter Variable"; font-weight: 100 900; font-display: swap; src: url(fonts/Inter-400-latin-ext.woff2) format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Cormorant Garamond"; font-weight: 500; font-display: swap; src: url(fonts/CormorantGaramond-500-cyrillic.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: "Cormorant Garamond"; font-weight: 500; font-display: swap; src: url(fonts/CormorantGaramond-500-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F, U+20AC; }
+
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --bg-page:           #F4F2EC;
+  --bg-surface:        #FFFFFF;
+  --bg-surface-sunken: #F7F6F2;
+  --bg-surface-hover:  #FAFAF7;
+  --bg-section-header: #FAFAF7;
+  --text-primary:      #1F2128;
+  --text-secondary:    #5A5D66;
+  --text-tertiary:     #6E6B64;   /* было #8E8B82 */
+  --text-muted:        #B5B2A8;   /* только рамки и отключённое, не текст */
+  --border-subtle:     rgba(0, 0, 0, 0.08);
+  --border-default:    rgba(0, 0, 0, 0.14);
+  --border-strong:     rgba(0, 0, 0, 0.22);
+  --accent-primary:        #5F8568;
+  --accent-primary-hover:  #4F7256;
+  --accent-primary-soft:   #E8F0EA;
+  --accent-primary-border: #C9D9CD;
+  --accent-primary-text:   #3D5443;
+  --action-primary:        #2D3A30;
+  --action-primary-hover:  #1F2A23;
+  --action-primary-text:   #F7F6F2;
+  --warning:               #B5642E;
+  --warning-soft:          #FAF1E1;
+  --warning-border:        #E8C8A8;
+  --warning-text:          #6B3915;
+  --neutral-soft:          #EFEEE6;
+  --neutral-border:        #D8D4C8;
+  --neutral-text:          #5F5E5A;
+  --danger:                #C44545;
+  --danger-soft:           #F9E7E7;
+  --danger-border:         #E8C8C8;
+  --danger-text:           #7A2424;
+  --info:                  #4A7290;
+  --info-soft:             #E5EEF4;
+  --info-border:           #C5D7E2;
+  --info-text:             #2C4A60;
+  --source-classifier:      #5B21B6;
+  --source-classifier-soft: #EDE9FE;
+  --source-classifier-text: #4C1D95;
+  --mark-lowest:          #2563A8;
+  --mark-freshest:        #0E7C7B;
+  --mark-contractor:      #7A4FB5;
+  --mark-contractor-soft: #EEE6F8;
+  --mark-on:              #FFFFFF;
+  /* 13.12: свои тона вместо занятых — данные объекта (было бирюзовое «самая свежая»),
+     подозрение «та же цена, другая единица» (было фиолетовое подрядчика) */
+  --object-data:        #77680F;
+  --object-data-soft:   #F3F0DA;
+  --suspect-twin:       #A8327A;
+  --suspect-twin-soft:  #F8E4EF;
+  --catalog-wait:       #3C7BC0;   /* группа «Ждёт разбора»: --info для полосы слишком серый */
+  /* новое: знак разницы. warning/danger остаются для проблем с данными */
+  --delta-up:        #A8531F;
+  --delta-up-bar:    #D07A45;
+  --delta-up-soft:   #FBEEE4;
+  --delta-down:      #2F6590;
+  --delta-down-bar:  #5A8AB5;
+  --delta-down-soft: #E4EEF6;
+  --track:           #EFEEE6;
+  --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.08);
+  --shadow-modal:   0 12px 32px rgba(0, 0, 0, 0.16);
+  --shadow-focus:   0 0 0 3px rgba(95, 133, 104, 0.25);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-page:           #1A1D24;
+  --bg-surface:        #232730;
+  --bg-surface-sunken: #1F232B;
+  --bg-surface-hover:  #262B35;
+  --bg-section-header: #1C1F26;
+  --text-primary:      #EDEAE0;
+  --text-secondary:    #B5B2A8;
+  --text-tertiary:     #9C998F;   /* было #8E8B82 */
+  --text-muted:        #6E6B65;
+  --border-subtle:     #2D323D;
+  --border-default:    #3A4148;
+  --border-strong:     #4A525C;
+  --accent-primary:        #8FAB91;
+  --accent-primary-hover:  #A0BCA2;
+  --accent-primary-soft:   #2A352D;
+  --accent-primary-border: #3A4A3D;
+  --accent-primary-text:   #B8C4BB;
+  --action-primary:        #B8C4BB;
+  --action-primary-hover:  #C9D4CC;
+  --action-primary-text:   #1A1D24;
+  --warning:               #D49A6E;
+  --warning-soft:          #353027;
+  --warning-border:        #4A3D2E;
+  --warning-text:          #D49A6E;
+  --neutral-soft:          #2A2D33;
+  --neutral-border:        #353944;
+  --neutral-text:          #B5B2A8;
+  --danger:                #E07878;
+  --danger-soft:           #3A2929;
+  --danger-border:         #4A3434;
+  --danger-text:           #E8A0A0;
+  --info:                  #7AA0BE;
+  --info-soft:             #2A323D;
+  --info-border:           #3A4854;
+  --info-text:             #A5C0D6;
+  --source-classifier:      #A78BFA;
+  --source-classifier-soft: #2E2A45;
+  --source-classifier-text: #C4B5FD;
+  --mark-lowest:          #6DA7EC;
+  --mark-freshest:        #4FC3C1;
+  --mark-contractor:      #A585E6;   /* 13.12: теплее, было #9085E9 — сливался с синим */
+  --mark-contractor-soft: #33293F;   /* было #2E2A45 */
+  --mark-on:              #1A1D24;
+  --object-data:        #C9B85A;
+  --object-data-soft:   #33321F;
+  --suspect-twin:       #DA6FA8;
+  --suspect-twin-soft:  #3A2734;
+  --catalog-wait:       #3E9AD6;
+  --delta-up:        #E8A070;
+  --delta-up-bar:    #D08A5A;
+  --delta-up-soft:   #3A2F26;
+  --delta-down:      #7FB0D8;
+  --delta-down-bar:  #6E9CC4;
+  --delta-down-soft: #26313C;
+  --track:           #2A2D33;
+  --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-modal:   0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+:root {
+  --font-sans:    "Inter Variable", "Inter", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Cormorant Garamond", Georgia, serif;   /* только H1 страницы */
+  --font-mono:    Consolas, Menlo, monospace;              /* только коды и номера пунктов */
+  --radius-sm: 4px; --radius-md: 8px; --radius-lg: 12px; --radius-xl: 16px;
+  /* шкала текста приложения: 11 / 12 / 13 / 14 / 15 / 18 / 22 / 26 / 28 */
+}
+
+*, ::before, ::after { box-sizing: border-box; border-color: var(--border-subtle); }
+html { -webkit-font-smoothing: antialiased; }
+body {
+  margin: 0;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.6;
+}
+button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+:focus-visible { outline: none; box-shadow: var(--shadow-focus); border-radius: var(--radius-sm); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* деньги, объёмы, проценты */
+.num { font-family: var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.code { font-family: var(--font-mono); font-size: 0.92em; }
+.up   { color: var(--delta-up); }
+.down { color: var(--delta-down); }
+.flat { color: var(--text-tertiary); }

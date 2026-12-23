@@ -15,23 +15,27 @@
 
 from __future__ import annotations
 
-import statistics
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
+from decimal import Decimal
 from fractions import Fraction
 from typing import Literal
 
 from money.price import is_price
 from money.vat import gross_to_net
-from parser.summary_block import ARITHMETIC_PRECISION
-from services.analog_ladder import MIN_NOMINAL, WorkHistoryLine
+from services.analog_ladder import WorkHistoryLine
+from services.price_votes import (
+    MAX_SPREAD,  # noqa: F401 — ре-экспорт: имя живёт здесь для прежних импортёров
+    MIN_CONTRACTS,  # noqa: F401
+    ContractPrice,
+    _dec,
+    contract_votes,
+)
+from services.price_votes import candidate_net as _candidate_net
+from services.price_votes import quartiles as _quartiles_exact
+from services.work_types_filter import WorkTypeKey
 
-#: Договоров в группе не меньше этого — обычная цена есть.
-MIN_CONTRACTS = 3
-#: Однородная группа: Q3 / Q1 цен договоров не больше этого.
-MAX_SPREAD = Decimal(2)
 #: Выброс: цена строки в столько раз и более выше или ниже обычной.
 OUTLIER_RATIO = Decimal(10)
 #: Двойник годен, если его цена дальше обычной во столько раз и более.
@@ -39,10 +43,7 @@ TWIN_FOLD = Decimal(2)
 #: Соседи — на 1..TWIN_WINDOW мест раньше или позже.
 TWIN_WINDOW = 3
 
-#: Перевод точных рациональных в `Decimal` — явный контекст, не глобальный.
-_CONTEXT = Context(prec=ARITHMETIC_PRECISION, traps=[Overflow, DivisionByZero, InvalidOperation])
-
-GroupKey = tuple[int, int]  # (family_id, unit_id)
+GroupKey = tuple[int, int, WorkTypeKey]  # (family_id, unit_id, work_type_id); без вида — `None`
 
 
 @dataclass(frozen=True)
@@ -88,18 +89,10 @@ class NeighborRow:
 
 
 @dataclass(frozen=True)
-class ContractPrice:
-    contract_id: int
-    lines: int
-    price: Decimal
-    low: Decimal
-    high: Decimal
-
-
-@dataclass(frozen=True)
 class GroupStats:
     family_id: int
     unit_id: int
+    work_type_id: WorkTypeKey
     usual: Decimal | None
     homogeneous: bool
     contracts: tuple[ContractPrice, ...]
@@ -118,17 +111,6 @@ def basis_of(fact: Fact) -> Basis:
     return fact.basis
 
 
-def _dec(value: Fraction) -> Decimal:
-    """Точное рациональное -> `Decimal` под явным контекстом (не наследует глобальный)."""
-    with localcontext(_CONTEXT):
-        return Decimal(value.numerator) / Decimal(value.denominator)
-
-
-def _quartiles_exact(values: Sequence[Fraction]) -> tuple[Fraction, Fraction]:
-    q = statistics.quantiles(values, n=4, method="inclusive")
-    return q[0], q[2]
-
-
 def quartiles(values: Sequence[Decimal]) -> tuple[Decimal, Decimal]:
     """Q1 и Q3 методом «включительно»; считаются точно, в `Decimal` переводится результат."""
     q1, q3 = _quartiles_exact([Fraction(v) for v in values])
@@ -140,52 +122,19 @@ def _fold(net: Fraction, usual: Fraction) -> Fraction:
     return net / usual if net >= usual else usual / net
 
 
-def _candidate_net(line: WorkHistoryLine) -> Fraction | None:
-    """Точное нетто кандидата; `None` — строка не кандидат."""
-    if line.lump or line.vat_base is None or line.unit_id is None:
-        return None
-    if line.unit_price is None or not is_price(line.unit_price):
-        return None
-    net = Fraction(line.unit_price) * 100 / (100 + Fraction(line.vat_base))
-    return net if net >= Fraction(MIN_NOMINAL) else None
-
-
 def _group_stats(
     key: GroupKey, members: Sequence[WorkHistoryLine], exact: Mapping[int, Fraction]
 ) -> tuple[GroupStats, Fraction | None]:
-    by_contract: dict[int, list[Fraction]] = defaultdict(list)
-    for line in members:
-        if not line.price_error:
-            by_contract[line.contract_id].append(exact[line.position_item_id])
-    priced = sorted(
-        ((cid, prices, statistics.median(prices)) for cid, prices in by_contract.items()),
-        key=lambda t: (t[2], t[0]),
-    )
-    contracts = tuple(
-        ContractPrice(
-            contract_id=cid,
-            lines=len(prices),
-            price=_dec(price),
-            low=_dec(min(prices)),
-            high=_dec(max(prices)),
-        )
-        for cid, prices, price in priced
-    )
-    usual: Fraction | None = None
-    homogeneous = False
-    if len(priced) >= MIN_CONTRACTS:
-        prices_only = [t[2] for t in priced]
-        usual = statistics.median(prices_only)
-        q1, q3 = _quartiles_exact(prices_only)
-        homogeneous = q1 > 0 and q3 <= Fraction(MAX_SPREAD) * q1
+    votes = contract_votes((line.contract_id, exact[line.position_item_id]) for line in members if not line.price_error)
     stats = GroupStats(
         family_id=key[0],
         unit_id=key[1],
-        usual=None if usual is None else _dec(usual),
-        homogeneous=homogeneous,
-        contracts=contracts,
+        work_type_id=key[2],
+        usual=None if votes.usual is None else _dec(votes.usual),
+        homogeneous=votes.homogeneous,
+        contracts=votes.contracts,
     )
-    return stats, usual
+    return stats, votes.usual
 
 
 def _outlier_fact(
@@ -236,7 +185,16 @@ def _twin_suspects(
     return eligible
 
 
-def build_suspicion_index(lines: Sequence[WorkHistoryLine], neighbors: Sequence[NeighborRow]) -> SuspicionIndex:
+def build_suspicion_index(
+    lines: Sequence[WorkHistoryLine],
+    neighbors: Sequence[NeighborRow],
+    *,
+    work_type_of: Mapping[int, WorkTypeKey] | None = None,
+) -> SuspicionIndex:
+    """`work_type_of` — вид договора по `contract_id`: строка сравнивается только с договорами своего вида
+    (ключ группы `(семья, единица, вид)`). Без карты (или без договора в ней) вид — `None`: все договоры в
+    одной группе, как до разделения по видам."""
+    work_type_of = work_type_of or {}
     exact: dict[int, Fraction] = {}
     net: dict[int, Decimal] = {}
     candidates: dict[int, WorkHistoryLine] = {}
@@ -246,7 +204,7 @@ def build_suspicion_index(lines: Sequence[WorkHistoryLine], neighbors: Sequence[
         n = _candidate_net(line)
         if n is None or line.unit_id is None or line.unit_price is None or line.vat_base is None:
             continue
-        key = (line.family_id, line.unit_id)
+        key = (line.family_id, line.unit_id, work_type_of.get(line.contract_id))
         candidates[line.position_item_id] = line
         exact[line.position_item_id] = n
         net[line.position_item_id] = gross_to_net(line.unit_price, line.vat_base)

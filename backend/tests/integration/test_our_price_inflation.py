@@ -18,6 +18,9 @@ from crud import comparison as cmp
 from crud.common import DomainError
 from crud.our_price_inflation import (
     CODE_TARGET_MISSING,
+    EstimateDating,
+    SeriesData,
+    build_inflation_plan,
     plan_history_inflation,
     round_target_month,
 )
@@ -451,3 +454,105 @@ def test_query_count_is_two_for_two_and_for_twenty_estimates(db_session, factori
     assert len(plan.factor_by_estimate) == 20
     assert few["total"] == 2
     assert many["total"] == 2
+
+
+# ---------------------------------------------------------------------------
+#  Чистая часть: build_inflation_plan
+# ---------------------------------------------------------------------------
+
+
+def _series_data(years=None, *, forecast=()) -> SeriesData:
+    """Ряд из литералов: чистой части база не нужна."""
+    stamp = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+    rows = {
+        year: type(
+            "Row",
+            (),
+            {
+                "coefficient": Decimal(value),
+                "source": "бюллетень 01.2026",
+                "is_forecast": year in forecast,
+                "year_updated_at": stamp,
+            },
+        )()
+        for year, value in (FULL_YEARS if years is None else years).items()
+    }
+    return SeriesData(name=SERIES_NAME, note=None, updated_at=stamp, years=rows)
+
+
+def _dating(estimate_id, *, signed=None, prepared=None, amendment_no=None, number="Д-1") -> EstimateDating:
+    return EstimateDating(estimate_id, amendment_no, prepared, signed, number)
+
+
+class TestBuildInflationPlan:
+    def test_same_plan_as_the_reading_function(self, db_session, factories):
+        series_id = _series(db_session)
+        _c1, early = _estimate(db_session, factories, signed=dt.date(2024, 5, 28), number="Д-1")
+        _c2, late = _estimate(db_session, factories, signed=dt.date(2025, 2, 10), number="Д-2")
+        read = plan_history_inflation(db_session, [early.id, late.id], series_id=series_id, target_month=TARGET)
+
+        built = build_inflation_plan(
+            _series_data(),
+            [
+                _dating(early.id, signed=dt.date(2024, 5, 28), number="Д-1"),
+                _dating(late.id, signed=dt.date(2025, 2, 10), number="Д-2"),
+            ],
+            series_id=series_id,
+            target_month=TARGET,
+        )
+
+        assert built.factor_by_estimate == {early.id: FACTOR_MAY_2024, late.id: FACTOR_FEB_2025}
+        assert built.factor_by_estimate == read.factor_by_estimate
+        assert built.period_by_estimate == read.period_by_estimate
+        assert built.target_month == read.target_month == "2026-08"
+        assert [y["year"] for y in built.used_years] == [y["year"] for y in read.used_years]
+
+    def test_forecast_flag_follows_used_years_only(self):
+        plan = build_inflation_plan(
+            _series_data(forecast=(2026,)),
+            [_dating(1, signed=dt.date(2025, 2, 10))],
+            series_id=1,
+            target_month=TARGET,
+        )
+        assert plan.has_forecast is True
+
+    def test_missing_target_refuses_with_code_and_text(self):
+        exc = _refusal(lambda: build_inflation_plan(_series_data(), [], series_id=1, target_month=None))
+        assert (exc.status_code, exc.code, exc.context) == (422, CODE_TARGET_MISSING, {})
+        assert exc.detail == TARGET_MISSING_TEXT
+
+    def test_missing_target_outranks_undated_amendment_as_in_the_reading_function(self):
+        # `plan_history_inflation` отказывает «нет цели» до чтения смет; чистая часть — тот же порядок.
+        exc = _refusal(
+            lambda: build_inflation_plan(_series_data(), [_dating(7, amendment_no=1)], series_id=1, target_month=None)
+        )
+        assert exc.code == CODE_TARGET_MISSING
+
+    def test_undated_amendment_refuses_listing_estimate_ids(self):
+        exc = _refusal(
+            lambda: build_inflation_plan(
+                _series_data(),
+                [_dating(8, amendment_no=1, signed=dt.date(2024, 1, 1)), _dating(7, amendment_no=2)],
+                series_id=1,
+                target_month=TARGET,
+            )
+        )
+        assert (exc.status_code, exc.code) == (422, "amendment_date_missing")
+        assert exc.context == {"estimate_ids": [7, 8]}
+
+    def test_gap_in_the_series_refuses_with_sorted_years(self):
+        exc = _refusal(
+            lambda: build_inflation_plan(
+                _series_data({2025: "1.083"}),
+                [_dating(1, signed=dt.date(2024, 5, 28))],
+                series_id=1,
+                target_month=TARGET,
+            )
+        )
+        assert (exc.status_code, exc.code) == (422, "missing_inflation_years")
+        assert exc.context == {"missing_years": [2024, 2026]}
+
+    def test_empty_dating_gives_an_empty_plan(self):
+        plan = build_inflation_plan(_series_data(), [], series_id=1, target_month=TARGET)
+        assert plan.factor_by_estimate == {}
+        assert plan.used_years == []

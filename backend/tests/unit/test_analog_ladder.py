@@ -886,9 +886,15 @@ def test_our_price_reexports_the_moved_names() -> None:
     assert our_price.MISMATCH_LOW is basis.MISMATCH_LOW
 
 
-def test_history_contract_period_is_last_and_optional() -> None:
-    last = dataclasses.fields(HistoryContract)[-1]
-    assert (last.name, last.default) == ("period", None)
+def test_history_contract_period_opens_the_optional_tail() -> None:
+    # Позиционные конструкторы из десяти полей остаются в силе: `period` и всё,
+    # что добавлено после него (объект и вид договора, «Цены работ»), — с умолчанием.
+    fields = dataclasses.fields(HistoryContract)
+    names = [field.name for field in fields]
+    tail = fields[names.index("period") :]
+    assert [field.name for field in tail][0] == "period"
+    assert all(field.default is None for field in tail)
+    assert all(field.default is dataclasses.MISSING for field in fields[: names.index("period")])
 
 
 def test_median_and_outside_values() -> None:

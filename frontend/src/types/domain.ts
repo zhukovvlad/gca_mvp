@@ -2460,6 +2460,32 @@ export interface FamilyChangeResult {
   context_id: number;
   family_id: number | null;
   superseded_suggestion_id: number | null;
+  /** Время постановки ожидания, строка ISO как в ответе (`outcome = pending`), иначе `null`. */
+  pending_at: string | null;
+}
+
+/** Тело `POST /semantic/contexts/:id/new-family`: перенос в новую семью (единица — единица контекста). */
+export interface NewFamilyMoveInput {
+  title: string;
+  definition: string;
+  family_category_id: number;
+}
+
+export interface NewFamilyMoveResult {
+  family_id: number;
+  outcome: FamilyChangeKind;
+  pending_at: string | null;
+}
+
+/** Отпечаток ожидания для отмены: семья-цель и время постановки как в ответе переноса. */
+export interface PendingFingerprint {
+  expected_family_id: number;
+  expected_at: string;
+}
+
+/** Тело `409 pending_changed`: текущее ожидание контекста; `null` — ожидания уже нет. */
+export interface PendingChangedContext {
+  pending: { family_id: number; at: string } | null;
 }
 
 /** Допустимые значения глобальной пометки строки каталога (`POST /positions/:id/kind`). */
@@ -4323,6 +4349,17 @@ export interface FamilyLinkBody {
 /** Строка выдачи поиска: форма строки блока и вид пересчёта (спека §2.12). */
 export interface ReferenceSearchRow extends RefRow {
   conversion_kind: "none" | "link" | "manual_needed";
+  /** Вид работ договора строки; `null` — без вида. */
+  work_type: WorkTypeRef | null;
+}
+
+/** Группа выдачи по подключённому виду; при `refused` строк нет. */
+export interface ReferenceSearchTypeGroup {
+  work_type: WorkTypeRef | null;
+  refused: { code: string; message: string } | null;
+  rows: ReferenceSearchRow[];
+  total_lines: number;
+  truncated: boolean;
 }
 
 export interface ReferenceSearchResult {
@@ -4331,6 +4368,8 @@ export interface ReferenceSearchResult {
   truncated: boolean;
   /** Единая ставка запроса, как пришла; `null` без параметра. */
   single_rate: Decimal | null;
+  /** Группы подключённых видов (`extra_work_types`); без параметра пусто. */
+  other_types: ReferenceSearchTypeGroup[];
 }
 
 export type ReferenceUnits = "all" | "kp";
@@ -4379,6 +4418,23 @@ export interface AgreedValue extends MoneyPair {
   set_at: string;
 }
 
+/** Вид истории, кроме вида тендера, с числом договоров — для переключателя «Другие виды договоров». `work_type: null` — договоры без вида. */
+export interface AvailableWorkType {
+  work_type: WorkTypeRef | null;
+  contracts: number;
+}
+
+/** Строка КП на истории подключённого вида (спека «Цены работ» §2.1); при `refused` цен нет. */
+export interface OtherTypeLadder {
+  work_type: WorkTypeRef | null;
+  /** Ступень работы, как `line.work_rung`; `null` — ступени нет (система, нет аналогов, отказ). */
+  rung: WorkRung | null;
+  contracts: number;
+  analogs: number;
+  range: { min: MoneyPair; max: MoneyPair; median: MoneyPair } | null;
+  refused: { code: string; message: string } | null;
+}
+
 /** Ответ экрана этапа (`GET .../rounds/:id/our-price`). */
 export interface OurPriceRound {
   tender: OurPriceTender;
@@ -4390,6 +4446,9 @@ export interface OurPriceRound {
   participants: OurPriceParticipant[];
   articles: OurPriceRoundArticle[];
   total: OurPriceRoundArticle;
+  /** Вид тендера; `null` — не указан. Сравнение идёт по договорам этого вида. */
+  tender_work_type: WorkTypeRef | null;
+  available_work_types: AvailableWorkType[];
 }
 
 /** Ответ разбора участника (`GET .../our-price/offers/:id`). */
@@ -4408,6 +4467,8 @@ export interface OurPriceOffer {
   categories: OurPriceCategory[];
   node_totals: OurPriceNodeTotalsMap;
   lines: OurPriceLine[];
+  tender_work_type: WorkTypeRef | null;
+  available_work_types: AvailableWorkType[];
 }
 
 export interface OurPriceRungContract {
@@ -4462,6 +4523,10 @@ export interface OurPriceLineView {
   rule: LineRule | null;
   /** Единая ставка запроса, как пришла (эхо: `"20"`); `null` без параметра. */
   single_rate: Decimal | null;
+  tender_work_type: WorkTypeRef | null;
+  available_work_types: AvailableWorkType[];
+  /** По элементу на подключённый вид с договорами (`extra_work_types`); без параметра пусто. */
+  other_types: OtherTypeLadder[];
 }
 
 // ---------------------------------------------------------------------------
@@ -4881,6 +4946,18 @@ export interface GroupPricesView {
   unit: string | null;
   usual: Decimal;
   contracts: GroupPriceContract[];
+  /** Группы той же семьи и единицы других видов работ: только для сравнения, подозрений не ставят. */
+  other_types: OtherTypeGroup[];
+}
+
+/** Группа другого вида работ рядом с группой строки («Показать другие виды»). */
+export interface OtherTypeGroup {
+  /** `null` — договоры без вида. */
+  work_type: { id: number; title: string | null } | null;
+  /** `null` — договоров меньше трёх, обычной цены нет. */
+  usual: Decimal | null;
+  homogeneous: boolean;
+  contracts: GroupPriceContract[];
 }
 
 /** Почему у отмеченной строки нет нетто (спека, раздел 4 п. 2, таблица `price_note`). */
@@ -5144,3 +5221,319 @@ export interface ReturnTo {
   offer_id: number;
   kp_line_id: number;
 }
+
+// ---------------------------------------------------------------------------
+//  «Цены работ» (спека work-prices §6; формы — по backend/routers/work_prices.py)
+// ---------------------------------------------------------------------------
+
+/** Вид договора в ответах «Цен работ»: номер вида или `"none"` («вид не указан»). */
+export type WorkPriceTypeKey = number | "none";
+
+/** Месяц `YYYY-MM`. */
+export type WorkPriceMonth = string;
+
+/** Показ цен и приведение, которыми посчитан ответ (шапка каждого ответа раздела). */
+export interface WorkPricesEnvelope {
+  /** Метка версии пула данных; карточка по ней узнаёт, что данные сменились. */
+  pool_version: string;
+  /** Подписи цен целиком с сервера; `inflation` — `null`, когда приведения нет. */
+  caption: { vat: string; inflation: string | null };
+  /** План приведения (как у «Против нашей цены») или `null`. */
+  inflation: {
+    series_id: number;
+    series_name: string;
+    series_note: string | null;
+    series_updated_at: string | null;
+    target_month: string;
+    has_forecast: boolean;
+    used_years: { year: number; is_forecast: boolean }[];
+    sentence: string;
+  } | null;
+  /** Месяц приведения ответа (`YYYY-MM`); `null` — без приведения. */
+  target_month: WorkPriceMonth | null;
+  /** Единая ставка ответа: заданная или выбранная сервером (самая частая у договоров выборки). */
+  single_rate: Decimal | null;
+  /** Ставки договоров выборки, из которых выбирается единая. */
+  rate_options: Decimal[];
+}
+
+export interface WorkPriceDominant {
+  contractor_id: number;
+  contractor_title: string;
+  contracts: number;
+}
+
+export interface WorkPriceContractPrice {
+  contract_id: number;
+  lines: number;
+  price: Decimal;
+  low: Decimal;
+  high: Decimal;
+  /** Ступень выброса: 0 — нет, 1 — в 2–3 раза от обычной цены вида, 2 — в 3 раза и больше. */
+  outlier: 0 | 1 | 2;
+  /** Выше ли обычной цены вида (по нетто); `null` при ступени 0. */
+  outlier_above: boolean | null;
+}
+
+/** Блок одного вида договора. `usual`/`q1`/`q3` — `null` при договорах меньше трёх. */
+export interface WorkPriceTypeStats {
+  work_type_id: WorkPriceTypeKey;
+  title: string;
+  contracts: number;
+  lines: number;
+  objects: number;
+  contractors: number;
+  usual: Decimal | null;
+  q1: Decimal | null;
+  q3: Decimal | null;
+  homogeneous: boolean;
+  low: Decimal;
+  high: Decimal;
+  dominant: WorkPriceDominant | null;
+  contract_prices: WorkPriceContractPrice[];
+  /** Вилка цен договоров (медианы договоров); `null`, пока обычной цены нет. */
+  contract_low: Decimal | null;
+  contract_high: Decimal | null;
+}
+
+export interface WorkPriceFamilyRow {
+  family_id: number;
+  title: string;
+  category_id: number | null;
+  unit_id: number | null;
+  types: WorkPriceTypeStats[];
+  contracts: number;
+  lines: number;
+  period: { from: WorkPriceMonth | null; to: WorkPriceMonth | null };
+  /** По видам с обычной ценой: отношения цен договоров к ней (нетто после приведения). */
+  dots: {
+    work_type_id: WorkPriceTypeKey;
+    ratios: Decimal[];
+    /** Ступень выброса каждой точки (0, 1, 2) и «выше ли обычной цены» — с сервера, по точному нетто. */
+    outliers: (0 | 1 | 2)[];
+    outliers_above: (boolean | null)[];
+  }[];
+  /** Наибольший `q3 / q1` среди видов с обычной ценой; `null` — обычной цены нет. */
+  spread: Decimal | null;
+  /** Только при поиске: `line` — совпала строка сметы, `family` — название семьи. */
+  match: { kind: "line" | "family"; title: string } | null;
+}
+
+export interface WorkPricesSummary {
+  families_total: number;
+  families_with_usual: number;
+  lines_total: number;
+  lines_under_usual: number;
+  contracts_by_type: { work_type_id: WorkPriceTypeKey; title: string; contracts: number }[];
+  dominant: WorkPriceDominant | null;
+}
+
+export interface WorkPricesUnitOption {
+  /** Номер единицы строкой, символ основной единицы без записи в справочнике или `other`. */
+  key: string;
+  /** Номер единицы для запроса; `null` у `other` и у основной единицы без записи в справочнике. */
+  unit_id: number | null;
+  title: string;
+  families: number;
+}
+
+export interface WorkPricesCategoryOption {
+  category_id: number | null;
+  title: string;
+  families: number;
+}
+
+export interface WorkPricesListResponse extends WorkPricesEnvelope {
+  summary: WorkPricesSummary;
+  units: WorkPricesUnitOption[];
+  categories: WorkPricesCategoryOption[];
+  families: WorkPriceFamilyRow[];
+}
+
+/** Параметры запроса списка семей. Единица — номер единицы или `other`, не символ. */
+export interface WorkPricesListParams {
+  q?: string;
+  category_id?: number;
+  unit_id?: string;
+  work_types?: string;
+  sort?: "title" | "contracts" | "lines" | "usual" | "spread" | "period";
+  dir?: "asc" | "desc";
+  vat_mode?: ComparisonVatMode;
+  single_rate?: string;
+  inflation_series_id?: number;
+  target_month?: string;
+}
+
+// ---------------------------------------------------------------------------
+//  «Цены работ»: карточка семьи и её части (спека work-prices §6; формы — по routers/work_prices.py)
+// ---------------------------------------------------------------------------
+
+/** Договор в ответах карточки: карта `contract_refs` и вложенный `contract` раскрытий, строк и вкладки. */
+export interface WorkPriceContractRef {
+  id: number;
+  number: string | null;
+  object_id: number | null;
+  object_title: string | null;
+  contractor_id: number | null;
+  contractor_title: string | null;
+  month: WorkPriceMonth | null;
+  work_type_id: WorkPriceTypeKey;
+  work_type_title: string;
+}
+
+/** Вариант фильтра с числом договоров (виды) или строк (зоны, классы); счёт — без самого фильтра. */
+export interface WorkPriceFilterOption<K = string | number | null> {
+  key: K;
+  title: string;
+  count: number;
+}
+
+/** Значение фасета: `key` — номер значения строкой, `none` («не уточнено») или `conflict`. */
+export interface WorkPriceFacetValue {
+  key: string;
+  value_id: number | null;
+  text: string | null;
+  lines: number;
+}
+
+export interface WorkPriceFacet {
+  parameter_id: number;
+  /** Название параметра; единица — после запятой («Толщина, мм»). */
+  name: string;
+  values: WorkPriceFacetValue[];
+}
+
+export interface WorkPriceCardFilters {
+  work_types: WorkPriceFilterOption<WorkPriceTypeKey>[];
+  zones: WorkPriceFilterOption<string>[];
+  rate_classes: WorkPriceFilterOption<number>[];
+  period: { from: WorkPriceMonth | null; to: WorkPriceMonth | null };
+  facets: WorkPriceFacet[];
+}
+
+export interface WorkPriceCloudPoint {
+  context_id: number;
+  contract_id: number;
+  variant_id: number;
+  work_type_id: WorkPriceTypeKey;
+  price: Decimal;
+  lines: number;
+  /** Нетто пары к обычной цене её вида; `null` — обычной цены у вида нет. */
+  ratio: Decimal | null;
+  /** Ступень выброса (0, 1, 2) и «выше ли обычной цены» — с сервера, по точному нетто, как у варианта и списка. */
+  outlier: 0 | 1 | 2;
+  outlier_above: boolean | null;
+  /** Строка точки проходит фильтр состава (фасеты); `false` — точка гаснет, но остаётся на шкале. */
+  in_filter: boolean;
+}
+
+export interface WorkPriceVariantValue {
+  parameter_id: number;
+  name: string;
+  value_id: number | null;
+  text: string | null;
+}
+
+export interface WorkPriceVariant {
+  variant_id: number;
+  label: string;
+  values: WorkPriceVariantValue[];
+  contracts: number;
+  lines: number;
+  types: WorkPriceTypeStats[];
+  single_contract: boolean;
+  unspecified: boolean;
+}
+
+export interface WorkPriceFamilyHead {
+  id: number;
+  title: string;
+  unit_id: number | null;
+  /** Символ единицы. */
+  unit: string | null;
+  category_id: number | null;
+  category: string | null;
+  can_edit: boolean;
+}
+
+export interface WorkPriceExcluded {
+  total: number;
+  /** Причина → число строк; причины — коды §5 спеки. */
+  by_reason: Record<string, number>;
+}
+
+export interface WorkPriceFamilyResponse extends WorkPricesEnvelope {
+  family: WorkPriceFamilyHead;
+  filters: WorkPriceCardFilters;
+  types: WorkPriceTypeStats[];
+  cloud: WorkPriceCloudPoint[];
+  variants: WorkPriceVariant[];
+  excluded: WorkPriceExcluded;
+  /** Сервер оставил поиск `q` в выборке (спека §4.6): семья, найденная лишь названием, открывается без него. */
+  query_applied: boolean;
+  /** Карта «id договора строкой → договор». */
+  contract_refs: Record<string, WorkPriceContractRef>;
+}
+
+export interface WorkPriceContextContract {
+  contract_id: number;
+  contract: WorkPriceContractRef;
+  price: Decimal;
+  lines: number;
+  ratio: Decimal | null;
+}
+
+export interface WorkPriceContext {
+  context_id: number;
+  title: string;
+  section: string | null;
+  zone: SectionZone | null;
+  contracts: WorkPriceContextContract[];
+}
+
+export interface WorkPriceContextsResponse extends WorkPricesEnvelope {
+  contexts: WorkPriceContext[];
+}
+
+export interface WorkPriceLine {
+  position_item_id: number;
+  title: string;
+  contract: WorkPriceContractRef;
+  section: string | null;
+  quantity: Decimal;
+  unit: string | null;
+  price: Decimal;
+  ratio: Decimal | null;
+}
+
+export interface WorkPriceLinesResponse extends WorkPricesEnvelope {
+  lines: WorkPriceLine[];
+}
+
+export interface WorkPriceContractDeviation {
+  contract_id: number;
+  contract: WorkPriceContractRef;
+  work_type_id: WorkPriceTypeKey;
+  /** Медиана отношений минус 1; `null` — общих вариантов с договорами того же вида нет. */
+  deviation: Decimal | null;
+  shared: number;
+}
+
+export interface WorkPriceContractsResponse extends WorkPricesEnvelope {
+  contracts: WorkPriceContractDeviation[];
+  early: WorkPriceContractDeviation[];
+}
+
+/** Выбор карточки и её частей (спека §4.3); показ цен — отдельные ключи конверта запроса. */
+export interface WorkPriceSelectionParams {
+  work_types?: string;
+  zone?: string;
+  rate_class_id?: number;
+  period_from?: string;
+  period_to?: string;
+  values?: string;
+  q?: string;
+}
+
+export type WorkPriceCardParams = WorkPriceSelectionParams &
+  Pick<WorkPricesListParams, "vat_mode" | "single_rate" | "inflation_series_id" | "target_month">;

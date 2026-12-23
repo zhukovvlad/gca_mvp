@@ -24,7 +24,7 @@ from services.stage_cache import (
     mark_decision_write,
     stage_scene_cache,
 )
-from services.status_cache import typical_rates_cache
+from services.status_cache import suspicion_cache, typical_rates_cache
 
 
 @pytest.fixture
@@ -483,3 +483,93 @@ class TestChapterStepsReadMark:
 
         assert committing_db.scalar(sa.select(sa.func.count()).select_from(KpSentFile)) == 1
         assert not watch.scene_reset
+
+
+class TestSuspicionCacheReset:
+    """Вид договора — часть ключа группы подозрений (спека «Цены работ» §2.2): коммит, записавший
+    `contracts` или `tenders`, сбрасывает `suspicion_cache`; решения по строкам индекс не трогают.
+    Счётчик — вызовы загрузчика `_build_bundle`: каждый следующий вызов `suspicion_index` после сброса
+    строит индекс заново."""
+
+    @pytest.fixture
+    def loader(self, committing_db, world, monkeypatch):
+        import crud.suspicious_lines as crud_suspicious
+
+        monkeypatch.setattr(settings, "SUSPICION_CACHE_TTL_S", 300)
+        suspicion_cache.invalidate()
+        real = crud_suspicious._build_bundle
+        calls = []
+
+        def counting(db):
+            calls.append(1)
+            return real(db)
+
+        monkeypatch.setattr(crud_suspicious, "_build_bundle", counting)
+
+        class Loader:
+            def index(self):
+                crud_suspicious.suspicion_index(committing_db)
+                return len(calls)
+
+        loader = Loader()
+        assert loader.index() == 1
+        assert loader.index() == 1  # предусловие: индекс держится, повторный вызов не строит
+        yield loader
+        suspicion_cache.invalidate()
+
+    def test_contract_edit_resets_index(self, committing_db, committing_factories, loader):
+        from crud.contracts import update_contract
+
+        wt = committing_factories.WorkTypeFactory.create()
+        contract = committing_factories.ContractFactory.create()
+        committing_db.commit()
+        assert loader.index() == 2  # сам коммит фабрики тоже сбросил индекс — берём новую точку отсчёта
+
+        update_contract(committing_db, contract.id, work_type_id=wt.id)
+        committing_db.commit()
+
+        assert loader.index() == 3
+
+    def test_tender_work_type_change_with_contracts_resets_index(
+        self, committing_db, committing_factories, loader
+    ):
+        from crud.tenders import set_tender_work_type
+
+        wt = committing_factories.WorkTypeFactory.create()
+        tender = committing_factories.TenderFactory.create()
+        committing_db.commit()
+        assert loader.index() == 2
+
+        set_tender_work_type(committing_db, tender, wt.id)
+        committing_db.commit()
+
+        assert loader.index() == 3
+
+    def test_alignment_on_link_resets_index(self, committing_db, committing_factories, loader):
+        from crud.tender_awards import _reconcile_work_types_on_link
+
+        wt = committing_factories.WorkTypeFactory.create()
+        tender = committing_factories.TenderFactory.create(work_type_id=wt.id)
+        contract = committing_factories.ContractFactory.create(work_type_id=None)
+        committing_db.commit()
+        assert loader.index() == 2
+
+        _reconcile_work_types_on_link(committing_db, tender.id, contract)
+        committing_db.commit()
+
+        assert contract.work_type_id == wt.id
+        assert loader.index() == 3
+
+    def test_decision_only_write_does_not_reset_index(self, committing_db, world, loader):
+        mark_decision_write(committing_db)
+        committing_db.execute(_decision_pg_insert(world).on_conflict_do_nothing())
+        committing_db.commit()
+
+        assert loader.index() == 1
+
+    def test_write_outside_contracts_and_tenders_does_not_reset_index(self, committing_db, world, loader):
+        """Запись другой таблицы (даже со сбросом кэша сцен) индекс подозрений не сбрасывает."""
+        committing_db.add(_contractor("7700000091"))
+        committing_db.commit()
+
+        assert loader.index() == 1

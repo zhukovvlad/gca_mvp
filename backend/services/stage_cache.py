@@ -26,7 +26,8 @@ from sqlalchemy.sql.elements import TextClause
 from sqlalchemy.sql.selectable import TextualSelect
 
 from config import settings
-from services.status_cache import typical_rates_cache
+from services.status_cache import suspicion_cache, typical_rates_cache
+from services.work_prices_cache import work_prices_pool_cache
 
 T = TypeVar("T")
 
@@ -114,6 +115,8 @@ DECISION_TABLES: frozenset[str] = frozenset(
 READ_OPTION = "stage_cache_read"
 
 _WRITES_KEY = "_stage_cache_writes"
+#: Таблицы, запись которых сбрасывает `suspicion_cache`: вид договора входит в ключ группы подозрений.
+_SUSPICION_TABLES = frozenset({"contracts", "tenders"})
 _MARKED_KEY = "_stage_cache_decision_marked"
 #: Запись в неизвестную таблицу — заведомо вне закрытого списка.
 _UNKNOWN_TABLE = "?"
@@ -201,6 +204,13 @@ def _on_after_commit(session: Session) -> None:
         # Порядок существенен (дизайн, «Правило сброса» п. 4): ставки раньше сцен.
         typical_rates_cache.invalidate()
         stage_scene_cache.invalidate()
+        # Пул «Цен работ» читает те же данные каталога и договоров; решения по строкам КП он не меняют.
+        work_prices_pool_cache.invalidate()
+    # Вид договора — часть ключа группы индекса подозрений, а сам кэш сбрасывается вручную: запись
+    # `contracts` или `tenders` (правка вида, смена вида тендера, выравнивание при привязке) сбрасывает его
+    # независимо от `DECISION_TABLES`. Запись только `kp_line_comments` и подобных индекс не трогает.
+    if session.info.get(_WRITES_KEY, set()) & _SUSPICION_TABLES:
+        suspicion_cache.invalidate()
 
 
 @event.listens_for(Session, "after_transaction_end")

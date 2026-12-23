@@ -20,6 +20,9 @@ import type {
   AcceptTransferResult,
   ArchiveContextInput,
   AssignFamilyInput,
+  NewFamilyMoveInput,
+  NewFamilyMoveResult,
+  PendingFingerprint,
   ConfirmKindInput,
   ContextCardData,
   ContextsPage,
@@ -154,6 +157,13 @@ import type {
   WorkFamily,
   WorkFamilyInput,
   WorkFamilyPatch,
+  WorkPriceCardParams,
+  WorkPriceContextsResponse,
+  WorkPriceContractsResponse,
+  WorkPriceFamilyResponse,
+  WorkPriceLinesResponse,
+  WorkPricesListParams,
+  WorkPricesListResponse,
 } from "@/types/domain";
 
 // ---------------------------------------------------------------------------
@@ -577,7 +587,9 @@ export const tendersApi = {
     seriesId: number | null,
     singleRate: string | null = null,
     /** Правило пользователя: id главных параметров, которые не учитываются; `null` - правило каталога. */
-    ignore: number[] | null = null
+    ignore: number[] | null = null,
+    /** Подключённые виды договоров: «3,none»; `null` - только свой вид. */
+    extraWorkTypes: string | null = null
   ): Promise<OurPriceLineView> =>
     api
       .get<OurPriceLineView>(
@@ -588,6 +600,7 @@ export const tendersApi = {
             ...priceParams(seriesId, singleRate),
             // Пустая строка - «все главные должны совпасть», не отсутствие параметра.
             ...(ignore === null ? {} : { ignore: [...ignore].sort((a, b) => a - b).join(",") }),
+            ...(extraWorkTypes === null ? {} : { extra_work_types: extraWorkTypes }),
           },
         }
       )
@@ -663,7 +676,8 @@ export const tendersApi = {
     query: string,
     units: ReferenceUnits,
     seriesId: number | null,
-    singleRate: string | null = null
+    singleRate: string | null = null,
+    extraWorkTypes: string | null = null
   ): Promise<ReferenceSearchResult> =>
     api
       .get<ReferenceSearchResult>(`${lineDecisionUrl(tenderId, roundId, offerId, positionItemId)}/reference-search`, {
@@ -671,6 +685,7 @@ export const tendersApi = {
           q: query,
           units,
           ...priceParams(seriesId, singleRate),
+          ...(extraWorkTypes === null ? {} : { extra_work_types: extraWorkTypes }),
         },
       })
       .then((r) => r.data),
@@ -834,8 +849,17 @@ export const semanticApi = {
   assignFamily: (contextId: number, input: AssignFamilyInput): Promise<FamilyChangeResult> =>
     api.post<FamilyChangeResult>(`/v1/semantic/contexts/${contextId}/family`, input).then((r) => r.data),
 
-  cancelPendingFamily: (contextId: number): Promise<ContextCardData> =>
-    api.delete<ContextCardData>(`/v1/semantic/contexts/${contextId}/pending-family`).then((r) => r.data),
+  /** Без отпечатка — прежняя отмена; с отпечатком — только ожидания, которое видел оператор (`409 pending_changed`). */
+  cancelPendingFamily: (contextId: number, expected?: PendingFingerprint): Promise<ContextCardData> =>
+    api
+      .delete<ContextCardData>(`/v1/semantic/contexts/${contextId}/pending-family`, {
+        params: expected,
+      })
+      .then((r) => r.data),
+
+  /** Перенос в новую семью одной транзакцией: создать, активировать, запросить смену. */
+  createFamilyAndMove: (contextId: number, input: NewFamilyMoveInput): Promise<NewFamilyMoveResult> =>
+    api.post<NewFamilyMoveResult>(`/v1/semantic/contexts/${contextId}/new-family`, input).then((r) => r.data),
 
   markNotWork: (contextId: number): Promise<ContextCardData> =>
     api.post<ContextCardData>(`/v1/semantic/contexts/${contextId}/not-work`).then((r) => r.data),
@@ -1275,4 +1299,33 @@ export const semanticApi = {
 
   resumeWorker: (): Promise<{ claim_paused: boolean }> =>
     api.post<{ claim_paused: boolean }>("/v1/semantic/worker/resume").then((r) => r.data),
+};
+
+/** «Цены работ» (спека work-prices §6): чтение любому вошедшему. */
+export const workPricesApi = {
+  /** Список семей и сводка; ставка и приведение — в параметрах, деньги считает сервер. */
+  list: (params: WorkPricesListParams): Promise<WorkPricesListResponse> =>
+    api.get<WorkPricesListResponse>("/v1/work-prices/families", { params }).then((r) => r.data),
+  /** Карточка семьи: плита, облако, фильтры и строки вариантов одним ответом. */
+  family: (familyId: number, params: WorkPriceCardParams): Promise<WorkPriceFamilyResponse> =>
+    api.get<WorkPriceFamilyResponse>(`/v1/work-prices/families/${familyId}`, { params }).then((r) => r.data),
+  /** Раскрытие варианта: контексты с ценами по договорам. */
+  variantContexts: (
+    familyId: number,
+    variantId: number,
+    params: WorkPriceCardParams
+  ): Promise<WorkPriceContextsResponse> =>
+    api
+      .get<WorkPriceContextsResponse>(`/v1/work-prices/families/${familyId}/variants/${variantId}/contexts`, { params })
+      .then((r) => r.data),
+  /** Раскрытие контекста: строки смет от дешёвой к дорогой. */
+  contextLines: (familyId: number, contextId: number, params: WorkPriceCardParams): Promise<WorkPriceLinesResponse> =>
+    api
+      .get<WorkPriceLinesResponse>(`/v1/work-prices/families/${familyId}/contexts/${contextId}/lines`, { params })
+      .then((r) => r.data),
+  /** Вкладка «Договоры»: отклонение договора от остальных того же вида. */
+  contracts: (familyId: number, params: WorkPriceCardParams): Promise<WorkPriceContractsResponse> =>
+    api
+      .get<WorkPriceContractsResponse>(`/v1/work-prices/families/${familyId}/contracts`, { params })
+      .then((r) => r.data),
 };

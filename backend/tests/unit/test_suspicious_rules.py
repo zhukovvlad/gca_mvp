@@ -128,7 +128,7 @@ def test_price_error_line_is_candidate_but_not_in_statistics() -> None:
     ]
     index = build_suspicion_index(lines, [])
     assert 2 in index.group_of and 2 in index.net
-    stats = index.groups[(1, 1)]
+    stats = index.groups[(1, 1, None)]
     first = stats.contracts[0]
     assert first.contract_id == 1
     assert first.lines == 1
@@ -138,7 +138,7 @@ def test_price_error_line_is_candidate_but_not_in_statistics() -> None:
 
 def test_group_of_only_price_error_lines_exists_without_usual() -> None:
     index = build_suspicion_index([line(1, 1, "50", price_error=True)], [])
-    stats = index.groups[(1, 1)]
+    stats = index.groups[(1, 1, None)]
     assert stats.contracts == ()
     assert stats.usual is None
     assert stats.homogeneous is False
@@ -148,7 +148,7 @@ def test_group_of_only_price_error_lines_exists_without_usual() -> None:
 def test_price_error_contract_only_is_not_in_contracts() -> None:
     lines = group_lines(["100", "100", "100"]) + [line(1, 1, "5", price_error=True)]
     index = build_suspicion_index(lines, [])
-    stats = index.groups[(1, 1)]
+    stats = index.groups[(1, 1, None)]
     assert [c.contract_id for c in stats.contracts] == [100, 101, 102]
     fact = index.facts[1][0]
     assert isinstance(fact, OutlierFact)
@@ -181,7 +181,7 @@ def lifts_lines() -> list[WorkHistoryLine]:
 def test_lifts_one_contract_has_one_voice() -> None:
     lines = lifts_lines()
     index = build_suspicion_index(lines, [])
-    stats = index.groups[(1, 1)]
+    stats = index.groups[(1, 1, None)]
     assert stats.usual == D(600)
     assert quartiles([c.price for c in stats.contracts]) == (D(350), D(850))
     assert stats.homogeneous is False
@@ -194,26 +194,26 @@ def test_lifts_one_contract_has_one_voice() -> None:
 
 
 def test_three_contracts_homogeneous_and_two_have_no_usual() -> None:
-    three = build_suspicion_index(group_lines(["100", "150", "200"]), []).groups[(1, 1)]
+    three = build_suspicion_index(group_lines(["100", "150", "200"]), []).groups[(1, 1, None)]
     assert three.usual == D(150)
     assert three.homogeneous is True
     assert quartiles([c.price for c in three.contracts]) == (D(125), D(175))
-    two = build_suspicion_index(group_lines(["100", "150"]), []).groups[(1, 1)]
+    two = build_suspicion_index(group_lines(["100", "150"]), []).groups[(1, 1, None)]
     assert two.usual is None
     assert two.homogeneous is False
 
 
 def test_spread_exactly_two_is_homogeneous_and_slightly_more_is_not() -> None:
-    exact = build_suspicion_index(group_lines(["100", "100", "200", "200", "200"]), []).groups[(1, 1)]
+    exact = build_suspicion_index(group_lines(["100", "100", "200", "200", "200"]), []).groups[(1, 1, None)]
     assert exact.homogeneous is True
-    over = build_suspicion_index(group_lines(["100", "100", "200.01", "200.01", "200.01"]), []).groups[(1, 1)]
+    over = build_suspicion_index(group_lines(["100", "100", "200.01", "200.01", "200.01"]), []).groups[(1, 1, None)]
     assert over.usual == D("200.01")
     assert over.homogeneous is False
 
 
 def test_contracts_sorted_by_price_then_id() -> None:
     lines = [line(1, 9, "200"), line(2, 5, "100"), line(3, 3, "200"), line(4, 7, "100")]
-    stats = build_suspicion_index(lines, []).groups[(1, 1)]
+    stats = build_suspicion_index(lines, []).groups[(1, 1, None)]
     assert [(c.contract_id, c.price) for c in stats.contracts] == [
         (5, D(100)),
         (7, D(100)),
@@ -224,15 +224,25 @@ def test_contracts_sorted_by_price_then_id() -> None:
 
 def test_contract_price_is_median_of_its_lines_with_low_and_high() -> None:
     lines = [line(1, 1, "10"), line(2, 1, "20"), line(3, 1, "60")]
-    c = build_suspicion_index(lines, []).groups[(1, 1)].contracts[0]
+    c = build_suspicion_index(lines, []).groups[(1, 1, None)].contracts[0]
     assert (c.lines, c.price, c.low, c.high) == (3, D(20), D(10), D(60))
 
 
 def test_groups_split_by_family_and_unit() -> None:
     lines = [line(1, 1, "100"), line(2, 1, "100", family=2), line(3, 1, "100", unit=2)]
     index = build_suspicion_index(lines, [])
-    assert set(index.groups) == {(1, 1), (2, 1), (1, 2)}
-    assert index.group_of == {1: (1, 1), 2: (2, 1), 3: (1, 2)}
+    assert set(index.groups) == {(1, 1, None), (2, 1, None), (1, 2, None)}
+    assert index.group_of == {1: (1, 1, None), 2: (2, 1, None), 3: (1, 2, None)}
+
+
+def test_groups_split_by_work_type_of_contract() -> None:
+    """Вид договора — часть ключа группы; договор вне карты — вид `None`."""
+    lines = [line(1, 1, "100"), line(2, 2, "100"), line(3, 3, "100")]
+    index = build_suspicion_index(lines, [], work_type_of={1: 7, 2: 7})
+    assert set(index.groups) == {(1, 1, 7), (1, 1, None)}
+    assert index.groups[(1, 1, 7)].work_type_id == 7
+    assert [c.contract_id for c in index.groups[(1, 1, 7)].contracts] == [1, 2]
+    assert index.group_of == {1: (1, 1, 7), 2: (1, 1, 7), 3: (1, 1, None)}
 
 
 # --- границы выброса ---
@@ -259,7 +269,7 @@ def test_outlier_down_boundary_exactly_a_tenth_and_above() -> None:
 def test_no_outlier_in_non_homogeneous_group() -> None:
     lines = group_lines(["100", "100", "100", "500", "500"]) + [line(1, 1, "5000")]
     index = build_suspicion_index(lines, [])
-    assert index.groups[(1, 1)].homogeneous is False
+    assert index.groups[(1, 1, None)].homogeneous is False
     assert index.facts == {}
 
 
@@ -376,7 +386,7 @@ def test_twin_deviation_uses_usual_of_non_homogeneous_group() -> None:
         line(10, 1, "260", family=1),
     ]
     index = build_suspicion_index(lines, TWIN_PAIR_NEIGHBORS)
-    stats = index.groups[(1, 1)]
+    stats = index.groups[(1, 1, None)]
     assert stats.usual is not None and stats.homogeneous is False
     assert index.facts == {}  # 260 вблизи обычной -> d < ln 2, сосед не кандидат
 
@@ -520,7 +530,7 @@ def test_price_error_row_stays_resolved_when_rule_is_silent() -> None:
     # три договора 10, 100, 100, дешёвая строка с отметкой: правило молчит, состояние resolved
     lines = [line(1, 1, "10", price_error=True), line(2, 2, "100"), line(3, 3, "100")]
     index = build_suspicion_index(lines, [])
-    assert index.groups[(1, 1)].usual is None
+    assert index.groups[(1, 1, None)].usual is None
     assert index.facts.get(1, ()) == ()
     assert state_of(index.facts.get(1, ()), set(), True) == "resolved"
 
@@ -570,9 +580,9 @@ def test_outlier_fact_net_is_gross_to_net() -> None:
 def test_spread_boundary_with_vat() -> None:
     for vat in VATS:
         exact = build_suspicion_index(vat_group(["100", "100", "200", "200", "200"], vat), [])
-        assert exact.groups[(1, 1)].homogeneous is True
+        assert exact.groups[(1, 1, None)].homogeneous is True
         over = build_suspicion_index(vat_group(["100", "100", "200.01", "200.01", "200.01"], vat), [])
-        assert over.groups[(1, 1)].homogeneous is False
+        assert over.groups[(1, 1, None)].homogeneous is False
 
 
 def test_twin_fold_boundary_up_with_vat() -> None:

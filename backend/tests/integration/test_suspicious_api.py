@@ -37,6 +37,7 @@ from models import (
 )
 from money.vat import gross_to_net
 from services import import_pipeline
+from services.stage_cache import _forget
 from services.status_cache import suspicion_cache
 from services.zone_rules import chain_key
 from tests.integration.test_lump_sum_api import _variant
@@ -694,6 +695,9 @@ class TestIndexCache:
         kp = _kp(scene)
         item = _contract_item(scene)
         _warm(monkeypatch)
+        # Сцена фабрик пишет `contracts` и `tenders` в той же внешней транзакции, что и запрос: записи
+        # настройки забываются, иначе коммит запроса сбросил бы индекс из-за них (спека «Цены работ» §2.2).
+        _forget(scene.db)
         assert admin_client.put(_na_url(kp, item.id), json={"reason": "иное"}).status_code == 200
         assert suspicion_cache.get(lambda: "fresh") == "warm"
 

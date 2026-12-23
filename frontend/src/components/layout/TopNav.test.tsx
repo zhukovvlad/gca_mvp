@@ -54,6 +54,18 @@ describe("TopNav: ширина контейнера", () => {
     }
   });
 
+  it("на «Цены работ» и карточке семьи — container-wide; на /work-prices-x — container-page", () => {
+    for (const route of ["/work-prices", "/work-prices/701"]) {
+      const { container, unmount } = renderWithProviders(<TopNav />, { initialRoute: route });
+      expect(wrapper(container)).toHaveClass("container-wide");
+      expect(wrapper(container)).not.toHaveClass("container-page");
+      unmount();
+    }
+    const narrow = renderWithProviders(<TopNav />, { initialRoute: "/work-prices-x" });
+    expect(wrapper(narrow.container)).toHaveClass("container-page");
+    narrow.unmount();
+  });
+
   it("на других путях — container-page (в том числе на /families-x)", () => {
     for (const route of ["/", "/contracts", "/families-x"]) {
       const { container, unmount } = renderWithProviders(<TopNav />, { initialRoute: route });
@@ -121,5 +133,26 @@ describe("TopNav", () => {
     expect(screen.getByRole("link", { name: "Объекты" })).toBeInTheDocument();
     expect(screen.queryByText("Справочники")).not.toBeInTheDocument();
     expect(screen.queryByText("Пользователи")).not.toBeInTheDocument();
+  });
+
+  it("«Цены работ» видны и admin, и member, ведут на /work-prices и стоят сразу после «Договоры»", () => {
+    const admin = renderWithProviders(<TopNav />);
+    let labels = screen.getAllByRole("link").map((link) => link.textContent);
+    expect(labels.indexOf("Цены работ")).toBe(labels.indexOf("Договоры") + 1);
+    expect(screen.getByRole("link", { name: "Цены работ" })).toHaveAttribute("href", "/work-prices");
+    admin.unmount();
+
+    renderWithProviders(<TopNav />, { initialUser: { id: 2, email: "member@example.com", role: "member" } });
+    labels = screen.getAllByRole("link").map((link) => link.textContent);
+    expect(labels.indexOf("Цены работ")).toBe(labels.indexOf("Договоры") + 1);
+    expect(screen.getByRole("link", { name: "Цены работ" })).toHaveAttribute("href", "/work-prices");
+  });
+
+  it("на /work-prices и подпутях пункт «Цены работ» активен, на /contracts — нет", () => {
+    const on = renderWithProviders(<TopNav />, { initialRoute: "/work-prices/701" });
+    expect(screen.getByRole("link", { name: "Цены работ" })).toHaveClass("bg-surface-hover");
+    on.unmount();
+    renderWithProviders(<TopNav />, { initialRoute: "/contracts" });
+    expect(screen.getByRole("link", { name: "Цены работ" })).not.toHaveClass("bg-surface-hover");
   });
 });

@@ -18,6 +18,7 @@ import {
   suspiciousApi,
   objectImagesApi,
   tendersApi,
+  workPricesApi,
   workTypesApi,
   type ContractListParams,
 } from "./api/domain";
@@ -38,6 +39,7 @@ import type {
   AcceptTargetDecisionInput,
   ActivateDiscoveryInput,
   AgreedBasis,
+  ComparisonVatMode,
   KpFilePreview,
   LineIds,
   LumpVerdict,
@@ -53,6 +55,8 @@ import type {
   RungScope,
   ArchiveContextInput,
   AssignFamilyInput,
+  NewFamilyMoveInput,
+  PendingFingerprint,
   ChangeGroup,
   ConfirmKindInput,
   ContextCardData,
@@ -106,6 +110,13 @@ import type {
   TenderInput,
   WorkFamilyInput,
   WorkFamilyPatch,
+  WorkPriceCardParams,
+  WorkPriceContextsResponse,
+  WorkPriceContractsResponse,
+  WorkPriceFamilyResponse,
+  WorkPriceLinesResponse,
+  WorkPricesListParams,
+  WorkPricesListResponse,
   WorkFamilyStatus,
 } from "@/types/domain";
 
@@ -2126,24 +2137,53 @@ export function useAssignFamily() {
   });
 }
 
+/**
+ * Перенос в новую семью одной транзакцией (спека «Цены работ» §7.2): создать, активировать, запросить смену.
+ * Исход (`pending` / `assigned`) и отказ (`family_exists`, `context_archived`, 422) показывает окно — тоста нет.
+ */
+export function useCreateFamilyAndMove() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ contextId, input }: { contextId: number; input: NewFamilyMoveInput }) =>
+      semanticApi.createFamilyAndMove(contextId, input),
+    onSuccess: (_, { contextId }) => {
+      invalidateContext(qc, contextId);
+      invalidateAfterContextChange(qc);
+    },
+  });
+}
+
 /** Что меняется на экране после смены семьи, варианта или состояния контекста: семьи, очереди, счётчики шапки. */
 function invalidateAfterContextChange(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: qk.workFamilies.all });
+  // Состав семей меняет цены раздела «Цены работ»: список и карточки перечитываются целиком.
+  qc.invalidateQueries({ queryKey: qk.workPrices.all });
   invalidateQueueAndStatus(qc);
 }
 
-/** «Отменить» ожидание семьи: карточка перечитывается, отказ — подписью по коду. */
+/**
+ * «Отменить» ожидание семьи: карточка перечитывается, отказ — подписью по коду. С отпечатком (`expected`) —
+ * только того ожидания, которое видел оператор; `409 pending_changed` разбирает экран (тоста нет).
+ */
 export function useCancelPendingFamily() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (contextId: number) => semanticApi.cancelPendingFamily(contextId),
-    onSuccess: (_, contextId) => {
-      invalidateContext(qc, contextId);
+    mutationFn: (arg: number | { contextId: number; expected: PendingFingerprint }) =>
+      typeof arg === "number"
+        ? semanticApi.cancelPendingFamily(arg)
+        : semanticApi.cancelPendingFamily(arg.contextId, arg.expected),
+    onSuccess: (_, arg) => {
+      invalidateContext(qc, typeof arg === "number" ? arg : arg.contextId);
       invalidateAfterContextChange(qc);
       toast.success("Ожидание семьи отменено.");
     },
-    onError: (error, contextId) => {
-      invalidateContext(qc, contextId);
+    onError: (error, arg) => {
+      invalidateContext(qc, typeof arg === "number" ? arg : arg.contextId);
+      if (apiErrorCode(error) === "pending_changed") {
+        // Ожидание уже другое или снято: карточка «Цен работ» перечитывается, слово об этом говорит экран.
+        qc.invalidateQueries({ queryKey: qk.workPrices.all });
+        return;
+      }
       toast.error(contextRefusalLabel(apiErrorCode(error)));
     },
   });
@@ -3243,6 +3283,16 @@ function keepOurPricePrevious<T>(
   return key.slice(0, stable).every((part, i) => part === previousKey[i]) ? previous : undefined;
 }
 
+/** Вид договоров в запросе: номер вида или `null` - договоры без вида (слово `none` в адресе). */
+export type WorkTypeKey = number | null;
+
+/** Параметр `extra_work_types`: виды через запятую, `none` - без вида; пустой набор - `null` (параметра нет). */
+export function workTypesParam(keys: readonly WorkTypeKey[]): string | null {
+  if (keys.length === 0) return null;
+  const tokens = keys.map((key) => (key === null ? "none" : String(key)));
+  return [...new Set(tokens)].sort().join(",");
+}
+
 /**
  * Экран этапа «Против нашей цены» (спека 4а §2.12). Опрашивается, пока
  * `progress.in_progress > 0`. Если новый ответ разобрал больше строк, чем прошлый
@@ -3350,8 +3400,9 @@ export function useOurPriceLine(
   seriesId: number | null,
   singleRate: string | null,
   ignore: number[] | null = null,
-  opts?: { enabled?: boolean }
+  opts?: { enabled?: boolean; extraWorkTypes?: readonly WorkTypeKey[] }
 ) {
+  const extraWorkTypes = workTypesParam(opts?.extraWorkTypes ?? []);
   const queryKey = qk.tenders.ourPriceLine(
     tenderId,
     roundId,
@@ -3361,19 +3412,31 @@ export function useOurPriceLine(
     rung?.scope ?? null,
     seriesId,
     ignore,
-    singleRate
+    singleRate,
+    extraWorkTypes
   );
   return useQuery({
     queryKey,
     queryFn: () =>
       tendersApi
-        .ourPriceLine(tenderId, roundId, offerId, positionItemId as number, rung, seriesId, singleRate, ignore)
+        .ourPriceLine(
+          tenderId,
+          roundId,
+          offerId,
+          positionItemId as number,
+          rung,
+          seriesId,
+          singleRate,
+          ignore,
+          extraWorkTypes
+        )
         .then((response) => fetched(response, singleRate, seriesId)),
     enabled: positionItemId !== null && (opts?.enabled ?? true),
     retry: false,
-    // Хвост ключа - ступень, область, ряд, правило и ставка: смена любого из них держит старые цифры под серым слоем.
+    // Хвост ключа - ступень, область, ряд, правило, ставка и подключённые виды: смена любого из них держит старые
+    // цифры под серым слоем.
     placeholderData: (previous, previousQuery) =>
-      keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 5),
+      keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 6),
   });
 }
 
@@ -3628,9 +3691,11 @@ export function useReferenceSearch(
   query: string,
   units: ReferenceUnits,
   seriesId: number | null,
-  singleRate: string | null
+  singleRate: string | null,
+  extraWorkTypes: readonly WorkTypeKey[] = []
 ) {
   const text = query.trim();
+  const extra = workTypesParam(extraWorkTypes);
   return useQuery({
     queryKey: qk.tenders.ourPriceReferenceSearch(
       tenderId,
@@ -3640,11 +3705,12 @@ export function useReferenceSearch(
       text,
       units,
       seriesId,
-      singleRate
+      singleRate,
+      extra
     ),
     queryFn: () =>
       tendersApi
-        .referenceSearch(tenderId, roundId, offerId, positionItemId, text, units, seriesId, singleRate)
+        .referenceSearch(tenderId, roundId, offerId, positionItemId, text, units, seriesId, singleRate, extra)
         .then((response) => fetched(response, singleRate, seriesId)),
     enabled: text.length >= REFERENCE_QUERY_MIN,
     retry: false,
@@ -3671,7 +3737,7 @@ function readReferenceRow(
     const rows: RefRow[] =
       "reference_zones" in data
         ? [...data.reference_zones.flatMap((g) => g.rows), ...data.reference_links.flatMap((g) => g.rows)]
-        : data.rows;
+        : [...data.rows, ...data.other_types.flatMap((g) => g.rows)];
     for (const row of rows) {
       if (row.analog_id !== analogId) continue;
       if (row.conversion?.method === "link") return row;
@@ -4092,5 +4158,83 @@ export function useDecideReleasable() {
       }
       toastApiError(error);
     },
+  });
+}
+
+// ========== «Цены работ» ==========
+
+/**
+ * Ответ раздела вместе с режимом НДС, которым он запрошен: заглушка прошлого ответа (`placeholderData`) несёт
+ * режим ПРОШЛОГО запроса, и экран называет показанные цифры тем, чем они посчитаны, пока новый ответ идёт
+ * (та же идея, что у `Fetched` экранов тендера). Ставка и приведение читаются из самого ответа.
+ */
+export interface WorkPricesFetched<T> {
+  response: T;
+  vatMode: ComparisonVatMode;
+}
+
+/**
+ * Список семей раздела. Смена фильтра, НДС или месяца держит прежний ответ (`keepPreviousData`):
+ * экран показывает его под `RecalcOverlay`, пока идёт новый. `enabled` — запрос ждёт, например,
+ * список рядов индексов, когда ряд приведения ещё не выбран.
+ */
+export function useWorkPricesList(params: WorkPricesListParams, enabled = true) {
+  return useQuery({
+    queryKey: qk.workPrices.list(params),
+    queryFn: (): Promise<WorkPricesFetched<WorkPricesListResponse>> =>
+      workPricesApi.list(params).then((response) => ({ response, vatMode: params.vat_mode ?? "net" })),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+/**
+ * Карточка семьи: плита, облако, фильтры и строки вариантов одним ответом. Смена фильтра, НДС или месяца
+ * держит прежний ответ (`keepPreviousData`) под `RecalcOverlay`; `vatMode` — режим показанного кадра.
+ */
+export function useWorkPricesFamily(familyId: number | null, params: WorkPriceCardParams, enabled = true) {
+  return useQuery({
+    queryKey: qk.workPrices.family(familyId ?? 0, params),
+    queryFn: (): Promise<WorkPricesFetched<WorkPriceFamilyResponse>> =>
+      workPricesApi
+        .family(familyId as number, params)
+        .then((response) => ({ response, vatMode: params.vat_mode ?? "net" })),
+    placeholderData: keepPreviousData,
+    enabled: enabled && familyId !== null,
+  });
+}
+
+/** Контексты варианта — грузятся при раскрытии (`enabled`), прежний ответ держится при смене выбора. */
+export function useWorkPricesContexts(
+  familyId: number,
+  variantId: number,
+  params: WorkPriceCardParams,
+  enabled = true
+) {
+  return useQuery({
+    queryKey: qk.workPrices.contexts(familyId, variantId, params),
+    queryFn: (): Promise<WorkPriceContextsResponse> => workPricesApi.variantContexts(familyId, variantId, params),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+/** Строки смет контекста — при раскрытии контекста. */
+export function useWorkPricesLines(familyId: number, contextId: number, params: WorkPriceCardParams, enabled = true) {
+  return useQuery({
+    queryKey: qk.workPrices.lines(familyId, contextId, params),
+    queryFn: (): Promise<WorkPriceLinesResponse> => workPricesApi.contextLines(familyId, contextId, params),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+/** Вкладка «Договоры» — при её открытии. */
+export function useWorkPricesContracts(familyId: number, params: WorkPriceCardParams, enabled = true) {
+  return useQuery({
+    queryKey: qk.workPrices.contracts(familyId, params),
+    queryFn: (): Promise<WorkPriceContractsResponse> => workPricesApi.contracts(familyId, params),
+    placeholderData: keepPreviousData,
+    enabled,
   });
 }
