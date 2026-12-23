@@ -517,6 +517,13 @@ def client(db_session) -> Iterator:
 #: НЕ трогаем — их пересоздаёт только миграция, один раз на сессию тестов.
 _DOMAIN_TABLES = (
     "matching_cache",
+    # Главный объём статьи (миграция 0041): запросы модели каскадом не очистятся (ссылаются
+    # на справочник статей и users), остальное — ЯВНО.
+    "section_confirmations",
+    "section_volume_attempts",
+    "section_volume_requests",
+    "section_kind_families",
+    "section_kinds",
     "rate_standards",
     # Ряды индексов инфляции: без чистки committing-тесты правки ряда оставляли
     # бы их в базе, и соседние тесты видели бы чужой справочник.

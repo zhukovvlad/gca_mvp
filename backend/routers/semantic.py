@@ -154,6 +154,8 @@ _STATUS_CONFLICT = frozenset(
         work_families.REFUSE_MERGE_INACTIVE,
         work_families.REFUSE_CONTEXT_NOT_APPLICABLE,
         work_families.REFUSE_MERGE_SCHEMA_BUILDING,
+        work_families.REFUSE_MERGE_SECTION_ROLE_CONFLICT,
+        work_families.REFUSE_FAMILY_USED_IN_SECTION_KIND,
         # Справочник категорий (спека 3б §2.12): «категории нет» — `409`, а не `404`:
         # ссылающийся на удалённую категорию получает состояние, которое надо перечитать.
         family_categories.REFUSE_CATEGORY_NOT_FOUND,

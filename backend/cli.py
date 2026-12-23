@@ -14,6 +14,7 @@ from security import hash_password
 from services.catalog_backfill import etc_category_share, run_backfill
 from services.family_change import AutoAcceptError, apply_auto_accept, preview_auto_accept
 from services.releasable import enqueue_all_releasable
+from services.section_kinds import SectionKindError, seed_section_kinds
 from services.semantic_decisions import backfill_family_schemas, enqueue_all
 from services.simplify_backfill import (
     Step1Report,
@@ -85,6 +86,32 @@ def seed_work_families() -> None:
             f"пропущено (уже существуют)={report.skipped_existing}, "
             f"с определением в файле={report.with_definition}"
         )
+    finally:
+        db.close()
+
+
+@cli.command("seed-section-kinds")
+def seed_section_kinds_command() -> None:
+    """Завести начальные виды разделов нулевого цикла.
+
+    Семьи ищутся по точному наименованию и единице; не найдена или неоднозначна —
+    команда называет её и не пишет ничего. Существующий вид не трогается. Работающий
+    сервер записи не видит: после команды его перезапускают.
+    """
+    _guard("seed-section-kinds")
+    db = SessionLocal()
+    try:
+        try:
+            report = seed_section_kinds(db)
+        except SectionKindError as exc:
+            db.rollback()
+            raise click.ClickException(str(exc)) from None
+        db.commit()
+        click.echo(
+            f"Виды разделов: создано={len(report.created)}, "
+            f"пропущено (уже существуют)={len(report.skipped_existing)}"
+        )
+        click.echo("Перезапустите сервер приложения.")
     finally:
         db.close()
 
