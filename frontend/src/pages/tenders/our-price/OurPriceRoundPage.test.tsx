@@ -1142,3 +1142,59 @@ describe("назначение базы НДС с карточки участн�
     expect(screen.queryByRole("button", { name: VAT_BASE_ASSIGN_LABEL })).not.toBeInTheDocument();
   });
 });
+
+describe("запросы главного объёма на этапе", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** Ответ этапа с запросами разделов; `comparable` — число сравнимых строк участника А. */
+  function withRequests(waiting: number, comparable: number, worker_on = true): OurPriceRound {
+    const round = ourPriceRoundFixture();
+    round.participants[0].totals!.comparable_lines = comparable;
+    return { ...round, section_requests: { waiting, held: 0, failed: 0, worker_on } };
+  }
+
+  function serve(answers: OurPriceRound[]) {
+    const seen = { calls: 0 };
+    server.use(
+      http.get(ROUND_PATH, () => {
+        const answer = answers[Math.min(seen.calls, answers.length - 1)];
+        seen.calls += 1;
+        return HttpResponse.json(answer);
+      })
+    );
+    return seen;
+  }
+
+  it("waiting = 1: итоги участника обновляются сами, разборы участников устаревают; после 0 запросов нет", async () => {
+    const seen = serve([withRequests(1, 6), withRequests(0, 9)]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    const offerKey = qk.tenders.ourPriceOffer(OUR_PRICE_TENDER_ID, OUR_PRICE_ROUND_ID, 7001, null, null);
+    queryClient.setQueryData(offerKey, { kept: true });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    renderPage("", { queryClient });
+    await vi.waitFor(() => expect(seen.calls).toBe(1));
+    await vi.waitFor(() => expect(screen.getByTestId("cell-11-7001")).toBeInTheDocument());
+    expect(screen.queryByTestId("catalog-progress")).not.toBeInTheDocument();
+    expect(queryClient.getQueryState(offerKey)?.isInvalidated).toBe(false);
+
+    await act(() => vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS));
+    await vi.waitFor(() => expect(seen.calls).toBe(2));
+    await vi.waitFor(() => expect(queryClient.getQueryState(offerKey)?.isInvalidated).toBe(true));
+    const cached = queryClient.getQueryData<{ response: OurPriceRound }>(
+      qk.tenders.ourPriceRound(OUR_PRICE_TENDER_ID, OUR_PRICE_ROUND_ID, null, null)
+    );
+    expect(cached?.response.participants[0].totals?.comparable_lines).toBe(9);
+
+    await act(() => vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS * 3));
+    expect(seen.calls).toBe(2);
+  });
+
+  it("поток выключен — этап не опрашивается", async () => {
+    const seen = serve([withRequests(1, 6, false)]);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    renderPage();
+    await vi.waitFor(() => expect(screen.getByTestId("cell-11-7001")).toBeInTheDocument());
+    await act(() => vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS * 3));
+    expect(seen.calls).toBe(1);
+  });
+});

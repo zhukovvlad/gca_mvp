@@ -78,6 +78,12 @@ import type {
   OurPriceOffer,
   OurPriceProgress,
   OurPriceRound,
+  SectionArticleView,
+  SectionHistoryView,
+  SectionKindView,
+  SectionPartView,
+  SectionRequests,
+  SectionRowView,
   OurPriceTotals,
   RungLevel,
   RungScope,
@@ -3418,6 +3424,254 @@ export function ourPriceTreeOfferFixture(): OurPriceOffer {
       },
     },
     lines,
+  };
+}
+
+/* Разделы нулевого цикла: форма строк `section_rows` ответа разбора, данные вымышленные. */
+
+/** Итоги по строкам раздела или остатка: по умолчанию разницы нет ни в какую сторону. */
+export function sectionTotalsFixture(overrides: Partial<OurPriceTotals> = {}): OurPriceTotals {
+  return {
+    over_lowest: pair("0.00", "0.00"),
+    over_freshest: pair("0.00", "0.00"),
+    comparable_lines: 0,
+    freshest_lines: 0,
+    below: pair("0.00", "0.00"),
+    below_lines: 0,
+    unit_mismatch_lines: 0,
+    unit_mismatch_amount: pair("0.00", "0.00"),
+    not_comparable: { total: pair("0.00", "0.00"), by_state: {} },
+    comparable_amount: pair("0.00", "0.00"),
+    kp_total: null,
+    outside_lines: null,
+    compared_sections: 0,
+    compared_section_lines: 0,
+    ...overrides,
+  };
+}
+
+export function sectionHistoryFixture(
+  overrides: Partial<SectionHistoryView> = {},
+  contracts = 2
+): SectionHistoryView {
+  return {
+    scope: "class",
+    contracts: Array.from({ length: contracts }, (_, i) => ({
+      contract_id: 101 + i,
+      number: `Договор ${i + 1}`,
+      object_title: `Объект ${i + 1}`,
+      year: 2025,
+      rate_class: { id: 2, title: "Класс 2" },
+      contractor_id: 401,
+      contractor_title: "Подрядчик А",
+      rate: pair("28000", "34160"),
+      volume: "4000",
+    })),
+    min: pair("28000", "34160"),
+    max: pair("30000", "36600"),
+    median: pair("29000", "35380"),
+    objects: contracts,
+    ...overrides,
+  };
+}
+
+const sectionSide = (net: string, shown: string, share: string) => ({ amount: pair(net, shown), share });
+
+export function sectionPartFixture(overrides: Partial<SectionPartView> = {}): SectionPartView {
+  return {
+    family_id: 1,
+    title: "Траншея",
+    volume: "2910",
+    unit_code: "M3",
+    volume_reason: null,
+    unit_price: pair("25600", "31232"),
+    missing: false,
+    missing_titles: [],
+    kp: sectionSide("74500000.00", "90890000.00", "49.0"),
+    peers: sectionSide("70000000.00", "85400000.00", "47.0"),
+    contracts: sectionSide("60000000.00", "73200000.00", "52.0"),
+    ...overrides,
+  };
+}
+
+/** Раздел своего вида: по умолчанию сравнён, объём подтверждён сверкой. */
+export function sectionKindFixture(overrides: Partial<SectionKindView> = {}): SectionKindView {
+  return {
+    key: "kind:1",
+    type: "kind",
+    root_id: 11,
+    work_category_id: 21,
+    code: "2.4",
+    title: "Стена в грунте",
+    net_total: pair("151320000.00", "184610400.00"),
+    lines_totals: sectionTotalsFixture({
+      over_lowest: pair("15520000.00", "18934400.00"),
+      compared_sections: 1,
+      compared_section_lines: 2,
+    }),
+    line_ids: [1, 2],
+    kind_id: 1,
+    unit_label: "м² стены",
+    volume: "4850.000000",
+    volume_state: "confirmed",
+    volume_reasons: [],
+    model_volume: "4850",
+    check_volume: "4850",
+    basis: [
+      {
+        position_item_id: 2,
+        title: "Бетонирование стены в грунте",
+        unit_code: "M3",
+        volume: "2910",
+        thickness_mm: 600,
+        thickness_from: "chapter",
+      },
+    ],
+    price_state: "ok",
+    price_place: null,
+    unpriced: [],
+    unit_price: pair("31200", "38064"),
+    compared: true,
+    reason: null,
+    history: sectionHistoryFixture(),
+    median_pct: "7.6",
+    over_lowest: pair("15520000.00", "18934400.00"),
+    over_freshest: pair("0.00", "0.00"),
+    below: null,
+    peers_median_volume: "4790",
+    with_excluded_unit_price: null,
+    excluded: null,
+    parts: [
+      sectionPartFixture(),
+      sectionPartFixture({
+        family_id: 2,
+        title: "Бетон стены",
+        kp: sectionSide("44230000.00", "53960600.00", "51.0"),
+        peers: sectionSide("44000000.00", "53680000.00", "53.0"),
+        contracts: sectionSide("40000000.00", "48800000.00", "48.0"),
+      }),
+    ],
+    ...overrides,
+  };
+}
+
+export function sectionRestFixture(overrides: Partial<SectionRowView> = {}): SectionRowView {
+  return {
+    key: "rest:21",
+    type: "rest",
+    root_id: 11,
+    work_category_id: 21,
+    code: "2.4",
+    title: "Остальное статьи",
+    net_total: pair("3000000.00", "3660000.00"),
+    lines_totals: sectionTotalsFixture({
+      over_lowest: pair("20000.00", "24400.00"),
+      comparable_lines: 1,
+      comparable_amount: pair("120000.00", "146400.00"),
+    }),
+    line_ids: [3],
+    ...overrides,
+  } as SectionRowView;
+}
+
+export function sectionArticleFixture(overrides: Partial<SectionArticleView> = {}): SectionArticleView {
+  return {
+    key: "article:22",
+    type: "article",
+    root_id: 11,
+    work_category_id: 22,
+    code: "2.1",
+    title: "Свайное основание",
+    net_total: pair("118400000.00", "144448000.00"),
+    lines_totals: sectionTotalsFixture(),
+    line_ids: [4],
+    request_status: null,
+    request_id: null,
+    ...overrides,
+  };
+}
+
+/**
+ * Разбор участника с видами разделов: корень 11 → статья вида 21 (строки 1 и 2 — сравнённый раздел,
+ * строка 3 — остаток) и статья без вида 22 (строка 4); корень 12 без разделов (строка 5).
+ */
+export function ourPriceSectionOfferFixture(
+  rows: SectionRowView[] = [sectionKindFixture(), sectionRestFixture(), sectionArticleFixture()],
+  requests: SectionRequests = { waiting: 0, held: 0, failed: 0, worker_on: true }
+): OurPriceOffer {
+  const base = ourPriceOfferFixture();
+  const cell = ourPriceCell(base.participants[0].per_sqm);
+  const line = (id: number, category: number, article: number, title: string, compared: boolean | null) =>
+    ourPriceLineFixture({
+      position_item_id: id,
+      title,
+      category_id: category,
+      article_id: article,
+      section: compared === null ? null : { kind_id: 1, compared },
+    });
+  const compared = rows.some((row) => row.type === "kind" && row.compared);
+  const totals = (count: number) => nodeTotalsFixture(count, 0);
+  const median = {
+    ours_class_median: pair("100000", "122000"),
+    ours_class_contracts: 3,
+    ours_class_median_pct: "10.0",
+  };
+  return {
+    ...base,
+    articles: [
+      {
+        work_category_id: 11,
+        code: "2",
+        title: "Котлован",
+        sort_order: 1,
+        ...cell,
+        ...median,
+        lines_totals: sectionTotalsFixture({
+          over_lowest: pair("15540000.00", "18958800.00"),
+          compared_sections: 1,
+          compared_section_lines: 2,
+        }),
+      },
+      {
+        work_category_id: 12,
+        code: "3",
+        title: "Отделка",
+        sort_order: 2,
+        ...cell,
+        ...median,
+        lines_totals: sectionTotalsFixture(),
+      },
+    ],
+    total: { ...base.total, ...median },
+    categories: [
+      { id: 11, parent_id: null, code: "2", title: "Котлован", sort_order: 1 },
+      { id: 12, parent_id: null, code: "3", title: "Отделка", sort_order: 2 },
+      { id: 21, parent_id: 11, code: "2.4", title: "Ограждение котлована", sort_order: 1 },
+      { id: 22, parent_id: 11, code: "2.1", title: "Свайное основание", sort_order: 2 },
+    ],
+    node_totals: {
+      categories: { "11": totals(4), "12": totals(1), "21": totals(3), "22": totals(1) },
+      chapters: {
+        "21": { "6000": totals(3), "6100": totals(3), "6101": totals(1) },
+        "22": { "6000": totals(1) },
+        "12": { "6000": totals(1) },
+      },
+    },
+    lines: [
+      line(1, 21, 11, "Разработка траншеи", compared),
+      line(2, 21, 11, "Бетонирование стены в грунте", compared),
+      line(3, 21, 11, "Обвязочная балка", null),
+      line(4, 22, 11, "Устройство свай", null),
+      line(5, 12, 12, "Штукатурка стен", null),
+    ].map((item) => {
+      if (item.category_id !== 21) return item;
+      const chapter_path = [OUR_PRICE_ESTIMATE_ROOT, step(6100, "Стена 600 мм")];
+      // Первая строка — ещё и в своём разделе сметы: он целиком внутри раздела вида.
+      if (item.position_item_id === 1) chapter_path.push(step(6101, "Траншея"));
+      return { ...item, chapter_path };
+    }),
+    section_rows: rows,
+    section_requests: requests,
   };
 }
 

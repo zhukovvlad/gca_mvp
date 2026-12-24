@@ -6,14 +6,22 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { compareDecimalStrings } from "@/lib/decimal";
 import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Decimal, MoneyPair, OurPriceLine, OurPriceOffer, OurPriceOfferArticle } from "@/types/domain";
+import type {
+  Decimal,
+  MoneyPair,
+  OurPriceLine,
+  OurPriceOffer,
+  OurPriceOfferArticle,
+  SectionRowView,
+} from "@/types/domain";
 
 import { OfferTree } from "./OfferTree";
 import { matchesFilter, type NoPriceMode, type OfferFilter } from "./offerFilter";
-import { buildOfferTree } from "./offerTreeModel";
+import { buildOfferTree, type OfferTreeNode } from "./offerTreeModel";
 import { absDecimal, formatBelow, formatMoney, formatSigned, pick, type VatView } from "./money";
 import {
   ARTICLES_FILTER_LABEL,
+  EMPTY_LINES_LABEL,
   FILTER_LABEL,
   FORK_COLUMN_LABEL,
   LEGEND_MISMATCH,
@@ -23,10 +31,20 @@ import {
   OFFER_ARTICLES_TITLE,
   OFFER_COLUMN,
   OFFER_TOTAL_LABEL,
+  PER_SQM_BUILDING_UNIT,
+  SECTION_COLUMN,
+  SECTION_HEAD_NOTE,
+  SECTION_ONE_CONTRACT_CAPTION,
+  sectionContractsCaption,
+  sectionMedianCaption,
+  sectionPct,
   WHY_BACK_BUTTON,
   WHY_BACK_TEXT,
 } from "./ourPriceCopy";
 import { articleKey } from "./ourPriceScreen";
+import { SectionDetails } from "./SectionDetails";
+import { SECTION_CELL, SECTION_NUMBER_CELL, SECTION_UNIT, SectionKindRow, TwoBar } from "./SectionKindRow";
+import { articleSectionRows, sectionMatchesFilter } from "./sectionModel";
 import { pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
 
 export interface OfferArticlesTableProps {
@@ -75,6 +93,23 @@ function Bar({ testId, value, max, tone }: { testId: string; value: Decimal; max
   );
 }
 
+/** Шапка таблицы с разделами — по макету: мелкая, приглушённая, по нижнему краю. */
+const SECTION_HEAD_ROW =
+  "bg-section-header hover:bg-section-header [&>th]:h-auto [&>th]:px-3 [&>th]:py-2.5 [&>th]:align-bottom [&>th]:text-xs [&>th]:leading-[1.35] [&>th]:text-fg-secondary";
+
+type CategoryNode = Extract<OfferTreeNode, { kind: "category" }>;
+
+/** Статья дерева по id среди `nodes` и их подстатей. */
+function findCategory(nodes: OfferTreeNode[], id: number): CategoryNode | null {
+  for (const node of nodes) {
+    if (node.kind !== "category") continue;
+    if (node.id === id) return node;
+    const found = findCategory(node.children, id);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
 /**
  * Таблица статей разбора (спека 4а §2.14, дизайн 3.3): первая строка — «Итого на м²
  * объекта», дальше статьи; статья раскрывается своими строками. Свёрнутые статьи строк
@@ -112,6 +147,17 @@ export function OfferArticlesTable({
   }, [offer.lines]);
 
   const scale = useMemo(() => barScale(offer.articles), [offer.articles]);
+  // Виды разделов действуют: колонки «за единицу», а корень раскрывается в разделы и остаток.
+  const withSections = offer.section_rows !== undefined;
+  /** Разделы и остатки, где есть строки без цены: их раскрывает режим «только они». */
+  const noPriceRows = useMemo(() => {
+    const noPrice = new Set(
+      offer.lines.filter((line) => line.state === "no_price").map((line) => line.position_item_id)
+    );
+    return new Set(
+      (offer.section_rows ?? []).filter((row) => row.line_ids.some((id) => noPrice.has(id))).map((row) => row.key)
+    );
+  }, [offer.lines, offer.section_rows]);
 
   function toggle(key: string) {
     setOpen((prev) => {
@@ -147,15 +193,140 @@ export function OfferArticlesTable({
     );
   }
 
+  /** Ячейки «КП за единицу», «Наши договоры» и «К медиане» корневой статьи при разделах. */
+  function sectionHeadCells(article: OurPriceOfferArticle, key: string) {
+    const perSqm = pick(article.per_sqm, vat);
+    const min = pick(article.ours_class_per_sqm?.min ?? null, vat);
+    const max = pick(article.ours_class_per_sqm?.max ?? null, vat);
+    const median = pick(article.ours_class_median ?? null, vat);
+    const contracts = article.ours_class_contracts ?? 0;
+    const pct = article.ours_class_median_pct ?? null;
+    // Один договор класса — это одна цена, а не рынок: без цвета.
+    const sign = pct === null || contracts === 1 ? 0 : pctSign(pct);
+    return (
+      <>
+        <TableCell data-testid={`art-persqm-${key}`} className={SECTION_NUMBER_CELL}>
+          {perSqm === null ? DASH : formatMoney(perSqm, "")}
+          {perSqm !== null && <span className={SECTION_UNIT}>{PER_SQM_BUILDING_UNIT}</span>}
+        </TableCell>
+        <TableCell data-testid={`art-fork-${key}`} className={cn(SECTION_NUMBER_CELL, "text-fg-secondary")}>
+          {min !== null && max !== null ? `${formatMoney(min, "")} – ${formatMoney(max, "")}` : DASH}
+          {median !== null && <span className={SECTION_UNIT}>{sectionMedianCaption(formatMoney(median, ""))}</span>}
+          {contracts > 0 && <span className={SECTION_UNIT}>{sectionContractsCaption(contracts)}</span>}
+        </TableCell>
+        <TableCell
+          data-testid={`art-pct-${key}`}
+          data-sign={sign}
+          className={cn(SECTION_NUMBER_CELL, sign === 0 ? "text-fg-secondary" : SIGN_TEXT_CLASS[sign])}
+        >
+          {pct === null ? DASH : sectionPct(pct)}
+          {pct !== null && contracts === 1 && <span className={SECTION_UNIT}>{SECTION_ONE_CONTRACT_CAPTION}</span>}
+        </TableCell>
+      </>
+    );
+  }
+
+  /** Строки раздела или остатка: та же таблица строк, суженная до `line_ids`. */
+  function sectionLines(row: SectionRowView, rootNode: OfferTreeNode | undefined, rootTitle: string) {
+    const root = rootNode !== undefined && rootNode.kind === "category" ? rootNode.children : [];
+    const own = findCategory(root, row.work_category_id);
+    const compared = row.type === "kind" && row.compared;
+    return (
+      <OfferTree
+        nodes={own === null ? root : own.children}
+        trail={own === null ? [rootTitle] : [rootTitle, own.title]}
+        lineIds={new Set(row.line_ids)}
+        reference={compared}
+        vat={vat}
+        rateClass={rateClass}
+        canResolve={canResolve}
+        mode={mode}
+        // Сравнённый раздел отобран целиком: его строки — справка и отбором не сужаются.
+        filter={compared ? "all" : filter}
+        defaultOpen
+        onOpenLine={onOpenLine}
+      />
+    );
+  }
+
+  function renderSectionRows(article: OurPriceOfferArticle, rootNode: OfferTreeNode | undefined) {
+    const rows = articleSectionRows(offer, article.work_category_id).filter((row) =>
+      sectionMatchesFilter(row, filter)
+    );
+    if (rows.length === 0) {
+      return (
+        <TableRow>
+          <TableCell colSpan={COLUMNS} data-testid="lines-empty" className="bg-surface-sunken px-3 py-3 text-fg-secondary">
+            {EMPTY_LINES_LABEL}
+          </TableCell>
+        </TableRow>
+      );
+    }
+    return rows.map((row) => {
+      const forced = mode === "only" && noPriceRows.has(row.key);
+      const lines = sectionLines(row, rootNode, article.title);
+      return (
+        <SectionKindRow
+          key={row.key}
+          row={row}
+          vat={vat}
+          scale={scale}
+          workerOn={offer.section_requests?.worker_on ?? false}
+          open={forced || open.has(row.key)}
+          onToggle={() => toggle(row.key)}
+        >
+          {row.type === "kind" ? (
+            <SectionDetails
+              key={String(forced)}
+              row={row}
+              vat={vat}
+              lines={lines}
+              defaultLinesOpen={forced || (filter !== "all" && !row.compared)}
+            />
+          ) : (
+            <div className="px-[18px] py-3.5">{lines}</div>
+          )}
+        </SectionKindRow>
+      );
+    });
+  }
+
   function renderTotal() {
     // Итоговая строка — все четыре суммы: «Статья целиком» и «Дороже / Ниже / Не с чем» — из итогов участника.
     const totals = offer.participants[0].totals;
     const mismatch = offer.total.unit_mismatch_lines;
     return (
-      <TableRow data-testid="article-total" className="border-b-2 bg-surface-sunken font-semibold">
+      <TableRow
+        data-testid="article-total"
+        className={cn(
+          "border-b-2 bg-surface-sunken font-semibold",
+          withSections && "[&>td]:px-3 [&>td]:py-[11px] [&>td]:align-top [&>td]:text-[13px]"
+        )}
+      >
         <TableCell>{OFFER_TOTAL_LABEL}</TableCell>
-        {headCells(offer.total, "total")}
-        <TableCell />
+        {withSections ? (
+          <>
+            <TableCell data-testid="art-persqm-total" className={SECTION_NUMBER_CELL}>
+              {money(offer.total.per_sqm, vat, (v) => formatMoney(v, ""))}
+              <span className={SECTION_UNIT}>{PER_SQM_BUILDING_UNIT}</span>
+            </TableCell>
+            <TableCell />
+            <TableCell />
+            <TableCell>
+              <TwoBar
+                testKey="total"
+                above={totals?.over_lowest?.net ?? null}
+                below={totals?.below?.net ?? null}
+                scale={scale}
+              />
+            </TableCell>
+          </>
+        ) : (
+          <>
+            {headCells(offer.total, "total")}
+            <TableCell />
+          </>
+        )}
         <TableCell data-testid="art-above-total" className="text-right tabular-nums text-delta-up">
           {totals === null ? DASH : money(totals.over_lowest, vat, formatSigned)}
         </TableCell>
@@ -180,19 +351,26 @@ export function OfferArticlesTable({
     // Нет строк в категории — прочерк: «0,00 ₽» читался бы как сумма, которой нет.
     const aboveLines = (linesByArticle.get(key) ?? []).filter((line) => matchesFilter(line, "above_lowest")).length;
     const belowLines = totals?.below_lines ?? 0;
+    const sectioned = articleSectionRows(offer, article.work_category_id).length > 0;
+    // Разницу может давать и сравнённый раздел, а число строк его не считает.
+    const hasAbove = aboveLines > 0 || (sectioned && above !== null && compareDecimalStrings(above.net, "0") === 1);
+    const hasBelow = belowLines > 0 || (sectioned && below !== null && compareDecimalStrings(below.net, "0") === -1);
     // «Только они» раскрывает все статьи, и корни без таких строк тоже: пустота подписана, а не спрятана.
     const expanded = mode === "only" || open.has(key);
     const defaultOpen = mode === "only" || initialOpen === key;
     const rootNode = rootNodes.get(key);
     return (
       <Fragment key={key}>
-        <TableRow data-testid={`article-${key}`}>
-          <TableCell className="min-w-48 whitespace-normal">
+        <TableRow
+          data-testid={`article-${key}`}
+          className={withSections ? cn("hover:bg-surface-hover", expanded && "bg-surface-hover") : undefined}
+        >
+          <TableCell className={cn("min-w-48 whitespace-normal", withSections && SECTION_CELL)}>
             <button
               type="button"
               data-testid={`article-toggle-${key}`}
               aria-expanded={expanded}
-              className="flex items-center gap-1 text-left"
+              className={cn("flex items-center gap-1 text-left", withSections && "cursor-pointer font-medium")}
               onClick={() => toggle(key)}
             >
               {expanded ? <ChevronDown className="size-4" aria-hidden /> : <ChevronRight className="size-4" aria-hidden />}
@@ -200,9 +378,12 @@ export function OfferArticlesTable({
               {article.title}
             </button>
           </TableCell>
-          {headCells(article, key)}
-          <TableCell>
-            {scale !== null && (
+          {withSections ? sectionHeadCells(article, key) : headCells(article, key)}
+          <TableCell className={withSections ? SECTION_CELL : undefined}>
+            {withSections && (
+              <TwoBar testKey={key} above={above?.net ?? null} below={below?.net ?? null} scale={scale} />
+            )}
+            {!withSections && scale !== null && (
               <div className="flex w-28 items-center">
                 <div className="flex flex-1 justify-end">
                   {belowValue !== null && (
@@ -218,18 +399,19 @@ export function OfferArticlesTable({
               </div>
             )}
           </TableCell>
-          <TableCell data-testid={`art-above-${key}`} className="text-right tabular-nums text-delta-up">
-            {aboveLines === 0 ? DASH : money(above, vat, formatSigned)}
+          <TableCell data-testid={`art-above-${key}`} className={cn("text-right tabular-nums text-delta-up", withSections && SECTION_CELL)}>
+            {!hasAbove ? DASH : money(above, vat, formatSigned)}
           </TableCell>
-          <TableCell data-testid={`art-below-${key}`} className="text-right tabular-nums text-delta-down">
-            {belowLines === 0 ? DASH : money(below, vat, formatBelow)}
+          <TableCell data-testid={`art-below-${key}`} className={cn("text-right tabular-nums text-delta-down", withSections && SECTION_CELL)}>
+            {!hasBelow ? DASH : money(below, vat, formatBelow)}
           </TableCell>
-          <TableCell data-testid={`art-none-${key}`} className="text-right text-xs tabular-nums">
+          <TableCell data-testid={`art-none-${key}`} className={cn("text-right text-xs tabular-nums", withSections && SECTION_CELL)}>
             {money(totals?.not_comparable.total ?? null, vat, (v) => formatMoney(v, ""))}
             {mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
           </TableCell>
         </TableRow>
-        {expanded && (
+        {expanded && sectioned && renderSectionRows(article, rootNode)}
+        {expanded && !sectioned && (
           <TableRow>
             <TableCell colSpan={COLUMNS} className="bg-surface-sunken p-0">
               <OfferTree
@@ -276,7 +458,14 @@ export function OfferArticlesTable({
 
   return (
     <section aria-label={OFFER_ARTICLES_TITLE} className="flex flex-col gap-3">
-      <h2 className="text-base font-semibold leading-[1.35]">{OFFER_ARTICLES_TITLE}</h2>
+      {withSections ? (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+          <h2 className="text-base font-semibold leading-[1.35]">{OFFER_ARTICLES_TITLE}</h2>
+          <span className="text-xs text-fg-secondary">{SECTION_HEAD_NOTE}</span>
+        </div>
+      ) : (
+        <h2 className="text-base font-semibold leading-[1.35]">{OFFER_ARTICLES_TITLE}</h2>
+      )}
       <div
         role="group"
         aria-label={ARTICLES_FILTER_LABEL}
@@ -327,14 +516,20 @@ export function OfferArticlesTable({
         </div>
       )}
       <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface">
-        <Table className="min-w-[1180px]">
+        <Table className={withSections ? "min-w-[1260px]" : "min-w-[1180px]"}>
           <TableHeader>
-            <TableRow>
-              <TableHead className="w-[26%] whitespace-normal">{OFFER_COLUMN.article}</TableHead>
-              <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.perSqm}</TableHead>
-              <TableHead className="min-w-24 whitespace-normal text-right">{FORK_COLUMN_LABEL}</TableHead>
-              <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.whole}</TableHead>
-              <TableHead className="whitespace-normal">{OFFER_COLUMN.bars}</TableHead>
+            <TableRow className={withSections ? SECTION_HEAD_ROW : undefined}>
+              <TableHead className={cn("whitespace-normal", withSections ? "w-[29%]" : "w-[26%]")}>{OFFER_COLUMN.article}</TableHead>
+              <TableHead className="min-w-24 whitespace-normal text-right">
+                {withSections ? SECTION_COLUMN.kp : OFFER_COLUMN.perSqm}
+              </TableHead>
+              <TableHead className="min-w-24 whitespace-normal text-right">
+                {withSections ? SECTION_COLUMN.ours : FORK_COLUMN_LABEL}
+              </TableHead>
+              <TableHead className="min-w-24 whitespace-normal text-right">
+                {withSections ? SECTION_COLUMN.toMedian : OFFER_COLUMN.whole}
+              </TableHead>
+              <TableHead className="whitespace-normal">{withSections ? SECTION_COLUMN.bars : OFFER_COLUMN.bars}</TableHead>
               <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.above}</TableHead>
               <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.below}</TableHead>
               <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.none}</TableHead>

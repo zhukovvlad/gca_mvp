@@ -29,6 +29,7 @@ import {
   RUNG_LEVEL_LABEL,
   RUNG_MANUAL_INACTIVE_TAG,
   RUNG_MANUAL_TAG,
+  SECTION_REFERENCE_COLUMN,
   TARGET_MARK,
   TREE_RESTORE_LABEL,
   workRungCaption,
@@ -60,6 +61,8 @@ export interface OfferLinesTableProps {
   /** Подпись «ждёт решения администратора» — ссылка на карточку контекста (только `admin`). */
   canResolve?: boolean;
   onOpenLine: (positionItemId: number) => void;
+  /** Строки сравнённого раздела: отклонения серые и подписаны «для справки». */
+  reference?: boolean;
 }
 
 type SortKey = "work" | "unit" | "quantity" | "kp" | "fork" | "ours" | "to_ours";
@@ -164,7 +167,15 @@ const COLUMN_WIDTH: Record<string, string | undefined> = {
  * По умолчанию строки идут по модулю разницы, сильнее всего расходящиеся — сверху;
  * числа сравниваются десятичными строками, пустые — в конце.
  */
-export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = false, onOpenLine }: OfferLinesTableProps) {
+export function OfferLinesTable({
+  lines,
+  layout,
+  vat,
+  rateClass,
+  canResolve = false,
+  onOpenLine,
+  reference = false,
+}: OfferLinesTableProps) {
   const [sort, setSort] = useState<SortState<SortKey>>(DEFAULT_SORT);
   // Столбец выбрал пользователь: дерево выпрямляется в список. До этого сортировка по умолчанию
   // упорядочивает строки внутри каждого уровня.
@@ -320,7 +331,7 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
       }),
       helper.display({
         id: "to_ours",
-        header: LINE_COLUMN.toOurs,
+        header: reference ? SECTION_REFERENCE_COLUMN : LINE_COLUMN.toOurs,
         cell: ({ row }) => {
           const line = row.original;
           const diff = pick(line.to_lowest, vat);
@@ -331,7 +342,11 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
               ? null
               : Math.max(2, Math.min(100, (Math.abs(Number(diff)) / diffScale) * 100)) / 2;
           return (
-            <div data-testid={`to-ours-${line.position_item_id}`}>
+            <div
+              data-testid={`to-ours-${line.position_item_id}`}
+              data-reference={reference ? "true" : undefined}
+              className={reference ? "text-fg-tertiary grayscale" : undefined}
+            >
               <div className="flex items-center justify-end gap-2">
                 {bar !== null && diff !== null && (
                   <span aria-hidden="true" className="relative h-2 w-16 flex-none">
@@ -367,7 +382,7 @@ export function OfferLinesTable({ lines, layout, vat, rateClass, canResolve = fa
         },
       }),
     ];
-  }, [vat, rateClass, canResolve, paths, diffScale]);
+  }, [vat, rateClass, canResolve, paths, diffScale, reference]);
 
   // Ключ строки — позиция, а не место в сортировке: иначе локальное состояние
   // ячейки (раскрытие параметров) переезжает к соседней строке при пересортировке.

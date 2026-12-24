@@ -46,6 +46,7 @@ import type {
   BasisKey,
   MarkKind,
   OurPriceLineView,
+  SectionRequests,
   ReferenceConversionBody,
   ReferenceOrigin,
   ReferenceSearchResult,
@@ -3260,11 +3261,18 @@ function fetched<T>(response: T, singleRate: string | null, seriesId: number | n
 }
 
 /**
- * Опрос, пока каталог ещё разбирает строки КП: сигнал — `progress.in_progress`
- * собственного ответа запроса (§2.11). Погас — интервала нет; в фоне не опрашиваем.
+ * Опрос, пока каталог ещё разбирает строки КП (`progress.in_progress`) или поток запросов
+ * главного объёма включён и ждёт ответов (`section_requests.waiting`): оба сигнала — из
+ * собственного ответа запроса. Задержанные и неудавшиеся запросы сами не продвинутся.
+ * Погасли оба — интервала нет; в фоне не опрашиваем.
  */
-function ourPricePollInterval(data: Fetched<{ progress: { in_progress: number } }> | undefined) {
-  return data !== undefined && data.response.progress.in_progress > 0 ? OUR_PRICE_POLL_MS : false;
+function ourPricePollInterval(
+  data: Fetched<{ progress: { in_progress: number }; section_requests?: SectionRequests }> | undefined
+) {
+  if (data === undefined) return false;
+  const { progress, section_requests: requests } = data.response;
+  const sectionsWaiting = requests !== undefined && requests.worker_on && requests.waiting > 0;
+  return progress.in_progress > 0 || sectionsWaiting ? OUR_PRICE_POLL_MS : false;
 }
 
 /**
@@ -3294,10 +3302,10 @@ export function workTypesParam(keys: readonly WorkTypeKey[]): string | null {
 }
 
 /**
- * Экран этапа «Против нашей цены» (спека 4а §2.12). Опрашивается, пока
- * `progress.in_progress > 0`. Если новый ответ разобрал больше строк, чем прошлый
- * ответ ТОГО ЖЕ ключа, закешированные разборы участников этого этапа
- * инвалидируются: их числа устарели вместе с каталогом.
+ * Экран этапа «Против нашей цены» (спека 4а §2.12). Опрашивается, пока каталог разбирает
+ * строки или ждут запросы разделов. Если новый ответ разобрал больше строк или ждёт меньше
+ * запросов разделов, чем прошлый ответ ТОГО ЖЕ ключа, закешированные разборы участников
+ * этого этапа инвалидируются: их числа устарели.
  */
 export function useOurPriceRound(
   tenderId: number,
@@ -3322,16 +3330,17 @@ export function useOurPriceRound(
       keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 2),
   });
 
-  // Число разобранных строк прошлого ответа по ключу; в кеше запроса его нет.
-  const parsedByKey = useRef(new Map<string, number>());
+  // Число разобранных строк и ждущих запросов разделов прошлого ответа по ключу; в кеше запроса их нет.
+  const parsedByKey = useRef(new Map<string, { parsed: number; waiting: number }>());
   const { data, dataUpdatedAt, isPlaceholderData } = query;
   useEffect(() => {
     if (data === undefined || isPlaceholderData) return;
     const parsed = data.response.progress.lines_total - data.response.progress.in_progress;
     const keyText = JSON.stringify(queryKey);
     const previous = parsedByKey.current.get(keyText);
-    parsedByKey.current.set(keyText, parsed);
-    if (previous !== undefined && parsed > previous) {
+    const waiting = data.response.section_requests?.waiting ?? 0;
+    parsedByKey.current.set(keyText, { parsed, waiting });
+    if (previous !== undefined && (parsed > previous.parsed || waiting < previous.waiting)) {
       qc.invalidateQueries({ queryKey: qk.tenders.ourPriceOffersOfRound(tenderId, roundId) });
     }
     // Новый ответ — это смена `dataUpdatedAt`; сами данные могут совпасть по значению.

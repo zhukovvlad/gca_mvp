@@ -38,3 +38,23 @@ describe("фильтры строк по свежим расценкам", () =>
     expect(matchesFilter(lump, "below_lowest")).toBe(false);
   });
 });
+
+describe("строки сравнённых разделов", () => {
+  it("ни в один отбор не входят, «все» их показывает; у несравнённого раздела отбор прежний", () => {
+    const filters = ["above_lowest", "above_freshest", "below_lowest", "unit_mismatch", "not_comparable"] as const;
+    const lines = [
+      ourPriceLineFixture({ over_lowest: pair("1.00") }),
+      ourPriceLineFixture({ over_freshest: pair("1.00") }),
+      ourPriceLineFixture({ below: pair("-1.00") }),
+      ourPriceLineFixture({ state: "unit_mismatch" }),
+      ourPriceLineFixture({ state: "no_price" }),
+    ];
+    lines.forEach((line, index) => {
+      const compared = { ...line, section: { kind_id: 1, compared: true } };
+      const rows = { ...line, section: { kind_id: 1, compared: false } };
+      expect(matchesFilter(compared, filters[index])).toBe(false);
+      expect(matchesFilter(compared, "all")).toBe(true);
+      expect(matchesFilter(rows, filters[index])).toBe(true);
+    });
+  });
+});

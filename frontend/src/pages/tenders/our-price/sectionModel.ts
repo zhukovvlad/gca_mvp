@@ -1,0 +1,50 @@
+/**
+ * Модель строк-разделов разбора: какие из них показывать под корневой статьёй и при отборе. Деньги,
+ * состояния и суммы приходят из ответа; здесь только выбор и знак.
+ */
+import { compareDecimalStrings } from "@/lib/decimal";
+import type { Decimal, MoneyPair, OurPriceOffer, SectionRowView } from "@/types/domain";
+
+import { absDecimal, formatMoney } from "./money";
+import type { OfferFilter } from "./offerFilter";
+import { formatRubles } from "./verdictModel";
+
+export { isInComparedSection } from "./offerFilter";
+
+const positive = (pair: MoneyPair | null | undefined) =>
+  pair != null && compareDecimalStrings(pair.net, "0") === 1;
+const negative = (pair: MoneyPair | null | undefined) =>
+  pair != null && compareDecimalStrings(pair.net, "0") === -1;
+
+/**
+ * Виден ли раздел (или остаток статьи) при отборе: такова ли его разница — целиком у сравнённого
+ * раздела или хотя бы у одной строки у остальных. Всё это уже посчитано сервером в `lines_totals`.
+ */
+export function sectionMatchesFilter(row: SectionRowView, filter: OfferFilter): boolean {
+  if (filter === "all") return true;
+  const totals = row.lines_totals;
+  if (totals === null) return false;
+  switch (filter) {
+    case "above_lowest":
+      return positive(totals.over_lowest);
+    case "above_freshest":
+      return positive(totals.over_freshest);
+    case "below_lowest":
+      return totals.below_lines > 0 || negative(totals.below);
+    case "unit_mismatch":
+      return totals.unit_mismatch_lines > 0;
+    case "not_comparable":
+      return Object.values(totals.not_comparable.by_state).some((bucket) => bucket !== undefined && bucket.lines > 0);
+  }
+}
+
+/** Строки второго уровня под корневой статьёй, в порядке ответа; у «Нераспределённого» их нет. */
+export function articleSectionRows(offer: OurPriceOffer, rootId: number | null): SectionRowView[] {
+  if (rootId === null) return [];
+  return (offer.section_rows ?? []).filter((row) => row.root_id === rootId);
+}
+
+/** Цена за единицу: крупная — до рубля, мелкая — с копейками. */
+export function sectionPrice(value: Decimal): string {
+  return compareDecimalStrings(absDecimal(value), "100") === -1 ? formatMoney(value, "") : formatRubles(value);
+}

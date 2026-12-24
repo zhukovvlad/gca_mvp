@@ -461,3 +461,34 @@ describe("flatLines", () => {
     expect(flatLines(rows, "no_price").map((r) => r.position_item_id)).toEqual([2, 3, 1, 7, 6, 4]);
   });
 });
+
+describe("строки сравнённых разделов в разборе", () => {
+  const family = { id: 1, title: "Семья 1" };
+  const inSection = (id: number, compared: boolean) =>
+    ourPriceLineFixture({
+      position_item_id: id,
+      state: "no_price",
+      breakdown_family: family,
+      section: { kind_id: 1, compared },
+    });
+
+  it("причины не имеют и в список и дерево причины не входят", () => {
+    const lines = [inSection(1, true), inSection(2, false)];
+    expect(lineReasonKey(lines[0])).toBeNull();
+    expect(flatLines(lines, "no_price").map((l) => l.position_item_id)).toEqual([2]);
+    expect(familyTree(lines, "no_price")[0].lines).toBe(1);
+  });
+
+  it("части полосы вместе с суммой разделов в «сравнено» дают сумму КП", () => {
+    // 700 — строки и разделы в «сравнено», 200 — не с чем, 100 — разные единицы.
+    const found = totals({
+      comparable: "700.00",
+      unitMismatch: "100.00",
+      states: { no_price: { lines: 1, amount: pair("200.00") } },
+      kp: "1000.00",
+    });
+    const parts = stripParts(found, breakdownGroups(found));
+    expect(parts.reduce((sum, part) => sum + Number(part.amount.net), 0)).toBe(1000);
+    expect(parts.find((part) => part.key === "compared")?.amount.net).toBe("700.00");
+  });
+});

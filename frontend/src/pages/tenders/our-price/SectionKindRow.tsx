@@ -1,0 +1,311 @@
+import type { CSSProperties, ReactNode } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+
+import { TableCell, TableRow } from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { compareDecimalStrings } from "@/lib/decimal";
+import { cn } from "@/lib/utils";
+import type { Decimal, MoneyPair, SectionKindView, SectionRowView } from "@/types/domain";
+
+import { absDecimal, formatBelow, formatMoney, formatQuantity, formatSigned, pick, type VatView } from "./money";
+import {
+  SECTION_BY_LINES,
+  SECTION_ONE_CONTRACT_CAPTION,
+  SECTION_ONE_OBJECT_CAPTION,
+  SECTION_OTHER_CLASS,
+  SECTION_PRICE_ELSEWHERE,
+  SECTION_PRICE_INSIDE,
+  SECTION_TOOLTIP_TITLE,
+  SECTION_VOLUME_STATE_NOTE,
+  sectionContractLine,
+  sectionContractsCaption,
+  sectionMedianCaption,
+  sectionNotComparedCaption,
+  sectionPct,
+  sectionPriceUnit,
+  sectionPriceWarning,
+  sectionRequestLabel,
+  sectionVolumeUnit,
+  sectionVolumeWarning,
+  unitCodeLabel,
+} from "./ourPriceCopy";
+import { sectionPrice } from "./sectionModel";
+import { formatCompact, pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
+
+const DASH = "—";
+const COLUMNS = 8;
+
+/** Ячейка таблицы статей с разделами: отступы и выравнивание по макету. */
+export const SECTION_CELL = "px-3 py-[11px] align-top text-[13px]";
+export const SECTION_NUMBER_CELL = `${SECTION_CELL} text-right tabular-nums`;
+/** Вторая строка под числом: единица, медиана, число договоров. */
+export const SECTION_UNIT = "mt-px block text-[11.5px] leading-[1.35] font-normal whitespace-nowrap text-fg-tertiary";
+const SUB_TEXT = "mt-[3px] ml-5 block text-xs leading-[1.4] font-normal whitespace-normal";
+
+/**
+ * Две полосы «ниже · дороже» вокруг оси. Ширина — доля от наибольшей суммы по корневым статьям, делит CSS:
+ * деньги в JS в число не переводятся.
+ */
+export function TwoBar({
+  testKey,
+  above,
+  below,
+  scale,
+}: {
+  testKey: string;
+  above: Decimal | null;
+  below: Decimal | null;
+  scale: Decimal | null;
+}) {
+  if (scale === null) return null;
+  const bar = (side: "above" | "below", value: Decimal | null) =>
+    value === null || compareDecimalStrings(absDecimal(value), "0") !== 1 ? null : (
+      <div
+        data-testid={`art-bar-${side}-${testKey}`}
+        style={{ "--v": absDecimal(value), "--max": scale } as CSSProperties}
+        className={cn(
+          "h-full w-[min(100%,calc(var(--v)/var(--max)*100%))] rounded-[2px]",
+          side === "above" ? "bg-delta-up-bar" : "bg-delta-down-bar"
+        )}
+      />
+    );
+  return (
+    <div aria-hidden="true" className="flex h-[18px] w-[150px] items-center">
+      <div className="flex h-2 flex-1 justify-end">{bar("below", below)}</div>
+      <span className="h-4 w-px bg-border-strong" />
+      <div className="flex h-2 flex-1">{bar("above", above)}</div>
+    </div>
+  );
+}
+
+/** Ячейки «← ниже · дороже →», «Дороже», «Ниже» и «Не с чем» из итогов по строкам узла. */
+function DifferenceCells({ row, vat, scale }: { row: SectionRowView; vat: VatView; scale: Decimal | null }) {
+  const totals = row.lines_totals;
+  const above = totals?.over_lowest ?? null;
+  const below = totals?.below ?? null;
+  const hasAbove = above !== null && compareDecimalStrings(above.net, "0") === 1;
+  const hasBelow =
+    totals !== null && (totals.below_lines > 0 || (below !== null && compareDecimalStrings(below.net, "0") === -1));
+  const mismatch = totals?.unit_mismatch_lines ?? 0;
+  const show = (pair: MoneyPair | null, format: (v: Decimal) => string) => {
+    const value = pick(pair, vat);
+    return value === null ? DASH : format(value);
+  };
+  return (
+    <>
+      <TableCell className={SECTION_CELL}>
+        <TwoBar testKey={row.key} above={above?.net ?? null} below={below?.net ?? null} scale={scale} />
+      </TableCell>
+      <TableCell data-testid={`art-above-${row.key}`} className={cn(SECTION_NUMBER_CELL, "text-delta-up")}>
+        {hasAbove ? show(above, formatSigned) : DASH}
+      </TableCell>
+      <TableCell data-testid={`art-below-${row.key}`} className={cn(SECTION_NUMBER_CELL, "text-delta-down")}>
+        {hasBelow ? show(below, formatBelow) : DASH}
+      </TableCell>
+      <TableCell data-testid={`art-none-${row.key}`} className={SECTION_NUMBER_CELL}>
+        {show(totals?.not_comparable.total ?? null, (v) => formatMoney(v, ""))}
+        {mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
+      </TableCell>
+    </>
+  );
+}
+
+/** Подпись объёма под названием раздела; у сверенной площади — откуда она получена. */
+function volumeCaption(row: SectionKindView): string | null {
+  const note = SECTION_VOLUME_STATE_NOTE[row.volume_state];
+  if (row.volume === null) return note;
+  const volume = `${formatQuantity(row.volume)} ${sectionVolumeUnit(row.unit_label)}`;
+  const [source] = row.basis;
+  if (
+    row.volume_state === "confirmed" &&
+    row.basis.length === 1 &&
+    source.thickness_mm !== null &&
+    source.volume !== null
+  ) {
+    return `${volume} — ${formatQuantity(source.volume)} ${unitCodeLabel(source.unit_code)} ÷ ${formatQuantity(String(source.thickness_mm))} мм, сверено`;
+  }
+  return note === null ? volume : `${volume} — ${note}`;
+}
+
+/** Всё под названием раздела: объём, «проверьте объём», состав цены и почему не сравнён. */
+function KindNotes({ row }: { row: SectionKindView }) {
+  const unit = sectionVolumeUnit(row.unit_label);
+  const quantity = (value: Decimal | null) => (value === null ? null : `${formatQuantity(value)} ${unit}`);
+  const caption = volumeCaption(row);
+  return (
+    <>
+      {caption !== null && <span className={cn(SUB_TEXT, "text-fg-secondary")}>{caption}</span>}
+      {row.volume_state === "check" && (
+        <span className={cn(SUB_TEXT, "text-warning-text dark:text-warning")}>
+          {sectionVolumeWarning(quantity(row.model_volume), quantity(row.check_volume), row.volume_reasons)}
+        </span>
+      )}
+      {row.price_state === "check" && (
+        <span className={cn(SUB_TEXT, "text-warning-text dark:text-warning")}>
+          {row.price_place === "elsewhere" ? SECTION_PRICE_ELSEWHERE : sectionPriceWarning(row.unpriced)}
+        </span>
+      )}
+      {row.price_state === "inside" && <span className={cn(SUB_TEXT, "text-fg-tertiary")}>{SECTION_PRICE_INSIDE}</span>}
+      {!row.compared && row.reason !== null && (
+        <span className={cn(SUB_TEXT, "text-fg-tertiary")}>{sectionNotComparedCaption(row.reason)}</span>
+      )}
+    </>
+  );
+}
+
+/** «Наши договоры, за единицу»: одна расценка или вилка с медианой; договоры — во всплывающей подсказке. */
+function HistoryCell({ row, vat }: { row: SectionKindView; vat: VatView }) {
+  const { history } = row;
+  const median = history === null ? null : pick(history.median, vat);
+  const min = history === null ? null : pick(history.min, vat);
+  const max = history === null ? null : pick(history.max, vat);
+  if (history === null || median === null || min === null || max === null) return DASH;
+  const one = history.contracts.length === 1;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        data-testid={`section-history-${row.key}`}
+        className="cursor-pointer rounded-sm border-0 bg-transparent p-0 text-right font-[inherit] text-inherit hover:bg-surface-sunken"
+      >
+        {one ? sectionPrice(median) : `${sectionPrice(min)} – ${sectionPrice(max)}`}
+        {!one && <span className={SECTION_UNIT}>{sectionMedianCaption(sectionPrice(median))}</span>}
+        <span className={SECTION_UNIT}>{sectionContractsCaption(history.contracts.length)}</span>
+        {history.scope === "other_class" && <span className={SECTION_UNIT}>{SECTION_OTHER_CLASS}</span>}
+      </TooltipTrigger>
+      <TooltipContent className="flex-col items-start gap-0.5">
+        <b className="font-semibold">{SECTION_TOOLTIP_TITLE}</b>
+        {history.contracts.map((contract) => {
+          const rate = pick(contract.rate, vat);
+          return (
+            <span key={contract.contract_id}>
+              {sectionContractLine(
+                contract.number,
+                contract.object_title,
+                contract.year,
+                rate === null ? DASH : sectionPrice(rate)
+              )}
+            </span>
+          );
+        })}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Колонки «КП за единицу», «Наши договоры» и «К медиане»: у остатка и статьи без вида — только сумма. */
+function PriceCells({ row, vat }: { row: SectionRowView; vat: VatView }) {
+  if (row.type !== "kind") {
+    const total = pick(row.net_total, vat);
+    return (
+      <>
+        <TableCell data-testid={`art-persqm-${row.key}`} className={SECTION_NUMBER_CELL}>
+          {DASH}
+          {total !== null && <span className={SECTION_UNIT}>{formatCompact(total)}</span>}
+        </TableCell>
+        <TableCell data-testid={`art-fork-${row.key}`} className={cn(SECTION_NUMBER_CELL, "text-fg-secondary")}>
+          {DASH}
+        </TableCell>
+        <TableCell data-testid={`art-pct-${row.key}`} className={cn(SECTION_NUMBER_CELL, "text-fg-secondary")}>
+          {DASH}
+        </TableCell>
+      </>
+    );
+  }
+  const unitPrice = pick(row.unit_price, vat);
+  const total = pick(row.net_total, vat);
+  const { history, median_pct: pct } = row;
+  const oneObject = history !== null && history.objects === 1;
+  const sign = pct === null || oneObject ? 0 : pctSign(pct);
+  const pctCaption =
+    pct === null || history === null
+      ? null
+      : history.contracts.length === 1
+        ? SECTION_ONE_CONTRACT_CAPTION
+        : oneObject
+          ? SECTION_ONE_OBJECT_CAPTION
+          : null;
+  return (
+    <>
+      <TableCell data-testid={`art-persqm-${row.key}`} className={SECTION_NUMBER_CELL}>
+        {unitPrice === null ? DASH : sectionPrice(unitPrice)}
+        <span className={SECTION_UNIT}>
+          {unitPrice === null && total !== null ? formatCompact(total) : sectionPriceUnit(row.unit_label)}
+        </span>
+      </TableCell>
+      <TableCell data-testid={`art-fork-${row.key}`} className={cn(SECTION_NUMBER_CELL, "text-fg-secondary")}>
+        <HistoryCell row={row} vat={vat} />
+      </TableCell>
+      <TableCell
+        data-testid={`art-pct-${row.key}`}
+        data-sign={sign}
+        className={cn(SECTION_NUMBER_CELL, sign === 0 ? "text-fg-secondary" : SIGN_TEXT_CLASS[sign])}
+      >
+        {pct === null ? DASH : sectionPct(pct)}
+        {pctCaption !== null && <span className={SECTION_UNIT}>{pctCaption}</span>}
+      </TableCell>
+    </>
+  );
+}
+
+export interface SectionKindRowProps {
+  row: SectionRowView;
+  vat: VatView;
+  /** Наибольшая сумма «дороже»/«ниже» по корневым статьям — масштаб полос. */
+  scale: Decimal | null;
+  /** Включён ли поток запросов главного объёма. */
+  workerOn: boolean;
+  open: boolean;
+  onToggle: () => void;
+  /** Раскрытие: у раздела — его состав, у остатка и статьи — строки. */
+  children: ReactNode;
+}
+
+/**
+ * Строка второго уровня под корневой статьёй: раздел своего вида, остаток статьи или статья без вида.
+ * Деньги, проценты и состояния — только из ответа.
+ */
+export function SectionKindRow({ row, vat, scale, workerOn, open, onToggle, children }: SectionKindRowProps) {
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <>
+      <TableRow
+        data-testid={`section-row-${row.key}`}
+        className={cn("hover:bg-surface-hover", open && "border-transparent bg-surface-hover")}
+      >
+        <TableCell className={cn(SECTION_CELL, "min-w-48 pl-[34px] whitespace-normal")}>
+          <button
+            type="button"
+            data-testid={`section-toggle-${row.key}`}
+            aria-expanded={open}
+            className="flex cursor-pointer items-start gap-1.5 text-left font-medium"
+            onClick={onToggle}
+          >
+            <Chevron className="mt-[3px] size-3.5 shrink-0 text-fg-tertiary" aria-hidden />
+            <span>
+              {row.code !== null && <span className="mr-1 font-mono text-xs font-normal text-fg-tertiary">{row.code}</span>}
+              {row.title}
+            </span>
+          </button>
+          {row.type === "kind" ? (
+            <KindNotes row={row} />
+          ) : (
+            <span className={cn(SUB_TEXT, "text-fg-tertiary")}>
+              {row.type === "article" && row.request_status !== null
+                ? sectionRequestLabel(row.request_status, workerOn)
+                : SECTION_BY_LINES}
+            </span>
+          )}
+        </TableCell>
+        <PriceCells row={row} vat={vat} />
+        <DifferenceCells row={row} vat={vat} scale={scale} />
+      </TableRow>
+      {open && (
+        <TableRow className="hover:bg-transparent">
+          <TableCell colSpan={COLUMNS} className="bg-surface-sunken p-0 whitespace-normal">
+            <div className="ml-[22px] border-l-2 border-accent-border bg-surface">{children}</div>
+          </TableCell>
+        </TableRow>
+      )}
+    </>
+  );
+}
