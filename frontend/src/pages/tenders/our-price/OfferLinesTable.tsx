@@ -61,7 +61,7 @@ export interface OfferLinesTableProps {
   /** Подпись «ждёт решения администратора» — ссылка на карточку контекста (только `admin`). */
   canResolve?: boolean;
   onOpenLine: (positionItemId: number) => void;
-  /** Строки сравнённого раздела: отклонения серые и подписаны «для справки». */
+  /** Строки сравнённого раздела: суммы отклонений серые и подписаны «для справки»; метки и полосы цветные. */
   reference?: boolean;
 }
 
@@ -345,7 +345,7 @@ export function OfferLinesTable({
             <div
               data-testid={`to-ours-${line.position_item_id}`}
               data-reference={reference ? "true" : undefined}
-              className={reference ? "text-fg-tertiary grayscale" : undefined}
+              className={reference ? "text-fg-tertiary" : undefined}
             >
               <div className="flex items-center justify-end gap-2">
                 {bar !== null && diff !== null && (

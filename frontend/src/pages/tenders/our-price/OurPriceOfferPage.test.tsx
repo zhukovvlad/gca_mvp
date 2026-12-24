@@ -1974,7 +1974,7 @@ describe("разделы нулевого цикла", () => {
     expect(screen.getByTestId("section-details-kind:1")).toBeInTheDocument();
   });
 
-  it("строки разделены по разделу и остатку; отклонения сравнённого серые и «для справки», у остатка — нет", async () => {
+  it("строки разделены по разделу и остатку; суммы отклонений сравнённого серые и «для справки», у остатка — нет", async () => {
     serve();
     renderPage("?article=11");
     await loaded();
@@ -1987,6 +1987,7 @@ describe("разделы нулевого цикла", () => {
     ]);
     expect(within(details).getByTestId("to-ours-1")).toHaveAttribute("data-reference", "true");
     expect(within(details).getByTestId("to-ours-1").className).toContain("text-fg-tertiary");
+    expect(within(details).getByTestId("to-ours-1").className).not.toContain("grayscale");
     expect(within(details).getByText(/для справки: раздел сравнён целиком/)).toBeInTheDocument();
     expect(within(details).getByText("Отклонение, для справки")).toBeInTheDocument();
     // Раздел сметы «Траншея» весь в разделе вида — его число пишется; «Стена 600 мм» — частично, числа нет.
