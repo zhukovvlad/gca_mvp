@@ -560,6 +560,20 @@ def test_wall_takes_a_cubic_check_family_and_no_other(admin_client, sections, db
     assert _put_kind(admin_client, sections, check_families=[cubes_id]).status_code == 200
 
 
+@pytest.mark.parametrize("unit", ["TON", "M3"])
+def test_wall_is_measured_in_squares_only(admin_client, sections, db_session, unit):
+    sections.kind.divisor = "thickness"
+    cubes = _seed_family(db_session, "Бетон стены вымышленный", "M3")
+    body = {"unit_id": _unit_id(db_session, unit), "check_families": [cubes.id]}
+    db_session.commit()
+    before = _kind_state(db_session, sections.kind.id)
+
+    assert _code(_put_kind(admin_client, sections, **body)) == (422, "kind_unit_mismatch")
+    preview = admin_client.post(f"{API}/{sections.kind.id}/preview", json=body)
+    assert _code(preview) == (422, "kind_unit_mismatch")
+    assert _kind_state(db_session, sections.kind.id) == before
+
+
 def test_unknown_kind_is_404(admin_client, sections):
     assert admin_client.put(f"{API}/999999", json={"version": 1}).status_code == 404
     assert admin_client.post(f"{API}/999999/preview", json={}).status_code == 404

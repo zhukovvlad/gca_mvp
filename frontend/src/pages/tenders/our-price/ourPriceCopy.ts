@@ -1705,6 +1705,7 @@ export const SECTION_VOLUME_REASON_LABEL: Record<SectionVolumeReason, string> = 
   no_check: "сверить не с чем",
   not_assembled: "объём не собран",
   unclear_section: "часть работы — в разделе, вид которого не ясен",
+  no_volume: "у части главных работ нет объёма",
   model_failed: "модель не ответила",
 };
 
@@ -1871,7 +1872,7 @@ export const SECTION_KIND_COPY = {
     `${code === null ? "" : `Статья ${code}. `}Описание одно на все сметы: КП и договоры.`,
   unit: "Делить на",
   unitLabel: "Подпись единицы",
-  thicknessNote: "Объём бетона делится на толщину: семьи сверки — в м³.",
+  thicknessNote: "Объём бетона делится на толщину: единица — м², семьи сверки — в м³.",
   description: "Описание главного объёма",
   checkFamilies: "Сверять по семьям",
   excludedFamilies: "Вынести из цены раздела",
@@ -1921,6 +1922,7 @@ export const SECTION_KIND_COPY = {
     check_families: "семьи сверки",
     excluded_families: "вынесенные семьи",
     unclear_section: "разделы, вид которых не ясен",
+    no_volume: "строки без объёма",
     groups: "толщины",
     model_volume: "объём модели",
     check_volume: "объём сверки",

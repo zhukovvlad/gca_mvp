@@ -70,6 +70,8 @@ class VolumeResult:
     check_volume: Decimal | None
     #: `position_item_id` строк главного объёма.
     basis: tuple[int, ...]
+    #: Предусмотренные строки семей сверки без объёма участника.
+    no_volume: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -188,6 +190,11 @@ def _source_text(
     return "" if row is None else row.title
 
 
+def _row_unit(kind: KindSpec) -> str:
+    """Единица строк, из которых складывается объём: у делителя «толщина» — кубы."""
+    return "M3" if kind.divisor == "thickness" else kind.unit_code
+
+
 def _group_volume(
     kind: KindSpec,
     group: AnswerGroup,
@@ -197,7 +204,7 @@ def _group_volume(
 ) -> Decimal | None:
     volume = row_volume(row)
     by_thickness = kind.divisor == "thickness"
-    if volume is None or row.unit_code != ("M3" if by_thickness else kind.unit_code):
+    if volume is None or row.unit_code != _row_unit(kind):
         return None
     if not by_thickness:
         return volume
@@ -238,12 +245,15 @@ def _model_volume(
 
 
 def _check_volume(kind: KindSpec, ownership: Ownership) -> Decimal | None:
-    """Объём по строкам семей сверки; цена строки значения не имеет."""
+    """Объём по строкам семей сверки; цена строки значения не имеет. Строка с объёмом в
+    чужой единице или без толщины лишает раздел сверки целиком."""
     values: list[Decimal] = []
     for row in ownership.by_kind.get(kind.id, ()):
         volume = row_volume(row)
         if row.family_id not in kind.check_families or volume is None:
             continue
+        if row.unit_code != _row_unit(kind):
+            return None
         if kind.divisor == "thickness":
             thickness = row.thickness_mm
             if thickness is None or not thickness.is_finite() or thickness <= 0:
@@ -255,17 +265,33 @@ def _check_volume(kind: KindSpec, ownership: Ownership) -> Decimal | None:
     return max(values) if kind.check_mode == "max" else sum(values, Decimal(0))
 
 
+def _rows_without_volume(
+    kind: KindSpec, ownership: Ownership, peers: Mapping[int, Sequence[SectionRow]]
+) -> tuple[int, ...]:
+    """Предусмотренные строки семей сверки без объёма участника: их итог входит в сумму
+    раздела, а объём ни модель, ни сверка не видят."""
+    return tuple(
+        row.position_item_id
+        for row in ownership.by_kind.get(kind.id, ())
+        if row.family_id in kind.check_families
+        and row_volume(row) is None
+        and is_expected(row, peers.get(row.position_item_id, ()))
+    )
+
+
 def volume_state(
     kind: KindSpec,
     ownership: Ownership,
     answer: SectionAnswer | None,
     request: SectionRequest,
+    peers: Mapping[int, Sequence[SectionRow]],
     *,
     request_status: str | None,
     confirmation: Confirmation | None,
 ) -> VolumeResult:
     """Состояние объёма раздела: первое подходящее из подтверждения администратора,
-    ожидания ответа, «нельзя определить», подтверждения сверкой и «проверьте»."""
+    ожидания ответа, «нельзя определить», подтверждения сверкой и «проверьте».
+    `peers` — как в `price_state`."""
     if answer is None:
         if request_status == "failed":
             return VolumeResult("check", ("model_failed",), None, None, None, ())
@@ -274,6 +300,7 @@ def volume_state(
     groups = answer.groups.get(kind.title, ())
     model, basis = _model_volume(kind, ownership, groups, request)
     check = _check_volume(kind, ownership)
+    missing = _rows_without_volume(kind, ownership, peers)
     reasons: list[str] = []
     if model is not None and check is not None and abs(model - check) > check * _TOLERANCE:
         reasons.append("mismatch")
@@ -283,18 +310,20 @@ def volume_state(
         reasons.append("not_assembled")
     if kind.id in ownership.unclear_kinds:
         reasons.append("unclear_section")
+    if missing:
+        reasons.append("no_volume")
     if not groups:
-        result = VolumeResult("none", (), None, None, check, ())
+        result = VolumeResult("none", (), None, None, check, (), missing)
     elif reasons:
-        result = VolumeResult("check", tuple(reasons), model, model, check, basis)
+        result = VolumeResult("check", tuple(reasons), model, model, check, basis, missing)
     else:
-        result = VolumeResult("confirmed", (), model, model, check, basis)
+        result = VolumeResult("confirmed", (), model, model, check, basis, missing)
 
     if confirmation is not None and confirmation.subject == "volume":
         current, _ = fingerprint(kind, ownership, request, answer, result, unpriced=None)
         if confirmation.fingerprint == current:
             return VolumeResult(
-                "confirmed_by_admin", (), confirmation.volume, model, check, basis
+                "confirmed_by_admin", (), confirmation.volume, model, check, basis, missing
             )
     return result
 
@@ -379,6 +408,7 @@ def fingerprint(
         "excluded_families": sorted(kind.excluded_families),
         #: Часть работы вида — в разделе «не ясно».
         "unclear_section": kind.id in ownership.unclear_kinds,
+        "no_volume": sorted(volume.no_volume),
         "groups": [
             {
                 "row": group.row,

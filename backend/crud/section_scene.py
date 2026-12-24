@@ -428,7 +428,7 @@ def _details(
                 return None if record is None else record.confirmation
 
             volume = volume_state(
-                kind, ownership, article.answer, article.request,
+                kind, ownership, article.answer, article.request, peers,
                 request_status=article.status, confirmation=confirmed("volume"),
             )
             price = price_state(kind, ownership, peers, confirmation=None)

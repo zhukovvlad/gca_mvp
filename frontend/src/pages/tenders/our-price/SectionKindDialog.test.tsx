@@ -229,7 +229,7 @@ describe("окно вида: правка описания и семей", () =>
   });
 
   it("единица: выбор меняет и подпись; вернуть прежнюю — правки нет", async () => {
-    const { sent } = serve(() => sectionWindowFixture());
+    const { sent } = serve(() => sectionWindowFixture(undefined, sectionKindDefFixture({ divisor: "none" })));
     renderDialog();
     await opened();
     const unit = await screen.findByRole("button", { name: "т" });
@@ -242,6 +242,16 @@ describe("окно вида: правка описания и семей", () =>
     await userEvent.click(save());
     await screen.findByTestId("section-preview");
     expect(sent[0].body).toEqual({ unit_id: 1, unit_label: "м³" });
+  });
+
+  it("единица вида с делением на толщину — только м²", async () => {
+    serve(() => sectionWindowFixture());
+    renderDialog();
+    await opened();
+    expect(await screen.findByRole("button", { name: "м²" })).toBeInTheDocument();
+    for (const name of ["м³", "м", "т", "месяц"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
   });
 
   it("409 kind_changed: окно перечитано, описание не потеряно, запись не повторена; следующая — с новой версией", async () => {

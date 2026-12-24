@@ -80,8 +80,8 @@ class Case:
         )
         self.ownership = assign_owners(rows, self.answer, self.request, kinds)
 
-    def volume(self, spec=WALL, *, confirmation=None, status="done"):
-        return volume_state(spec, self.ownership, self.answer, self.request,
+    def volume(self, spec=WALL, *, peers=None, confirmation=None, status="done"):
+        return volume_state(spec, self.ownership, self.answer, self.request, peers or {},
                             request_status=status, confirmation=confirmation)
 
     def price(self, spec=WALL, *, peers=None, confirmation=None):
@@ -241,8 +241,8 @@ def test_thickness_from_row_of_another_section():
         ([row(1)], [(1, 600, "S1"), (1, 600, "S1")]),
         ([row(1), row(2, 11, family=PILE)], [(2, 600, "S1")]),
         ([row(1), row(2, family=JET)], [(2, 600, "S1")]),
-        ([row(1), row(2, qty=None)], [(2, 600, "S1")]),
-        ([row(1), row(2, unit="M2")], [(2, 600, "S1")]),
+        ([row(1), row(2, qty=None, family=OTHER)], [(2, 600, "S1")]),
+        ([row(1), row(2, unit="M2", family=OTHER)], [(2, 600, "S1")]),
     ],
     ids=["outside", "zero", "repeat", "other-kind", "excluded", "no-volume", "unit"],
 )
@@ -253,8 +253,8 @@ def test_bad_reference_is_not_assembled(rows, groups):
 
 
 def test_unit_of_plain_kind_is_kind_unit():
-    case = Case([row(1, 11, family=PILE, unit="M")], {11: PILES.title},
-                {PILES.title: [(1, None, None)]})
+    rows = [row(1, 11, family=OTHER, unit="M"), row(2, 11, family=PILE)]
+    case = Case(rows, {11: PILES.title}, {PILES.title: [(1, None, None)]})
     assert case.volume(PILES).reasons == ("not_assembled",)
 
 
@@ -336,14 +336,14 @@ def test_ten_percent_boundary(model, state):
 @pytest.mark.parametrize("status", [None, "pending", "running", "privacy_hold"])
 def test_pending_without_answer(status):
     case = wall_case()
-    result = volume_state(WALL, case.ownership, None, case.request, request_status=status,
+    result = volume_state(WALL, case.ownership, None, case.request, {}, request_status=status,
                           confirmation=Confirmation("volume", D("1"), None, "x"))
     assert (result.state, result.reasons, result.volume) == ("pending", (), None)
 
 
 def test_failed_request_is_check():
     case = wall_case()
-    result = volume_state(WALL, case.ownership, None, case.request, request_status="failed",
+    result = volume_state(WALL, case.ownership, None, case.request, {}, request_status="failed",
                           confirmation=None)
     assert (result.state, result.reasons, result.volume) == ("check", ("model_failed",), None)
 
@@ -359,7 +359,74 @@ def test_no_groups_is_none(groups):
 def test_reasons_are_listed_together():
     case = Case([row(1, qty=None), row(2, family=OTHER), row(3, 12)],
                 {10: WALL.title, 12: "не ясно"}, {WALL.title: [(1, 600, "S1")]})
-    assert case.volume().reasons == ("no_check", "not_assembled", "unclear_section")
+    assert case.volume().reasons == (
+        "no_check", "not_assembled", "unclear_section", "no_volume")
+
+
+def grade_case(*extra, qty="600"):
+    """Модель называет первую строку; остальные — рядом в том же разделе."""
+    return Case([row(1, 11, qty=qty, family=PILE), *extra], {11: PILES.title},
+                {PILES.title: [(1, None, None)]})
+
+
+@pytest.mark.parametrize("own_check", [False, True])
+def test_check_row_in_foreign_unit_is_no_check(own_check):
+    # 600 м³ у модели и 600 т у сверки числом совпадают
+    first = row(1, 11, qty="600", family=PILE if own_check else OTHER)
+    rows = [first, row(2, 11, qty="600", unit="TON", family=PILE)]
+    result = Case(rows, {11: PILES.title}, {PILES.title: [(1, None, None)]}).volume(PILES)
+    assert (result.state, result.reasons, result.check_volume) == ("check", ("no_check",), None)
+
+
+def test_wall_check_row_must_be_cubic():
+    # м² — единица самого вида, но делится на толщину только м³
+    rows = [row(1, family=OTHER), row(2, unit="M2")]
+    result = wall_case(rows).volume()
+    assert (result.state, result.reasons, result.check_volume) == ("check", ("no_check",), None)
+
+
+BLANK = dict(qty=None, unit_price=None, total=None)
+
+
+@pytest.mark.parametrize("values", [
+    dict(qty=None, total=D("400000")),
+    dict(BLANK, total=D("400000")),
+    dict(BLANK, customer_qty=D("400")),
+])
+def test_expected_check_row_without_volume_asks_to_check(values):
+    result = grade_case(row(2, 11, family=PILE, **values)).volume(PILES)
+    assert (result.state, result.reasons, result.no_volume) == ("check", ("no_volume",), (2,))
+    assert (result.volume, result.check_volume) == (D("600"), D("600"))
+
+
+def test_row_without_volume_priced_by_another_participant_asks_to_check():
+    blank = row(2, 11, family=PILE, **BLANK)
+    case = grade_case(blank)
+    assert case.volume(PILES).state == "confirmed"
+    peers = {2: [replace(blank, position_item_id=99, unit_price=D("5"))]}
+    result = case.volume(PILES, peers=peers)
+    assert (result.state, result.reasons) == ("check", ("no_volume",))
+
+
+def test_other_family_without_volume_does_not_matter():
+    assert grade_case(row(2, 11, qty=None, family=OTHER)).volume(PILES).state == "confirmed"
+
+
+def test_volume_confirmation_covers_the_rows_without_volume():
+    blank = row(2, 11, family=PILE, **BLANK)
+    case = grade_case(blank)
+    peers = {2: [replace(blank, position_item_id=99, unit_price=D("5"))]}
+
+    def mark(volume):
+        return fingerprint(PILES, case.ownership, case.request, case.answer, volume, unpriced=None)[0]
+
+    before, now = mark(case.volume(PILES)), mark(case.volume(PILES, peers=peers))
+    stale = Confirmation("volume", D("600"), None, before)
+    assert case.volume(PILES, confirmation=stale).state == "confirmed_by_admin"
+    assert case.volume(PILES, peers=peers, confirmation=stale).state == "check"
+    fresh = Confirmation("volume", D("1000"), None, now)
+    result = case.volume(PILES, peers=peers, confirmation=fresh)
+    assert (result.state, result.volume) == ("confirmed_by_admin", D("1000"))
 
 
 def test_confirmation_with_other_fingerprint_or_subject_is_ignored():

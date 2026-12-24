@@ -3780,7 +3780,7 @@ export interface OurPriceOfferArticle extends OurPriceArticleHead, OurPriceCell 
 
 /** Состояние главного объёма раздела. */
 export type SectionVolumeState = "confirmed_by_admin" | "pending" | "none" | "confirmed" | "check";
-export type SectionVolumeReason = "mismatch" | "no_check" | "not_assembled" | "unclear_section" | "model_failed";
+export type SectionVolumeReason = "mismatch" | "no_check" | "not_assembled" | "unclear_section" | "no_volume" | "model_failed";
 export type SectionPriceState = "none" | "check" | "ok" | "inside";
 /** Первая причина, по которой раздел не сравнён целиком. */
 export type SectionReason =

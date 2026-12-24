@@ -221,8 +221,10 @@ function KindForm({
     );
   }
 
+  // Объём, делённый на толщину, — всегда площадь.
+  const divideUnits = kind.divisor === "thickness" ? ["M2"] : DIVIDE_UNITS;
   const shownUnits = (units.data ?? []).filter(
-    (unit) => DIVIDE_UNITS.includes(unit.code) || unit.id === kind.unit_id
+    (unit) => divideUnits.includes(unit.code) || unit.id === kind.unit_id
   );
   shownUnits.sort((a, b) => DIVIDE_UNITS.indexOf(a.code) - DIVIDE_UNITS.indexOf(b.code));
 

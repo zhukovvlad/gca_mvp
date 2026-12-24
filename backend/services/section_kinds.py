@@ -41,6 +41,7 @@ REFUSE_FAMILY_UNIT: Final = "family_unit_mismatch"
 REFUSE_FAMILY_INACTIVE: Final = "family_inactive"
 REFUSE_FAMILY_ROLE: Final = "family_role_conflict"
 REFUSE_UNIT_UNKNOWN: Final = "unit_unknown"
+REFUSE_KIND_UNIT: Final = "kind_unit_mismatch"
 REFUSE_EMPTY_TEXT: Final = "empty_text"
 REFUSE_WRONG_STATUS: Final = "wrong_status"
 REFUSE_COVERAGE_CHANGED: Final = "coverage_changed"
@@ -477,6 +478,10 @@ def _changed_spec(db: Session, spec: KindSpec, changes: KindChanges) -> KindSpec
             values[name] = frozenset(getattr(changes, name))
     new = replace(spec, **values)
 
+    if new.divisor == "thickness" and new.unit_code != "M2":
+        raise SectionKindError(
+            REFUSE_KIND_UNIT, "объём делится на толщину: единица вида — только м²"
+        )
     both = new.check_families & new.excluded_families
     if both:
         raise SectionKindError(
