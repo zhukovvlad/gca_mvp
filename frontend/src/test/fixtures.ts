@@ -79,6 +79,9 @@ import type {
   OurPriceProgress,
   OurPriceRound,
   SectionArticleView,
+  SectionEstimateView,
+  SectionKindDef,
+  SectionKindWindow,
   SectionHistoryView,
   SectionKindView,
   SectionPartView,
@@ -5374,3 +5377,59 @@ export const sampleWorkPriceContractsTab = {
   contracts: [deviation(11, "-0.12", 4), deviation(15, "0.18", 3)],
   early: [deviation(13, "0.04", 2), deviation(14, null, 0)],
 };
+
+export function sectionKindDefFixture(overrides: Partial<SectionKindDef> = {}): SectionKindDef {
+  return {
+    id: 1,
+    work_category_id: 21,
+    code: "2.4",
+    article_title: "Ограждение котлована",
+    work_type_id: 3,
+    work_type_title: "Нулевой цикл",
+    title: "Стена в грунте",
+    unit_id: 2,
+    unit_code: "M2",
+    unit_label: "м² стены",
+    description: "площадь стены: объём бетона, делённый на толщину.",
+    divisor: "thickness",
+    check_mode: "sum",
+    min_objects: 1,
+    sort_order: 20,
+    version: 3,
+    check_families: [{ id: 31, title: "Бетонирование стены", unit_code: "M3" }],
+    excluded_families: [{ id: 32, title: "Грунтовые анкеры", unit_code: "PCS" }],
+    ...overrides,
+  };
+}
+
+/** Смета окна вида: участник этапа со сверенным объёмом; договор — `offer_id: null` и номер. */
+export function sectionEstimateFixture(overrides: Partial<SectionEstimateView> = {}): SectionEstimateView {
+  return {
+    estimate_id: 9001,
+    offer_id: 7001,
+    contract_id: null,
+    title: "Подрядчик А",
+    number: null,
+    has_rows: true,
+    request_status: null,
+    request_id: 61,
+    volume: "4850.000000",
+    volume_state: "confirmed",
+    volume_reasons: [],
+    model_volume: "4850.000000",
+    check_volume: "4850.000000",
+    price_state: "ok",
+    unpriced: [],
+    fingerprint: { volume: "fp-volume", price: "fp-price" },
+    confirmations: [],
+    ...overrides,
+  };
+}
+
+export function sectionWindowFixture(
+  estimates: SectionEstimateView[] = [sectionEstimateFixture()],
+  kind: SectionKindDef = sectionKindDefFixture(),
+  worker_on = true
+): SectionKindWindow {
+  return { kind, worker_on, estimates };
+}

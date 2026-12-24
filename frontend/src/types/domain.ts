@@ -5687,3 +5687,100 @@ export interface WorkPriceSelectionParams {
 
 export type WorkPriceCardParams = WorkPriceSelectionParams &
   Pick<WorkPricesListParams, "vat_mode" | "single_rate" | "inflation_series_id" | "target_month">;
+
+/** Семья в виде раздела (`GET /v1/section-kinds`). */
+export interface SectionKindFamilyRef {
+  id: number;
+  title: string;
+  unit_code: string | null;
+}
+
+/** Вид раздела: статья, единица, описание главного объёма и семьи. */
+export interface SectionKindDef {
+  id: number;
+  work_category_id: number;
+  code: string | null;
+  article_title: string;
+  work_type_id: number;
+  work_type_title: string;
+  title: string;
+  unit_id: number;
+  unit_code: string;
+  unit_label: string;
+  description: string;
+  divisor: "none" | "thickness";
+  check_mode: "sum" | "max";
+  min_objects: number;
+  sort_order: number;
+  version: number;
+  check_families: SectionKindFamilyRef[];
+  excluded_families: SectionKindFamilyRef[];
+}
+
+/** Правка вида: не переданное поле не меняется. */
+export interface SectionKindChanges {
+  description?: string;
+  unit_id?: number;
+  unit_label?: string;
+  check_families?: number[];
+  excluded_families?: number[];
+}
+
+export interface SectionKindPreview {
+  requests: number;
+  reserve_usd: Decimal;
+}
+
+export type SectionConfirmSubject = "volume" | "price";
+
+export interface SectionConfirmationView {
+  subject: SectionConfirmSubject;
+  active: boolean;
+  volume: Decimal | null;
+  volume_source: "model" | "check" | "manual" | null;
+  price_place: "inside" | "elsewhere" | null;
+  confirmed_at: string;
+  confirmed_by: { id: number; email: string };
+  /** Что изменилось в охвате у снятого подтверждения. */
+  changed: string[];
+}
+
+/** Смета в окне вида: участник этапа или договор истории. */
+export interface SectionEstimateView {
+  estimate_id: number;
+  offer_id: number | null;
+  contract_id: number | null;
+  title: string;
+  number: string | null;
+  has_rows: boolean;
+  request_status: "pending" | "privacy_hold" | "failed" | null;
+  request_id: number | null;
+  volume: Decimal | null;
+  volume_state: SectionVolumeState | null;
+  volume_reasons: SectionVolumeReason[];
+  model_volume: Decimal | null;
+  check_volume: Decimal | null;
+  price_state: SectionPriceState | null;
+  unpriced: SectionUnpriced[];
+  /** `null`, пока ответа модели нет: подтверждать нечего. */
+  fingerprint: Record<SectionConfirmSubject, string> | null;
+  confirmations: SectionConfirmationView[];
+}
+
+export interface SectionKindWindow {
+  kind: SectionKindDef;
+  worker_on: boolean;
+  estimates: SectionEstimateView[];
+}
+
+/** Запрос главного объёма для администратора. */
+export interface SectionRequestView {
+  id: number;
+  status: "pending" | "running" | "done" | "failed" | "privacy_hold";
+  attempts: number;
+  work_category_id: number;
+  privacy_matches: Array<{ text: string; kind: string; where: string }>;
+  privacy_released_at: string | null;
+  error: string | null;
+  text: string;
+}

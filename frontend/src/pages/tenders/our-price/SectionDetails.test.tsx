@@ -156,3 +156,20 @@ describe("раскрытие раздела", () => {
     expect(screen.getByRole("button", { name: "Действие" })).toBeInTheDocument();
   });
 });
+
+describe("раскрытие раздела: описание вида", () => {
+  const shown = (description?: string) => {
+    render(<SectionDetails row={sectionKindFixture()} vat="net" description={description} lines={<div />} />);
+    return text(screen.getByTestId("section-basis"));
+  };
+
+  it("загружено — стоит перед числами, без двойной точки", () => {
+    expect(shown("площадь стены: объём бетона, делённый на толщину.")).toMatch(
+      /^площадь стены: объём бетона, делённый на толщину\. 4 850 м²\. Сложено: /
+    );
+  });
+
+  it("не загружено — основание как прежде", () => {
+    expect(shown()).toMatch(/^4 850 м²\. Сложено: /);
+  });
+});

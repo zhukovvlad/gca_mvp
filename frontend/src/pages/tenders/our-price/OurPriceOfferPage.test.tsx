@@ -18,6 +18,8 @@ import {
   ourPriceOfferFixture,
   ourPriceSectionOfferFixture,
   sectionArticleFixture,
+  sectionKindDefFixture,
+  sectionWindowFixture,
   sectionKindFixture,
   sectionRestFixture,
   sectionTotalsFixture,
@@ -2000,8 +2002,8 @@ describe("разделы нулевого цикла", () => {
   });
 
   it.each([
-    ["below", "below_lowest", "art-below-11", "−100 000,00 ₽", "art-above-11"],
-    ["above", "above_lowest", "art-above-11", "+100 000,00 ₽", "art-below-11"],
+    ["below", "below_lowest", "art-below-11", "−100 000,00", "art-above-11"],
+    ["above", "above_lowest", "art-above-11", "+100 000,00", "art-below-11"],
   ] as const)("разницу статьи дают только разделы (%s)", async (side, filter, cell, sum, other) => {
     serve(() => onlySection(side));
     renderPage("?article=11");
@@ -2126,5 +2128,186 @@ describe("разделы нулевого цикла", () => {
       await act(() => vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS * 3));
       expect(calls).toBe(1);
     });
+  });
+});
+
+describe("разделы: вид, запрос и вход по строке", () => {
+  const spaced = (testId: string) => screen.getByTestId(testId).textContent?.replace(/\s+/g, " ") ?? "";
+
+  function serve(offer: () => OurPriceOffer = () => ourPriceSectionOfferFixture()) {
+    const seen = { offer: 0, kinds: 0 };
+    server.use(
+      http.get(OFFER_PATH, () => {
+        seen.offer += 1;
+        return HttpResponse.json(offer());
+      }),
+      http.get("/api/v1/section-kinds", () => {
+        seen.kinds += 1;
+        return HttpResponse.json([sectionKindDefFixture()]);
+      }),
+      http.get("/api/v1/section-kinds/1/estimates", () => HttpResponse.json(sectionWindowFixture())),
+      http.get("/api/units", () => HttpResponse.json([])),
+      http.get("/api/v1/semantic/families", () => HttpResponse.json({ items: [] }))
+    );
+    return seen;
+  }
+
+  async function openSection() {
+    await userEvent.click(await screen.findByTestId("section-toggle-kind:1"));
+  }
+
+  it("описание вида стоит в основании перед числами; без section_rows виды не запрашиваются", async () => {
+    const seen = serve();
+    renderPage("?article=11");
+    await openSection();
+    await waitFor(() =>
+      expect(spaced("section-basis")).toMatch(/^площадь стены: объём бетона, делённый на толщину\. 4 850 м²/)
+    );
+    expect(seen.kinds).toBe(1);
+  });
+
+  it("без section_rows запроса видов нет", async () => {
+    const seen = serve(() => ourPriceOfferFixture());
+    renderPage("?article=11");
+    await loaded();
+    expect(seen.kinds).toBe(0);
+  });
+
+  it.each([
+    ["admin", "Изменить описание"],
+    ["member", "Описание объёма"],
+  ] as const)("%s: кнопка «%s» открывает окно вида", async (role, name) => {
+    serve();
+    renderPage("?article=11", { role });
+    await openSection();
+    await userEvent.click(screen.getByRole("button", { name }));
+    expect(await screen.findByTestId("section-estimates")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Описание главного объёма" }) !== null).toBe(role === "admin");
+  });
+
+  it("?line= на строку внутри раздела раскрывает корень, раздел и строки; фокус после панели — на строке", async () => {
+    serve();
+    server.use(
+      http.get(`${OFFER_PATH}/lines/:positionItemId`, () => HttpResponse.json(ourPriceLineViewFixture()))
+    );
+    renderPage("?line=2");
+    await screen.findByTestId("line-sheet");
+    expect(screen.getByTestId("section-toggle-kind:1")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("section-lines-toggle")).toHaveAttribute("aria-expanded", "true");
+    const opener = () => document.querySelector<HTMLElement>('[data-line-open="2"]');
+    expect(opener()).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Закрыть" }));
+    await waitFor(() => expect(document.activeElement).toBe(opener()));
+  });
+
+  it("без ?line= разделы свёрнуты", async () => {
+    serve();
+    renderPage("?article=11");
+    await loaded();
+    expect(screen.getByTestId("section-toggle-kind:1")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  /** Статья с неудавшимся запросом; после действия сервер ждёт ответ, потом присылает строку вида. */
+  function requestScene(status: "privacy_hold" | "failed", workerOn = true) {
+    let stage: "stuck" | "waiting" | "done" = "stuck";
+    const sent: string[] = [];
+    const offer = () => {
+      const article = (request_status: "pending" | "failed" | "privacy_hold") =>
+        sectionArticleFixture({ request_status, request_id: 61 });
+      return stage === "done"
+        ? ourPriceSectionOfferFixture([sectionKindFixture()])
+        : ourPriceSectionOfferFixture([article(stage === "stuck" ? status : "pending")], {
+            waiting: stage === "waiting" ? 1 : 0,
+            held: stage === "stuck" && status === "privacy_hold" ? 1 : 0,
+            failed: stage === "stuck" && status === "failed" ? 1 : 0,
+            worker_on: workerOn,
+          });
+    };
+    const seen = serve(offer);
+    server.use(
+      http.get("/api/v1/section-kinds/requests/61", () =>
+        HttpResponse.json({
+          id: 61,
+          status,
+          attempts: 3,
+          work_category_id: 22,
+          privacy_matches: status === "privacy_hold" ? [{ text: "ромашка", kind: "object", where: "context" }] : [],
+          privacy_released_at: null,
+          error: status === "failed" ? "таймаут" : null,
+          text: "Раздел S1",
+        })
+      ),
+      http.post("/api/v1/section-kinds/requests/61/:action", ({ params }) => {
+        sent.push(String(params.action));
+        stage = "waiting";
+        return new HttpResponse(null, { status: 204 });
+      })
+    );
+    return { sent, seen, answer: () => (stage = "done") };
+  }
+
+  it.each([
+    ["privacy_hold", "Отпустить", "release"],
+    ["failed", "Спросить ещё раз", "retry"],
+  ] as const)(
+    "%s: из статьи «%s»; подпись «объём считается», опрос возобновлён, строка вида появляется сама",
+    async (status, button, action) => {
+      const scene = requestScene(status);
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      renderPage("?article=11");
+      await loaded();
+      await userEvent.click(screen.getByRole("button", { name: "Что с запросом" }));
+      await userEvent.click(await screen.findByRole("button", { name: button }));
+      await waitFor(() => expect(screen.getByTestId("section-row-article:22")).toHaveTextContent("объём считается"));
+      expect(scene.sent).toEqual([action]);
+      scene.answer();
+      await act(() => vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS));
+      expect(await screen.findByTestId("section-row-kind:1")).toBeInTheDocument();
+    }
+  );
+
+  it("member видит подпись без кнопки и запрос не читает", async () => {
+    requestScene("failed");
+    renderPage("?article=11", { role: "member" });
+    await loaded();
+    expect(screen.getByTestId("section-row-article:22")).toHaveTextContent("модель не ответила");
+    expect(screen.queryByRole("button", { name: "Что с запросом" })).not.toBeInTheDocument();
+  });
+
+  it("пока запись не перечитана, прежние цифры — под слоем пересчёта; потом слоя нет", async () => {
+    requestScene("failed");
+    renderPage("?article=11");
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Что с запросом" }));
+    const hold = holdRequests("get", OFFER_PATH);
+    await userEvent.click(await screen.findByRole("button", { name: "Спросить ещё раз" }));
+    expect(await screen.findByTestId("recalc-overlay")).toBeInTheDocument();
+    expect(screen.getByTestId("section-row-article:22")).toHaveTextContent("модель не ответила");
+    hold.release();
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+  });
+});
+
+describe("разделы: деньги «Итого»", () => {
+  it("коротко, с полной суммой в title", async () => {
+    server.use(
+      http.get(OFFER_PATH, () => {
+        const offer = ourPriceSectionOfferFixture();
+        const totals = offer.participants[0].totals!;
+        totals.over_lowest = pair("30240000.00", "36892800.00");
+        totals.below = pair("-2700000.00", "-3294000.00");
+        totals.not_comparable = { total: pair("118400000.00", "144448000.00"), by_state: {} };
+        return HttpResponse.json(offer);
+      })
+    );
+    renderPage();
+    await loaded();
+    const cell = (side: string) => screen.getByTestId(`art-${side}-total`);
+    expect(["above", "below", "none"].map((s) => cell(s).textContent!.replace(/\s+/g, " ").split("⚠")[0])).toEqual([
+      "+30,24 млн",
+      "−2,70 млн",
+      "118,40 млн",
+    ]);
+    expect(cell("above").title.replace(/\s/g, " ")).toBe("+30 240 000,00 ₽");
   });
 });

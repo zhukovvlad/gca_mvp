@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState, type CSSProperties } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { compareDecimalStrings } from "@/lib/decimal";
@@ -34,6 +35,7 @@ import {
   PER_SQM_BUILDING_UNIT,
   SECTION_COLUMN,
   SECTION_HEAD_NOTE,
+  SECTION_KIND_COPY,
   SECTION_ONE_CONTRACT_CAPTION,
   sectionContractsCaption,
   sectionMedianCaption,
@@ -43,7 +45,7 @@ import {
 } from "./ourPriceCopy";
 import { articleKey } from "./ourPriceScreen";
 import { SectionDetails } from "./SectionDetails";
-import { SECTION_CELL, SECTION_NUMBER_CELL, SECTION_UNIT, SectionKindRow, TwoBar } from "./SectionKindRow";
+import { DiffCell, SECTION_CELL, SECTION_NUMBER_CELL, SECTION_UNIT, SectionKindRow, TwoBar } from "./SectionKindRow";
 import { articleSectionRows, sectionMatchesFilter } from "./sectionModel";
 import { pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
 
@@ -61,6 +63,14 @@ export interface OfferArticlesTableProps {
   onFilter: (f: OfferFilter) => void;
   /** «Показать разбор ↑»: при фильтре «Не с чем сравнить» (только когда у участника есть итоги и разбор). */
   onShowWhy?: () => void;
+  /** Строка, с которой открыли экран (`?line=`): её раздел и строки раскрыты сразу. */
+  entryLine?: number | null;
+  /** Описания видов разделов по id вида; пока не загружены — пусто. */
+  kindDescriptions?: ReadonlyMap<number, string>;
+  /** Окно вида раздела. */
+  onOpenKind?: (kindId: number) => void;
+  /** Окно запроса главного объёма; только администратору. */
+  onOpenRequest?: (requestId: number) => void;
 }
 
 const DASH = "—";
@@ -125,10 +135,19 @@ export function OfferArticlesTable({
   onOpenLine,
   onFilter,
   onShowWhy,
+  entryLine = null,
+  kindDescriptions,
+  onOpenKind,
+  onOpenRequest,
 }: OfferArticlesTableProps) {
-  const [open, setOpen] = useState<ReadonlySet<string>>(() =>
-    initialOpen === null ? new Set() : new Set([initialOpen])
-  );
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => {
+    const keys = new Set(initialOpen === null ? [] : [initialOpen]);
+    for (const row of offer.section_rows ?? []) {
+      if (entryLine === null || !row.line_ids.includes(entryLine)) continue;
+      keys.add(articleKey(row.root_id)).add(row.key);
+    }
+    return keys;
+  });
   const [mode, setMode] = useState<NoPriceMode>("show");
 
   const tree = useMemo(() => buildOfferTree(offer), [offer]);
@@ -274,6 +293,7 @@ export function OfferArticlesTable({
           workerOn={offer.section_requests?.worker_on ?? false}
           open={forced || open.has(row.key)}
           onToggle={() => toggle(row.key)}
+          onOpenRequest={canResolve ? onOpenRequest : undefined}
         >
           {row.type === "kind" ? (
             <SectionDetails
@@ -281,7 +301,19 @@ export function OfferArticlesTable({
               row={row}
               vat={vat}
               lines={lines}
-              defaultLinesOpen={forced || (filter !== "all" && !row.compared)}
+              description={kindDescriptions?.get(row.kind_id)}
+              actions={
+                onOpenKind !== undefined && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => onOpenKind(row.kind_id)}>
+                    {canResolve ? SECTION_KIND_COPY.edit : SECTION_KIND_COPY.view}
+                  </Button>
+                )
+              }
+              defaultLinesOpen={
+                forced ||
+                (filter !== "all" && !row.compared) ||
+                (entryLine !== null && row.line_ids.includes(entryLine))
+              }
             />
           ) : (
             <div className="px-[18px] py-3.5">{lines}</div>
@@ -327,16 +359,31 @@ export function OfferArticlesTable({
             <TableCell />
           </>
         )}
-        <TableCell data-testid="art-above-total" className="text-right tabular-nums text-delta-up">
-          {totals === null ? DASH : money(totals.over_lowest, vat, formatSigned)}
-        </TableCell>
-        <TableCell data-testid="art-below-total" className="text-right tabular-nums text-delta-down">
-          {totals === null ? DASH : money(totals.below, vat, formatBelow)}
-        </TableCell>
-        <TableCell data-testid="art-none-total" className="text-right text-xs tabular-nums">
-          {totals === null ? DASH : money(totals.not_comparable.total, vat, (v) => formatMoney(v, ""))}
-          {totals !== null && mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
-        </TableCell>
+        {withSections ? (
+          <>
+            <DiffCell testId="art-above-total" side="above" value={pick(totals?.over_lowest ?? null, vat)} />
+            <DiffCell testId="art-below-total" side="below" value={pick(totals?.below ?? null, vat)} />
+            <DiffCell
+              testId="art-none-total"
+              side="none"
+              value={pick(totals?.not_comparable.total ?? null, vat)}
+              mismatch={mismatch}
+            />
+          </>
+        ) : (
+          <>
+            <TableCell data-testid="art-above-total" className="text-right tabular-nums text-delta-up">
+              {totals === null ? DASH : money(totals.over_lowest, vat, formatSigned)}
+            </TableCell>
+            <TableCell data-testid="art-below-total" className="text-right tabular-nums text-delta-down">
+              {totals === null ? DASH : money(totals.below, vat, formatBelow)}
+            </TableCell>
+            <TableCell data-testid="art-none-total" className="text-right text-xs tabular-nums">
+              {totals === null ? DASH : money(totals.not_comparable.total, vat, (v) => formatMoney(v, ""))}
+              {totals !== null && mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
+            </TableCell>
+          </>
+        )}
       </TableRow>
     );
   }
@@ -399,16 +446,31 @@ export function OfferArticlesTable({
               </div>
             )}
           </TableCell>
-          <TableCell data-testid={`art-above-${key}`} className={cn("text-right tabular-nums text-delta-up", withSections && SECTION_CELL)}>
-            {!hasAbove ? DASH : money(above, vat, formatSigned)}
-          </TableCell>
-          <TableCell data-testid={`art-below-${key}`} className={cn("text-right tabular-nums text-delta-down", withSections && SECTION_CELL)}>
-            {!hasBelow ? DASH : money(below, vat, formatBelow)}
-          </TableCell>
-          <TableCell data-testid={`art-none-${key}`} className={cn("text-right text-xs tabular-nums", withSections && SECTION_CELL)}>
-            {money(totals?.not_comparable.total ?? null, vat, (v) => formatMoney(v, ""))}
-            {mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
-          </TableCell>
+          {withSections ? (
+            <>
+              <DiffCell testId={`art-above-${key}`} side="above" value={hasAbove ? pick(above, vat) : null} />
+              <DiffCell testId={`art-below-${key}`} side="below" value={hasBelow ? pick(below, vat) : null} />
+              <DiffCell
+                testId={`art-none-${key}`}
+                side="none"
+                value={pick(totals?.not_comparable.total ?? null, vat)}
+                mismatch={mismatch}
+              />
+            </>
+          ) : (
+            <>
+              <TableCell data-testid={`art-above-${key}`} className="text-right tabular-nums text-delta-up">
+                {!hasAbove ? DASH : money(above, vat, formatSigned)}
+              </TableCell>
+              <TableCell data-testid={`art-below-${key}`} className="text-right tabular-nums text-delta-down">
+                {!hasBelow ? DASH : money(below, vat, formatBelow)}
+              </TableCell>
+              <TableCell data-testid={`art-none-${key}`} className="text-right text-xs tabular-nums">
+                {money(totals?.not_comparable.total ?? null, vat, (v) => formatMoney(v, ""))}
+                {mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
+              </TableCell>
+            </>
+          )}
         </TableRow>
         {expanded && sectioned && renderSectionRows(article, rootNode)}
         {expanded && !sectioned && (

@@ -7,7 +7,7 @@ import type { Decimal, MoneyPair, OurPriceOffer, SectionRowView } from "@/types/
 
 import { absDecimal, formatMoney } from "./money";
 import type { OfferFilter } from "./offerFilter";
-import { formatRubles } from "./verdictModel";
+import { formatCompact, formatRubles, formatWholeSigned } from "./verdictModel";
 
 export { isInComparedSection } from "./offerFilter";
 
@@ -47,4 +47,13 @@ export function articleSectionRows(offer: OurPriceOffer, rootId: number | null):
 /** Цена за единицу: крупная — до рубля, мелкая — с копейками. */
 export function sectionPrice(value: Decimal): string {
   return compareDecimalStrings(absDecimal(value), "100") === -1 ? formatMoney(value, "") : formatRubles(value);
+}
+
+/** Деньги колонок разницы в таблице с разделами — коротко, без знака валюты: «+30,24 млн». */
+export function formatShortSum(value: Decimal, side: "above" | "below" | "none"): string {
+  const magnitude = absDecimal(value);
+  const negated = compareDecimalStrings(magnitude, "0") === 0 ? magnitude : `-${magnitude}`;
+  const text =
+    side === "none" ? formatCompact(value) : formatWholeSigned(side === "below" ? negated : value);
+  return text.replace(/\s₽$/, "");
 }

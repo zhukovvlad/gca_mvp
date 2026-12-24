@@ -1198,3 +1198,29 @@ describe("запросы главного объёма на этапе", () => {
     expect(seen.calls).toBe(1);
   });
 });
+
+describe("запись о разделах ещё идёт", () => {
+  it("прежние суммы этапа — под слоем пересчёта, после записи слоя нет", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderPage("", { queryClient });
+    await screen.findByTestId("cell-11-7001");
+    expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
+    let finish!: () => void;
+    const write = queryClient
+      .getMutationCache()
+      .build(queryClient, {
+        mutationKey: qk.sectionKinds.writes,
+        mutationFn: () => new Promise<void>((resolve) => (finish = resolve)),
+      });
+    let running!: Promise<unknown>;
+    act(() => {
+      running = write.execute(undefined);
+    });
+    expect(await screen.findByTestId("recalc-overlay")).toBeInTheDocument();
+    await act(async () => {
+      finish();
+      await running;
+    });
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+  });
+});

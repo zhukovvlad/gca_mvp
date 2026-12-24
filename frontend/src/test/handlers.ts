@@ -3727,6 +3727,8 @@ function imageRef(id: unknown): { id: number; title: string; width: number; heig
 }
 
 export const handlers = [
+  // Виды разделов: по умолчанию их нет, описание в раскрытии раздела не показывается.
+  http.get("/api/v1/section-kinds", () => HttpResponse.json([])),
   ...ladderHandlers,
   http.get("/api/health", () => HttpResponse.json({ status: "ok" })),
 

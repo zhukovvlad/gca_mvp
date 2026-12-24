@@ -15,6 +15,7 @@ import {
   referencesApi,
   reviewApi,
   semanticApi,
+  sectionKindsApi,
   suspiciousApi,
   objectImagesApi,
   tendersApi,
@@ -95,6 +96,8 @@ import type {
   PrivacyMatch,
   StaleGroupTransferInput,
   SectionChainsParams,
+  SectionConfirmSubject,
+  SectionKindChanges,
   SectionZone,
   SuggestionsParams,
   ObjectInput,
@@ -4245,5 +4248,107 @@ export function useWorkPricesContracts(familyId: number, params: WorkPriceCardPa
     queryFn: (): Promise<WorkPriceContractsResponse> => workPricesApi.contracts(familyId, params),
     placeholderData: keepPreviousData,
     enabled,
+  });
+}
+
+// ========== Главный объём статьи: виды разделов и запросы модели ==========
+
+/** Виды разделов с описаниями; не нужны ответу без разделов (`enabled`). */
+export function useSectionKinds(enabled: boolean) {
+  return useQuery({ queryKey: qk.sectionKinds.list, queryFn: sectionKindsApi.list, enabled });
+}
+
+/** Окно вида: сметы с объёмами. Пока поток ждёт ответов модели, окно опрашивается. */
+export function useSectionKindEstimates(kindId: number, tenderId: number, roundId: number) {
+  return useQuery({
+    queryKey: qk.sectionKinds.window(kindId, tenderId, roundId),
+    queryFn: () => sectionKindsApi.estimates(kindId, tenderId, roundId),
+    retry: false,
+    refetchInterval: (q) =>
+      q.state.data?.worker_on && q.state.data.estimates.some((e) => e.request_status === "pending")
+        ? OUR_PRICE_POLL_MS
+        : false,
+    refetchIntervalInBackground: false,
+  });
+}
+
+/**
+ * Любая запись о разделах меняет окно, разбор, экран этапа и панели строк. Обещание держит
+ * мутацию незавершённой, пока новые ответы не пришли: прежние цифры всё это время под слоем.
+ */
+function refreshSections(qc: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: qk.sectionKinds.all }),
+    qc.invalidateQueries({ queryKey: qk.tenders.ourPriceAll }),
+  ]);
+}
+
+export function usePreviewSectionKind(kindId: number) {
+  return useMutation({ mutationFn: (changes: SectionKindChanges) => sectionKindsApi.preview(kindId, changes) });
+}
+
+export function useUpdateSectionKind(kindId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: qk.sectionKinds.writes,
+    mutationFn: (body: SectionKindChanges & { version: number }) => sectionKindsApi.update(kindId, body),
+    onSuccess: () => refreshSections(qc),
+    // Отказ 409: вид изменён — перечитать, ничего не повторяя.
+    onError: (error) => (apiErrorStatus(error) === 409 ? refreshSections(qc) : undefined),
+  });
+}
+
+export type SectionConfirmInput = { estimateId: number; fingerprint: string } & (
+  | { subject: "volume"; source: "model" | "check" | "manual"; volume?: Decimal }
+  | { subject: "price"; place: "inside" | "elsewhere" }
+);
+
+export function useConfirmSection(kindId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: qk.sectionKinds.writes,
+    mutationFn: (input: SectionConfirmInput) => {
+      const { estimateId, fingerprint } = input;
+      return input.subject === "volume"
+        ? sectionKindsApi.confirmVolume(kindId, estimateId, {
+            source: input.source,
+            volume: input.volume,
+            fingerprint,
+          })
+        : sectionKindsApi.confirmPrice(kindId, estimateId, { place: input.place, fingerprint });
+    },
+    onSuccess: () => refreshSections(qc),
+    onError: (error) => (apiErrorStatus(error) === 409 ? refreshSections(qc) : undefined),
+  });
+}
+
+export function useWithdrawSection(kindId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: qk.sectionKinds.writes,
+    mutationFn: ({ estimateId, subject }: { estimateId: number; subject: SectionConfirmSubject }) =>
+      sectionKindsApi.withdraw(kindId, estimateId, subject),
+    onSuccess: () => refreshSections(qc),
+    // Подтверждение уже сняли: перечитать окно.
+    onError: (error) => (apiErrorStatus(error) === 404 ? refreshSections(qc) : undefined),
+  });
+}
+
+/** Запрос модели для администратора (`member` маршрут не вызывает). */
+export function useSectionRequest(requestId: number) {
+  return useQuery({
+    queryKey: qk.sectionKinds.request(requestId),
+    queryFn: () => sectionKindsApi.request(requestId),
+    retry: false,
+  });
+}
+
+export function useSectionRequestAction(requestId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: qk.sectionKinds.writes,
+    mutationFn: (action: "retry" | "release") => sectionKindsApi.requestAction(requestId, action),
+    onSuccess: () => refreshSections(qc),
+    onError: (error) => (apiErrorStatus(error) === 409 ? refreshSections(qc) : undefined),
   });
 }

@@ -68,6 +68,12 @@ import type {
   AcceptAllReleasableResult,
   AcceptAllZonesResult,
   SectionChainList,
+  SectionConfirmSubject,
+  SectionKindChanges,
+  SectionKindDef,
+  SectionKindPreview,
+  SectionKindWindow,
+  SectionRequestView,
   SectionChainRow,
   SectionChainsParams,
   SectionZone,
@@ -1328,4 +1334,48 @@ export const workPricesApi = {
     api
       .get<WorkPriceContractsResponse>(`/v1/work-prices/families/${familyId}/contracts`, { params })
       .then((r) => r.data),
+};
+
+// ---------------------------------------------------------------------------
+//  Виды разделов главного объёма (`backend/routers/section_kinds.py`)
+// ---------------------------------------------------------------------------
+
+export const sectionKindsApi = {
+  list: (): Promise<SectionKindDef[]> => api.get<SectionKindDef[]>("/v1/section-kinds").then((r) => r.data),
+
+  estimates: (kindId: number, tenderId: number, roundId: number): Promise<SectionKindWindow> =>
+    api
+      .get<SectionKindWindow>(`/v1/section-kinds/${kindId}/estimates`, {
+        params: { tender_id: tenderId, round_id: roundId },
+      })
+      .then((r) => r.data),
+
+  preview: (kindId: number, changes: SectionKindChanges): Promise<SectionKindPreview> =>
+    api.post<SectionKindPreview>(`/v1/section-kinds/${kindId}/preview`, changes).then((r) => r.data),
+
+  update: (kindId: number, body: SectionKindChanges & { version: number }): Promise<SectionKindDef> =>
+    api.put<SectionKindDef>(`/v1/section-kinds/${kindId}`, body).then((r) => r.data),
+
+  confirmVolume: (
+    kindId: number,
+    estimateId: number,
+    body: { source: "model" | "check" | "manual"; volume?: Decimal; fingerprint: string }
+  ): Promise<void> =>
+    api.put(`/v1/section-kinds/${kindId}/estimates/${estimateId}/volume`, body).then(() => undefined),
+
+  confirmPrice: (
+    kindId: number,
+    estimateId: number,
+    body: { place: "inside" | "elsewhere"; fingerprint: string }
+  ): Promise<void> =>
+    api.put(`/v1/section-kinds/${kindId}/estimates/${estimateId}/price`, body).then(() => undefined),
+
+  withdraw: (kindId: number, estimateId: number, subject: SectionConfirmSubject): Promise<void> =>
+    api.delete(`/v1/section-kinds/${kindId}/estimates/${estimateId}/${subject}`).then(() => undefined),
+
+  request: (requestId: number): Promise<SectionRequestView> =>
+    api.get<SectionRequestView>(`/v1/section-kinds/requests/${requestId}`).then((r) => r.data),
+
+  requestAction: (requestId: number, action: "retry" | "release"): Promise<void> =>
+    api.post(`/v1/section-kinds/requests/${requestId}/${action}`).then(() => undefined),
 };

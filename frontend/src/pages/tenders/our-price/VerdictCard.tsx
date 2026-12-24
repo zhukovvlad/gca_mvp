@@ -8,7 +8,9 @@ import type { OurPriceOffer } from "@/types/domain";
 
 import { formatMoney, pick, type VatView } from "./money";
 import {
+  comparedWithSections,
   EMPTY_REASON_LABEL,
+  linesCount,
   noteOneContract,
   NOTE_NO_MEDIAN,
   NOTE_NO_PER_SQM,
@@ -386,6 +388,7 @@ export function VerdictCard({ offer, vat, allOpen, onToggleAll }: VerdictCardPro
 
   const single = classPoints[0];
   const showScale = points.length > 0 || kp !== null;
+  const comparedSections = participant.totals?.compared_sections ?? 0;
 
   return (
     <Card
@@ -481,6 +484,11 @@ export function VerdictCard({ offer, vat, allOpen, onToggleAll }: VerdictCardPro
         {note}
         {oneContract && kind.kind !== "no_per_sqm" && kind.kind !== "no_median" && single !== undefined && (
           <> {noteOneContract(single.object, single.year)}</>
+        )}
+        {comparedSections > 0 && (
+          <span data-testid="verdict-compared" className="block">
+            {comparedWithSections(linesCount(participant.totals?.comparable_lines ?? 0), comparedSections)}
+          </span>
         )}
       </p>
     </Card>

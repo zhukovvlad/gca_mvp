@@ -1821,3 +1821,122 @@ const UNIT_DISPLAY: Record<string, string> = {
 export function unitCodeLabel(code: string | null): string {
   return code === null ? "" : (UNIT_DISPLAY[code] ?? code);
 }
+
+export function comparedSectionsCaption(n: number): string {
+  return `${formatNumber(n)} ${pluralForm(n, "раздел", "раздела", "разделов")} целиком`;
+}
+
+/** Строка карточки участника и карточки вывода: сравнённые строки и разделы. */
+export function comparedWithSections(lines: string, sections: number): string {
+  return `Сравнено: ${lines} и ${comparedSectionsCaption(sections)}`;
+}
+
+export function sectionSheetNote(title: string | null): string {
+  const name = title === null ? "Раздел" : `Раздел „${title}“`;
+  return `${name} сравнён целиком; отклонение строки — для справки`;
+}
+
+/** Раздел, который подрядчик не заполнил: ни суммы, ни объёма. */
+export const SECTION_NOT_FILLED = "в этом КП раздел не заполнен";
+
+export const SECTION_REQUEST_BUTTON = "Что с запросом";
+
+/** Окно запроса главного объёма (только администратору). */
+export const SECTION_REQUEST_COPY = {
+  title: "Запрос главного объёма",
+  status: {
+    privacy_hold: "Запрос не отправлен: в тексте имя из словаря приватности.",
+    failed: "Модель не ответила.",
+    pending: "Запрос ждёт отправки.",
+    running: "Запрос отправлен, ждём ответа.",
+    done: "Ответ получен.",
+  },
+  matches: "Найденные имена",
+  error: "Ошибка последней попытки",
+  text: "Отправляемый текст",
+  release: "Отпустить",
+  retry: "Спросить ещё раз",
+  close: "Закрыть",
+  loading: "Загрузка…",
+  loadFailed: "Не удалось загрузить запрос.",
+  actionFailed: "Не удалось выполнить действие.",
+} as const;
+
+/** Окно вида раздела. */
+export const SECTION_KIND_COPY = {
+  edit: "Изменить описание",
+  view: "Описание объёма",
+  title: (kind: string) => `Главный объём: ${lowerFirst(kind)}`,
+  subtitle: (code: string | null) =>
+    `${code === null ? "" : `Статья ${code}. `}Описание одно на все сметы: КП и договоры.`,
+  unit: "Делить на",
+  unitLabel: "Подпись единицы",
+  thicknessNote: "Объём бетона делится на толщину: семьи сверки — в м³.",
+  description: "Описание главного объёма",
+  checkFamilies: "Сверять по семьям",
+  excludedFamilies: "Вынести из цены раздела",
+  noFamilies: "не заданы",
+  addFamily: "Добавить семью…",
+  searchFamily: "Название семьи",
+  noFamilyFound: "Семья не найдена",
+  removeFamily: (title: string) => `Убрать семью „${title}“`,
+  head: { estimate: "Смета", model: "Модель", check: "Сверка", state: "Состояние" },
+  contract: (number: string, object: string) => `Договор ${number} · ${object}`,
+  noRows: "статьи в смете нет",
+  state: {
+    confirmed: "подтверждён",
+    confirmed_by_admin: "подтверждён администратором",
+    none: "объём определить нельзя",
+    pending: "объём считается",
+    check: "проверьте объём",
+  },
+  priceState: {
+    none: "раздел не оценён",
+    check: "проверьте состав цены",
+    ok: null,
+    inside: "цена внутри раздела",
+  },
+  confirmVolume: "Подтвердить объём",
+  confirmPrice: "Где цена",
+  volumeSource: { model: "Модель", check: "Сверка", manual: "Своё число" },
+  manualVolume: "Объём",
+  manualInvalid: "Число больше нуля: не больше триллиона и 6 знаков после запятой.",
+  confirm: "Подтвердить",
+  cancel: "Отмена",
+  inside: "Внутри раздела",
+  elsewhere: "Не в разделе",
+  insideExcluded: "«Внутри раздела» недоступно: без цены вынесенная работа.",
+  totalMissing: "Место цены не подтверждается: у строки потеряна сумма, нужна верная смета.",
+  unpriced: (titles: string) => `Без цены: ${titles}`,
+  confirmedVolume: (value: string, source: string) => `объём ${value} (${source})`,
+  confirmedSource: { model: "модель", check: "сверка", manual: "своё число" },
+  confirmedPrice: { inside: "цена внутри раздела", elsewhere: "цена не в разделе" },
+  withdrawn: (what: string) => `снято: изменились ${what}`,
+  withdraw: "Снять",
+  changed: {
+    request_hash: "строки или описание",
+    rows: "строки раздела",
+    excluded: "вынесенные строки",
+    check_families: "семьи сверки",
+    excluded_families: "вынесенные семьи",
+    unclear_section: "разделы, вид которых не ясен",
+    groups: "толщины",
+    model_volume: "объём модели",
+    check_volume: "объём сверки",
+    unpriced: "строки без цены",
+    answer: "ответ модели",
+  } as Record<string, string>,
+  save: "Сохранить",
+  saveConfirm: "Подтвердить и сохранить",
+  close: "Закрыть",
+  preview: (requests: number, reserve: string) =>
+    `Будет отправлено запросов: ${formatNumber(requests)}, резерв до ${reserve}`,
+  workerOff: "Поток запросов выключен: запросы уйдут, когда его включат.",
+  saved: "Сохранено.",
+  kindChanged:
+    "Вид изменён, пока вы его правили. Окно перечитано, ваши правки остались в полях: проверьте и сохраните ещё раз.",
+  coverageChanged: "Состав раздела изменился. Окно перечитано: проверьте объёмы и подтвердите ещё раз.",
+  loading: "Загрузка…",
+  loadFailed: "Не удалось загрузить вид раздела.",
+  writeFailed: "Не удалось сохранить.",
+} as const;

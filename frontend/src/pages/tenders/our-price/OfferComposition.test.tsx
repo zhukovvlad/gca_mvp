@@ -204,3 +204,18 @@ describe("плашка «Разобрать по причинам»", () => {
     expect(document.activeElement).toBe(screen.getByTestId("why-cta"));
   });
 });
+
+describe("разделы, сравнённые целиком, в «Из чего состоит КП»", () => {
+  const text = () => screen.getByTestId("part-compared").textContent?.replace(/\s+/g, " ") ?? "";
+
+  it("к числу строк — «и N разделов целиком»", () => {
+    renderComposition(offerWith({ comparable_lines: 4, compared_sections: 2 }));
+    expect(text()).toContain("4 стр. и 2 раздела целиком ");
+  });
+
+  it("разделов нет — подпись прежняя", () => {
+    renderComposition(offerWith({ comparable_lines: 4, compared_sections: 0 }));
+    expect(text()).toContain("4 стр. ");
+    expect(text()).not.toContain("целиком");
+  });
+});

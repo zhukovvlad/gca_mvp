@@ -193,3 +193,30 @@ describe("VerdictCard", () => {
     expect(screen.queryByTestId("all-contracts")).not.toBeInTheDocument();
   });
 });
+
+describe("VerdictCard: разделы, сравнённые целиком", () => {
+  const offerWithSections = (compared_sections: number | undefined) => {
+    const offer = offerOf();
+    const totals = { ...offer.participants[0].totals!, comparable_lines: 12, compared_sections };
+    return { ...offer, participants: [{ ...offer.participants[0], totals }] };
+  };
+
+  it.each([
+    [1, "1 раздел"],
+    [2, "2 раздела"],
+    [5, "5 разделов"],
+    [11, "11 разделов"],
+    [21, "21 раздел"],
+  ])("%i: «и %s целиком» при числе строк", (n, word) => {
+    renderWithProviders(<Harness offer={offerWithSections(n)} />);
+    expect(screen.getByTestId("verdict-compared").textContent?.replace(/\s+/g, " ")).toBe(
+      `Сравнено: 12 стр. и ${word} целиком`
+    );
+  });
+
+  it.each([0, undefined])("разделов %s — текст прежний", (n) => {
+    renderWithProviders(<Harness offer={offerWithSections(n)} />);
+    expect(screen.queryByTestId("verdict-compared")).not.toBeInTheDocument();
+    expect(card()).not.toHaveTextContent("целиком");
+  });
+});

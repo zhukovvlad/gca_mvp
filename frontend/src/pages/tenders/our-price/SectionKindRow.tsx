@@ -1,20 +1,23 @@
 import type { CSSProperties, ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { compareDecimalStrings } from "@/lib/decimal";
 import { cn } from "@/lib/utils";
-import type { Decimal, MoneyPair, SectionKindView, SectionRowView } from "@/types/domain";
+import type { Decimal, SectionKindView, SectionRowView } from "@/types/domain";
 
 import { absDecimal, formatBelow, formatMoney, formatQuantity, formatSigned, pick, type VatView } from "./money";
 import {
   SECTION_BY_LINES,
+  SECTION_NOT_FILLED,
   SECTION_ONE_CONTRACT_CAPTION,
   SECTION_ONE_OBJECT_CAPTION,
   SECTION_OTHER_CLASS,
   SECTION_PRICE_ELSEWHERE,
   SECTION_PRICE_INSIDE,
+  SECTION_REQUEST_BUTTON,
   SECTION_TOOLTIP_TITLE,
   SECTION_VOLUME_STATE_NOTE,
   sectionContractLine,
@@ -29,7 +32,7 @@ import {
   sectionVolumeWarning,
   unitCodeLabel,
 } from "./ourPriceCopy";
-import { sectionPrice } from "./sectionModel";
+import { formatShortSum, sectionPrice } from "./sectionModel";
 import { formatCompact, pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
 
 const DASH = "—";
@@ -78,6 +81,39 @@ export function TwoBar({
   );
 }
 
+const DIFF = {
+  above: { tone: "text-delta-up", full: formatSigned },
+  below: { tone: "text-delta-down", full: formatBelow },
+  none: { tone: "", full: (v: Decimal) => formatMoney(v) },
+};
+
+/**
+ * Ячейка «Дороже», «Ниже» или «Не с чем» таблицы с разделами: коротко, полная сумма — во всплывающей
+ * подписи; прочерк нейтрального цвета. `value = null` — такой разницы нет.
+ */
+export function DiffCell({
+  testId,
+  side,
+  value,
+  mismatch = 0,
+}: {
+  testId: string;
+  side: keyof typeof DIFF;
+  value: Decimal | null;
+  mismatch?: number;
+}) {
+  return (
+    <TableCell
+      data-testid={testId}
+      title={value === null ? undefined : DIFF[side].full(value)}
+      className={cn(SECTION_NUMBER_CELL, value === null ? "text-fg-tertiary" : DIFF[side].tone)}
+    >
+      {value === null ? DASH : formatShortSum(value, side)}
+      {mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
+    </TableCell>
+  );
+}
+
 /** Ячейки «← ниже · дороже →», «Дороже», «Ниже» и «Не с чем» из итогов по строкам узла. */
 function DifferenceCells({ row, vat, scale }: { row: SectionRowView; vat: VatView; scale: Decimal | null }) {
   const totals = row.lines_totals;
@@ -87,26 +123,30 @@ function DifferenceCells({ row, vat, scale }: { row: SectionRowView; vat: VatVie
   const hasBelow =
     totals !== null && (totals.below_lines > 0 || (below !== null && compareDecimalStrings(below.net, "0") === -1));
   const mismatch = totals?.unit_mismatch_lines ?? 0;
-  const show = (pair: MoneyPair | null, format: (v: Decimal) => string) => {
-    const value = pick(pair, vat);
-    return value === null ? DASH : format(value);
-  };
   return (
     <>
       <TableCell className={SECTION_CELL}>
         <TwoBar testKey={row.key} above={above?.net ?? null} below={below?.net ?? null} scale={scale} />
       </TableCell>
-      <TableCell data-testid={`art-above-${row.key}`} className={cn(SECTION_NUMBER_CELL, "text-delta-up")}>
-        {hasAbove ? show(above, formatSigned) : DASH}
-      </TableCell>
-      <TableCell data-testid={`art-below-${row.key}`} className={cn(SECTION_NUMBER_CELL, "text-delta-down")}>
-        {hasBelow ? show(below, formatBelow) : DASH}
-      </TableCell>
-      <TableCell data-testid={`art-none-${row.key}`} className={SECTION_NUMBER_CELL}>
-        {show(totals?.not_comparable.total ?? null, (v) => formatMoney(v, ""))}
-        {mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
-      </TableCell>
+      <DiffCell testId={`art-above-${row.key}`} side="above" value={hasAbove ? pick(above, vat) : null} />
+      <DiffCell testId={`art-below-${row.key}`} side="below" value={hasBelow ? pick(below, vat) : null} />
+      <DiffCell
+        testId={`art-none-${row.key}`}
+        side="none"
+        value={pick(totals?.not_comparable.total ?? null, vat)}
+        mismatch={mismatch}
+      />
     </>
+  );
+}
+
+/** Раздел не заполнен подрядчиком (шаблонные строки без цен): сумма ровно ноль, объёма нет. */
+function isNotFilled(row: SectionKindView): boolean {
+  return (
+    !row.compared &&
+    row.volume === null &&
+    row.net_total !== null &&
+    compareDecimalStrings(row.net_total.net, "0") === 0
   );
 }
 
@@ -132,6 +172,7 @@ function KindNotes({ row }: { row: SectionKindView }) {
   const unit = sectionVolumeUnit(row.unit_label);
   const quantity = (value: Decimal | null) => (value === null ? null : `${formatQuantity(value)} ${unit}`);
   const caption = volumeCaption(row);
+  if (isNotFilled(row)) return <span className={cn(SUB_TEXT, "text-fg-tertiary")}>{SECTION_NOT_FILLED}</span>;
   return (
     <>
       {caption !== null && <span className={cn(SUB_TEXT, "text-fg-secondary")}>{caption}</span>}
@@ -211,6 +252,7 @@ function PriceCells({ row, vat }: { row: SectionRowView; vat: VatView }) {
       </>
     );
   }
+  const notFilled = isNotFilled(row);
   const unitPrice = pick(row.unit_price, vat);
   const total = pick(row.net_total, vat);
   const { history, median_pct: pct } = row;
@@ -228,9 +270,11 @@ function PriceCells({ row, vat }: { row: SectionRowView; vat: VatView }) {
     <>
       <TableCell data-testid={`art-persqm-${row.key}`} className={SECTION_NUMBER_CELL}>
         {unitPrice === null ? DASH : sectionPrice(unitPrice)}
-        <span className={SECTION_UNIT}>
-          {unitPrice === null && total !== null ? formatCompact(total) : sectionPriceUnit(row.unit_label)}
-        </span>
+        {!notFilled && (
+          <span className={SECTION_UNIT}>
+            {unitPrice === null && total !== null ? formatCompact(total) : sectionPriceUnit(row.unit_label)}
+          </span>
+        )}
       </TableCell>
       <TableCell data-testid={`art-fork-${row.key}`} className={cn(SECTION_NUMBER_CELL, "text-fg-secondary")}>
         <HistoryCell row={row} vat={vat} />
@@ -256,6 +300,8 @@ export interface SectionKindRowProps {
   workerOn: boolean;
   open: boolean;
   onToggle: () => void;
+  /** «Что с запросом» у статьи с задержанным или неудавшимся запросом; задаётся администратору. */
+  onOpenRequest?: (requestId: number) => void;
   /** Раскрытие: у раздела — его состав, у остатка и статьи — строки. */
   children: ReactNode;
 }
@@ -264,7 +310,7 @@ export interface SectionKindRowProps {
  * Строка второго уровня под корневой статьёй: раздел своего вида, остаток статьи или статья без вида.
  * Деньги, проценты и состояния — только из ответа.
  */
-export function SectionKindRow({ row, vat, scale, workerOn, open, onToggle, children }: SectionKindRowProps) {
+export function SectionKindRow({ row, vat, scale, workerOn, open, onToggle, onOpenRequest, children }: SectionKindRowProps) {
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <>
@@ -295,6 +341,21 @@ export function SectionKindRow({ row, vat, scale, workerOn, open, onToggle, chil
                 : SECTION_BY_LINES}
             </span>
           )}
+          {row.type === "article" &&
+            onOpenRequest !== undefined &&
+            row.request_id !== null &&
+            (row.request_status === "privacy_hold" || row.request_status === "failed") && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid={`section-request-${row.key}`}
+                className="mt-1.5 ml-5"
+                onClick={() => onOpenRequest(row.request_id as number)}
+              >
+                {SECTION_REQUEST_BUTTON}
+              </Button>
+            )}
         </TableCell>
         <PriceCells row={row} vat={vat} />
         <DifferenceCells row={row} vat={vat} scale={scale} />

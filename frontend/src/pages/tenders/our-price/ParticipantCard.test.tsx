@@ -243,3 +243,25 @@ describe("покрытие самых свежих расценок (§2.12): к
     else expect(screen.getByTestId("freshest-coverage")).toHaveTextContent(note);
   });
 });
+
+describe("карточка участника: разделы, сравнённые целиком", () => {
+  const withSections = (compared_sections: number | undefined) =>
+    offerWith({ comparable_lines: 4, compared_sections }).participants[0];
+
+  it.each([
+    [1, "1 раздел"],
+    [3, "3 раздела"],
+    [7, "7 разделов"],
+  ])("%i: «и %s целиком» к числу сравнимых строк", (n, word) => {
+    renderCard(withSections(n));
+    expect(screen.getByTestId("card-compared").textContent?.replace(/\s+/g, " ")).toBe(
+      `Сравнено: 4 стр. и ${word} целиком`
+    );
+  });
+
+  it.each([0, undefined])("разделов %s — текст прежний", (n) => {
+    renderCard(withSections(n));
+    expect(screen.queryByTestId("card-compared")).not.toBeInTheDocument();
+    expect(screen.getByTestId("card-7001")).not.toHaveTextContent("целиком");
+  });
+});

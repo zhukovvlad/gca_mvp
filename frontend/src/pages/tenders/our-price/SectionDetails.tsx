@@ -239,6 +239,8 @@ function PartsTable({ parts, vat }: { parts: SectionPartView[]; vat: VatView }) 
 export interface SectionDetailsProps {
   row: SectionKindView;
   vat: VatView;
+  /** Описание вида: чем считается главный объём; пока не загружено — не показывается. */
+  description?: string;
   /** Действия справа от основания (кнопки вида раздела). */
   actions?: ReactNode;
   /** Строки раздела — дерево строк; монтируется только раскрытым. */
@@ -247,7 +249,7 @@ export interface SectionDetailsProps {
 }
 
 /** Раскрытие раздела: главный объём и основание, состав по семьям, вынесенное и строки. */
-export function SectionDetails({ row, vat, actions, lines, defaultLinesOpen = false }: SectionDetailsProps) {
+export function SectionDetails({ row, vat, description, actions, lines, defaultLinesOpen = false }: SectionDetailsProps) {
   const [linesOpen, setLinesOpen] = useState(defaultLinesOpen);
   const Chevron = linesOpen ? ChevronUp : ChevronDown;
   const comments = row.unpriced.flatMap((item) =>
@@ -257,8 +259,8 @@ export function SectionDetails({ row, vat, actions, lines, defaultLinesOpen = fa
     <div data-testid={`section-details-${row.key}`} className="flex flex-col gap-3.5 px-[18px] pt-3.5 pb-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 text-[13px]">
         <span className="text-fg-secondary">{SECTION_MAIN_VOLUME}</span>
-        <span data-testid="section-basis" className="min-w-0 flex-1">
-          {basisText(row)}
+        <span data-testid="section-basis" className="min-w-[16rem] flex-1 [overflow-wrap:anywhere]">
+          {description === undefined ? basisText(row) : `${description.replace(/\.\s*$/, "")}. ${basisText(row)}`}
         </span>
         {actions}
       </div>
