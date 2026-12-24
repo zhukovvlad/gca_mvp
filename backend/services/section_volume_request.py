@@ -55,8 +55,8 @@ _SECTION_LINE_RE = re.compile(r"^Раздел S(\d+)", re.MULTILINE)
 #: Строка работы в теле: порядковый номер впереди и объём (или «—») в конце.
 _ROW_LINE_RE = re.compile(r"^\d+\. (.*) \| (?:—|\d+(?:\.\d+)?)$", re.MULTILINE)
 
-#: Весь ответ одним блоком ```` ``` ````, с меткой `json` или без.
-_FENCE_RE = re.compile(r"^```(?:json)?[ \t]*\n(.*)\n```$", re.DOTALL | re.IGNORECASE)
+#: Блоки ```` ``` ```` ответа, с меткой `json` или без.
+_FENCE_RE = re.compile(r"^[ \t]*```(?:json)?[ \t]*\n(.*?)\n[ \t]*```", re.DOTALL | re.IGNORECASE | re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -213,7 +213,7 @@ def _group(raw: object) -> AnswerGroup:
 def parse_answer(
     content: str, request: SectionRequest, kinds: Sequence[KindSpec]
 ) -> SectionAnswer:
-    """Разбор ответа: JSON-объект целиком либо в одном блоке ```` ``` ````.
+    """Разбор ответа: JSON-объект, в том числе в блоке ```` ``` ```` и после пояснения.
 
     Номер строки вне запроса здесь не ошибка: такой ответ «не собран» при расчёте объёма.
 
@@ -259,12 +259,12 @@ def _reject_constant(name: str) -> None:
 
 
 def _load(content: str) -> object:
-    text = content.strip()
-    fenced = _FENCE_RE.match(text)
+    """JSON ответа: последний блок ```` ``` ````, а без блоков — от первой «{» до последней
+    «}». Перед ответом модель часто рассуждает."""
+    fenced = _FENCE_RE.findall(content)
+    text = fenced[-1] if fenced else content[content.find("{") : content.rfind("}") + 1]
     try:
-        return json.loads(
-            fenced.group(1) if fenced else text, parse_constant=_reject_constant
-        )
+        return json.loads(text, parse_constant=_reject_constant)
     except (ValueError, RecursionError) as exc:
         raise AnswerShapeError("ответ — не JSON") from exc
 

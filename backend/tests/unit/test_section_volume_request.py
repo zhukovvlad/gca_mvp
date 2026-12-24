@@ -287,7 +287,6 @@ def groups_of(group):
     "content",
     [
         "это не ответ",
-        "Ответ: " + answer(),
         "[1]",
         "```json\nне то\n```",
         json.dumps({"sections": {"S1": "прочее", "S2": "прочее"}}),
@@ -333,3 +332,18 @@ def test_numeric_thickness_source_is_kept_as_text(sent, kept):
     content = answer(kinds=groups_of({"row": 1, "thickness_from": sent}))
     parsed = parse_answer(content, request_of_two(), KINDS)
     assert parsed.groups["Стена в грунте"][0].thickness_from == kept
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Раздел S1 {спорный} — земляные работы, строка 4.\n\n```json\n%s\n```",
+        "Пояснение без ограждения.\n\n%s",
+        "Черновик:\n```json\n{}\n```\nИтог:\n```json\n%s\n```\nГотово.",
+    ],
+    ids=["before_fence", "no_fence", "last_fence_wins"],
+)
+def test_answer_after_an_explanation_is_accepted(template):
+    # живая модель в половине ответов сначала рассуждает
+    request = request_of_two()
+    assert parse_answer(template % answer(), request, KINDS) == parse_answer(answer(), request, KINDS)
