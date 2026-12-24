@@ -11,6 +11,7 @@ import { formatBelow, formatMoney, pick, type VatView } from "./money";
 import {
   CARD_LABEL,
   CHEAPEST_PER_SQM_LABEL,
+  comparedWithSections,
   contractsWithContractor,
   DETAIL_LINK_LABEL,
   EMPTY_REASON_LABEL,
@@ -156,6 +157,11 @@ export function ParticipantCard({
                 <Row label={CARD_LABEL.unitMismatch} value={linesCount(totals.unit_mismatch_lines)} />
                 <Row label={CARD_LABEL.notComparable} value={money(totals.not_comparable.total)} />
               </dl>
+            )}
+            {(totals?.compared_sections ?? 0) > 0 && (
+              <p data-testid="card-compared" className="text-xs text-fg-secondary">
+                {comparedWithSections(linesCount(totals?.comparable_lines ?? 0), totals?.compared_sections ?? 0)}
+              </p>
             )}
           </>
         )}

@@ -44,6 +44,7 @@ import type {
   OurPriceLineView,
   RungLevel,
   RungScope,
+  SectionRowView,
 } from "@/types/domain";
 
 import { AnalogsTable } from "./AnalogsTable";
@@ -139,6 +140,7 @@ import {
   nearestWhy,
   OTHER_TYPES_COPY,
   workRungLabel as rungLabelOf,
+  sectionSheetNote,
 } from "./ourPriceCopy";
 import { ExportBlock } from "./ExportBlock";
 import { LineStateText } from "./LineStateText";
@@ -165,6 +167,8 @@ export interface LineSheetProps {
   /** Подпись «ждёт решения администратора» — ссылка на карточку контекста (только `admin`). */
   canResolve?: boolean;
   onClose: () => void;
+  /** Разделы разбора: по ним называется раздел сравнённой строки. */
+  sectionRows?: SectionRowView[];
   /**
    * Куда вернуть фокус при закрытии (решение плана 10): кнопка открытия строки, с которой панель открыта, либо
    * запасная точка страницы. Уходит в `finalFocus` попапа; без него фокус возвращает сам Base UI.
@@ -173,6 +177,12 @@ export interface LineSheetProps {
 }
 
 type Rung = { level: RungLevel; scope: RungScope };
+
+/** Название раздела вида среди строк разбора; `null` — разбор его не прислал. */
+function sectionTitle(rows: SectionRowView[] | undefined, kindId: number): string | null {
+  const row = rows?.find((item) => item.type === "kind" && item.kind_id === kindId);
+  return row?.title ?? null;
+}
 
 const DASH = "—";
 
@@ -244,6 +254,7 @@ function LineSheetBody({
   savedSingleRate = null,
   vatRate,
   canResolve = false,
+  sectionRows,
 }: BodyProps) {
   const [rung, setRung] = useState<Rung | null>(null);
   // Правило пользователя (спека А12 §5 п. 3): id снятых главных параметров; `null` - правило каталога.
@@ -444,6 +455,15 @@ function LineSheetBody({
           active={query.recalculating || saving}
           label={saving ? SAVING_LABEL : RECALC_LABEL}
         >
+          {data.line.section?.compared && (
+            <p
+              role="note"
+              data-testid="sheet-section-note"
+              className="mx-7 mt-3 rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg-secondary"
+            >
+              {sectionSheetNote(sectionTitle(sectionRows, data.line.section.kind_id))}
+            </p>
+          )}
           <PanelContent
             tenderId={tenderId}
             roundId={roundId}

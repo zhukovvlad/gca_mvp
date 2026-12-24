@@ -4329,3 +4329,178 @@ class NotErrorMark(Base):
         ),
         Index("ix_not_error_marks_position_item_id", "position_item_id"),
     )
+
+
+# ---------------------------------------------------------------------------
+#  Главный объём статьи: виды разделов, запросы модели, подтверждения (0041)
+# ---------------------------------------------------------------------------
+
+#: Литералы продублированы в миграции 0041 (она модели не импортирует); паритет —
+#: `test_section_kinds_schema.py`.
+CK_SECTION_KIND_MIN_OBJECTS = "min_objects >= 1"
+CK_SECTION_KIND_DIVISOR = "divisor IN ('none', 'thickness')"
+CK_SECTION_KIND_CHECK_MODE = "check_mode IN ('sum', 'max')"
+CK_SECTION_FAMILY_ROLE = "role IN ('check', 'excluded')"
+CK_SECTION_REQUEST_STATUS = "status IN ('pending', 'running', 'done', 'failed', 'privacy_hold')"
+CK_SECTION_REQUEST_ANSWER = "(answer IS NOT NULL) = (status = 'done')"
+CK_SECTION_CONFIRM_SUBJECT = "subject IN ('volume', 'price')"
+CK_SECTION_CONFIRM_SOURCE = "volume_source IS NULL OR volume_source IN ('model', 'check', 'manual')"
+CK_SECTION_CONFIRM_PLACE = "price_place IS NULL OR price_place IN ('inside', 'elsewhere')"
+CK_SECTION_CONFIRM_VOLUME = (
+    "subject <> 'volume' OR (volume IS NOT NULL AND volume_source IS NOT NULL)"
+)
+CK_SECTION_CONFIRM_PRICE = "subject <> 'price' OR price_place IS NOT NULL"
+
+
+class SectionKind(Base):
+    """Вид раздела: чем измеряется главный объём статьи для вида работ. `version` растёт
+    при любой правке вида или его семей."""
+    __tablename__ = "section_kinds"
+
+    id = Column(BigInteger, primary_key=True)
+    work_category_id = Column(
+        BigInteger, ForeignKey("work_categories.id", ondelete="RESTRICT"), nullable=False
+    )
+    work_type_id = Column(
+        BigInteger, ForeignKey("work_types.id", ondelete="RESTRICT"), nullable=False
+    )
+    title = Column(Text, nullable=False)
+    unit_id = Column(
+        Integer, ForeignKey("units_of_measure.id", ondelete="RESTRICT"), nullable=False
+    )
+    unit_label = Column(Text, nullable=False)
+    description = Column(Text, nullable=False)
+    divisor = Column(Text, nullable=False)
+    check_mode = Column(Text, nullable=False)
+    min_objects = Column(Integer, nullable=False)
+    sort_order = Column(Integer, nullable=False)
+    version = Column(Integer, nullable=False, server_default=sa_text("1"))
+    updated_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    updated_at = _updated_at()
+
+    __table_args__ = (
+        CheckConstraint(CK_SECTION_KIND_MIN_OBJECTS, name="ck_section_kinds_min_objects"),
+        CheckConstraint(CK_SECTION_KIND_DIVISOR, name="ck_section_kinds_divisor"),
+        CheckConstraint(CK_SECTION_KIND_CHECK_MODE, name="ck_section_kinds_check_mode"),
+        UniqueConstraint(
+            "work_category_id", "work_type_id", "title",
+            name="uq_section_kinds_category_type_title",
+        ),
+    )
+
+
+class SectionKindFamily(Base):
+    """Семья в виде раздела: сверка (`check`) или вынесенные работы (`excluded`). Ключ без
+    роли: семья не бывает сразу в двух."""
+    __tablename__ = "section_kind_families"
+
+    kind_id = Column(BigInteger, nullable=False)
+    family_id = Column(BigInteger, nullable=False)
+    role = Column(Text, nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("kind_id", "family_id", name="pk_section_kind_families"),
+        ForeignKeyConstraint(
+            ["kind_id"], ["section_kinds.id"], ondelete="CASCADE",
+            name="fk_section_kind_families_kind",
+        ),
+        ForeignKeyConstraint(
+            ["family_id"], ["work_families.id"], ondelete="RESTRICT",
+            name="fk_section_kind_families_family",
+        ),
+        CheckConstraint(CK_SECTION_FAMILY_ROLE, name="ck_section_kind_families_role"),
+        Index("ix_section_kind_families_family_id", "family_id"),
+    )
+
+
+class SectionVolumeRequest(Base):
+    """Запрос модели об объёме разделов; связи со сметой нет — ответ ищется по отпечатку
+    тела. `answer` есть тогда и только тогда, когда запрос `done`."""
+    __tablename__ = "section_volume_requests"
+
+    id = Column(BigInteger, primary_key=True)
+    request_hash = Column(Text, nullable=False)
+    work_category_id = Column(
+        BigInteger, ForeignKey("work_categories.id", ondelete="RESTRICT"), nullable=False
+    )
+    body = Column(JSONB, nullable=False)
+    status = Column(Text, nullable=False, server_default=sa_text("'pending'"))
+    answer = Column(JSONB(none_as_null=True), nullable=True)
+    attempts = Column(Integer, nullable=False, server_default=sa_text("0"))
+    next_attempt_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=sa_text("now()")
+    )
+    privacy_matches = Column(JSONB(none_as_null=True), nullable=True)
+    privacy_released_by = Column(
+        Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
+    privacy_released_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = _created_at()
+    answered_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("request_hash", name="uq_section_volume_requests_hash"),
+        CheckConstraint(CK_SECTION_REQUEST_STATUS, name="ck_section_volume_requests_status"),
+        CheckConstraint(CK_SECTION_REQUEST_ANSWER, name="ck_section_volume_requests_answer"),
+    )
+
+
+class SectionVolumeAttempt(Base):
+    """Одна строка на вызов провайдера по запросу раздела."""
+    __tablename__ = "section_volume_attempts"
+
+    id = Column(BigInteger, primary_key=True)
+    request_id = Column(
+        BigInteger,
+        ForeignKey("section_volume_requests.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    started_at = Column(DateTime(timezone=True), nullable=False, server_default=sa_text("now()"))
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    reserve_usd = Column(Numeric, nullable=False)
+    cost_usd = Column(Numeric, nullable=True)
+    outcome = Column(Text, nullable=True)
+    error_text = Column(Text, nullable=True)
+    raw_response = Column(Text, nullable=True)
+    actual_model = Column(Text, nullable=True)
+    prompt_tokens = Column(Integer, nullable=True)
+    completion_tokens = Column(Integer, nullable=True)
+
+    __table_args__ = (
+        Index("ix_section_volume_attempts_request_id", "request_id"),
+        Index("ix_section_volume_attempts_started_at", "started_at"),
+    )
+
+
+class SectionConfirmation(Base):
+    """Решение администратора по разделу сметы: объём либо место цены."""
+    __tablename__ = "section_confirmations"
+
+    id = Column(BigInteger, primary_key=True)
+    estimate_id = Column(
+        BigInteger, ForeignKey("estimates.id", ondelete="CASCADE"), nullable=False
+    )
+    kind_id = Column(
+        BigInteger, ForeignKey("section_kinds.id", ondelete="RESTRICT"), nullable=False
+    )
+    subject = Column(Text, nullable=False)
+    volume = Column(Numeric, nullable=True)
+    volume_source = Column(Text, nullable=True)
+    price_place = Column(Text, nullable=True)
+    fingerprint = Column(Text, nullable=False)
+    coverage = Column(JSONB, nullable=False)
+    confirmed_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    confirmed_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=sa_text("now()")
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "estimate_id", "kind_id", "subject", name="uq_section_confirmations_subject"
+        ),
+        CheckConstraint(CK_SECTION_CONFIRM_SUBJECT, name="ck_section_confirmations_subject"),
+        CheckConstraint(CK_SECTION_CONFIRM_SOURCE, name="ck_section_confirmations_source"),
+        CheckConstraint(CK_SECTION_CONFIRM_PLACE, name="ck_section_confirmations_place"),
+        CheckConstraint(CK_SECTION_CONFIRM_VOLUME, name="ck_section_confirmations_volume"),
+        CheckConstraint(CK_SECTION_CONFIRM_PRICE, name="ck_section_confirmations_price"),
+    )

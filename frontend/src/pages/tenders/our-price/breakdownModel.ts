@@ -13,6 +13,7 @@ import {
   NO_HISTORY_REASON_LABEL,
   noZoneMatchLabel,
 } from "./ourPriceCopy";
+import { isInComparedSection } from "./offerFilter";
 import { paramText, paramWarn } from "./paramsCopy";
 
 export type GroupKey = "waiting" | "catalog" | "contractor" | "object" | "no_analog";
@@ -161,8 +162,9 @@ export function shareOf(part: MoneyPair | null, whole: MoneyPair): number {
   return Number.isFinite(percent) ? percent : 0;
 }
 
-/** Причина строки; сравнимая и «разные единицы» причины не имеют. */
+/** Причина строки; сравнимая, «разные единицы» и строка сравнённого раздела причины не имеют. */
 export function lineReasonKey(line: OurPriceLine): ReasonKey | null {
+  if (isInComparedSection(line)) return null;
   if (line.state === "comparable" || line.state === "unit_mismatch") return null;
   if (line.state === "no_history") return `no_history:${line.no_history_reason ?? "none"}`;
   return line.state;

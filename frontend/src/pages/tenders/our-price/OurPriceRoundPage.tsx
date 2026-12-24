@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { Link, useParams } from "react-router-dom";
 
@@ -63,6 +63,8 @@ export default function OurPriceRoundPage() {
   const roundId = Number(params.roundId);
   const url = useTenderPriceUrl();
   const qc = useQueryClient();
+  // Запись о разделах с разбора участника может ещё идти: прежние суммы этапа — под слоем.
+  const writingSections = useIsMutating({ mutationKey: qk.sectionKinds.writes }) > 0;
   const { data: currentUser } = useCurrentUser();
 
   const screen = useTenderPriceScreen<OurPriceRound>({
@@ -164,7 +166,7 @@ export default function OurPriceRoundPage() {
 
       <CatalogProgressAlert progress={data.progress} />
 
-      <RecalcOverlay active={screen.recalculating} label={RECALC_LABEL}>
+      <RecalcOverlay active={screen.recalculating || writingSections} label={RECALC_LABEL}>
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             {participants.map((participant) => (

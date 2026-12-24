@@ -10,6 +10,11 @@ export type OfferFilter =
   | "unit_mismatch"
   | "not_comparable";
 
+/** Строка лежит в разделе, который сравнён целиком: её отклонение — только для справки. */
+export function isInComparedSection(line: OurPriceLine): boolean {
+  return line.section?.compared === true;
+}
+
 /**
  * Состав фильтра задаёт состояние строки, а не пустота полей: у `unit_mismatch`
  * `over_lowest` и `below` по контракту пусты, но и заполненными они в «выше» и «ниже»
@@ -17,6 +22,8 @@ export type OfferFilter =
  * только у строки с самой свежей расценкой: без неё `over_freshest = null`, не ноль.
  */
 export function matchesFilter(line: OurPriceLine, filter: OfferFilter): boolean {
+  // Строка сравнённого раздела ни в один отбор не входит: в итогах стоит раздел, а не она.
+  if (filter !== "all" && isInComparedSection(line)) return false;
   switch (filter) {
     case "all":
       return true;

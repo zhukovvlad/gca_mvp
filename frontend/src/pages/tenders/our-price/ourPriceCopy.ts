@@ -12,6 +12,10 @@ import type {
   OtherZone,
   OurPriceTotals,
   RefRow,
+  SectionReason,
+  SectionUnpriced,
+  SectionVolumeReason,
+  SectionVolumeState,
   ResetReason,
   SectionZone,
   Zone,
@@ -1630,3 +1634,312 @@ export function panelScaleOutlier(ratio: Decimal, system: boolean): string {
   const { text, smaller } = ratioParts(ratio);
   return `${system ? "договор" : "выброс"} ${smaller ? `в ${text} раз меньше` : `×${text}`} ${smaller ? "левее" : "правее"} шкалы`;
 }
+
+/* ---------- разделы: главный объём статьи ---------- */
+
+export const SECTION_HEAD_NOTE = "раздел сравнивается целиком за свой главный объём; что не сравнить — по строкам";
+export const SECTION_COLUMN = {
+  kp: "КП за единицу",
+  ours: "Наши договоры, за единицу",
+  toMedian: "К медиане договоров",
+  bars: "← ниже · дороже →",
+} as const;
+export const PER_SQM_BUILDING_UNIT = "₽/м² здания";
+export const SECTION_BY_LINES = "по строкам";
+export const SECTION_IN_TOTALS_LINES = "в итогах — строки";
+export const SECTION_OTHER_CLASS = "другой класс";
+export const SECTION_ONE_OBJECT_CAPTION = "к одному объекту";
+export const SECTION_ONE_CONTRACT_CAPTION = "к одному договору";
+
+export function sectionContractsCaption(n: number): string {
+  return `по ${formatNumber(n)} ${pluralForm(n, "договору", "договорам", "договорам")}`;
+}
+
+export function sectionMedianCaption(value: string): string {
+  return `медиана ${value}`;
+}
+
+export function sectionPriceUnit(unitLabel: string): string {
+  return `₽/${unitLabel}`;
+}
+
+/** Единица объёма — первое слово подписи цены: у «м² стены» это «м²». */
+export function sectionVolumeUnit(unitLabel: string): string {
+  return unitLabel.split(" ")[0];
+}
+
+/** Отклонение в процентах из строки сервера: «+6,1 %», «−3,3 %», ноль без знака. */
+export function sectionPct(pct: string): string {
+  const text = pct.replace("-", "").replace(".", ",");
+  if (/^0(,0+)?$/.test(text)) return `${text} %`;
+  return `${pct.startsWith("-") ? "−" : "+"}${text} %`;
+}
+
+/** Почему раздел не сравнён целиком. */
+export const SECTION_REASON_LABEL: Record<SectionReason, string> = {
+  unknown_vat_base: "база НДС неизвестна",
+  volume_pending: "объём считается",
+  volume_failed: "модель не ответила",
+  volume_none: "объём определить нельзя",
+  volume_check: "объём пока не подтверждён",
+  price_none: "раздел участником не оценён",
+  price_check: "состав цены не проверен",
+  no_history: "в истории нет такого раздела",
+};
+
+export function sectionNotComparedCaption(reason: SectionReason): string {
+  return `${SECTION_REASON_LABEL[reason]}, ${SECTION_IN_TOTALS_LINES}`;
+}
+
+/** Подпись объёма под названием раздела по его состоянию; «проверьте объём» — отдельной строкой. */
+export const SECTION_VOLUME_STATE_NOTE: Record<SectionVolumeState, string | null> = {
+  confirmed: "по описанию, сверено",
+  confirmed_by_admin: "подтверждён администратором",
+  none: "объём определить нельзя",
+  pending: "объём считается",
+  check: null,
+};
+
+export const SECTION_VOLUME_REASON_LABEL: Record<SectionVolumeReason, string> = {
+  mismatch: "модель и сверка расходятся",
+  no_check: "сверить не с чем",
+  not_assembled: "объём не собран",
+  unclear_section: "часть работы — в разделе, вид которого не ясен",
+  no_volume: "у части главных работ нет объёма",
+  model_failed: "модель не ответила",
+};
+
+export function sectionVolumeWarning(
+  model: string | null,
+  check: string | null,
+  reasons: SectionVolumeReason[]
+): string {
+  const values = [model === null ? null : `модель ${model}`, check === null ? null : `сверка ${check}`]
+    .filter((part): part is string => part !== null)
+    .join(", ");
+  const why = reasons
+    .filter((reason) => reason !== "mismatch")
+    .map((reason) => SECTION_VOLUME_REASON_LABEL[reason])
+    .join("; ");
+  return ["⚠ проверьте объём", [values, why].filter((part) => part !== "").join("; ")]
+    .filter((part) => part !== "")
+    .join(": ");
+}
+
+const quoted = (titles: string[]) => titles.map((title) => `„${title}“`).join(", ");
+
+/** «Проверьте состав цены»: у каких строк нет цены и у каких сумма потеряна в файле. */
+export function sectionPriceWarning(unpriced: SectionUnpriced[]): string {
+  const noRate = unpriced.filter((row) => row.reason === "no_rate").map((row) => row.title);
+  const noTotal = unpriced.filter((row) => row.reason === "no_total").map((row) => row.title);
+  const parts = [
+    noRate.length === 0 ? null : `нет цены у ${quoted(noRate)}`,
+    noTotal.length === 0 ? null : `нет суммы у ${quoted(noTotal)}`,
+  ].filter((part): part is string => part !== null);
+  return `⚠ проверьте состав цены${parts.length === 0 ? "" : `: ${parts.join("; ")}`}`;
+}
+
+export const SECTION_PRICE_ELSEWHERE = "цена не в разделе — подтвердил администратор";
+export const SECTION_PRICE_INSIDE = "цена внутри раздела — подтвердил администратор";
+
+export function sectionUnpricedComment(title: string, comment: string): string {
+  return `Примечание участника у „${title}“: ${comment}`;
+}
+
+/** Состояние запроса главного объёма у статьи, строк-видов у которой ещё нет. */
+export function sectionRequestLabel(status: "pending" | "privacy_hold" | "failed", workerOn: boolean): string {
+  if (status === "privacy_hold") return "запрос задержан: в тексте имя из словаря приватности";
+  if (status === "failed") return "модель не ответила";
+  return workerOn ? "объём считается" : "объём не посчитан: запросы выключены";
+}
+
+export const SECTION_MAIN_VOLUME = "Главный объём:";
+export const SECTION_NO_VOLUME = "не определён";
+export function sectionBasisRows(parts: string): string {
+  return `Сложено: ${parts}`;
+}
+export function sectionThickness(mm: number, from: "chapter" | "row" | null): string {
+  const source = from === "chapter" ? " — из названия раздела" : from === "row" ? " — из наименования строки" : "";
+  return `толщина ${formatNumber(mm)} мм${source}`;
+}
+export function sectionPeersVolume(value: string): string {
+  return `У других участников, медиана: ${value}`;
+}
+
+export const SECTION_SIDE_LABEL = {
+  kp: "Это КП",
+  peers: "Другие участники этапа, медиана",
+  contracts: "Наши договоры класса, медиана",
+  contractsOtherClass: "Наши договоры других классов, медиана",
+} as const;
+export const SECTION_PART_ZERO = "— у КП 0 ₽";
+export function sectionMissingNote(titles: string[]): string {
+  return `${quoted(titles)}: у КП этой части нет, а у других участников или в наших договорах она есть.`;
+}
+export const SECTION_MISSING_TITLE = "Нет части.";
+export function sectionExcludedTitle(sum: string): string {
+  return `Не входит в цену раздела: ${sum}.`;
+}
+export const SECTION_EXCLUDED_NOTE = "Эти работы сравниваются по строкам, в «Остальном статьи».";
+export function sectionWithExcluded(value: string, unit: string): string {
+  return `Вместе с вынесенным — ${value} ${unit}.`;
+}
+export const SECTION_NO_FAMILY = "без семьи";
+
+export const SECTION_PARTS_HEAD = {
+  title: "Состав раздела по семьям",
+  volume: "Объём в КП",
+  unitPrice: "₽ за единицу части",
+  amount: "Сумма КП",
+  shareKp: "Доля раздела: КП",
+  sharePeers: "у других участников",
+  shareContracts: "в наших договорах",
+} as const;
+export const SECTION_PART_VOLUME_REASON = { mixed_units: "разные единицы", no_unit: "нет единицы" } as const;
+
+export function sectionLinesToggle(n: number): string {
+  return `Строки раздела (${formatNumber(n)})`;
+}
+export const SECTION_REFERENCE_NOTE =
+  "Отклонения по строкам — для справки: раздел сравнён целиком, в итоги строки второй раз не входят. Цели и «В файл подрядчику» работают как сейчас.";
+export const SECTION_REFERENCE_COLUMN = "Отклонение, для справки";
+
+export const SECTION_TOOLTIP_TITLE = "Договоры, с которыми сравнили";
+export function sectionContractLine(number: string, objectTitle: string, year: number, rate: string): string {
+  return `${number} · ${objectTitle} · ${year} · ${rate}`;
+}
+
+/** Коды единиц каталога на экране. */
+const UNIT_DISPLAY: Record<string, string> = {
+  M3: "м³",
+  M2: "м²",
+  M: "м",
+  TON: "т",
+  PCS: "шт",
+  SET: "компл",
+  MON: "мес",
+};
+export function unitCodeLabel(code: string | null): string {
+  return code === null ? "" : (UNIT_DISPLAY[code] ?? code);
+}
+
+export function comparedSectionsCaption(n: number): string {
+  return `${formatNumber(n)} ${pluralForm(n, "раздел", "раздела", "разделов")} целиком`;
+}
+
+/** Строка карточки участника и карточки вывода: сравнённые строки и разделы. */
+export function comparedWithSections(lines: string, sections: number): string {
+  return `Сравнено: ${lines} и ${comparedSectionsCaption(sections)}`;
+}
+
+export function sectionSheetNote(title: string | null): string {
+  const name = title === null ? "Раздел" : `Раздел „${title}“`;
+  return `${name} сравнён целиком; отклонение строки — для справки`;
+}
+
+/** Раздел, который подрядчик не заполнил: ни суммы, ни объёма. */
+export const SECTION_NOT_FILLED = "в этом КП раздел не заполнен";
+
+export const SECTION_REQUEST_BUTTON = "Что с запросом";
+
+/** Окно запроса главного объёма (только администратору). */
+export const SECTION_REQUEST_COPY = {
+  title: "Запрос главного объёма",
+  status: {
+    privacy_hold: "Запрос не отправлен: в тексте имя из словаря приватности.",
+    failed: "Модель не ответила.",
+    pending: "Запрос ждёт отправки.",
+    running: "Запрос отправлен, ждём ответа.",
+    done: "Ответ получен.",
+  },
+  matches: "Найденные имена",
+  error: "Ошибка последней попытки",
+  text: "Отправляемый текст",
+  release: "Отпустить",
+  retry: "Спросить ещё раз",
+  close: "Закрыть",
+  loading: "Загрузка…",
+  loadFailed: "Не удалось загрузить запрос.",
+  actionFailed: "Не удалось выполнить действие.",
+} as const;
+
+/** Окно вида раздела. */
+export const SECTION_KIND_COPY = {
+  edit: "Изменить описание",
+  view: "Описание объёма",
+  title: (kind: string) => `Главный объём: ${lowerFirst(kind)}`,
+  subtitle: (code: string | null) =>
+    `${code === null ? "" : `Статья ${code}. `}Описание одно на все сметы: КП и договоры.`,
+  unit: "Делить на",
+  unitLabel: "Подпись единицы",
+  thicknessNote: "Объём бетона делится на толщину: единица — м², семьи сверки — в м³.",
+  description: "Описание главного объёма",
+  checkFamilies: "Сверять по семьям",
+  excludedFamilies: "Вынести из цены раздела",
+  noFamilies: "не заданы",
+  addFamily: "Добавить семью…",
+  searchFamily: "Название семьи",
+  noFamilyFound: "Семья не найдена",
+  removeFamily: (title: string) => `Убрать семью „${title}“`,
+  head: { estimate: "Смета", model: "Модель", check: "Сверка", state: "Состояние" },
+  contract: (number: string, object: string) => `Договор ${number} · ${object}`,
+  noRows: "статьи в смете нет",
+  state: {
+    confirmed: "подтверждён",
+    confirmed_by_admin: "подтверждён администратором",
+    none: "объём определить нельзя",
+    pending: "объём считается",
+    check: "проверьте объём",
+  },
+  priceState: {
+    none: "раздел не оценён",
+    check: "проверьте состав цены",
+    ok: null,
+    inside: "цена внутри раздела",
+  },
+  confirmVolume: "Подтвердить объём",
+  changeVolume: "Изменить объём",
+  confirmPrice: "Где цена",
+  volumeSource: { model: "Модель", check: "Сверка", manual: "Своё число" },
+  manualVolume: "Объём",
+  manualInvalid: "Число больше нуля: не больше триллиона и 6 знаков после запятой.",
+  confirm: "Подтвердить",
+  cancel: "Отмена",
+  inside: "Внутри раздела",
+  elsewhere: "Не в разделе",
+  insideExcluded: "«Внутри раздела» недоступно: без цены вынесенная работа.",
+  totalMissing: "Место цены не подтверждается: у строки потеряна сумма, нужна верная смета.",
+  unpriced: (titles: string) => `Без цены: ${titles}`,
+  confirmedVolume: (value: string, source: string) => `объём ${value} (${source})`,
+  confirmedSource: { model: "модель", check: "сверка", manual: "своё число" },
+  confirmedPrice: { inside: "цена внутри раздела", elsewhere: "цена не в разделе" },
+  withdrawn: (what: string) => `снято: изменились ${what}`,
+  withdraw: "Снять",
+  changed: {
+    request_hash: "строки или описание",
+    rows: "строки раздела",
+    excluded: "вынесенные строки",
+    check_families: "семьи сверки",
+    excluded_families: "вынесенные семьи",
+    unclear_section: "разделы, вид которых не ясен",
+    no_volume: "строки без объёма",
+    groups: "толщины",
+    model_volume: "объём модели",
+    check_volume: "объём сверки",
+    unpriced: "строки без цены",
+    answer: "ответ модели",
+  } as Record<string, string>,
+  save: "Сохранить",
+  saveConfirm: "Подтвердить и сохранить",
+  close: "Закрыть",
+  preview: (requests: number, reserve: string) =>
+    `Будет отправлено запросов: ${formatNumber(requests)}, резерв до ${reserve}`,
+  workerOff: "Поток запросов выключен: запросы уйдут, когда его включат.",
+  saved: "Сохранено.",
+  kindChanged:
+    "Вид изменён, пока вы его правили. Окно перечитано, ваши правки остались в полях: проверьте и сохраните ещё раз.",
+  coverageChanged: "Состав раздела изменился. Окно перечитано: проверьте объёмы и подтвердите ещё раз.",
+  loading: "Загрузка…",
+  loadFailed: "Не удалось загрузить вид раздела.",
+  writeFailed: "Не удалось сохранить.",
+} as const;

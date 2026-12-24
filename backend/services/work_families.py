@@ -82,6 +82,8 @@ from models import (
     FamilySuggestion,
     NameRole,
     SchemaStatus,
+    SectionKind,
+    SectionKindFamily,
     SemanticKind,
     SemanticState,
     WorkFamily,
@@ -89,6 +91,11 @@ from models import (
 )
 from services.family_waves import mark_unit_edited
 from services.releasable import refresh_family, refresh_inputs
+from services.section_kinds import (
+    REFUSE_MERGE_SECTION_ROLE_CONFLICT,  # noqa: F401 -- коды отказов семей читают отсюда
+    SectionKindError,
+    move_family,
+)
 from services.semantic_cost import event_cap_from
 from services.semantic_events import record_event
 from services.semantic_reconcile import (
@@ -181,6 +188,10 @@ REFUSE_MERGE_SAME_FAMILY = "merge_same_family"
 #: Слияние семей с версией схемы `building` у источника или цели (спека вариантов
 #: §2.9): версии нечем заполнить `frozen_at`, а ждать внутри слияния нельзя.
 REFUSE_MERGE_SCHEMA_BUILDING: Final = "merge_schema_building"
+#: Семья стоит в виде раздела (сверкой или вынесенной): архивировать нельзя.
+#: Второй отказ видов разделов, `REFUSE_MERGE_SECTION_ROLE_CONFLICT`, — из
+#: `services.section_kinds`.
+REFUSE_FAMILY_USED_IN_SECTION_KIND: Final = "family_used_in_section_kind"
 #: `confirm_kind(kind=...)` с переопределением вне `SemanticKind` — первая
 #: линия защиты в Python, до `CHECK` (та же дисциплина, что и остальные
 #: домены модуля).
@@ -1116,7 +1127,8 @@ def archive_family(db: Session, *, family_id: int, actor_id: int) -> WorkFamily:
             повторное архивирование иначе молча переустановило бы
             `archived_at` и записало бы второе `family_archived`); есть хотя
             бы один привязанный контекст, перечитанное
-            (`REFUSE_ARCHIVE_WITH_LINKS`, называет число).
+            (`REFUSE_ARCHIVE_WITH_LINKS`, называет число); семья стоит в виде
+            раздела (`REFUSE_FAMILY_USED_IN_SECTION_KIND`, называет виды).
     """
     family = db.get(WorkFamily, family_id)
     if family is None:
@@ -1146,6 +1158,20 @@ def archive_family(db: Session, *, family_id: int, actor_id: int) -> WorkFamily:
             f"у семьи {family_id} есть привязанные контексты: {link_count}",
             family_id=family_id,
             count=link_count,
+        )
+    kind_titles = db.execute(
+        sa.select(SectionKind.title)
+        .join(SectionKindFamily, SectionKindFamily.kind_id == SectionKind.id)
+        .where(SectionKindFamily.family_id == family_id)
+        .order_by(SectionKind.id)
+    ).scalars().all()
+    if kind_titles:
+        raise WorkFamilyError(
+            REFUSE_FAMILY_USED_IN_SECTION_KIND,
+            f"семья {family_id} стоит в видах разделов: "
+            + ", ".join(f"«{title}»" for title in kind_titles),
+            family_id=family_id,
+            kinds=list(kind_titles),
         )
 
     was_active = family.status == FamilyStatus.active.value
@@ -1277,7 +1303,9 @@ def merge_families(
             `active` либо источник не `active`, перечитанное
             (`REFUSE_MERGE_INACTIVE`, называет `role` — `source`/`target` — и
             статус); у источника или цели есть версия схемы `building`
-            (`REFUSE_MERGE_SCHEMA_BUILDING`, называет `role`).
+            (`REFUSE_MERGE_SCHEMA_BUILDING`, называет `role`); цель стоит в виде
+            раздела в другой роли, чем источник
+            (`REFUSE_MERGE_SECTION_ROLE_CONFLICT`).
     """
     from services.family_change import PendingState, clear_pending, record_pending_outcome
     from services.human_decisions import transfer_family
@@ -1340,15 +1368,8 @@ def merge_families(
             status=source.status,
         )
 
-    # Флажок «зона обязательна» (спека зоны как предпочтения §4 п. 4): есть у источника,
-    # нет у цели — переходит к цели; автор — сливающий, время — момент слияния.
-    if source.zone_required and not target.zone_required:
-        target.zone_required = True
-        target.zone_required_changed_by = actor_id
-        target.zone_required_changed_at = _now()
-        db.flush()
-
-    # Порядок блокировок: семьи, версии схем, варианты, контексты, предложения.
+    # Порядок блокировок: семьи, версии схем, виды разделов, варианты, контексты,
+    # предложения.
     schemas = _lock_schemas(db, ordered_ids)
     for family_id, role in ((source_family_id, "source"), (target_family_id, "target")):
         if any(
@@ -1361,6 +1382,24 @@ def merge_families(
                 family_id=family_id,
                 role=role,
             )
+    # Виды разделов — последний отказ и первая запись слияния.
+    try:
+        move_family(db, source_family_id=source_family_id, target_family_id=target_family_id)
+    except SectionKindError as exc:
+        raise WorkFamilyError(
+            exc.code,
+            str(exc),
+            source_family_id=source_family_id,
+            target_family_id=target_family_id,
+        ) from exc
+    # Флажок «зона обязательна» (спека зоны как предпочтения §4 п. 4): есть у источника,
+    # нет у цели — переходит к цели; автор — сливающий, время — момент слияния.
+    if source.zone_required and not target.zone_required:
+        target.zone_required = True
+        target.zone_required_changed_by = actor_id
+        target.zone_required_changed_at = _now()
+        db.flush()
+
     target_has_current = any(
         schema.family_id == target_family_id and schema.status == SchemaStatus.frozen.value
         for schema in schemas

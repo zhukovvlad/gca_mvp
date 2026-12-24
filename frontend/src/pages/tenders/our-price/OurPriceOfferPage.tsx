@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMemo, useRef, useState } from "react";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
@@ -10,7 +10,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useCurrentUser } from "@/hooks/useAuth";
 import { parseId } from "@/lib/urlParams";
-import { apiErrorDetail, useOurPriceOffer, useTender } from "@/services/queries";
+import { apiErrorDetail, useOurPriceOffer, useSectionKinds, useTender } from "@/services/queries";
 import type { OurPriceOffer } from "@/types/domain";
 import { qk } from "@/services/queryKeys";
 
@@ -51,6 +51,8 @@ import {
   vatViewOf,
 } from "./ourPriceScreen";
 import { RecalcOverlay } from "./RecalcOverlay";
+import { SectionKindDialog } from "./SectionKindDialog";
+import { SectionRequestDialog } from "./SectionRequestDialog";
 import { VerdictCard } from "./VerdictCard";
 
 /** Кнопка выгрузки по макету: рамка, фон поверхности; запертая — приглушённая, без полупрозрачности. */
@@ -87,6 +89,16 @@ export default function OurPriceOfferPage() {
     unavailable: (kept) => unavailableModesOf(kept, "offer", { noBases: HINT_NO_BASES, baseUnknown: HINT_BASE_UNKNOWN }),
   });
   const { frame, failure, refusalCode } = screen;
+
+  // Описания видов нужны только ответу с разделами.
+  const kindsQ = useSectionKinds(frame?.data.section_rows !== undefined);
+  const kindDescriptions = useMemo(
+    () => new Map((kindsQ.data ?? []).map((kind) => [kind.id, kind.description])),
+    [kindsQ.data]
+  );
+  const writingSections = useIsMutating({ mutationKey: qk.sectionKinds.writes }) > 0;
+  const [openKind, setOpenKind] = useState<number | null>(null);
+  const [openRequest, setOpenRequest] = useState<number | null>(null);
 
   const [filter, setFilter] = useState<OfferFilter>("all");
   const why = useWhyState(filter, setFilter);
@@ -313,7 +325,7 @@ export default function OurPriceOfferPage() {
 
       <CatalogProgressAlert progress={data.progress} />
 
-      <RecalcOverlay active={screen.recalculating} label={RECALC_LABEL}>
+      <RecalcOverlay active={screen.recalculating || writingSections} label={RECALC_LABEL}>
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 min-[1101px]:grid-cols-2">
             <VerdictCard offer={data} vat={view} allOpen={allOpen} onToggleAll={() => setAllOpen((open) => !open)} />
@@ -353,6 +365,10 @@ export default function OurPriceOfferPage() {
             canResolve={currentUser?.role === "admin"}
             onOpenLine={openLineFrom}
             onFilter={why.setFilter}
+            entryLine={entryLine}
+            kindDescriptions={kindDescriptions}
+            onOpenKind={setOpenKind}
+            onOpenRequest={setOpenRequest}
             onShowWhy={
               participant.totals === null
                 ? undefined
@@ -362,7 +378,19 @@ export default function OurPriceOfferPage() {
         </div>
       </RecalcOverlay>
 
+      <SectionKindDialog
+        kindId={openKind}
+        tenderId={tenderId}
+        roundId={roundId}
+        canEdit={currentUser?.role === "admin"}
+        onClose={() => setOpenKind(null)}
+      />
+      {currentUser?.role === "admin" && (
+        <SectionRequestDialog requestId={openRequest} onClose={() => setOpenRequest(null)} />
+      )}
+
       <LineSheet
+        sectionRows={data.section_rows}
         tenderId={tenderId}
         roundId={roundId}
         offerId={offerId}

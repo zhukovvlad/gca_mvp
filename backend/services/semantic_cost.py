@@ -26,7 +26,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from config import Settings
-from models import SemanticJobAttempt, SemanticJobKind
+from models import SectionVolumeAttempt, SemanticJobAttempt, SemanticJobKind
 from services.semantic_request import RenderedRequest
 
 #: Версия формулы резерва (спека §2.11): растёт при смене самой формулы (не
@@ -199,14 +199,20 @@ def spent_last_24h(db: Session, *, now: dt.datetime) -> Decimal:
     её тарифицировать. Граница окна — включительно (`>=`), не строго позже.
     `now` передаётся вызывающим, не `func.now()` (детерминированный тест,
     один момент времени на все точки инварианта). Пустое окно — `Decimal
-    ("0")`, не `NULL`."""
+    ("0")`, не `NULL`.
+
+    Деньги общие: складываются попытки каталога и запросов главного объёма."""
     window_start = now - dt.timedelta(hours=24)
-    total = db.execute(
-        sa.select(
-            sa.func.sum(sa.func.coalesce(SemanticJobAttempt.cost_usd, SemanticJobAttempt.reserve_usd))
-        ).where(SemanticJobAttempt.started_at >= window_start)
-    ).scalar_one()
-    return total if total is not None else Decimal("0")
+    total = Decimal("0")
+    for attempt in (SemanticJobAttempt, SectionVolumeAttempt):
+        spent = db.execute(
+            sa.select(
+                sa.func.sum(sa.func.coalesce(attempt.cost_usd, attempt.reserve_usd))
+            ).where(attempt.started_at >= window_start)
+        ).scalar_one()
+        if spent is not None:
+            total += spent
+    return total
 
 
 def exceeds_cap(count: int, reserve_total: Decimal, cap: EventCap) -> bool:

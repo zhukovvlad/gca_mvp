@@ -29,6 +29,13 @@ export interface OfferTreeProps {
   /** Уровни раскрыты при входе (`?article=` и «только они»); щелчок по уровню переворачивает его. */
   defaultOpen: boolean;
   onOpenLine: (positionItemId: number) => void;
+  /**
+   * Только эти строки (раздел или остаток статьи). У уровня, где часть строк сюда не входит, число и сумма
+   * из ответа не пишутся: они про весь уровень.
+   */
+  lineIds?: ReadonlySet<number>;
+  /** Строки сравнённого раздела: отклонения только для справки. */
+  reference?: boolean;
 }
 
 type Group = Exclude<OfferTreeNode, { kind: "line" }>;
@@ -51,6 +58,16 @@ function pathsOf(nodes: OfferTreeNode[], trail: string[]): Map<number, string> {
   return paths;
 }
 
+/** Уровни, у которых после отбора строк раздела осталось меньше строк, чем в их итоге. */
+function partialGroups(nodes: OfferTreeNode[], found: Set<string> = new Set()): Set<string> {
+  for (const node of nodes) {
+    if (node.kind === "line") continue;
+    if (collectLines(node.children).length !== node.totals.lines) found.add(nodeLabel(node));
+    partialGroups(node.children, found);
+  }
+  return found;
+}
+
 interface GroupRowProps {
   node: Group;
   testKey: string;
@@ -58,10 +75,12 @@ interface GroupRowProps {
   vat: VatView;
   colSpan: number;
   onToggle: () => void;
+  /** На экране не все строки уровня: его числа не пишутся. */
+  partial: boolean;
 }
 
 /** Уровень дерева: название, число строк, сумма КП и «N без цены» — всё из ответа, ничего не считается. */
-function GroupRow({ node, testKey, open, vat, colSpan, onToggle }: GroupRowProps) {
+function GroupRow({ node, testKey, open, vat, colSpan, onToggle, partial }: GroupRowProps) {
   const { totals } = node;
   const kp = pick(totals.kp_total, vat);
   return (
@@ -84,17 +103,19 @@ function GroupRow({ node, testKey, open, vat, colSpan, onToggle }: GroupRowProps
             )}
             {node.title}
           </button>
-          <span className="flex flex-wrap items-baseline gap-x-2 text-xs text-fg-secondary">
-            {totals.no_price > 0 && (
-              <span data-testid={`node-no-price-${testKey}`} className="font-medium text-danger-text">
-                {noPriceCountLabel(totals.no_price)}
+          {!partial && (
+            <span className="flex flex-wrap items-baseline gap-x-2 text-xs text-fg-secondary">
+              {totals.no_price > 0 && (
+                <span data-testid={`node-no-price-${testKey}`} className="font-medium text-danger-text">
+                  {noPriceCountLabel(totals.no_price)}
+                </span>
+              )}
+              <span data-testid={`node-lines-${testKey}`}>{rowsLabel(totals.lines)}</span>
+              <span data-testid={`node-kp-${testKey}`} className="tabular-nums">
+                {nodeKpLabel(kp === null ? "—" : formatMoney(kp))}
               </span>
-            )}
-            <span data-testid={`node-lines-${testKey}`}>{rowsLabel(totals.lines)}</span>
-            <span data-testid={`node-kp-${testKey}`} className="tabular-nums">
-              {nodeKpLabel(kp === null ? "—" : formatMoney(kp))}
             </span>
-          </span>
+          )}
         </div>
       </TableCell>
     </TableRow>
@@ -116,15 +137,22 @@ export function OfferTree({
   filter,
   defaultOpen,
   onOpenLine,
+  lineIds,
+  reference,
 }: OfferTreeProps) {
+  const scoped = useMemo(
+    () => (lineIds === undefined ? nodes : pruneOfferTree(nodes, (line) => lineIds.has(line.position_item_id))),
+    [nodes, lineIds]
+  );
+  const partial = useMemo(() => (lineIds === undefined ? new Set<string>() : partialGroups(scoped)), [scoped, lineIds]);
   const visible = useMemo(
     () =>
       pruneOfferTree(
-        nodes,
+        scoped,
         (line) => matchesFilter(line, filter) && matchesNoPriceMode(line, mode),
-        filter === "all" && mode !== "only"
+        lineIds === undefined && filter === "all" && mode !== "only"
       ),
-    [nodes, filter, mode]
+    [scoped, lineIds, filter, mode]
   );
   const lines = useMemo(() => collectLines(visible), [visible]);
   const paths = useMemo(() => pathsOf(visible, trail), [visible, trail]);
@@ -152,7 +180,15 @@ export function OfferTree({
         kind: "group",
         key,
         render: (colSpan) => (
-          <GroupRow node={node} testKey={testKey} open={open} vat={vat} colSpan={colSpan} onToggle={() => toggle(key)} />
+          <GroupRow
+            node={node}
+            testKey={testKey}
+            open={open}
+            vat={vat}
+            colSpan={colSpan}
+            onToggle={() => toggle(key)}
+            partial={partial.has(testKey)}
+          />
         ),
       });
       if (open) walk(node.children, key);
@@ -168,6 +204,7 @@ export function OfferTree({
       rateClass={rateClass}
       canResolve={canResolve}
       onOpenLine={onOpenLine}
+      reference={reference}
     />
   );
 }

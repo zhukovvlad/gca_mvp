@@ -28,6 +28,7 @@ import {
   panelPosition,
   referenceSearchFixture,
   referenceSearchRowFixture,
+  sectionKindFixture,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
@@ -1425,5 +1426,38 @@ describe("поиск по договорам: подключённые виды 
   it("группа обрезана — подпись «показаны первые»", async () => {
     await connectAndSearch(referenceSearchFixture([], { other_types: [group({ truncated: true, total_lines: 80 })] }));
     expect(await screen.findByTestId("search-type-truncated-12")).toHaveTextContent("показаны первые");
+  });
+});
+
+describe("панель строки сравнённого раздела", () => {
+  const rows = [sectionKindFixture()];
+  const served = (section: OurPriceLine["section"]) =>
+    serve(() => workLineViewFixture({ line: { section } }));
+  const note = () => screen.queryByTestId("sheet-section-note");
+
+  it.each([ADMIN, MEMBER])("плашка называет раздел; сравнение и аналоги на месте ($role)", async (user) => {
+    served({ kind_id: 1, compared: true });
+    renderSheet({ sectionRows: rows }, user);
+    const comparison = await screen.findByTestId("sheet-comparison");
+    expect(note()).toHaveTextContent("Раздел „Стена в грунте“ сравнён целиком; отклонение строки — для справки");
+    expect(comparison).toHaveTextContent("2 аналога в 2 договорах");
+  });
+
+  it("раздел разбор не прислал — плашка без названия", async () => {
+    served({ kind_id: 9, compared: true });
+    renderSheet({ sectionRows: rows });
+    await screen.findByTestId("sheet-comparison");
+    expect(note()).toHaveTextContent("Раздел сравнён целиком");
+  });
+
+  it.each([
+    ["раздел не сравнён", { kind_id: 1, compared: false }],
+    ["строка вне разделов", null],
+    ["поля нет", undefined],
+  ])("%s — плашки нет", async (_, section) => {
+    served(section);
+    renderSheet({ sectionRows: rows });
+    await screen.findByTestId("sheet-comparison");
+    expect(note()).not.toBeInTheDocument();
   });
 });

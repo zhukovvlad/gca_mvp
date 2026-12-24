@@ -32,6 +32,7 @@ from routers import rate_standards as rate_standards_router
 from routers import references as references_router
 from routers import reports as reports_router
 from routers import review as review_router
+from routers import section_kinds as section_kinds_router
 from routers import semantic as semantic_router
 from routers import settings as settings_router
 from routers import suspicious_lines as suspicious_lines_router
@@ -39,6 +40,7 @@ from routers import tenders as tenders_router
 from routers import units
 from routers import work_prices as work_prices_router
 from services.maintenance import run_startup_maintenance
+from services.section_volume_runner import SectionVolumeRunner
 from services.semantic_client import ModelClient, OpenRouterClient
 from services.semantic_runner import SemanticRunner
 from services.status_cache import status_cache, typical_rates_cache
@@ -75,6 +77,10 @@ async def lifespan(_: FastAPI):
     worker-процесса относится и к опросчику: второй процесс вернул бы в очередь
     задания, которые первый в этот момент выполняет.
 
+    Поток запросов главного объёма (`SectionVolumeRunner`) — при
+    `RUN_SECTION_VOLUME_WORKER=true`, с теми же требованиями, клиентом того же вида и
+    тем же порядком остановки; от `RUN_SEMANTIC_WORKER` не зависит.
+
     Отключается настройкой `RUN_STARTUP_MAINTENANCE=false` — так тесты не дают
     `TestClient` мутировать БД приложения: lifespan работает на реальном engine,
     мимо транзакционной фикстуры. В проде не выключать.
@@ -94,32 +100,40 @@ async def lifespan(_: FastAPI):
         # обслуживание: lifespan работает на реальном engine, а не на тестовой базе.
         if settings.WORK_PRICES_POOL_ENABLED:
             work_prices_pool_cache.warm_in_background(PoolSessionLocal)
-    runner = None
-    client = None
-    if settings.RUN_SEMANTIC_WORKER:
+    # Требования проверяются до запуска первого потока.
+    wanted = [
+        (flag, runner_class)
+        for flag, runner_class in (
+            ("RUN_SEMANTIC_WORKER", SemanticRunner),
+            ("RUN_SECTION_VOLUME_WORKER", SectionVolumeRunner),
+        )
+        if getattr(settings, flag)
+    ]
+    for flag, _runner_class in wanted:
         if not settings.OPENROUTER_API_KEY:
-            raise RuntimeError(
-                "RUN_SEMANTIC_WORKER=true требует непустого OPENROUTER_API_KEY"
-            )
+            raise RuntimeError(f"{flag}=true требует непустого OPENROUTER_API_KEY")
         if not settings.RUN_STARTUP_MAINTENANCE:
             raise RuntimeError(
-                "RUN_SEMANTIC_WORKER=true требует RUN_STARTUP_MAINTENANCE=true: без "
+                f"{flag}=true требует RUN_STARTUP_MAINTENANCE=true: без "
                 "восстановления при старте задания, прерванные прошлым процессом, "
                 "остались бы в статусе running навсегда"
             )
+    running = []
+    for _flag, runner_class in wanted:
         client = _make_semantic_client(settings)
-        runner = SemanticRunner(SessionLocal, client, settings=settings)
+        runner = runner_class(SessionLocal, client, settings=settings)
         runner.start()
+        running.append((runner, client))
     try:
         yield
     finally:
-        try:
-            if runner is not None:
+        for runner, client in running:
+            try:
                 runner.stop(timeout_s=settings.SEMANTIC_SHUTDOWN_WAIT_S)
-        finally:
-            close = getattr(client, "close", None)
-            if close is not None:
-                close()
+            finally:
+                close = getattr(client, "close", None)
+                if close is not None:
+                    close()
 
 
 app = FastAPI(
@@ -264,6 +278,8 @@ app.include_router(suspicious_lines_router.router, dependencies=_auth_dep)
 app.include_router(suspicious_lines_router.decisions_router, dependencies=_auth_dep)
 # «Цены работ» (спека 2026-12-20): чтение любому вошедшему; ответы строятся из пула в памяти.
 app.include_router(work_prices_router.router, dependencies=_auth_dep)
+# Виды разделов: чтение — любому вошедшему, записи и текст запроса — `require_admin` в роутере.
+app.include_router(section_kinds_router.router, dependencies=_auth_dep)
 
 
 @app.get("/api/health")

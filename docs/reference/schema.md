@@ -1084,3 +1084,38 @@ catalog_auto_actions                 -- вид и отмена автомати�
 **Задание автоделения.** Ключ `semantic_jobs.request_hash` у `auto_split` — sha256 от причины запуска и отсортированных хэшей запросов групп (`services/split_lineage.auto_split_key`, версия 2); предмет — корень родословной, у задания «Поправить» (`split_level`) — контекст записи. Схема очереди не менялась.
 
 **Миграция.** Данных не трогает. `downgrade` до любого DDL отказывает с числом записей, которые прежняя схема не выражает (`merge_back` и отменённые автоматикой); без них подсказка `path_suspect` становится `NULL`, возвращаются прежние CHECK, столбец удаляется. Репетиция вверх-вниз-вверх на копии рабочей базы — devlog фичи.
+
+## 21. Главный объём статьи
+
+Миграция `0041` ([спека](../superpowers/specs/2026-12-23-article-main-volume-design.md), раздел 1). Литералы CHECK продублированы из `models.py`, паритет — `test_section_kinds_schema.py`. Начальные виды (шесть, «Нулевой цикл») миграция не заводит: их заводит `python -m cli seed-section-kinds`, потому что семьи — данные стенда.
+
+```
+section_kinds                        -- вид раздела: за что делить сумму
+  work_category_id FK, work_type_id FK, title   # UNIQUE(статья, вид работ, название)
+  unit_id FK, unit_label             # единица главного объёма и её подпись («м² стены»)
+  description                        # текст для модели, один на все сметы
+  divisor ('none|thickness'), check_mode ('sum|max'), min_objects >= 1, sort_order
+  version, updated_by, updated_at    # правка со старой version — 409 kind_changed
+
+section_kind_families                -- PK(kind_id, family_id)
+  role ('check|excluded')            # сверять по семье / вынести из цены раздела
+
+section_volume_requests              -- запрос модели: одна статья одной сметы
+  request_hash UNIQUE                # одинаковые сметы участников дают один запрос
+  work_category_id FK, body jsonb, answer jsonb   # answer есть тогда и только тогда, когда status = 'done'
+  status ('pending|running|done|failed|privacy_hold')
+  attempts, next_attempt_at, privacy_matches, privacy_released_by, privacy_released_at, created_at, answered_at
+
+section_volume_attempts              -- попытки и деньги; CASCADE от запроса
+  reserve_usd, cost_usd, outcome, error_text, raw_response, actual_model, prompt_tokens, completion_tokens
+  # расход за сутки складывается с попытками каталога; незакрытая попытка считается резервом
+
+section_confirmations                -- решение администратора; UNIQUE(estimate_id, kind_id, subject)
+  subject ('volume|price')
+  volume, volume_source ('model|check|manual')    # обязательны у subject = 'volume'
+  price_place ('inside|elsewhere')                # обязателен у subject = 'price'
+  fingerprint, coverage jsonb        # отпечаток того, что подтверждали; изменилось — решение не действует
+  confirmed_by, confirmed_at         # estimate_id — CASCADE, kind_id — RESTRICT
+```
+
+`downgrade` удаляет все пять таблиц вместе с данными.

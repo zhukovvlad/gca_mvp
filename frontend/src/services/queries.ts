@@ -15,6 +15,7 @@ import {
   referencesApi,
   reviewApi,
   semanticApi,
+  sectionKindsApi,
   suspiciousApi,
   objectImagesApi,
   tendersApi,
@@ -46,6 +47,7 @@ import type {
   BasisKey,
   MarkKind,
   OurPriceLineView,
+  SectionRequests,
   ReferenceConversionBody,
   ReferenceOrigin,
   ReferenceSearchResult,
@@ -94,6 +96,8 @@ import type {
   PrivacyMatch,
   StaleGroupTransferInput,
   SectionChainsParams,
+  SectionConfirmSubject,
+  SectionKindChanges,
   SectionZone,
   SuggestionsParams,
   ObjectInput,
@@ -3260,11 +3264,18 @@ function fetched<T>(response: T, singleRate: string | null, seriesId: number | n
 }
 
 /**
- * Опрос, пока каталог ещё разбирает строки КП: сигнал — `progress.in_progress`
- * собственного ответа запроса (§2.11). Погас — интервала нет; в фоне не опрашиваем.
+ * Опрос, пока каталог ещё разбирает строки КП (`progress.in_progress`) или поток запросов
+ * главного объёма включён и ждёт ответов (`section_requests.waiting`): оба сигнала — из
+ * собственного ответа запроса. Задержанные и неудавшиеся запросы сами не продвинутся.
+ * Погасли оба — интервала нет; в фоне не опрашиваем.
  */
-function ourPricePollInterval(data: Fetched<{ progress: { in_progress: number } }> | undefined) {
-  return data !== undefined && data.response.progress.in_progress > 0 ? OUR_PRICE_POLL_MS : false;
+function ourPricePollInterval(
+  data: Fetched<{ progress: { in_progress: number }; section_requests?: SectionRequests }> | undefined
+) {
+  if (data === undefined) return false;
+  const { progress, section_requests: requests } = data.response;
+  const sectionsWaiting = requests !== undefined && requests.worker_on && requests.waiting > 0;
+  return progress.in_progress > 0 || sectionsWaiting ? OUR_PRICE_POLL_MS : false;
 }
 
 /**
@@ -3294,10 +3305,10 @@ export function workTypesParam(keys: readonly WorkTypeKey[]): string | null {
 }
 
 /**
- * Экран этапа «Против нашей цены» (спека 4а §2.12). Опрашивается, пока
- * `progress.in_progress > 0`. Если новый ответ разобрал больше строк, чем прошлый
- * ответ ТОГО ЖЕ ключа, закешированные разборы участников этого этапа
- * инвалидируются: их числа устарели вместе с каталогом.
+ * Экран этапа «Против нашей цены» (спека 4а §2.12). Опрашивается, пока каталог разбирает
+ * строки или ждут запросы разделов. Если новый ответ разобрал больше строк или ждёт меньше
+ * запросов разделов, чем прошлый ответ ТОГО ЖЕ ключа, закешированные разборы участников
+ * этого этапа инвалидируются: их числа устарели.
  */
 export function useOurPriceRound(
   tenderId: number,
@@ -3322,16 +3333,17 @@ export function useOurPriceRound(
       keepOurPricePrevious(queryKey, previous, previousQuery?.queryKey, 2),
   });
 
-  // Число разобранных строк прошлого ответа по ключу; в кеше запроса его нет.
-  const parsedByKey = useRef(new Map<string, number>());
+  // Число разобранных строк и ждущих запросов разделов прошлого ответа по ключу; в кеше запроса их нет.
+  const parsedByKey = useRef(new Map<string, { parsed: number; waiting: number }>());
   const { data, dataUpdatedAt, isPlaceholderData } = query;
   useEffect(() => {
     if (data === undefined || isPlaceholderData) return;
     const parsed = data.response.progress.lines_total - data.response.progress.in_progress;
     const keyText = JSON.stringify(queryKey);
     const previous = parsedByKey.current.get(keyText);
-    parsedByKey.current.set(keyText, parsed);
-    if (previous !== undefined && parsed > previous) {
+    const waiting = data.response.section_requests?.waiting ?? 0;
+    parsedByKey.current.set(keyText, { parsed, waiting });
+    if (previous !== undefined && (parsed > previous.parsed || waiting < previous.waiting)) {
       qc.invalidateQueries({ queryKey: qk.tenders.ourPriceOffersOfRound(tenderId, roundId) });
     }
     // Новый ответ — это смена `dataUpdatedAt`; сами данные могут совпасть по значению.
@@ -4236,5 +4248,107 @@ export function useWorkPricesContracts(familyId: number, params: WorkPriceCardPa
     queryFn: (): Promise<WorkPriceContractsResponse> => workPricesApi.contracts(familyId, params),
     placeholderData: keepPreviousData,
     enabled,
+  });
+}
+
+// ========== Главный объём статьи: виды разделов и запросы модели ==========
+
+/** Виды разделов с описаниями; не нужны ответу без разделов (`enabled`). */
+export function useSectionKinds(enabled: boolean) {
+  return useQuery({ queryKey: qk.sectionKinds.list, queryFn: sectionKindsApi.list, enabled });
+}
+
+/** Окно вида: сметы с объёмами. Пока поток ждёт ответов модели, окно опрашивается. */
+export function useSectionKindEstimates(kindId: number, tenderId: number, roundId: number) {
+  return useQuery({
+    queryKey: qk.sectionKinds.window(kindId, tenderId, roundId),
+    queryFn: () => sectionKindsApi.estimates(kindId, tenderId, roundId),
+    retry: false,
+    refetchInterval: (q) =>
+      q.state.data?.worker_on && q.state.data.estimates.some((e) => e.request_status === "pending")
+        ? OUR_PRICE_POLL_MS
+        : false,
+    refetchIntervalInBackground: false,
+  });
+}
+
+/**
+ * Любая запись о разделах меняет окно, разбор, экран этапа и панели строк. Обещание держит
+ * мутацию незавершённой, пока новые ответы не пришли: прежние цифры всё это время под слоем.
+ */
+function refreshSections(qc: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: qk.sectionKinds.all }),
+    qc.invalidateQueries({ queryKey: qk.tenders.ourPriceAll }),
+  ]);
+}
+
+export function usePreviewSectionKind(kindId: number) {
+  return useMutation({ mutationFn: (changes: SectionKindChanges) => sectionKindsApi.preview(kindId, changes) });
+}
+
+export function useUpdateSectionKind(kindId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: qk.sectionKinds.writes,
+    mutationFn: (body: SectionKindChanges & { version: number }) => sectionKindsApi.update(kindId, body),
+    onSuccess: () => refreshSections(qc),
+    // Отказ 409: вид изменён — перечитать, ничего не повторяя.
+    onError: (error) => (apiErrorStatus(error) === 409 ? refreshSections(qc) : undefined),
+  });
+}
+
+export type SectionConfirmInput = { estimateId: number; fingerprint: string } & (
+  | { subject: "volume"; source: "model" | "check" | "manual"; volume?: Decimal }
+  | { subject: "price"; place: "inside" | "elsewhere" }
+);
+
+export function useConfirmSection(kindId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: qk.sectionKinds.writes,
+    mutationFn: (input: SectionConfirmInput) => {
+      const { estimateId, fingerprint } = input;
+      return input.subject === "volume"
+        ? sectionKindsApi.confirmVolume(kindId, estimateId, {
+            source: input.source,
+            volume: input.volume,
+            fingerprint,
+          })
+        : sectionKindsApi.confirmPrice(kindId, estimateId, { place: input.place, fingerprint });
+    },
+    onSuccess: () => refreshSections(qc),
+    onError: (error) => (apiErrorStatus(error) === 409 ? refreshSections(qc) : undefined),
+  });
+}
+
+export function useWithdrawSection(kindId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: qk.sectionKinds.writes,
+    mutationFn: ({ estimateId, subject }: { estimateId: number; subject: SectionConfirmSubject }) =>
+      sectionKindsApi.withdraw(kindId, estimateId, subject),
+    onSuccess: () => refreshSections(qc),
+    // Подтверждение уже сняли: перечитать окно.
+    onError: (error) => (apiErrorStatus(error) === 404 ? refreshSections(qc) : undefined),
+  });
+}
+
+/** Запрос модели для администратора (`member` маршрут не вызывает). */
+export function useSectionRequest(requestId: number) {
+  return useQuery({
+    queryKey: qk.sectionKinds.request(requestId),
+    queryFn: () => sectionKindsApi.request(requestId),
+    retry: false,
+  });
+}
+
+export function useSectionRequestAction(requestId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: qk.sectionKinds.writes,
+    mutationFn: (action: "retry" | "release") => sectionKindsApi.requestAction(requestId, action),
+    onSuccess: () => refreshSections(qc),
+    onError: (error) => (apiErrorStatus(error) === 409 ? refreshSections(qc) : undefined),
   });
 }

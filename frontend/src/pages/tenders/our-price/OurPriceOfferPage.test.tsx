@@ -16,6 +16,13 @@ import {
   ourPriceLineFixture,
   ourPriceLineViewFixture,
   ourPriceOfferFixture,
+  ourPriceSectionOfferFixture,
+  sectionArticleFixture,
+  sectionKindDefFixture,
+  sectionWindowFixture,
+  sectionKindFixture,
+  sectionRestFixture,
+  sectionTotalsFixture,
   ourPriceTreeOfferFixture,
   sampleTenderCard,
   workLineFixture,
@@ -1884,5 +1891,424 @@ describe("Новый облик: «КП на м²» и состав КП вме�
     expect(screen.getByTestId("tile-above_freshest")).toHaveTextContent("+90 000,00");
     expect(screen.getByTestId("tile-below_lowest")).toHaveTextContent("Ниже самой низкой расценки");
     expect(screen.getByTestId("tile-unit_mismatch")).toHaveTextContent("Разные единицы");
+  });
+});
+
+describe("разделы нулевого цикла", () => {
+  const spaced = (testId: string) => screen.getByTestId(testId).textContent?.replace(/\s+/g, " ") ?? "";
+
+  function serve(offer: () => OurPriceOffer = () => ourPriceSectionOfferFixture()) {
+    server.use(http.get(OFFER_PATH, () => HttpResponse.json(offer())));
+  }
+
+  const headers = () =>
+    within(screen.getByTestId("article-total").closest("table")!)
+      .getAllByRole("columnheader")
+      .slice(0, 8)
+      .map((th) => th.textContent);
+
+  /** Разница статьи 11 только от сравнённого раздела: строк с ней нет. */
+  function onlySection(side: "below" | "above"): OurPriceOffer {
+    const diff = side === "below" ? { below: pair("-100000.00", "-122000.00") } : { over_lowest: pair("100000.00", "122000.00") };
+    const totals = sectionTotalsFixture({ ...diff, compared_sections: 1, compared_section_lines: 2 });
+    const offer = ourPriceSectionOfferFixture([
+      sectionKindFixture({ lines_totals: totals }),
+      sectionRestFixture({ lines_totals: sectionTotalsFixture() }),
+      sectionArticleFixture(),
+    ]);
+    offer.articles[0].lines_totals = totals;
+    offer.lines = offer.lines.map((l) => ({ ...l, over_lowest: l.section?.compared ? l.over_lowest : pair("0.00", "0.00") }));
+    return offer;
+  }
+
+  it("без section_rows — прежние колонки и ни одной строки раздела", async () => {
+    renderPage("?article=11");
+    await loaded();
+    expect(headers()).toEqual([
+      "Статья",
+      "КП, ₽/м²",
+      "Наши договоры класса, ₽/м²",
+      "Статья целиком",
+      "По строкам: ← ниже · дороже →",
+      "Дороже расценки",
+      "Ниже платили",
+      "Не с чем / разные ед.",
+    ]);
+    expect(screen.queryByTestId(/^section-row-/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("art-pct-11")).not.toBeInTheDocument();
+  });
+
+  it("колонки макета; корень раскрывается в разделы, остаток и статьи, корень без них — в строки", async () => {
+    serve();
+    renderPage("?article=11");
+    await loaded();
+    expect(headers().slice(1, 4)).toEqual(["КП за единицу", "Наши договоры, за единицу", "К медиане договоров"]);
+    expect(screen.getAllByTestId(/^section-row-/).map((row) => row.dataset.testid)).toEqual([
+      "section-row-kind:1",
+      "section-row-rest:21",
+      "section-row-article:22",
+    ]);
+    expect(screen.queryByTestId("line-1")).not.toBeInTheDocument();
+    expect(spaced("art-persqm-11")).toBe("110 000,00₽/м² здания");
+    expect(spaced("art-fork-11")).toBe("90 000,00 – 130 000,00медиана 100 000,00по 3 договорам");
+    expect(spaced("art-pct-11")).toBe("+10,0 %");
+    expect(screen.getByTestId("art-pct-11")).toHaveAttribute("data-sign", "1");
+    await userEvent.click(screen.getByTestId("article-toggle-12"));
+    expect(screen.getByTestId("line-5")).toBeInTheDocument();
+  });
+
+  it("корень и раздел раскрываются с клавиатуры, aria-expanded верен", async () => {
+    serve();
+    renderPage();
+    await loaded();
+    const root = screen.getByTestId("article-toggle-11");
+    expect(root).toHaveAttribute("aria-expanded", "false");
+    root.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(root).toHaveAttribute("aria-expanded", "true");
+    const section = screen.getByTestId("section-toggle-kind:1");
+    expect(section).toHaveAttribute("aria-expanded", "false");
+    section.focus();
+    await userEvent.keyboard(" ");
+    expect(section).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("section-details-kind:1")).toBeInTheDocument();
+  });
+
+  it("строки разделены по разделу и остатку; суммы отклонений сравнённого серые и «для справки», у остатка — нет", async () => {
+    serve();
+    renderPage("?article=11");
+    await loaded();
+    await userEvent.click(screen.getByTestId("section-toggle-kind:1"));
+    await userEvent.click(screen.getByTestId("section-lines-toggle"));
+    const details = screen.getByTestId("section-details-kind:1");
+    expect(within(details).getAllByTestId(/^line-\d+$/).map((row) => row.dataset.testid).sort()).toEqual([
+      "line-1",
+      "line-2",
+    ]);
+    expect(within(details).getByTestId("to-ours-1")).toHaveAttribute("data-reference", "true");
+    expect(within(details).getByTestId("to-ours-1").className).toContain("text-fg-tertiary");
+    expect(within(details).getByTestId("to-ours-1").className).not.toContain("grayscale");
+    expect(within(details).getByText(/для справки: раздел сравнён целиком/)).toBeInTheDocument();
+    expect(within(details).getByText("Отклонение, для справки")).toBeInTheDocument();
+    // Раздел сметы «Траншея» весь в разделе вида — его число пишется; «Стена 600 мм» — частично, числа нет.
+    expect(within(details).getByTestId("node-lines-chap-6101")).toBeInTheDocument();
+    expect(within(details).getByTestId("node-toggle-chap-6100")).toBeInTheDocument();
+    expect(within(details).queryByTestId("node-lines-chap-6100")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("section-toggle-rest:21"));
+    expect(screen.getByTestId("to-ours-3")).not.toHaveAttribute("data-reference");
+    // Тот же раздел сметы здесь показан частично: числа всего уровня не пишутся.
+    expect(screen.getAllByTestId("node-toggle-chap-6100")).toHaveLength(2);
+    expect(screen.queryByTestId("node-lines-chap-6100")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["below", "below_lowest", "art-below-11", "−100 000,00", "art-above-11"],
+    ["above", "above_lowest", "art-above-11", "+100 000,00", "art-below-11"],
+  ] as const)("разницу статьи дают только разделы (%s)", async (side, filter, cell, sum, other) => {
+    serve(() => onlySection(side));
+    renderPage("?article=11");
+    await loaded();
+    expect(spaced(cell)).toBe(sum);
+    expect(spaced(other)).toBe("—");
+    expect(screen.getByTestId(`tab-${filter}`)).toHaveAttribute("data-count", "0");
+    await userEvent.click(screen.getByTestId(`tab-${filter}`));
+    expect(screen.getByTestId("section-row-kind:1")).toBeInTheDocument();
+    expect(screen.queryByTestId("section-row-rest:21")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("section-row-article:22")).not.toBeInTheDocument();
+  });
+
+  it("разницы нет ни у строк, ни у разделов — «—» и пустой отбор под корнем", async () => {
+    serve(() => {
+      const offer = onlySection("below");
+      offer.articles[0].lines_totals = sectionTotalsFixture();
+      offer.section_rows = [sectionKindFixture({ lines_totals: sectionTotalsFixture() })];
+      return offer;
+    });
+    renderPage("?article=11");
+    await loaded();
+    expect(spaced("art-below-11")).toBe("—");
+    expect(spaced("art-above-11")).toBe("—");
+    await userEvent.click(screen.getByTestId("tab-below_lowest"));
+    expect(screen.queryByTestId("section-row-kind:1")).not.toBeInTheDocument();
+    expect(screen.getByTestId("lines-empty")).toBeInTheDocument();
+  });
+
+  it("строки сравнённого раздела не входят в счётчики вкладок и «Из чего состоит КП»", async () => {
+    serve();
+    renderPage("?article=11");
+    await loaded();
+    // Из пяти строк с разницей «дороже» две лежат в сравнённом разделе.
+    expect(screen.getByTestId("tab-above_lowest")).toHaveAttribute("data-count", "3");
+    expect(screen.getByTestId("tile-above_lowest")).toHaveAttribute("data-count", "3");
+    expect(screen.getByTestId("tile-all")).toHaveAttribute("data-count", "5");
+  });
+
+  it("переключатель НДС меняет раздел и его строки вместе", async () => {
+    serve();
+    renderPage("?article=11&vat_mode=net");
+    await loaded();
+    await userEvent.click(screen.getByTestId("section-toggle-kind:1"));
+    await userEvent.click(screen.getByTestId("section-lines-toggle"));
+    expect(spaced("art-persqm-kind:1")).toContain("31 200");
+    expect(spaced("kp-1")).toContain("1 200,00");
+    const menu = await openMenu("vat");
+    fireEvent.click(within(menu).getByRole("button", { name: "Своя ставка" }));
+    await waitFor(() => expect(spaced("art-persqm-kind:1")).toContain("38 064"));
+    expect(spaced("kp-1")).toContain("1 464,00");
+  });
+
+  it("объём статьи не посчитан при выключенном потоке — сказано под названием", async () => {
+    serve(() =>
+      ourPriceSectionOfferFixture(
+        [sectionArticleFixture({ request_status: "pending" })],
+        { waiting: 1, held: 0, failed: 0, worker_on: false }
+      )
+    );
+    renderPage("?article=11");
+    await loaded();
+    expect(screen.getByTestId("section-row-article:22")).toHaveTextContent("объём не посчитан: запросы выключены");
+  });
+
+  it("«только они» без цены раскрывает раздел и остаток, где такие строки есть", async () => {
+    serve(() => {
+      const offer = ourPriceSectionOfferFixture();
+      offer.lines[2] = { ...offer.lines[2], state: "no_price" };
+      return offer;
+    });
+    renderPage();
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "только они" }));
+    expect(screen.getByTestId("section-toggle-rest:21")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("section-toggle-kind:1")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("line-3")).toBeInTheDocument();
+  });
+
+  describe("обновление без перезагрузки", () => {
+    afterEach(() => vi.useRealTimers());
+
+    const waiting = (worker_on: boolean, counts: { waiting?: number; held?: number; failed?: number }) =>
+      ourPriceSectionOfferFixture([sectionArticleFixture({ request_status: "pending" })], {
+        waiting: 0,
+        held: 0,
+        failed: 0,
+        worker_on,
+        ...counts,
+      });
+
+    it("waiting = 1: строка вида появляется сама; после waiting = 0 запросов больше нет", async () => {
+      let calls = 0;
+      serve(() => {
+        calls += 1;
+        return calls === 1 ? waiting(true, { waiting: 1 }) : ourPriceSectionOfferFixture([sectionKindFixture()]);
+      });
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      renderPage("?article=11");
+      await vi.waitFor(() => expect(screen.getByTestId("section-row-article:22")).toBeInTheDocument());
+      expect(screen.queryByTestId("catalog-progress")).not.toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS));
+      await vi.waitFor(() => expect(screen.getByTestId("section-row-kind:1")).toBeInTheDocument());
+      await act(() => vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS * 3));
+      expect(calls).toBe(2);
+    });
+
+    it.each([
+      ["поток выключен", false, { waiting: 1 }],
+      ["только задержанные", true, { held: 1 }],
+      ["только неудавшиеся", true, { failed: 1 }],
+    ] as const)("%s — опроса нет", async (_name, workerOn, counts) => {
+      let calls = 0;
+      serve(() => {
+        calls += 1;
+        return waiting(workerOn, counts);
+      });
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      renderPage("?article=11");
+      await vi.waitFor(() => expect(screen.getByTestId("section-row-article:22")).toBeInTheDocument());
+      await act(() => vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS * 3));
+      expect(calls).toBe(1);
+    });
+  });
+});
+
+describe("разделы: вид, запрос и вход по строке", () => {
+  const spaced = (testId: string) => screen.getByTestId(testId).textContent?.replace(/\s+/g, " ") ?? "";
+
+  function serve(offer: () => OurPriceOffer = () => ourPriceSectionOfferFixture()) {
+    const seen = { offer: 0, kinds: 0 };
+    server.use(
+      http.get(OFFER_PATH, () => {
+        seen.offer += 1;
+        return HttpResponse.json(offer());
+      }),
+      http.get("/api/v1/section-kinds", () => {
+        seen.kinds += 1;
+        return HttpResponse.json([sectionKindDefFixture()]);
+      }),
+      http.get("/api/v1/section-kinds/1/estimates", () => HttpResponse.json(sectionWindowFixture())),
+      http.get("/api/units", () => HttpResponse.json([])),
+      http.get("/api/v1/semantic/families", () => HttpResponse.json({ items: [] }))
+    );
+    return seen;
+  }
+
+  async function openSection() {
+    await userEvent.click(await screen.findByTestId("section-toggle-kind:1"));
+  }
+
+  it("описание вида стоит в основании перед числами; без section_rows виды не запрашиваются", async () => {
+    const seen = serve();
+    renderPage("?article=11");
+    await openSection();
+    await waitFor(() =>
+      expect(spaced("section-basis")).toMatch(/^площадь стены: объём бетона, делённый на толщину\. 4 850 м²/)
+    );
+    expect(seen.kinds).toBe(1);
+  });
+
+  it("без section_rows запроса видов нет", async () => {
+    const seen = serve(() => ourPriceOfferFixture());
+    renderPage("?article=11");
+    await loaded();
+    expect(seen.kinds).toBe(0);
+  });
+
+  it.each([
+    ["admin", "Изменить описание"],
+    ["member", "Описание объёма"],
+  ] as const)("%s: кнопка «%s» открывает окно вида", async (role, name) => {
+    serve();
+    renderPage("?article=11", { role });
+    await openSection();
+    await userEvent.click(screen.getByRole("button", { name }));
+    expect(await screen.findByTestId("section-estimates")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Описание главного объёма" }) !== null).toBe(role === "admin");
+  });
+
+  it("?line= на строку внутри раздела раскрывает корень, раздел и строки; фокус после панели — на строке", async () => {
+    serve();
+    server.use(
+      http.get(`${OFFER_PATH}/lines/:positionItemId`, () => HttpResponse.json(ourPriceLineViewFixture()))
+    );
+    renderPage("?line=2");
+    await screen.findByTestId("line-sheet");
+    expect(screen.getByTestId("section-toggle-kind:1")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("section-lines-toggle")).toHaveAttribute("aria-expanded", "true");
+    const opener = () => document.querySelector<HTMLElement>('[data-line-open="2"]');
+    expect(opener()).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Закрыть" }));
+    await waitFor(() => expect(document.activeElement).toBe(opener()));
+  });
+
+  it("без ?line= разделы свёрнуты", async () => {
+    serve();
+    renderPage("?article=11");
+    await loaded();
+    expect(screen.getByTestId("section-toggle-kind:1")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  /** Статья с неудавшимся запросом; после действия сервер ждёт ответ, потом присылает строку вида. */
+  function requestScene(status: "privacy_hold" | "failed", workerOn = true) {
+    let stage: "stuck" | "waiting" | "done" = "stuck";
+    const sent: string[] = [];
+    const offer = () => {
+      const article = (request_status: "pending" | "failed" | "privacy_hold") =>
+        sectionArticleFixture({ request_status, request_id: 61 });
+      return stage === "done"
+        ? ourPriceSectionOfferFixture([sectionKindFixture()])
+        : ourPriceSectionOfferFixture([article(stage === "stuck" ? status : "pending")], {
+            waiting: stage === "waiting" ? 1 : 0,
+            held: stage === "stuck" && status === "privacy_hold" ? 1 : 0,
+            failed: stage === "stuck" && status === "failed" ? 1 : 0,
+            worker_on: workerOn,
+          });
+    };
+    const seen = serve(offer);
+    server.use(
+      http.get("/api/v1/section-kinds/requests/61", () =>
+        HttpResponse.json({
+          id: 61,
+          status,
+          attempts: 3,
+          work_category_id: 22,
+          privacy_matches: status === "privacy_hold" ? [{ text: "ромашка", kind: "object", where: "context" }] : [],
+          privacy_released_at: null,
+          error: status === "failed" ? "таймаут" : null,
+          text: "Раздел S1",
+        })
+      ),
+      http.post("/api/v1/section-kinds/requests/61/:action", ({ params }) => {
+        sent.push(String(params.action));
+        stage = "waiting";
+        return new HttpResponse(null, { status: 204 });
+      })
+    );
+    return { sent, seen, answer: () => (stage = "done") };
+  }
+
+  it.each([
+    ["privacy_hold", "Отпустить", "release"],
+    ["failed", "Спросить ещё раз", "retry"],
+  ] as const)(
+    "%s: из статьи «%s»; подпись «объём считается», опрос возобновлён, строка вида появляется сама",
+    async (status, button, action) => {
+      const scene = requestScene(status);
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      renderPage("?article=11");
+      await loaded();
+      await userEvent.click(screen.getByRole("button", { name: "Что с запросом" }));
+      await userEvent.click(await screen.findByRole("button", { name: button }));
+      await waitFor(() => expect(screen.getByTestId("section-row-article:22")).toHaveTextContent("объём считается"));
+      expect(scene.sent).toEqual([action]);
+      scene.answer();
+      await act(() => vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS));
+      expect(await screen.findByTestId("section-row-kind:1")).toBeInTheDocument();
+    }
+  );
+
+  it("member видит подпись без кнопки и запрос не читает", async () => {
+    requestScene("failed");
+    renderPage("?article=11", { role: "member" });
+    await loaded();
+    expect(screen.getByTestId("section-row-article:22")).toHaveTextContent("модель не ответила");
+    expect(screen.queryByRole("button", { name: "Что с запросом" })).not.toBeInTheDocument();
+  });
+
+  it("пока запись не перечитана, прежние цифры — под слоем пересчёта; потом слоя нет", async () => {
+    requestScene("failed");
+    renderPage("?article=11");
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Что с запросом" }));
+    const hold = holdRequests("get", OFFER_PATH);
+    await userEvent.click(await screen.findByRole("button", { name: "Спросить ещё раз" }));
+    expect(await screen.findByTestId("recalc-overlay")).toBeInTheDocument();
+    expect(screen.getByTestId("section-row-article:22")).toHaveTextContent("модель не ответила");
+    hold.release();
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+  });
+});
+
+describe("разделы: деньги «Итого»", () => {
+  it("коротко, с полной суммой в title", async () => {
+    server.use(
+      http.get(OFFER_PATH, () => {
+        const offer = ourPriceSectionOfferFixture();
+        const totals = offer.participants[0].totals!;
+        totals.over_lowest = pair("30240000.00", "36892800.00");
+        totals.below = pair("-2700000.00", "-3294000.00");
+        totals.not_comparable = { total: pair("118400000.00", "144448000.00"), by_state: {} };
+        return HttpResponse.json(offer);
+      })
+    );
+    renderPage();
+    await loaded();
+    const cell = (side: string) => screen.getByTestId(`art-${side}-total`);
+    expect(["above", "below", "none"].map((s) => cell(s).textContent!.replace(/\s+/g, " ").split("⚠")[0])).toEqual([
+      "+30,24 млн",
+      "−2,70 млн",
+      "118,40 млн",
+    ]);
+    expect(cell("above").title.replace(/\s/g, " ")).toBe("+30 240 000,00 ₽");
   });
 });

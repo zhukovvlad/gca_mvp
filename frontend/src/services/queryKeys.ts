@@ -167,6 +167,17 @@ export const qk = {
   },
 
   /** Тендерный контур (спека 2026-08-26-tenders-contour-design.md §2.13). */
+  /** Виды разделов главного объёма, окно вида и запрос модели. */
+  sectionKinds: {
+    all: ["section-kinds"] as const,
+    list: ["section-kinds", "list"] as const,
+    window: (kindId: number, tenderId: number, roundId: number) =>
+      ["section-kinds", "window", kindId, tenderId, roundId] as const,
+    request: (requestId: number) => ["section-kinds", "request", requestId] as const,
+    /** Ключ записей: пока запись идёт, прежние цифры под слоем пересчёта. */
+    writes: ["section-kinds", "write"] as const,
+  },
+
   tenders: {
     all: ["tenders"] as const,
     list: (params?: { q?: string; page?: number; page_size?: number }) =>

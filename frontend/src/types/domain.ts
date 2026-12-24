@@ -3720,6 +3720,9 @@ export interface OurPriceTotals {
   kp_total: MoneyPair | null;
   /** Доп. работы подрядчика вне строк разбора; знак не ограничен; `null` без `kp_total`. */
   outside_lines: MoneyPair | null;
+  /** Разделов, сравнённых целиком, и строк в них; ключей нет без действующих видов разделов. */
+  compared_sections?: number;
+  compared_section_lines?: number;
 }
 
 export interface OurPriceParticipant {
@@ -3770,6 +3773,146 @@ export interface OurPriceRoundArticle extends OurPriceArticleHead {
 /** Статья разбора участника: поля ячейки этапа для него самого и суммы по строкам. */
 export interface OurPriceOfferArticle extends OurPriceArticleHead, OurPriceCell {
   lines_totals: OurPriceTotals | null;
+  ours_class_median?: MoneyPair | null;
+  ours_class_contracts?: number;
+  ours_class_median_pct?: string | null;
+}
+
+/** Состояние главного объёма раздела. */
+export type SectionVolumeState = "confirmed_by_admin" | "pending" | "none" | "confirmed" | "check";
+export type SectionVolumeReason = "mismatch" | "no_check" | "not_assembled" | "unclear_section" | "no_volume" | "model_failed";
+export type SectionPriceState = "none" | "check" | "ok" | "inside";
+/** Первая причина, по которой раздел не сравнён целиком. */
+export type SectionReason =
+  | "unknown_vat_base"
+  | "volume_pending"
+  | "volume_failed"
+  | "volume_none"
+  | "volume_check"
+  | "price_none"
+  | "price_check"
+  | "no_history";
+
+export interface SectionUnpriced {
+  position_item_id: number;
+  title: string;
+  reason: "no_total" | "no_rate";
+  excluded: boolean;
+  comment: string | null;
+}
+
+export interface SectionBasisRow {
+  position_item_id: number;
+  title: string;
+  unit_code: string | null;
+  volume: Decimal | null;
+  thickness_mm: number | null;
+  thickness_from: "chapter" | "row" | null;
+}
+
+export interface SectionHistoryContract {
+  contract_id: number;
+  number: string;
+  object_title: string;
+  year: number;
+  rate_class: { id: number; title: string };
+  contractor_id: number;
+  contractor_title: string;
+  rate: MoneyPair;
+  volume: Decimal | null;
+}
+
+export interface SectionHistoryView {
+  scope: "class" | "other_class";
+  contracts: SectionHistoryContract[];
+  min: MoneyPair;
+  max: MoneyPair;
+  median: MoneyPair;
+  /** Разных объектов среди договоров. */
+  objects: number;
+}
+
+export interface SectionPartSide {
+  amount: MoneyPair | null;
+  /** Проценты строкой; `null` — стороны нет. */
+  share: string | null;
+}
+
+export interface SectionPartView {
+  family_id: number | null;
+  title: string;
+  volume: Decimal | null;
+  unit_code: string | null;
+  volume_reason: "mixed_units" | "no_unit" | null;
+  unit_price: MoneyPair | null;
+  /** «Нет части»: у КП 0, а у участников или договоров часть есть. */
+  missing: boolean;
+  missing_titles: string[];
+  kp: SectionPartSide;
+  peers: SectionPartSide;
+  contracts: SectionPartSide;
+}
+
+/** Общее у строк второго уровня под корневой статьёй. */
+export interface SectionRowBase {
+  key: string;
+  root_id: number;
+  work_category_id: number;
+  code: string | null;
+  title: string;
+  net_total: MoneyPair | null;
+  lines_totals: OurPriceTotals | null;
+  line_ids: number[];
+}
+
+export interface SectionKindView extends SectionRowBase {
+  type: "kind";
+  kind_id: number;
+  unit_label: string;
+  volume: Decimal | null;
+  volume_state: SectionVolumeState;
+  volume_reasons: SectionVolumeReason[];
+  model_volume: Decimal | null;
+  check_volume: Decimal | null;
+  basis: SectionBasisRow[];
+  price_state: SectionPriceState;
+  price_place: "inside" | "elsewhere" | null;
+  unpriced: SectionUnpriced[];
+  unit_price: MoneyPair | null;
+  compared: boolean;
+  reason: SectionReason | null;
+  history: SectionHistoryView | null;
+  median_pct: string | null;
+  over_lowest: MoneyPair | null;
+  over_freshest: MoneyPair | null;
+  below: MoneyPair | null;
+  peers_median_volume: Decimal | null;
+  with_excluded_unit_price: MoneyPair | null;
+  excluded: {
+    net_total: MoneyPair;
+    families: Array<{ family_id: number | null; title: string | null; net_total: MoneyPair }>;
+  } | null;
+  parts: SectionPartView[] | null;
+}
+
+export interface SectionRestView extends SectionRowBase {
+  type: "rest";
+}
+
+export interface SectionArticleView extends SectionRowBase {
+  type: "article";
+  request_status: "pending" | "privacy_hold" | "failed" | null;
+  request_id: number | null;
+}
+
+export type SectionRowView = SectionKindView | SectionRestView | SectionArticleView;
+
+/** Запросы главного объёма участников этапа и договоров истории. */
+export interface SectionRequests {
+  waiting: number;
+  held: number;
+  failed: number;
+  worker_on: boolean;
 }
 
 /** Ступень лестницы аналогов работы: номер 1-4, отпущенные параметры и признак другого класса. */
@@ -4191,6 +4334,8 @@ export interface OurPriceLine {
   other_zones?: OtherZone[];
   /** Правило «похоже на комплект»; `null` — к строке неприменимо (спека комплектов §7 п. 1). */
   lump: LumpView | null;
+  /** Раздел, в котором лежит строка; ключа нет без действующих видов разделов. */
+  section?: { kind_id: number; compared: boolean } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -4449,6 +4594,7 @@ export interface OurPriceRound {
   /** Вид тендера; `null` — не указан. Сравнение идёт по договорам этого вида. */
   tender_work_type: WorkTypeRef | null;
   available_work_types: AvailableWorkType[];
+  section_requests?: SectionRequests;
 }
 
 /** Ответ разбора участника (`GET .../our-price/offers/:id`). */
@@ -4462,7 +4608,11 @@ export interface OurPriceOffer {
   /** Один элемент: сам участник. */
   participants: OurPriceParticipant[];
   articles: OurPriceOfferArticle[];
-  total: OurPriceArticleHead & OurPriceCell;
+  total: OurPriceArticleHead &
+    OurPriceCell &
+    Pick<OurPriceOfferArticle, "ours_class_median" | "ours_class_contracts" | "ours_class_median_pct">;
+  section_rows?: SectionRowView[];
+  section_requests?: SectionRequests;
   /** Статьи на путях строк участника, включая промежуточные. */
   categories: OurPriceCategory[];
   node_totals: OurPriceNodeTotalsMap;
@@ -5537,3 +5687,100 @@ export interface WorkPriceSelectionParams {
 
 export type WorkPriceCardParams = WorkPriceSelectionParams &
   Pick<WorkPricesListParams, "vat_mode" | "single_rate" | "inflation_series_id" | "target_month">;
+
+/** Семья в виде раздела (`GET /v1/section-kinds`). */
+export interface SectionKindFamilyRef {
+  id: number;
+  title: string;
+  unit_code: string | null;
+}
+
+/** Вид раздела: статья, единица, описание главного объёма и семьи. */
+export interface SectionKindDef {
+  id: number;
+  work_category_id: number;
+  code: string | null;
+  article_title: string;
+  work_type_id: number;
+  work_type_title: string;
+  title: string;
+  unit_id: number;
+  unit_code: string;
+  unit_label: string;
+  description: string;
+  divisor: "none" | "thickness";
+  check_mode: "sum" | "max";
+  min_objects: number;
+  sort_order: number;
+  version: number;
+  check_families: SectionKindFamilyRef[];
+  excluded_families: SectionKindFamilyRef[];
+}
+
+/** Правка вида: не переданное поле не меняется. */
+export interface SectionKindChanges {
+  description?: string;
+  unit_id?: number;
+  unit_label?: string;
+  check_families?: number[];
+  excluded_families?: number[];
+}
+
+export interface SectionKindPreview {
+  requests: number;
+  reserve_usd: Decimal;
+}
+
+export type SectionConfirmSubject = "volume" | "price";
+
+export interface SectionConfirmationView {
+  subject: SectionConfirmSubject;
+  active: boolean;
+  volume: Decimal | null;
+  volume_source: "model" | "check" | "manual" | null;
+  price_place: "inside" | "elsewhere" | null;
+  confirmed_at: string;
+  confirmed_by: { id: number; email: string };
+  /** Что изменилось в охвате у снятого подтверждения. */
+  changed: string[];
+}
+
+/** Смета в окне вида: участник этапа или договор истории. */
+export interface SectionEstimateView {
+  estimate_id: number;
+  offer_id: number | null;
+  contract_id: number | null;
+  title: string;
+  number: string | null;
+  has_rows: boolean;
+  request_status: "pending" | "privacy_hold" | "failed" | null;
+  request_id: number | null;
+  volume: Decimal | null;
+  volume_state: SectionVolumeState | null;
+  volume_reasons: SectionVolumeReason[];
+  model_volume: Decimal | null;
+  check_volume: Decimal | null;
+  price_state: SectionPriceState | null;
+  unpriced: SectionUnpriced[];
+  /** `null`, пока ответа модели нет: подтверждать нечего. */
+  fingerprint: Record<SectionConfirmSubject, string> | null;
+  confirmations: SectionConfirmationView[];
+}
+
+export interface SectionKindWindow {
+  kind: SectionKindDef;
+  worker_on: boolean;
+  estimates: SectionEstimateView[];
+}
+
+/** Запрос главного объёма для администратора. */
+export interface SectionRequestView {
+  id: number;
+  status: "pending" | "running" | "done" | "failed" | "privacy_hold";
+  attempts: number;
+  work_category_id: number;
+  privacy_matches: Array<{ text: string; kind: string; where: string }>;
+  privacy_released_at: string | null;
+  error: string | null;
+  text: string;
+}

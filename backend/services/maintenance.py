@@ -26,6 +26,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from models import ACTIVE_IMPORT_JOB_STATUSES, ImportJob, ImportJobStatus
+from services.section_volume_runner import recover_section_requests
 from services.semantic_runner import recover_semantic_jobs
 from storage import Storage, StorageKeyError
 from utils import utcnow_aware
@@ -134,7 +135,8 @@ def run_startup_maintenance(session_factory, storage: Storage, *, retention_days
     * **очередь семантических предложений — часть recovery.** Задания `running`
       возвращаются в `pending` (их открытые попытки закрываются
       `transient_error`/`interrupted`) ТЕМ ЖЕ сеансом и той же транзакцией, что
-      `import_jobs`: сбой любого из двух откатывает оба и роняет старт;
+      `import_jobs`: сбой любого из двух откатывает оба и роняет старт; запросы
+      главного объёма возвращаются так же и той же транзакцией;
     * **ретенция — best-effort.** Недоступное хранилище не мешает работать, и
       файл, не удалённый сегодня, удалится при следующем запуске (§8 обещает
       «проверку при старте», а не срок). Её ошибка только логируется — и,
@@ -152,6 +154,7 @@ def run_startup_maintenance(session_factory, storage: Storage, *, retention_days
         # Задания семантической очереди — той же транзакцией: сбой любого из двух
         # восстановлений откатывает оба и роняет старт.
         semantic_recovered = recover_semantic_jobs(db, now=utcnow_aware())
+        recover_section_requests(db, now=utcnow_aware())
         db.commit()
     if semantic_recovered:
         log.info("Восстановление при старте: семантических заданий возвращено %d", semantic_recovered)
