@@ -335,7 +335,7 @@ export function OfferComposition({
           <span className="col-span-2 col-start-2 text-xs leading-[1.4] text-fg-secondary">
             {share(comparedPair)}
             {totals !== null ? `${linesCount(comparedLines)} ` : ""}
-            {(totals?.compared_sections ?? 0) > 0 && `и ${comparedSectionsCaption(totals?.compared_sections ?? 0)} `}
+            {(totals?.compared_sections ?? 0) > 0 && `и ${comparedSectionsCaption(totals?.compared_sections ?? 0)}. `}
             {COMPOSITION_COMPARED_NOTE}
           </span>
         </div>

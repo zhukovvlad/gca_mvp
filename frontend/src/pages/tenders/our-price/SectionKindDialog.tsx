@@ -564,7 +564,7 @@ function Estimates({
     }
     const price = estimate.price_state === null ? null : COPY.priceState[estimate.price_state];
     if (price !== null) parts.push(price);
-    return parts.length === 0 ? DASH : parts.join(". ");
+    return parts.length === 0 ? DASH : parts.join("; ");
   }
 
   const quantity = (value: Decimal | null) => (value === null ? DASH : `${formatQuantity(value)} ${unit}`);
@@ -622,7 +622,7 @@ function Estimates({
                   ))}
                   {canEdit && (
                     <span className="mt-1 flex flex-wrap gap-x-3">
-                      {estimate.fingerprint !== null && (
+                      {estimate.fingerprint !== null && estimate.price_state !== "none" && (
                         <Button
                           type="button"
                           variant="link"
@@ -630,7 +630,7 @@ function Estimates({
                           className="h-auto p-0 text-xs"
                           onClick={() => open({ estimateId: id, subject: "volume" })}
                         >
-                          {COPY.confirmVolume}
+                          {estimate.volume_state === "confirmed" ? COPY.changeVolume : COPY.confirmVolume}
                         </Button>
                       )}
                       {estimate.fingerprint !== null && estimate.unpriced.length > 0 && (

@@ -1897,6 +1897,7 @@ export const SECTION_KIND_COPY = {
     inside: "цена внутри раздела",
   },
   confirmVolume: "Подтвердить объём",
+  changeVolume: "Изменить объём",
   confirmPrice: "Где цена",
   volumeSource: { model: "Модель", check: "Сверка", manual: "Своё число" },
   manualVolume: "Объём",

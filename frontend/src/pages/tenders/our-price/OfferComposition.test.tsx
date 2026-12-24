@@ -210,7 +210,7 @@ describe("разделы, сравнённые целиком, в «Из чег�
 
   it("к числу строк — «и N разделов целиком»", () => {
     renderComposition(offerWith({ comparable_lines: 4, compared_sections: 2 }));
-    expect(text()).toContain("4 стр. и 2 раздела целиком ");
+    expect(text()).toContain("4 стр. и 2 раздела целиком. ");
   });
 
   it("разделов нет — подпись прежняя", () => {

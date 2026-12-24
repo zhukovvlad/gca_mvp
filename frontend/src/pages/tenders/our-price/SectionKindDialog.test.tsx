@@ -138,7 +138,7 @@ describe("окно вида: чтение", () => {
     await opened();
     expect(text(screen.getByTestId("section-estimate-9001"))).toBe("Подрядчик А4 850 м²4 850 м²подтверждён");
     expect(text(screen.getByTestId("section-estimate-9002"))).toBe(
-      "Договор Д-8 · Объект Восьмой4 850 м²—проверьте объём: сверить не с чем. проверьте состав цены"
+      "Договор Д-8 · Объект Восьмой4 850 м²—проверьте объём: сверить не с чем; проверьте состав цены"
     );
     expect(text(screen.getByTestId("section-estimate-9003"))).toContain("статьи в смете нет");
     expect(text(screen.getByTestId("section-estimate-9004"))).toContain("объём считается");
@@ -320,8 +320,24 @@ const unpriced = (over: Partial<SectionUnpriced> = {}): SectionUnpriced => ({
 
 describe("окно вида: подтверждения", () => {
   const row = () => screen.getByTestId("section-estimate-9001");
+  /** Подпись зависит от состояния объёма, сама она проверена отдельным тестом. */
+  const VOLUME_ACTION = /^(Подтвердить|Изменить) объём$/;
 
-  async function openPanel(name: string) {
+  it.each([
+    ["check", "ok", "Подтвердить объём"],
+    ["confirmed", "check", "Изменить объём"],
+    ["none", "none", null],
+  ] as const)("объём %s, цена %s — действие «%s»", async (volume_state, price_state, label) => {
+    serve(() => sectionWindowFixture([sectionEstimateFixture({ volume_state, price_state })]));
+    renderDialog();
+    await opened();
+    const names = within(row())
+      .queryAllByRole("button", { name: VOLUME_ACTION })
+      .map((button) => button.textContent);
+    expect(names).toEqual(label === null ? [] : [label]);
+  });
+
+  async function openPanel(name: string | RegExp) {
     await userEvent.click(within(row()).getByRole("button", { name }));
   }
 
@@ -334,7 +350,7 @@ describe("окно вида: подтверждения", () => {
     );
     renderDialog();
     await opened();
-    await openPanel("Подтвердить объём");
+    await openPanel(VOLUME_ACTION);
     const panel = screen.getByTestId("confirm-volume");
     await userEvent.click(within(panel).getByRole("button", { name: new RegExp(name.replace(/ /g, "\\s")) }));
     await userEvent.click(within(panel).getByRole("button", { name: "Подтвердить" }));
@@ -350,7 +366,7 @@ describe("окно вида: подтверждения", () => {
       const { sent } = serve(() => sectionWindowFixture());
       renderDialog();
       await opened();
-      await openPanel("Подтвердить объём");
+      await openPanel(VOLUME_ACTION);
       const panel = screen.getByTestId("confirm-volume");
       await userEvent.click(within(panel).getByRole("button", { name: "Своё число" }));
       if (value !== "") await userEvent.type(within(panel).getByRole("textbox"), value);
@@ -368,7 +384,7 @@ describe("окно вида: подтверждения", () => {
     const { sent } = serve(() => sectionWindowFixture());
     renderDialog();
     await opened();
-    await openPanel("Подтвердить объём");
+    await openPanel(VOLUME_ACTION);
     const panel = screen.getByTestId("confirm-volume");
     await userEvent.click(within(panel).getByRole("button", { name: "Своё число" }));
     await userEvent.type(within(panel).getByRole("textbox"), typed);
@@ -386,7 +402,7 @@ describe("окно вида: подтверждения", () => {
     );
     renderDialog();
     await opened();
-    await openPanel("Подтвердить объём");
+    await openPanel(VOLUME_ACTION);
     const panel = screen.getByTestId("confirm-volume");
     expect(within(panel).getByRole("button", { name: "Модель" })).toBeDisabled();
     expect(within(panel).getByRole("button", { name: /Сверка/ })).not.toBeDisabled();
@@ -443,7 +459,7 @@ describe("окно вида: подтверждения", () => {
     renderDialog();
     await opened();
     await userEvent.type(description(), " правка");
-    await openPanel("Подтвердить объём");
+    await openPanel(VOLUME_ACTION);
     const panel = screen.getByTestId("confirm-volume");
     await userEvent.click(within(panel).getByRole("button", { name: "Своё число" }));
     await userEvent.type(within(panel).getByRole("textbox"), "100");
