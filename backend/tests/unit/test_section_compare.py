@@ -6,7 +6,13 @@ import pytest
 
 from money.inflation import YearMonth
 from services.our_price import HistoryContract, HistoryIndex
-from services.section_compare import SectionFigures, compare_section, section_history
+from services.section_compare import (
+    PartRow,
+    SectionFigures,
+    compare_section,
+    section_history,
+    section_parts,
+)
 from services.section_kinds import KindSpec
 from services.section_volume import PriceResult, VolumeResult
 
@@ -229,3 +235,143 @@ def test_unusable_confirmed_volume_is_not_compared(volume):
     )
     result = compare_section(kind(), kp, history_of({1: figures()}, index((1, 7, TENDER_CLASS))))
     assert (result.compared, result.reason) == (False, "volume_check")
+
+
+# --- состав раздела ----------------------------------------------------------------
+
+
+def row(family: int | None, amount: str | None, volume: str | None = "1", unit: str = "M3") -> PartRow:
+    return PartRow(
+        family, None if family is None else f"Семья {family}",
+        None if volume is None else D(volume), unit, None if amount is None else D(amount),
+    )
+
+
+def test_one_noticeable_family_on_every_side_means_no_parts():
+    # у второй семьи 4 % у каждой стороны
+    rows = [row(1, "96"), row(2, "4")]
+    assert section_parts(rows, [rows], [rows]) is None
+
+
+@pytest.mark.parametrize("side", [0, 1, 2])
+def test_two_families_of_five_percent_on_any_side_give_parts(side):
+    plain, mixed = [row(1, "100")], [row(1, "95"), row(2, "5")]
+    sides = [plain, [plain], [plain]]
+    sides[side] = mixed if side == 0 else [mixed]
+    found = section_parts(*sides)
+    assert [p.title for p in found] == ["Семья 1", "Семья 2"]
+
+
+def test_rows_without_a_family_are_a_part_of_their_own():
+    found = section_parts([row(1, "60"), row(None, "40")], [], [])
+    assert [(p.family_id, p.title) for p in found] == [(1, "Семья 1"), (None, "без семьи")]
+    assert found[0].amounts == (D(60), None, None)
+    assert found[0].shares == (D("0.6"), None, None)
+
+
+def test_seven_families_fold_into_five_and_the_rest():
+    own = [row(n, str(amount)) for n, amount in enumerate((30, 25, 15, 12, 10, 5, 3), 1)]
+    found = section_parts(own, [], [])
+    assert [p.title for p in found] == [
+        "Семья 1", "Семья 2", "Семья 3", "Семья 4", "Семья 5", "остальное (2)",
+    ]
+    assert (found[-1].family_id, found[-1].amounts[0], found[-1].shares[0]) == (None, 8, D("0.08"))
+    assert found[-1].volume == D(2) and not found[-1].missing
+
+
+def test_the_five_are_chosen_by_the_largest_share_of_any_side():
+    own = [row(n, "20") for n in range(1, 6)]
+    contract = [row(6, "90"), row(1, "10")]
+    found = section_parts(own, [], [contract])
+    assert [p.family_id for p in found] == [6, 1, 2, 3, 4, None]
+    assert found[-1].title == "остальное (1)"
+
+
+def test_family_absent_in_the_kp_is_marked_even_inside_the_rest():
+    own = [row(n, "20") for n in range(1, 6)]
+    # у договоров семья 6 — ровно 5 %
+    contract = [row(n, "19") for n in range(1, 6)] + [row(6, "5")]
+    found = section_parts(own, [], [contract])
+    assert found[-1].title == "остальное (1)"
+    assert found[-1].missing and found[-1].missing_titles == ("Семья 6",)
+    assert not any(p.missing for p in found[:-1])
+
+
+@pytest.mark.parametrize(("amount", "missing"), [("5", True), ("4", False)])
+def test_missing_needs_five_percent_elsewhere_and_nothing_in_the_kp(amount, missing):
+    own = [row(1, "50"), row(2, "50")]
+    other = [row(1, str(100 - int(amount))), row(3, amount)]
+    found = {p.family_id: p for p in section_parts(own, [other], [])}
+    assert found[3].missing is missing
+    assert (found[3].amounts[0], found[3].shares[0]) == (0, 0)
+    assert not found[2].missing
+
+
+def test_family_with_zero_price_in_the_kp_is_missing():
+    own = [row(1, "100"), row(2, "0")]
+    contract = [row(1, "90"), row(2, "10")]
+    found = section_parts(own, [], [contract])
+    assert found[1].missing
+
+
+def test_two_units_in_a_part_leave_the_volume_empty():
+    own = [row(1, "50", "2"), row(1, "10", "3", "M2"), row(2, "40", "4"), row(2, "1", None)]
+    first, second = section_parts(own, [], [])
+    assert (first.volume, first.unit_code, first.volume_reason) == (None, None, "mixed_units")
+    assert (second.volume, second.unit_code, second.volume_reason) == (D(4), "M3", None)
+
+
+def test_side_is_the_median_over_estimates_with_the_section():
+    own = [row(1, "50"), row(2, "50")]
+    peers = [
+        [row(1, "90"), row(2, "10")],
+        [row(1, "200")],
+        [row(1, "30"), row(2, "70")],
+    ]
+    first, second = section_parts(own, peers, [])
+    assert (first.amounts[1], second.amounts[1]) == (D(90), D(10))
+    assert (first.shares[1], second.shares[1]) == (D("0.9"), D("0.1"))
+
+
+def test_estimates_without_vat_base_or_amount_are_not_in_a_side():
+    own = [row(1, "50"), row(2, "50")]
+    peers = [[row(1, None), row(2, None)], [row(1, "0"), row(2, "0")], [row(1, "80"), row(2, "20")]]
+    first, _ = section_parts(own, peers, [])
+    assert (first.amounts[1], first.shares[1]) == (D(80), D("0.8"))
+
+
+def test_kp_without_vat_base_keeps_volumes():
+    own = [row(1, None, "3"), row(2, None, "4")]
+    contract = [row(1, "80"), row(2, "20")]
+    first, second = section_parts(own, [], [contract])
+    assert (first.volume, second.volume) == (D(3), D(4))
+    assert (first.amounts[0], first.shares[0], first.missing) == (None, None, False)
+    assert first.shares[2] == D("0.8")
+
+
+def test_rest_median_is_taken_from_sums_within_each_estimate():
+    own = [row(n, "20") for n in range(1, 6)]
+    contracts = [
+        [*(row(n, "20") for n in range(1, 6)), row(6, "10")],
+        [*(row(n, "20") for n in range(1, 6)), row(7, "10")],
+        [*(row(n, "20") for n in range(1, 6)), row(6, "4"), row(7, "4")],
+    ]
+    found = section_parts(own, [], contracts)
+    assert found[-1].title == "остальное (2)"
+    # суммы хвоста по сметам — 10, 10, 8; сумма медиан семей дала бы 4 + 4
+    assert found[-1].amounts[2] == D(10)
+
+
+@pytest.mark.parametrize(
+    ("units", "reason"),
+    [
+        ((None,), "no_unit"),
+        ((None, None), "no_unit"),
+        ((None, "M3"), "no_unit"),
+        ((None, "M3", "M2"), "mixed_units"),
+    ],
+)
+def test_part_without_a_unit_has_its_own_reason(units, reason):
+    own = [row(1, "10", "1", unit) for unit in units] + [row(2, "90")]
+    first = next(p for p in section_parts(own, [], []) if p.family_id == 1)
+    assert (first.volume, first.unit_code, first.volume_reason) == (None, None, reason)

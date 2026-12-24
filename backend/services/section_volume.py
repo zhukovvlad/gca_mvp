@@ -153,20 +153,29 @@ def _sizes_mm(text: str) -> set[Decimal]:
     }
 
 
+def thickness_source(source: str | None) -> tuple[Literal["chapter", "row"], int] | None:
+    """Откуда модель взяла толщину: раздел «S…» или строка и номер в запросе; `None` —
+    ссылка не разбирается."""
+    match = _SOURCE_RE.fullmatch(source or "")
+    if match is None:
+        return None
+    word = (match["word"] or "").lower()
+    # «раздел 1» и «строка S1» двусмысленны.
+    if (word == "раздел" and not match["section"]) or (word == "строка" and match["section"]):
+        return None
+    return ("chapter" if match["section"] else "row"), int(match["number"])
+
+
 def _source_text(
     source: str | None, request: SectionRequest, rows: Mapping[int, SectionRow]
 ) -> str:
-    """Текст источника толщины: путь раздела «S…» или наименование строки по номеру;
-    пусто — ссылка никуда."""
-    match = _SOURCE_RE.fullmatch(source or "")
-    if match is None:
+    """Текст источника толщины: путь раздела или наименование строки; пусто — ссылка
+    никуда."""
+    found = thickness_source(source)
+    if found is None:
         return ""
-    word = (match["word"] or "").lower()
-    number = int(match["number"])
-    # «раздел 1» и «строка S1» двусмысленны.
-    if (word == "раздел" and not match["section"]) or (word == "строка" and match["section"]):
-        return ""
-    if match["section"]:
+    kind, number = found
+    if kind == "chapter":
         if not 1 <= number <= len(request.chapter_ids):
             return ""
         chapter = request.chapter_ids[number - 1]

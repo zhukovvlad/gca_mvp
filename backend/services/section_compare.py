@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from typing import Literal
@@ -17,6 +17,7 @@ from services.our_price import (
     ContractRate,
     HistoryIndex,
     _freshest_rate,
+    _median,
     rate_range,
 )
 from services.our_price_money import pct_to_median
@@ -27,6 +28,11 @@ _ZERO = Decimal(0)
 
 _VOLUME_FIT = ("confirmed", "confirmed_by_admin")
 _PRICE_FIT = ("ok", "inside")
+
+#: Доля части, с которой она заметна в составе раздела.
+_PART_FLOOR = Decimal("0.05")
+#: Частей в составе до сворачивания хвоста в «остальное».
+_PARTS_SHOWN = 5
 
 
 @dataclass(frozen=True)
@@ -170,3 +176,144 @@ def compare_section(
         over_freshest=over_freshest,
         below=below,
     )
+
+
+# --- состав раздела ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PartRow:
+    """Строка раздела для состава."""
+
+    family_id: int | None
+    family_title: str | None
+    #: Объём участника (`row_volume`).
+    volume: Decimal | None
+    unit_code: str | None
+    #: Нетто суммы строки; `None` — база НДС сметы неизвестна.
+    amount: Decimal | None
+
+
+@dataclass(frozen=True)
+class SectionPart:
+    family_id: int | None  # None — «без семьи» или «остальное»
+    title: str
+    #: Объём по строкам КП; пусто — объёмов нет либо единица не одна (`volume_reason`).
+    volume: Decimal | None
+    unit_code: str | None
+    amounts: tuple[Decimal | None, Decimal | None, Decimal | None]  # КП, участники, договоры
+    shares: tuple[Decimal | None, Decimal | None, Decimal | None]
+    missing: bool
+    #: У «остального» — названия свёрнутых в него частей, которых у КП нет.
+    missing_titles: tuple[str, ...] = ()
+    #: `mixed_units` — две и более разные единицы, `no_unit` — у строк нет единицы.
+    volume_reason: str | None = None
+
+
+_Side = dict[int, tuple[Decimal | None, Decimal | None]]
+
+
+def _part_side(estimates: Sequence[Sequence[PartRow]], groups: Mapping[int | None, int]) -> _Side:
+    """Группа -> (сумма, доля): медианы по сметам, где раздел оценён; у одной сметы медиана —
+    она сама. Сметы без базы НДС и без положительной суммы не в счёт."""
+    found: list[tuple[dict[int, Decimal], Decimal]] = []
+    for rows in estimates:
+        if any(row.amount is None for row in rows):
+            continue
+        sums: dict[int, Decimal] = {}
+        for row in rows:
+            group = groups[row.family_id]
+            sums[group] = sums.get(group, _ZERO) + row.amount
+        total = sum(sums.values(), _ZERO)
+        if total > _ZERO:
+            found.append((sums, total))
+    if not found:
+        return {group: (None, None) for group in groups.values()}
+    return {
+        group: (
+            _median([sums.get(group, _ZERO) for sums, _ in found]),
+            _median([sums.get(group, _ZERO) / total for sums, total in found]),
+        )
+        for group in set(groups.values())
+    }
+
+
+def section_parts(
+    own: Sequence[PartRow],
+    peers: Sequence[Sequence[PartRow]],
+    contracts: Sequence[Sequence[PartRow]],
+) -> tuple[SectionPart, ...] | None:
+    """Состав раздела по семьям у КП, других участников этапа и договоров охвата; `None` — ни
+    у одной стороны нет двух семей с долей от 5 %."""
+    every = [own, *peers, *contracts]
+    titles: dict[int | None, str] = {}
+    for rows in every:
+        for row in rows:
+            titles.setdefault(row.family_id, row.family_title or "без семьи")
+    families = sorted(titles, key=lambda f: (f is None, f or 0))
+    with localcontext(_CONTEXT):
+        each = {family: number for number, family in enumerate(families)}
+        sides = [_part_side([own], each), _part_side(peers, each), _part_side(contracts, each)]
+        if not any(
+            sum(1 for _, share in side.values() if share is not None and share >= _PART_FLOOR) >= 2
+            for side in sides
+        ):
+            return None
+        shares = {f: [side[each[f]][1] for side in sides] for f in families}
+        missing = {
+            f: shares[f][0] == _ZERO
+            and max((s for s in shares[f][1:] if s is not None), default=_ZERO) >= _PART_FLOOR
+            for f in families
+        }
+        ordered = sorted(
+            families,
+            key=lambda f: (-max((s for s in shares[f] if s is not None), default=_ZERO), each[f]),
+        )
+        shown, tail = ordered, []
+        if len(ordered) > _PARTS_SHOWN:
+            shown, tail = ordered[:_PARTS_SHOWN], ordered[_PARTS_SHOWN:]
+        groups = {family: number for number, family in enumerate(shown)}
+        groups.update({family: len(shown) for family in tail})
+        # суммы хвоста складываются внутри сметы до медианы: медиана суммы, а не сумма медиан
+        sides = [_part_side([own], groups), _part_side(peers, groups), _part_side(contracts, groups)]
+
+        def part(group: int, members: list[int | None], family_id, title, **extra) -> SectionPart:
+            rows = [row for row in own if row.family_id in members]
+            # единицы части берутся у КП, а без его строк — у остальных смет
+            units = {r.unit_code for r in rows} or {
+                r.unit_code for est in every for r in est if r.family_id in members
+            }
+            unit = next(iter(units)) if len(units) == 1 else None
+            reason = None
+            if len(units - {None}) > 1:
+                reason = "mixed_units"
+            elif None in units:
+                reason = "no_unit"
+            volumes = [r.volume for r in rows if r.volume is not None]
+            own_side = sides[0][group]
+            if own_side[0] is None and rows and all(r.amount is not None for r in own):
+                own_side = (sum((r.amount for r in rows), _ZERO), own_side[1])
+            return SectionPart(
+                family_id=family_id,
+                title=title,
+                volume=sum(volumes, _ZERO) if volumes and unit is not None else None,
+                unit_code=unit,
+                volume_reason=reason,
+                amounts=(own_side[0], sides[1][group][0], sides[2][group][0]),
+                shares=(own_side[1], sides[1][group][1], sides[2][group][1]),
+                **extra,
+            )
+
+        parts = [
+            part(number, [family], family, titles[family], missing=missing[family])
+            for number, family in enumerate(shown)
+        ]
+        if tail:
+            absent = tuple(titles[f] for f in tail if missing[f])
+            parts.append(
+                part(
+                    len(shown), tail, None, f"остальное ({len(tail)})",
+                    missing=bool(absent), missing_titles=absent,
+                )
+            )
+    return tuple(parts)

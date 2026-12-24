@@ -32,6 +32,7 @@ from routers import rate_standards as rate_standards_router
 from routers import references as references_router
 from routers import reports as reports_router
 from routers import review as review_router
+from routers import section_kinds as section_kinds_router
 from routers import semantic as semantic_router
 from routers import settings as settings_router
 from routers import suspicious_lines as suspicious_lines_router
@@ -277,6 +278,8 @@ app.include_router(suspicious_lines_router.router, dependencies=_auth_dep)
 app.include_router(suspicious_lines_router.decisions_router, dependencies=_auth_dep)
 # «Цены работ» (спека 2026-12-20): чтение любому вошедшему; ответы строятся из пула в памяти.
 app.include_router(work_prices_router.router, dependencies=_auth_dep)
+# Виды разделов: чтение — любому вошедшему, записи и текст запроса — `require_admin` в роутере.
+app.include_router(section_kinds_router.router, dependencies=_auth_dep)
 
 
 @app.get("/api/health")

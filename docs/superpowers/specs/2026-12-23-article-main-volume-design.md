@@ -332,7 +332,7 @@ SHA-256 канонической записи: `request_hash`; строки ви
 - `section_requests: {waiting, held, failed, worker_on}` — число разных запросов в каждом состоянии и включён ли поток. Считаются КП
   всех участников этапа и договоры истории: ответ по любому из них меняет сравнение. Несозданный запрос входит в `waiting`;
 - у строки — `section: {kind_id, compared} | null`;
-- у статьи и «Итого» — `ours_class_median`, `ours_class_contracts`;
+- у статьи и «Итого» — `ours_class_median`, `ours_class_contracts`, `ours_class_median_pct` (отклонение КП от этой медианы, по нетто);
 - в `totals` — `compared_sections`, `compared_section_lines`.
 
 **Деньги — пары `{net, shown}`** (`money_pair`), как во всех ответах «Против нашей цены»; по одному числу не отдаётся ничего.
@@ -357,13 +357,15 @@ SHA-256 канонической записи: `request_hash`; строки ви
 |---|---|---|
 | `GET /` | виды с семьями | — |
 | `GET /{id}/estimates?tender_id&round_id` | окно: участники этапа и договоры истории с двумя объёмами, состояниями, `request_status`, `request_id`, `fingerprint`, `unpriced`, снятыми подтверждениями | 404 |
-| `POST /{id}/preview` | сколько новых запросов даст правка и её резерв, $ | 422 |
+| `POST /{id}/preview` | сколько запросов уйдёт модели после сохранения (вместе с ещё не поставленными) и их резерв, $ | 422 |
 | `PUT /{id}` | описание, единица, семьи; тело несёт `version` | 409 `kind_changed`; 422 `family_unit_mismatch`, `family_inactive`, `family_role_conflict` |
 | `PUT /{id}/estimates/{estimate_id}/volume` | подтвердить: `source`, `volume` (только у `manual`), `fingerprint` | 409 `coverage_changed`; 422 `volume_invalid`, `source_has_no_volume` |
 | `PUT /{id}/estimates/{estimate_id}/price` | `place`, `fingerprint` | 409 `coverage_changed`; 422 `excluded_unpriced`, `total_missing`, `nothing_unpriced` |
 | `DELETE /{id}/estimates/{estimate_id}/{subject}` | снять подтверждение | 404 |
 | `GET /requests/{request_id}` (`require_admin`) | состояние, найденные имена словаря, ошибка последней попытки, отправляемый текст | 404 |
 | `POST /requests/{request_id}/retry`, `/release` | спросить ещё раз; отпустить задержанный | 409 `wrong_status` |
+
+Свой объём — от 0,000001 до 10¹², не больше шести знаков после запятой. `total_missing` — отказ при любом `place`: сумма потеряна в файле.
 
 Запись пересчитывает отпечаток в своей транзакции и сравнивает с присланным. Подтвердить можно, только когда ответ модели есть
 и вид найден: до этого охват неизвестен.

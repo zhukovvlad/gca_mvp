@@ -21,6 +21,7 @@ from typing import Literal, TypedDict
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from config import settings
 from crud.common import DomainError, iso
 from crud.comparison import InflationPlan, _inflation_sentence, _mode_then_larger
 from crud.kp_decisions import (
@@ -55,7 +56,13 @@ from crud.our_price_load import (
 )
 from crud.reference_lines import ReferenceLine, load_link_values, load_reference_lines
 from crud.section_chains import zone_chain_info
-from crud.section_scene import SectionScene, build_section_scene
+from crud.section_scene import (
+    SectionScene,
+    build_section_scene,
+    line_section,
+    section_requests,
+    section_rows_view,
+)
 from crud.stage_summary import pct_str
 from crud.suspicious_lines import analog_suspicions
 from models import (
@@ -361,8 +368,11 @@ def _fork_view(fork: tuple[Decimal, Decimal] | None, rate: Decimal | None) -> di
     }
 
 
-def _totals_view(totals: OfferTotals, rate: Decimal | None, kp_total: Decimal | None = None) -> dict:
-    """Итоги в ответе; `kp_total` — сумма КП (нетто корней сметы), без неё `kp_total` и `outside_lines` — `null`."""
+def _totals_view(
+    totals: OfferTotals, rate: Decimal | None, kp_total: Decimal | None = None, *, sections: bool = False
+) -> dict:
+    """Итоги в ответе; `kp_total` — сумма КП (нетто корней сметы), без неё `kp_total` и `outside_lines` — `null`.
+    `sections` — у вида работ тендера есть виды разделов: появляются счётчики сравнённых разделов."""
     def pair(value: Decimal | None) -> dict | None:
         return money_pair(value, rate, unit=False)
 
@@ -396,6 +406,14 @@ def _totals_view(totals: OfferTotals, rate: Decimal | None, kp_total: Decimal | 
         "comparable_amount": pair(totals.comparable_amount),
         "kp_total": pair(kp_total),
         "outside_lines": pair(outside_amount(totals, kp_total)),
+        **(
+            {
+                "compared_sections": totals.compared_sections,
+                "compared_section_lines": totals.compared_section_lines,
+            }
+            if sections
+            else {}
+        ),
     }
 
 
@@ -634,6 +652,35 @@ def _section_results(scene: _Scene, estimate_id: int) -> tuple[SectionResult, ..
     return () if scene.sections is None else scene.sections.offers[estimate_id].results
 
 
+def _section_field(scene: _Scene, estimate_id: int, position_item_id: int) -> dict:
+    """Поле `section` строки — только у вида работ с видами разделов."""
+    if scene.sections is None:
+        return {}
+    return {"section": line_section(scene.sections, estimate_id, position_item_id)}
+
+
+def _section_requests_field(scene: _Scene) -> dict:
+    """Настройка потока читается при ответе, а не берётся из сцены."""
+    if scene.sections is None:
+        return {}
+    return {
+        "section_requests": section_requests(scene.sections, worker_on=settings.RUN_SECTION_VOLUME_WORKER)
+    }
+
+
+def _ours_class_median(
+    values: Mapping[int, Decimal], class_contract_ids: set[int], rate: Decimal | None, kp_value: Decimal | None
+) -> dict:
+    """Медиана ₽/м² договоров класса по статье или смете, число этих договоров и отклонение КП от неё
+    (`kp_value` — нетто ₽/м² КП)."""
+    found = [value for contract_id, value in values.items() if contract_id in class_contract_ids]
+    return {
+        "ours_class_median": money_pair(_median(found), rate, unit=True) if found else None,
+        "ours_class_contracts": len(found),
+        "ours_class_median_pct": pct_str(pct_to_median(kp_value, found)),
+    }
+
+
 def _participant_view(
     scene: _Scene, participant: _Participant, evaluation: OfferEvaluation | None, single_rate: Decimal | None = None
 ) -> tuple[dict, Decimal | None]:
@@ -669,7 +716,9 @@ def _participant_view(
             view["per_sqm_reason"] = "no_area"
         view["class_median_pct"] = pct_str(pct_to_median(kp_value, class_pool))
         totals = offer_totals(evaluation, _section_results(scene, participant.estimate_id))
-        view["totals"] = _totals_view(totals, rate, estimate_net_total(sums))
+        view["totals"] = _totals_view(
+            totals, rate, estimate_net_total(sums), sections=scene.sections is not None
+        )
     elif participant.state == "unknown_vat_base":
         view["per_sqm_reason"] = "unknown_vat_base"
     return view, kp_value
@@ -913,6 +962,7 @@ def build_round_view(
         "total": total_row,
         "vat_options": _vat_options_view(db, head.round_id, single_rate),
         **_work_types_fields(scene),
+        **_section_requests_field(scene),
     }
     if scene.plan is not None:
         result["inflation"] = _inflation_view(scene.plan)
@@ -1774,6 +1824,7 @@ def _line_with_decisions(
             row, result, show_rate(participant, single_rate), scene.index, scene.families, steps, scene.unit_labels
         ),
         **_decision_fields(scene, participant, row, result, template, references, single_rate),
+        **_section_field(scene, participant.estimate_id, row.line.position_item_id),
         **_other_zones_field(other_zones(_zone_groups_of(scene, participant, row, result))),
     }
 
@@ -1825,9 +1876,28 @@ def build_offer_view(
                     _section_results(scene, participant.estimate_id),
                 ),
                 rate,
+                sections=scene.sections is not None,
             )
+        median = (
+            {}
+            if scene.sections is None
+            else _ours_class_median(
+                scene.history.by_root.get(root, {}),
+                scene.class_contracts,
+                rate,
+                # у несчитаемого участника ₽/м² статьи нет
+                per_sqm(article_net(scene.roots_by_estimate.get(participant.estimate_id, {}).get(root)), head.area)
+                if participant.state == "ok"
+                else None,
+            )
+        )
         articles.append(
-            {**_article_head(root, scene.root_meta), **flat_cell(root, is_total=False), "lines_totals": article_lines}
+            {
+                **_article_head(root, scene.root_meta),
+                **flat_cell(root, is_total=False),
+                "lines_totals": article_lines,
+                **median,
+            }
         )
 
     result = {
@@ -1837,7 +1907,15 @@ def build_offer_view(
         "history": _history_view(scene, rate),
         "participants": [view],
         "articles": articles,
-        "total": {**_TOTAL_HEAD, **flat_cell(None, is_total=True)},
+        "total": {
+            **_TOTAL_HEAD,
+            **flat_cell(None, is_total=True),
+            **(
+                {}
+                if scene.sections is None
+                else _ours_class_median(scene.history.total, scene.class_contracts, rate, kp_value)
+            ),
+        },
         "categories": _categories_view(tree, rows, extra),
         "node_totals": _node_totals_view(tree, rows, evaluation, steps, participant.base, rate, extra),
         "lines": [
@@ -1848,7 +1926,29 @@ def build_offer_view(
         ],
         "vat_options": _vat_options_view(db, head.round_id, single_rate),
         **_work_types_fields(scene),
+        **_section_requests_field(scene),
     }
+    if scene.sections is not None:
+
+        def section_totals(line_ids: Sequence[int]) -> dict | None:
+            if participant.state != "ok":
+                return None
+            return _totals_view(
+                lines_totals(evaluation, line_ids, _section_results(scene, participant.estimate_id)),
+                rate,
+                sections=True,
+            )
+
+        result["section_rows"] = section_rows_view(
+            scene.sections,
+            participant.estimate_id,
+            base=participant.base,
+            rate=rate,
+            rows=rows,
+            tree=tree,
+            contracts=scene.index,
+            lines_totals=section_totals,
+        )
     if scene.plan is not None:
         result["inflation"] = _inflation_view(scene.plan)
     return result
@@ -2899,6 +2999,7 @@ def build_line_view(
         ),
         "file_ours": _file_ours(scene, participant, row, normal, unit_texts[position_item_id], references),
         "article": article_ref(tree, row.category_id),
+        **_section_field(scene, participant.estimate_id, position_item_id),
         **_other_zones_field(other_zones(shown_reference.zones)),
     }
     panel = {

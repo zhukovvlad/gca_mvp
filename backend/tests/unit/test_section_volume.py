@@ -14,6 +14,7 @@ from services.section_volume import (
     assign_owners,
     fingerprint,
     price_state,
+    thickness_source,
     volume_state,
 )
 from services.section_volume_request import AnswerGroup, SectionAnswer, build_request
@@ -596,3 +597,22 @@ def test_unclear_part_of_work_drops_confirmation():
     assert old.volume(confirmation=confirmation).state == "confirmed_by_admin"
     result = new.volume(confirmation=confirmation)
     assert (result.state, result.reasons) == ("check", ("unclear_section",))
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("S1", ("chapter", 1)),
+        ("раздел S3", ("chapter", 3)),
+        ("№ S2", ("chapter", 2)),
+        ("21", ("row", 21)),
+        ("строка 21", ("row", 21)),
+        ("№ 21", ("row", 21)),
+        ("раздел 1", None),
+        ("строка S1", None),
+        ("из названия", None),
+        (None, None),
+    ],
+)
+def test_thickness_source_is_a_chapter_or_a_row(source, expected):
+    assert thickness_source(source) == expected

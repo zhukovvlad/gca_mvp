@@ -1,21 +1,30 @@
-"""Виды разделов главного объёма статьи: чтение, начальные виды и перенос семьи при
-слиянии (спека `2026-12-23-article-main-volume-design.md` §1).
+"""Виды разделов главного объёма статьи: чтение, начальные виды, правка, запросы модели,
+подтверждения администратора и перенос семьи при слиянии (спека
+`2026-12-23-article-main-volume-design.md` §1, §6).
 
 Вид действует для своей статьи и своего вида работ; видов нет — приложение работает
 без них. Транзакцией управляет вызывающий.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import Final, Literal
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from config import Settings
+from crud.common import iso
 from models import (
     FamilyStatus,
+    SectionConfirmation,
     SectionKind,
     SectionKindFamily,
+    SectionVolumeAttempt,
+    SectionVolumeRequest,
     UnitOfMeasure,
     WorkCategory,
     WorkFamily,
@@ -26,15 +35,36 @@ REFUSE_MERGE_SECTION_ROLE_CONFLICT: Final = "merge_section_role_conflict"
 #: Начальные виды не заводятся: вид работ, статья или семья не найдены либо неоднозначны.
 REFUSE_SEED_UNRESOLVED: Final = "section_seed_unresolved"
 
+REFUSE_NOT_FOUND: Final = "section_not_found"
+REFUSE_KIND_CHANGED: Final = "kind_changed"
+REFUSE_FAMILY_UNIT: Final = "family_unit_mismatch"
+REFUSE_FAMILY_INACTIVE: Final = "family_inactive"
+REFUSE_FAMILY_ROLE: Final = "family_role_conflict"
+REFUSE_UNIT_UNKNOWN: Final = "unit_unknown"
+REFUSE_EMPTY_TEXT: Final = "empty_text"
+REFUSE_WRONG_STATUS: Final = "wrong_status"
+REFUSE_COVERAGE_CHANGED: Final = "coverage_changed"
+REFUSE_VOLUME_INVALID: Final = "volume_invalid"
+REFUSE_NO_SOURCE_VOLUME: Final = "source_has_no_volume"
+REFUSE_EXCLUDED_UNPRICED: Final = "excluded_unpriced"
+REFUSE_TOTAL_MISSING: Final = "total_missing"
+REFUSE_NOTHING_UNPRICED: Final = "nothing_unpriced"
+
 SEED_WORK_TYPE: Final = "Нулевой цикл"
+
+#: Пределы объёма, вписанного администратором: вне их деньги на единицу и проценты не
+#: округляются, и ответ разбора падает. Нижний предел — и наименьший шаг записи.
+VOLUME_MIN: Final = Decimal("0.000001")
+VOLUME_MAX: Final = Decimal("1000000000000")
 
 
 class SectionKindError(Exception):
-    """Отказ операции над видом раздела; `code` — машиночитаемая строка."""
+    """Отказ операции над видом раздела; `code` — машиночитаемая строка, `status` — HTTP."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, status: int = 422) -> None:
         super().__init__(message)
         self.code = code
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -53,6 +83,24 @@ class KindSpec:
     version: int
     check_families: frozenset[int]
     excluded_families: frozenset[int]
+
+
+@dataclass(frozen=True)
+class KindChanges:
+    """Правка вида; `None` — поле не меняется."""
+
+    description: str | None = None
+    unit_id: int | None = None
+    unit_label: str | None = None
+    check_families: frozenset[int] | None = None
+    excluded_families: frozenset[int] | None = None
+
+
+@dataclass(frozen=True)
+class KindPreview:
+    #: Сколько запросов вставит постановка после правки.
+    requests: int
+    reserve_usd: Decimal
 
 
 @dataclass(frozen=True)
@@ -334,3 +382,393 @@ def move_family(db: Session, *, source_family_id: int, target_family_id: int) ->
         .where(SectionKind.id.in_(kind_ids))
         .values(version=SectionKind.version + 1)
     )
+
+
+# ---------------------------------------------------------------------------
+#  Чтение и правка видов
+# ---------------------------------------------------------------------------
+
+
+def kinds_view(db: Session, kind_id: int | None = None) -> list[dict]:
+    """Виды с семьями в порядке показа; с `kind_id` — только он."""
+    query = (
+        sa.select(SectionKind, UnitOfMeasure.code, WorkCategory, WorkType.title)
+        .join(UnitOfMeasure, UnitOfMeasure.id == SectionKind.unit_id)
+        .join(WorkCategory, WorkCategory.id == SectionKind.work_category_id)
+        .join(WorkType, WorkType.id == SectionKind.work_type_id)
+        .order_by(SectionKind.work_type_id, SectionKind.sort_order, SectionKind.id)
+    )
+    if kind_id is not None:
+        query = query.where(SectionKind.id == kind_id)
+    rows = db.execute(query).all()
+    families: dict[tuple[int, str], list[dict]] = {}
+    for link_kind, role, family_id, title, unit_code in db.execute(
+        sa.select(
+            SectionKindFamily.kind_id,
+            SectionKindFamily.role,
+            WorkFamily.id,
+            WorkFamily.title,
+            UnitOfMeasure.code,
+        )
+        .join(WorkFamily, WorkFamily.id == SectionKindFamily.family_id)
+        .outerjoin(UnitOfMeasure, UnitOfMeasure.id == WorkFamily.unit_id)
+        .where(SectionKindFamily.kind_id.in_([row[0].id for row in rows]))
+        .order_by(WorkFamily.title, WorkFamily.id)
+    ):
+        families.setdefault((link_kind, role), []).append(
+            {"id": family_id, "title": title, "unit_code": unit_code}
+        )
+    return [
+        {
+            "id": kind.id,
+            "work_category_id": kind.work_category_id,
+            "code": category.code,
+            "article_title": category.title,
+            "work_type_id": kind.work_type_id,
+            "work_type_title": work_type_title,
+            "title": kind.title,
+            "unit_id": kind.unit_id,
+            "unit_code": unit_code,
+            "unit_label": kind.unit_label,
+            "description": kind.description,
+            "divisor": kind.divisor,
+            "check_mode": kind.check_mode,
+            "min_objects": kind.min_objects,
+            "sort_order": kind.sort_order,
+            "version": kind.version,
+            "check_families": families.get((kind.id, "check"), []),
+            "excluded_families": families.get((kind.id, "excluded"), []),
+        }
+        for kind, unit_code, category, work_type_title in rows
+    ]
+
+
+def _not_found(what: str) -> SectionKindError:
+    return SectionKindError(REFUSE_NOT_FOUND, f"{what} не найден", 404)
+
+
+def _spec_of(db: Session, kind_id: int) -> KindSpec:
+    work_type_id = db.execute(
+        sa.select(SectionKind.work_type_id).where(SectionKind.id == kind_id)
+    ).scalar_one_or_none()
+    if work_type_id is None:
+        raise _not_found(f"вид раздела {kind_id}")
+    return next(kind for kind in load_kinds(db, work_type_id) if kind.id == kind_id)
+
+
+def _changed_spec(db: Session, spec: KindSpec, changes: KindChanges) -> KindSpec:
+    """Вид после правки, проверенный целиком: тексты, единица, семьи и их роли."""
+    values: dict = {}
+    for name in ("description", "unit_label"):
+        text = getattr(changes, name)
+        if text is not None:
+            if not text.strip():
+                raise SectionKindError(REFUSE_EMPTY_TEXT, "описание и подпись единицы не пусты")
+            values[name] = text.strip()
+    if changes.unit_id is not None:
+        code = db.execute(
+            sa.select(UnitOfMeasure.code).where(UnitOfMeasure.id == changes.unit_id)
+        ).scalar_one_or_none()
+        if code is None:
+            raise SectionKindError(REFUSE_UNIT_UNKNOWN, f"единицы {changes.unit_id} нет")
+        values["unit_code"] = code
+    for name in ("check_families", "excluded_families"):
+        if getattr(changes, name) is not None:
+            values[name] = frozenset(getattr(changes, name))
+    new = replace(spec, **values)
+
+    both = new.check_families & new.excluded_families
+    if both:
+        raise SectionKindError(
+            REFUSE_FAMILY_ROLE,
+            f"семья не может быть и сверкой, и вынесенной: {sorted(both)}",
+        )
+    wanted = sorted(new.check_families | new.excluded_families)
+    found = {
+        row.id: row
+        for row in db.execute(
+            sa.select(
+                WorkFamily.id, WorkFamily.title, WorkFamily.status, UnitOfMeasure.code
+            )
+            .outerjoin(UnitOfMeasure, UnitOfMeasure.id == WorkFamily.unit_id)
+            .where(WorkFamily.id.in_(wanted))
+        )
+    }
+    for family_id in wanted:
+        row = found.get(family_id)
+        if row is None or row.status != FamilyStatus.active.value:
+            name = family_id if row is None else f"«{row.title}»"
+            raise SectionKindError(REFUSE_FAMILY_INACTIVE, f"семья {name} не действует")
+    # при делении на толщину сверка складывает кубы, в чём бы ни измерялся сам вид
+    unit_code = "M3" if new.divisor == "thickness" else new.unit_code
+    for family_id in sorted(new.check_families):
+        row = found[family_id]
+        if row.code != unit_code:
+            raise SectionKindError(
+                REFUSE_FAMILY_UNIT,
+                f"семья сверки «{row.title}» в другой единице: {row.code} вместо {unit_code}",
+            )
+    return new
+
+
+def preview_kind(
+    db: Session, kind_id: int, changes: KindChanges, *, settings: Settings
+) -> KindPreview:
+    """Сколько запросов поставит очередь после правки и их резерв; ничего не пишет."""
+    from services.section_volume_runner import missing_requests, request_reserve
+
+    new = _changed_spec(db, _spec_of(db, kind_id), changes)
+    missing = missing_requests(db, settings=settings, replaced=new)
+    return KindPreview(
+        requests=len(missing),
+        reserve_usd=sum((request_reserve(r, settings) for r in missing), Decimal(0)),
+    )
+
+
+def update_kind(
+    db: Session, kind_id: int, changes: KindChanges, *, version: int, actor_id: int
+) -> KindSpec:
+    """Правка вида. Замки — как при слиянии семей: сначала семьи (`FOR SHARE`, по `id`),
+    затем вид `FOR UPDATE`, иначе встречная блокировка.
+
+    Raises:
+        SectionKindError: вида нет, `version` устарела (`REFUSE_KIND_CHANGED`) либо правка
+            не проходит проверку. Ничего не записано.
+    """
+    linked = db.execute(
+        sa.select(SectionKindFamily.family_id).where(SectionKindFamily.kind_id == kind_id)
+    ).scalars()
+    family_ids = sorted(
+        {*linked, *(changes.check_families or ()), *(changes.excluded_families or ())}
+    )
+    db.execute(
+        sa.select(WorkFamily.id)
+        .where(WorkFamily.id.in_(family_ids))
+        .order_by(WorkFamily.id)
+        .with_for_update(read=True)
+    ).all()
+    kind = db.execute(
+        sa.select(SectionKind)
+        .where(SectionKind.id == kind_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if kind is None:
+        raise _not_found(f"вид раздела {kind_id}")
+    if kind.version != version:
+        raise SectionKindError(
+            REFUSE_KIND_CHANGED, "вид изменён, пока вы его правили: откройте заново", 409
+        )
+    spec = _spec_of(db, kind_id)
+    new = _changed_spec(db, spec, changes)
+
+    kind.description = new.description
+    kind.unit_label = new.unit_label
+    if changes.unit_id is not None:
+        kind.unit_id = changes.unit_id
+    kind.version = version + 1
+    kind.updated_by = actor_id
+    kind.updated_at = sa.func.now()
+    if (new.check_families, new.excluded_families) != (
+        spec.check_families, spec.excluded_families
+    ):
+        db.execute(sa.delete(SectionKindFamily).where(SectionKindFamily.kind_id == kind_id))
+        links = [(f, "check") for f in sorted(new.check_families)]
+        links += [(f, "excluded") for f in sorted(new.excluded_families)]
+        db.add_all(
+            SectionKindFamily(kind_id=kind_id, family_id=family_id, role=role)
+            for family_id, role in links
+        )
+    db.flush()
+    return replace(new, version=version + 1)
+
+
+# ---------------------------------------------------------------------------
+#  Запросы модели
+# ---------------------------------------------------------------------------
+
+
+def request_view(db: Session, request_id: int) -> dict:
+    """Запрос для администратора: состояние, найденные имена словаря, ошибка последней
+    попытки и отправляемый текст."""
+    request = db.get(SectionVolumeRequest, request_id)
+    if request is None:
+        raise _not_found(f"запрос {request_id}")
+    error = db.execute(
+        sa.select(SectionVolumeAttempt.error_text)
+        .where(SectionVolumeAttempt.request_id == request_id)
+        .order_by(SectionVolumeAttempt.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return {
+        "id": request.id,
+        "status": request.status,
+        "attempts": request.attempts,
+        "work_category_id": request.work_category_id,
+        "privacy_matches": request.privacy_matches or [],
+        "privacy_released_at": iso(request.privacy_released_at),
+        "error": error,
+        "text": request.body["messages"][0]["content"],
+    }
+
+
+def _locked_request(db: Session, request_id: int, status: str) -> SectionVolumeRequest:
+    request = db.execute(
+        sa.select(SectionVolumeRequest)
+        .where(SectionVolumeRequest.id == request_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if request is None:
+        raise _not_found(f"запрос {request_id}")
+    if request.status != status:
+        raise SectionKindError(
+            REFUSE_WRONG_STATUS, f"запрос в состоянии {request.status}, нужно {status}", 409
+        )
+    return request
+
+
+def retry_request(db: Session, request_id: int) -> None:
+    """Неудавшийся запрос — снова в очередь, счётчик попыток с нуля."""
+    request = _locked_request(db, request_id, "failed")
+    request.status = "pending"
+    request.attempts = 0
+    request.next_attempt_at = sa.func.now()
+    db.flush()
+
+
+def release_request(db: Session, request_id: int, *, actor_id: int) -> None:
+    """Отпустить задержанный словарём. Набор совпадений остаётся: захват сверяет с ним
+    нынешний и задержит снова, если тот изменился."""
+    request = _locked_request(db, request_id, "privacy_hold")
+    request.status = "pending"
+    request.privacy_released_by = actor_id
+    request.privacy_released_at = sa.func.now()
+    request.next_attempt_at = sa.func.now()
+    db.flush()
+
+
+# ---------------------------------------------------------------------------
+#  Подтверждения администратора
+# ---------------------------------------------------------------------------
+
+
+def _current_section(db: Session, kind_id: int, estimate_id: int, subject: str, sent: str):
+    """Раздел сметы под замком вида с проверенным отпечатком: правка вида и слияние семей
+    ждут конца транзакции, ответ модели после записи не меняется."""
+    from crud.section_scene import section_detail
+
+    found = db.execute(
+        sa.select(SectionKind.id).where(SectionKind.id == kind_id).with_for_update(read=True)
+    ).scalar_one_or_none()
+    if found is None:
+        raise _not_found(f"вид раздела {kind_id}")
+    detail = section_detail(db, kind_id=kind_id, estimate_id=estimate_id)
+    mark = None if detail is None else detail.marks.get(subject)
+    if mark is None or mark[0] != sent:
+        raise SectionKindError(
+            REFUSE_COVERAGE_CHANGED,
+            "состав раздела изменился или ответа модели ещё нет: откройте заново",
+            409,
+        )
+    return detail
+
+
+def _store(db: Session, estimate_id: int, kind_id: int, subject: str, **values) -> None:
+    values["confirmed_at"] = sa.func.now()
+    db.execute(
+        insert(SectionConfirmation)
+        .values(estimate_id=estimate_id, kind_id=kind_id, subject=subject, **values)
+        .on_conflict_do_update(constraint="uq_section_confirmations_subject", set_=values)
+    )
+
+
+def _manual_volume(raw: object) -> Decimal:
+    """Число от `VOLUME_MIN` до `VOLUME_MAX` не более чем с шестью знаками после запятой."""
+    try:
+        value = Decimal(str(raw).strip())
+    except (ValueError, ArithmeticError):
+        value = None
+    # пределы проверяются раньше округления: у огромного числа оно само падает
+    if value is not None and value.is_finite() and VOLUME_MIN <= value <= VOLUME_MAX:
+        rounded = value.quantize(VOLUME_MIN)
+        if rounded == value:
+            # хвост нулей длиннее шкалы `numeric` база не примет
+            return rounded if value.as_tuple().exponent < -6 else value
+    raise SectionKindError(
+        REFUSE_VOLUME_INVALID,
+        "объём — число от 0.000001 до 1000000000000, не больше 6 знаков после запятой",
+    )
+
+
+def confirm_volume(
+    db: Session,
+    *,
+    kind_id: int,
+    estimate_id: int,
+    source: Literal["model", "check", "manual"],
+    volume: object,
+    fingerprint: str,
+    actor_id: int,
+) -> None:
+    """Подтверждает объём раздела; `volume` читается только у `manual`. Повтор заменяет
+    прежнюю запись."""
+    detail = _current_section(db, kind_id, estimate_id, "volume", fingerprint)
+    if source == "manual":
+        value = _manual_volume(volume)
+    else:
+        figures = detail.figures.volume
+        value = figures.model_volume if source == "model" else figures.check_volume
+        if value is None:
+            raise SectionKindError(REFUSE_NO_SOURCE_VOLUME, "у этого источника объёма нет")
+    _store(
+        db, estimate_id, kind_id, "volume",
+        volume=value, volume_source=source, fingerprint=fingerprint,
+        coverage=detail.marks["volume"][1], confirmed_by=actor_id,
+    )
+
+
+def confirm_price(
+    db: Session,
+    *,
+    kind_id: int,
+    estimate_id: int,
+    place: Literal["inside", "elsewhere"],
+    fingerprint: str,
+    actor_id: int,
+) -> None:
+    """Где цена неоценённых строк раздела. Потерянная сумма своей строки местом цены не
+    объясняется; `inside` недоступно и при неоценённой вынесенной."""
+    detail = _current_section(db, kind_id, estimate_id, "price", fingerprint)
+    unpriced: Sequence = detail.figures.price.unpriced
+    if not unpriced:
+        raise SectionKindError(REFUSE_NOTHING_UNPRICED, "строк без цены в разделе нет")
+    if any(u.reason == "no_total" and not u.excluded for u in unpriced):
+        raise SectionKindError(
+            REFUSE_TOTAL_MISSING, "у строки есть цена, но потеряна сумма: нужна верная смета"
+        )
+    if place == "inside" and any(u.excluded for u in unpriced):
+        raise SectionKindError(
+            REFUSE_EXCLUDED_UNPRICED, "без цены вынесенная работа: она не внутри раздела"
+        )
+    _store(
+        db, estimate_id, kind_id, "price",
+        price_place=place, fingerprint=fingerprint,
+        coverage=detail.marks["price"][1], confirmed_by=actor_id,
+    )
+
+
+def withdraw_confirmation(
+    db: Session, *, kind_id: int, estimate_id: int, subject: Literal["volume", "price"]
+) -> None:
+    removed = db.execute(
+        sa.delete(SectionConfirmation)
+        .where(
+            SectionConfirmation.kind_id == kind_id,
+            SectionConfirmation.estimate_id == estimate_id,
+            SectionConfirmation.subject == subject,
+        )
+        .returning(SectionConfirmation.id)
+    ).all()
+    if not removed:
+        raise _not_found("подтверждение")

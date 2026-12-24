@@ -228,6 +228,14 @@ def _article(body: dict, sections_: Sections, cat: str) -> dict:
     return found
 
 
+def _numbers(body: dict) -> dict:
+    """Ответ этапа или разбора без полей о разделах: деньги и счётчики строк."""
+    found = {k: v for k, v in body.items() if k not in ("section_requests", "section_rows")}
+    if "lines" in found:
+        found["lines"] = [{k: v for k, v in line.items() if k != "section"} for line in body["lines"]]
+    return found
+
+
 # ---------------------------------------------------------------------------
 #  Без видов
 # ---------------------------------------------------------------------------
@@ -324,7 +332,7 @@ def test_queued_request_answered_is_seen_by_the_scene(member_client, sections):
     assert _net(totals, "over_lowest") == D("20000.00")
     assert _net(totals, "comparable_amount") == D("120000.00")
     assert totals["comparable_lines"] == 0
-    assert "compared_sections" not in totals and "compared_section_lines" not in totals
+    assert (totals["compared_sections"], totals["compared_section_lines"]) == (1, 2)
 
 
 def test_section_below_the_lowest_goes_to_below_with_a_minus(member_client, sections):
@@ -451,8 +459,8 @@ def test_uncompared_section_leaves_totals_as_line_by_line(member_client, section
     assert sections.scene().contracts[sections.kind.id].keys() == (
         set() if reason == "no_history" else {contract.id}
     )
-    assert sections.round_view(member_client) == baseline_round
-    assert sections.offer_view(member_client, part) == baseline_offer
+    assert _numbers(sections.round_view(member_client)) == _numbers(baseline_round)
+    assert _numbers(sections.offer_view(member_client, part)) == _numbers(baseline_offer)
 
 
 # ---------------------------------------------------------------------------
@@ -687,9 +695,9 @@ def test_broken_ownership_compares_the_article_line_by_line(
 ):
     sections.contract()
     part = sections.kp("Подрядчик А")
-    baseline = sections.round_view(member_client)
+    baseline = _numbers(sections.round_view(member_client))
     sections.answer()
-    assert sections.round_view(member_client) != baseline
+    assert _numbers(sections.round_view(member_client)) != baseline
     real = section_scene_module.assign_owners
 
     def broken(rows, answer, request, kinds):
@@ -700,7 +708,7 @@ def test_broken_ownership_compares_the_article_line_by_line(
 
     monkeypatch.setattr(section_scene_module, "assign_owners", broken)
     with caplog.at_level(logging.ERROR, logger="crud.section_scene"):
-        assert sections.round_view(member_client) == baseline
+        assert _numbers(sections.round_view(member_client)) == baseline
         estimate = sections.scene().offers[part.estimate.id]
 
     assert estimate.results == ()

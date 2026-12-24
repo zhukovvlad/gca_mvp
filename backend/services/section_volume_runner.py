@@ -35,7 +35,7 @@ from models import (
     SemanticJobKind,
     Tender,
 )
-from services.section_kinds import load_kinds
+from services.section_kinds import KindSpec, load_kinds
 from services.section_volume_request import (
     AnswerShapeError,
     SectionRequest,
@@ -134,14 +134,20 @@ def _estimate_ids(db: Session, work_type_id: int) -> list[int]:
     return sorted({*contracts, *offers})
 
 
-def _collect_requests(db: Session, *, settings: Settings) -> dict[str, SectionRequest]:
-    """Отпечаток → запрос по нынешним строкам всех пар «смета × статья»."""
+def _collect_requests(
+    db: Session, *, settings: Settings, replaced: KindSpec | None = None
+) -> dict[str, SectionRequest]:
+    """Отпечаток → запрос по нынешним строкам всех пар «смета × статья». `replaced` — вид,
+    который берётся вместо сохранённого (предпросмотр правки)."""
     found: dict[str, SectionRequest] = {}
     work_types = db.execute(
         sa.select(SectionKind.work_type_id).distinct().order_by(SectionKind.work_type_id)
     ).scalars().all()
     for work_type_id in work_types:
-        kinds = load_kinds(db, work_type_id)
+        kinds = [
+            replaced if replaced is not None and kind.id == replaced.id else kind
+            for kind in load_kinds(db, work_type_id)
+        ]
         rows_of = load_section_rows(db, _estimate_ids(db, work_type_id), kinds)
         for rows in rows_of.values():
             by_category: dict[int, list] = {}
@@ -157,13 +163,11 @@ def _collect_requests(db: Session, *, settings: Settings) -> dict[str, SectionRe
     return found
 
 
-def enqueue_missing(db: Session, *, settings: Settings) -> int:
-    """Ставит недостающие запросы и коммитит сама; возвращает число вставленных.
-
-    Проход без новых запросов ничего не пишет: коммит записи сбросил бы кэш сцен, а
-    поток по его поколению решает, нужен ли следующий проход.
-    """
-    found = _collect_requests(db, settings=settings)
+def missing_requests(
+    db: Session, *, settings: Settings, replaced: KindSpec | None = None
+) -> list[SectionRequest]:
+    """Запросы, которых в очереди ещё нет; только чтение."""
+    found = _collect_requests(db, settings=settings, replaced=replaced)
     known = set(
         db.execute(
             sa.select(SectionVolumeRequest.request_hash).where(
@@ -171,7 +175,16 @@ def enqueue_missing(db: Session, *, settings: Settings) -> int:
             )
         ).scalars()
     )
-    missing = [request for key, request in found.items() if key not in known]
+    return [request for key, request in found.items() if key not in known]
+
+
+def enqueue_missing(db: Session, *, settings: Settings) -> int:
+    """Ставит недостающие запросы и коммитит сама; возвращает число вставленных.
+
+    Проход без новых запросов ничего не пишет: коммит записи сбросил бы кэш сцен, а
+    поток по его поколению решает, нужен ли следующий проход.
+    """
+    missing = missing_requests(db, settings=settings)
     inserted = 0
     if missing:
         inserted = len(
