@@ -56,6 +56,7 @@ if TYPE_CHECKING:  # crud.reference_lines читает модели и импо�
     from crud.not_analog import FormKey
     from crud.reference_lines import ReferenceLine
     from services.kp_comment import ReferenceSource
+    from services.section_compare import SectionResult  # модуль импортирует этот
 
 Level = Literal["v", "p", "f"]
 Scope = Literal["cls", "all"]
@@ -449,6 +450,9 @@ class OfferTotals:
     comparable_amount: Decimal = _ZERO
     #: Корзина `no_history` по причинам; ключ `None` — строка без причины (системная или без лестницы).
     no_history_by_reason: dict[str | None, StateBucket] = field(default_factory=dict)
+    #: Разделы, сравнённые целиком, и их строки: в счётчики строк они не входят.
+    compared_sections: int = 0
+    compared_section_lines: int = 0
 
 
 # --- индекс истории -------------------------------------------------------------
@@ -1178,8 +1182,16 @@ def evaluate_offer(
 # --- суммы ------------------------------------------------------------------------
 
 
-def _totals(results: Iterable[LineResult], groups: Sequence[GroupResult] | None = None) -> OfferTotals:
+def _totals(
+    results: Iterable[LineResult],
+    groups: Sequence[GroupResult] | None = None,
+    sections: Sequence[SectionResult] = (),
+) -> OfferTotals:
     """Суммы по строкам; с `groups` деньги систем берутся по группе один раз, а не по долям.
+
+    `sections` — сравнённые целиком разделы: их строки не входят ни в одну сумму и ни в один
+    счётчик, вместо них идёт сам раздел. Группа системы с такой строкой даёт суммам доли
+    оставшихся строк, а не деньги группы.
 
     `over_freshest` — сумма по сравнимым строкам с самой свежей; без таких строк `None`, а не ноль
     (спека §2.12): сумма пустого набора нулём не показывается.
@@ -1195,14 +1207,23 @@ def _totals(results: Iterable[LineResult], groups: Sequence[GroupResult] | None 
     buckets: dict[LineState, list] = {}
     comparable_amount = _ZERO
     reason_buckets: dict[str | None, list] = {}
+    section_lines = {pid for section in sections for pid in section.figures.line_ids}
+    split_groups = {i for i, group in enumerate(groups or ()) if section_lines.intersection(group.lines)}
+    section_freshest = False
 
     with localcontext(_CONTEXT):
         for result in results:
+            if result.position_item_id in section_lines:
+                continue
             amount = result.kp_total_net
             if result.state is LineState.comparable:
                 if amount is not None:
                     comparable_amount += amount
-                by_group = groups is not None and result.group_index is not None
+                by_group = (
+                    groups is not None
+                    and result.group_index is not None
+                    and result.group_index not in split_groups
+                )
                 comparable_lines += 1
                 if result.to_freshest is not None:
                     freshest_lines += 1
@@ -1230,7 +1251,18 @@ def _totals(results: Iterable[LineResult], groups: Sequence[GroupResult] | None 
                     if amount is not None:
                         reason_bucket[1] += amount
 
-        for group in groups or ():
+        for section in sections:
+            comparable_amount += section.figures.net_total
+            bargain += section.over_lowest
+            if section.over_freshest is not None:
+                over_freshest += section.over_freshest
+                section_freshest = True
+            if section.below is not None:
+                below += section.below
+
+        for index, group in enumerate(groups or ()):
+            if index in split_groups:
+                continue
             if group.state is LineState.comparable:
                 if group.over_freshest is not None:
                     over_freshest += group.over_freshest
@@ -1253,7 +1285,7 @@ def _totals(results: Iterable[LineResult], groups: Sequence[GroupResult] | None 
 
     return OfferTotals(
         bargain=bargain,
-        over_freshest=over_freshest if freshest_lines else None,
+        over_freshest=over_freshest if freshest_lines or section_freshest else None,
         comparable_lines=comparable_lines,
         freshest_lines=freshest_lines,
         below=below,
@@ -1266,6 +1298,8 @@ def _totals(results: Iterable[LineResult], groups: Sequence[GroupResult] | None 
         no_history_by_reason={
             reason: StateBucket(lines=count, amount=amount) for reason, (count, amount) in reason_buckets.items()
         },
+        compared_sections=len(sections),
+        compared_section_lines=len(section_lines),
     )
 
 
@@ -1280,11 +1314,19 @@ def outside_amount(totals: OfferTotals, kp_total: Decimal | None) -> Decimal | N
         return kp_total - (totals.comparable_amount + totals.unit_mismatch_amount + totals.not_comparable_total)
 
 
-def offer_totals(evaluation: OfferEvaluation) -> OfferTotals:
-    """Итоги участника по всем строкам КП."""
-    return _totals(evaluation.lines.values(), evaluation.groups)
+def offer_totals(evaluation: OfferEvaluation, sections: Sequence[SectionResult] = ()) -> OfferTotals:
+    """Итоги участника по всем строкам КП; `sections` — разделы его сметы, в суммы идут сравнённые."""
+    compared = [section for section in sections if section.compared]
+    return _totals(evaluation.lines.values(), evaluation.groups, compared)
 
 
-def lines_totals(evaluation: OfferEvaluation, position_item_ids: Iterable[int]) -> OfferTotals:
-    """Суммы по подмножеству строк (статье); неизвестные id пропускаются."""
-    return _totals(evaluation.lines[pid] for pid in dict.fromkeys(position_item_ids) if pid in evaluation.lines)
+def lines_totals(
+    evaluation: OfferEvaluation,
+    position_item_ids: Iterable[int],
+    sections: Sequence[SectionResult] = (),
+) -> OfferTotals:
+    """Суммы по подмножеству строк (статье); неизвестные id пропускаются. Из `sections` берутся
+    сравнённые разделы, все строки которых входят в подмножество."""
+    ids = dict.fromkeys(position_item_ids)
+    compared = [s for s in sections if s.compared and ids.keys() >= set(s.figures.line_ids)]
+    return _totals((evaluation.lines[pid] for pid in ids if pid in evaluation.lines), sections=compared)

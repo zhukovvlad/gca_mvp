@@ -55,6 +55,7 @@ from crud.our_price_load import (
 )
 from crud.reference_lines import ReferenceLine, load_link_values, load_reference_lines
 from crud.section_chains import zone_chain_info
+from crud.section_scene import SectionScene, build_section_scene
 from crud.stage_summary import pct_str
 from crud.suspicious_lines import analog_suspicions
 from models import (
@@ -147,6 +148,7 @@ from services.reference_blocks import (
     zone_groups,
 )
 from services.reference_math import Conversion, factor_shown, price_in_kp_unit, units_equal
+from services.section_compare import SectionResult
 from services.stage_cache import SceneKey, is_dirty, stage_scene_cache
 from services.value_scale import Scale
 from services.work_types_filter import WorkTypeKey, contracts_of_types
@@ -250,6 +252,9 @@ class _Scene:
     other_contracts: list[HistoryContract] = field(default_factory=list)
     other_history_lines: list[HistoryLine] = field(default_factory=list)
     other_work_lines: list[WorkHistoryLine] = field(default_factory=list)
+    #: Разделы участников всего этапа и договоров истории; `None` — у вида работ тендера нет
+    #: видов разделов. Подтверждения и ответы модели кэш сцены сбрасывают.
+    sections: SectionScene | None = None
 
 
 def _load_head(db: Session, tender_id: int, round_id: int) -> _Head:
@@ -507,6 +512,19 @@ def _build_scene(
     )
     class_contracts = {c.contract_id for c in contracts if c.rate_class_id == head.rate_class_id}
     history = _history_sums(contracts, roots_by_estimate, factors)
+    # разделы считаются по КП всех участников этапа и в разборе одного: предусмотрена ли работа,
+    # решает и чужая цена
+    sections = None
+    if head.work_type_id is not None:
+        sections = build_section_scene(
+            db,
+            work_type_id=head.work_type_id,
+            round_estimates=[raw[3] for raw in _load_participants(db, head.round_id) if raw[3] is not None],
+            history=index,
+            factors=factors,
+            tender_class_id=head.rate_class_id,
+            target_month=target_month,
+        )
     return _Scene(
         head=head,
         participants=participants,
@@ -530,6 +548,7 @@ def _build_scene(
         other_contracts=other_contracts,
         other_history_lines=[line for line in all_history_lines if line.contract_id not in own_ids],
         other_work_lines=[line for line in all_work_lines if line.contract_id not in own_ids],
+        sections=sections,
     )
 
 
@@ -610,6 +629,11 @@ def _evaluate(
     )
 
 
+def _section_results(scene: _Scene, estimate_id: int) -> tuple[SectionResult, ...]:
+    """Разделы сметы КП; без видов разделов их нет."""
+    return () if scene.sections is None else scene.sections.offers[estimate_id].results
+
+
 def _participant_view(
     scene: _Scene, participant: _Participant, evaluation: OfferEvaluation | None, single_rate: Decimal | None = None
 ) -> tuple[dict, Decimal | None]:
@@ -644,7 +668,7 @@ def _participant_view(
         if not is_price(area):
             view["per_sqm_reason"] = "no_area"
         view["class_median_pct"] = pct_str(pct_to_median(kp_value, class_pool))
-        totals = offer_totals(evaluation)
+        totals = offer_totals(evaluation, _section_results(scene, participant.estimate_id))
         view["totals"] = _totals_view(totals, rate, estimate_net_total(sums))
     elif participant.state == "unknown_vat_base":
         view["per_sqm_reason"] = "unknown_vat_base"
@@ -673,15 +697,19 @@ def _cell_of(
         return cell
     rate = show_rate(participant, single_rate)
     area = scene.head.area
+    sections = _section_results(scene, participant.estimate_id)
     if is_total:
         value = kp_value
-        mismatch_lines = offer_totals(evaluation).unit_mismatch_lines
+        mismatch_lines = offer_totals(evaluation, sections).unit_mismatch_lines
     else:
         value = per_sqm(article_net(scene.roots_by_estimate.get(participant.estimate_id, {}).get(root)), area)
+        # строки сравнённых разделов не считаются, как и в «Итого»
+        taken = {pid for section in sections if section.compared for pid in section.figures.line_ids}
         mismatch_lines = sum(
             1
             for row in scene.kp_lines[participant.estimate_id]
             if row.article_root_id == root
+            and row.line.position_item_id not in taken
             and evaluation.lines[row.line.position_item_id].state is LineState.unit_mismatch
         )
     cell["unit_mismatch_lines"] = mismatch_lines
@@ -1791,7 +1819,11 @@ def build_offer_view(
         article_lines = None
         if participant.state == "ok":
             article_lines = _totals_view(
-                lines_totals(evaluation, [row.line.position_item_id for row in rows if row.article_root_id == root]),
+                lines_totals(
+                    evaluation,
+                    [row.line.position_item_id for row in rows if row.article_root_id == root],
+                    _section_results(scene, participant.estimate_id),
+                ),
                 rate,
             )
         articles.append(
