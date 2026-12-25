@@ -166,6 +166,8 @@ logger = logging.getLogger(__name__)
 TOTAL_ROW_TITLE = "Итого на м² объекта"
 #: Подпись «Нераспределённого» — та же, что у свода по этапам.
 UNALLOCATED_TITLE = "Нераспределённое"
+#: `area` — цена на м² здания и класс объекта, `volume` — оценка по объёмам без класса.
+PriceBasis = Literal["area", "volume"]
 
 
 @dataclass(frozen=True)
@@ -184,6 +186,14 @@ class _Head:
     #: Вид работ тендера и его название; `None` — вид не указан (своя группа договоров истории).
     work_type_id: int | None
     work_type_title: str | None
+    #: Признак вида работ тендера; вид не указан — `area`.
+    price_basis: PriceBasis
+
+    @property
+    def calc_class_id(self) -> int | None:
+        """Класс для подбора аналогов: `None` при `volume` — класс не учитывается. `rate_class_id`
+        остаётся только для показа."""
+        return None if self.price_basis == "volume" else self.rate_class_id
 
 
 @dataclass(frozen=True)
@@ -276,6 +286,7 @@ def _load_head(db: Session, tender_id: int, round_id: int) -> _Head:
             RateClass.title,
             Tender.work_type_id,
             WorkType.title,
+            WorkType.price_basis,
         )
         .select_from(Tender)
         .join(ObjectModel, ObjectModel.id == Tender.object_id)
@@ -306,6 +317,7 @@ def _load_head(db: Session, tender_id: int, round_id: int) -> _Head:
         held_on=rnd[3],
         work_type_id=tender[7],
         work_type_title=tender[8],
+        price_basis=tender[9] or "area",
     )
 
 
@@ -528,7 +540,11 @@ def _build_scene(
     roots_by_estimate = net_by_root(
         category_rows(db, kp_ids + [contract.estimate_id for contract in contracts]), root_of
     )
-    class_contracts = {c.contract_id for c in contracts if c.rate_class_id == head.rate_class_id}
+    # без класса медиан и вилок класса нет
+    calc_class_id = head.calc_class_id
+    class_contracts = (
+        set() if calc_class_id is None else {c.contract_id for c in contracts if c.rate_class_id == calc_class_id}
+    )
     history = _history_sums(contracts, roots_by_estimate, factors)
     # разделы считаются по КП всех участников этапа и в разборе одного: предусмотрена ли работа,
     # решает и чужая цена
@@ -540,7 +556,7 @@ def _build_scene(
             round_estimates=[raw[3] for raw in _load_participants(db, head.round_id) if raw[3] is not None],
             history=index,
             factors=factors,
-            tender_class_id=head.rate_class_id,
+            tender_class_id=head.calc_class_id,
             target_month=target_month,
         )
     return _Scene(
@@ -637,13 +653,14 @@ def _evaluate(
         families=scene.families,
         kp_vat_base=participant.base,
         tender_area=scene.head.area,
-        tender_class_id=scene.head.rate_class_id,
+        tender_class_id=scene.head.calc_class_id,
         tender_contractor_id=participant.contractor_id,
         target_month=scene.target_month,
         factors=scene.plan.factor_by_estimate if scene.plan is not None else None,
         choice=choice,
         saved=scene.decisions[participant.estimate_id].saved,
         not_analog={key: frozenset(marks) for key, marks in scene.not_analog.items()},
+        compare_systems=scene.head.price_basis == "area",
     )
 
 
@@ -813,6 +830,7 @@ def _tender_view(head: _Head) -> dict:
         "title": head.tender_title,
         "object": {"id": head.object_id, "title": head.object_title, "area_total_sp": head.area},
         "rate_class": {"id": head.rate_class_id, "title": head.rate_class_title},
+        "price_basis": head.price_basis,
     }
 
 
@@ -1407,7 +1425,7 @@ def _comment_inputs(
         kp_source_line(row, unit_text),
         result,
         history=scene.index,
-        tender_class_id=scene.head.rate_class_id,
+        tender_class_id=scene.head.calc_class_id,
         tender_contractor_id=participant.contractor_id,
         tender_area=scene.head.area,
         kp_vat_base=participant.base,
@@ -2040,7 +2058,7 @@ def _zone_groups_of(
     return zone_groups(
         _kp_work(scene, row, result.kp_unit_net),
         scene.work_history,
-        tender_class_id=scene.head.rate_class_id,
+        tender_class_id=scene.head.calc_class_id,
         tender_contractor_id=participant.contractor_id,
         target_month=scene.target_month,
     )
@@ -2116,7 +2134,8 @@ def _vat_dropped_view(scene: _Scene, row: KpLineRow, result: LineResult) -> list
             scene.index.contract(contract_id)
             for contract_id in scene.index.vat_dropped(rung.level, line.key.at(rung.level), is_system=line.is_system)
         ]
-        dropped = [c for c in dropped if rung.scope == "all" or c.rate_class_id == scene.head.rate_class_id]
+        class_id = scene.head.calc_class_id if rung.scope == "cls" else None
+        dropped = [c for c in dropped if class_id is None or c.rate_class_id == class_id]
         if dropped:
             return [
                 {"contract_id": c.contract_id, "object_title": c.object_title, "number": c.number, "year": c.year}
@@ -2258,7 +2277,7 @@ def _excluded_trace_of(
     if result.ladder is None or result.kp_unit_net is None:
         return ()
     return excluded_trace(
-        _kp_work(scene, row, result.kp_unit_net), scene.work_history, tender_class_id=scene.head.rate_class_id
+        _kp_work(scene, row, result.kp_unit_net), scene.work_history, tender_class_id=scene.head.calc_class_id
     )
 
 
@@ -2328,7 +2347,7 @@ def _parts_reference_view(
     groups = parts_reference(
         _kp_work(scene, row, result.kp_unit_net),
         scene.work_history,
-        tender_class_id=scene.head.rate_class_id,
+        tender_class_id=scene.head.calc_class_id,
         composites=load_composites(db, row.line),
         tender_contractor_id=participant.contractor_id,
         target_month=scene.target_month,
@@ -2431,7 +2450,7 @@ def _reference_blocks_from(
         states,
         link_units(states),
         values,
-        tender_class_id=scene.head.rate_class_id,
+        tender_class_id=scene.head.calc_class_id,
         target_month=scene.target_month,
     )
     return _ReferenceBlocks(zones=zones, links=links, states=states)
@@ -3115,7 +3134,7 @@ def build_file_inputs(
     context = FileContext(
         kp_vat_base=participant.base,
         history=scene.index,
-        tender_class_id=head.rate_class_id,
+        tender_class_id=head.calc_class_id,
         tender_area=head.area,
         tender_contractor_id=participant.contractor_id,
         inflation=_inflation_label(plan),

@@ -112,7 +112,7 @@ def zone_groups(
     kp: KpWork,
     history: WorkHistory,
     *,
-    tender_class_id: int,
+    tender_class_id: int | None,
     tender_contractor_id: int,
     target_month: YearMonth | None,
 ) -> tuple[ZoneGroup, ...]:
@@ -348,7 +348,7 @@ def link_groups(
     units: Mapping[int, str],
     values: Mapping[tuple[int, int], ParamText],
     *,
-    tender_class_id: int,
+    tender_class_id: int | None,
     target_month: YearMonth | None,
 ) -> tuple[LinkGroup, ...]:
     """Блок Г: по группе на действующую связь семьи строки КП. Строки — кандидаты связанной семьи
@@ -367,7 +367,11 @@ def link_groups(
             for c in history.pool(other).candidates
             if c.line.zone == kp.zone and c.line.position_item_id not in kp.excluded
         ]
-        in_class = [c for c in candidates if c.contract.rate_class_id == tender_class_id]
+        in_class = (
+            candidates
+            if tender_class_id is None
+            else [c for c in candidates if c.contract.rate_class_id == tender_class_id]
+        )
         picked = in_class or candidates
         if not picked:
             continue

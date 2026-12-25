@@ -120,6 +120,18 @@ def _work_type(db, title: str) -> WorkType:
     return found
 
 
+def _work_type_id(db, title: str) -> int:
+    """Вид работ без ORM: на схемах прошлых ревизий в `work_types` есть не все колонки модели."""
+    found = db.execute(
+        sa.text("SELECT id FROM work_types WHERE title = :t"), {"t": title}
+    ).scalar_one_or_none()
+    if found is None:
+        found = db.execute(
+            sa.text("INSERT INTO work_types (title) VALUES (:t) RETURNING id"), {"t": title}
+        ).scalar_one()
+    return found
+
+
 def _seed_family(db, title: str, unit_code: str, *, status="active") -> WorkFamily:
     return _family(
         db, title=title, unit_id=_unit_id(db, unit_code), status=status, definition="Определение"
@@ -128,7 +140,7 @@ def _seed_family(db, title: str, unit_code: str, *, status="active") -> WorkFami
 
 def _seed_world(db, *, skip: str | None = None) -> dict[str, WorkFamily]:
     """Вид работ «Нулевой цикл» и все семьи таблицы спеки (кроме `skip`)."""
-    _work_type(db, "Нулевой цикл")
+    _work_type_id(db, "Нулевой цикл")
     families = {}
     for *_, check, excluded in SEED_TABLE:
         for title, unit_code in (check, *excluded):
@@ -273,7 +285,7 @@ def test_populated_database_goes_up_down_up_and_matches_the_models():
                 seed_section_kinds(db)
                 request = _request(db)
                 db.add(SectionVolumeAttempt(request_id=request.id, reserve_usd=Decimal("0.5")))
-                kind_id = load_kinds(db, _work_type(db, "Нулевой цикл").id)[0].id
+                kind_id = load_kinds(db, _work_type_id(db, "Нулевой цикл"))[0].id
                 _confirmation(db, f, estimate_id=estimate_id, kind_id=kind_id)
                 db.commit()
 

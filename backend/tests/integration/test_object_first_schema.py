@@ -60,7 +60,7 @@ class TestSchema:
 
         timestamp = ("timestamp with time zone", "NO")
         assert columns("work_types") == {
-            "id": ("bigint", "NO"), "title": ("text", "NO"),
+            "id": ("bigint", "NO"), "title": ("text", "NO"), "price_basis": ("text", "NO"),
             "created_at": timestamp, "updated_at": timestamp,
         }
         assert columns("object_images") == {

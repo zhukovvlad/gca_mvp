@@ -52,7 +52,7 @@ class SectionFigures:
 
 @dataclass(frozen=True)
 class SectionHistory:
-    scope: Literal["class", "other_class"]
+    scope: Literal["class", "other_class", "any"]
     rates: tuple[ContractRate, ...]
     #: Разных объектов среди договоров охвата.
     objects: int
@@ -82,11 +82,12 @@ def section_history(
     contracts: Mapping[int, SectionFigures],
     history: HistoryIndex,
     *,
-    tender_class_id: int,
+    tender_class_id: int | None,
     target_month: YearMonth | None,
 ) -> SectionHistory | None:
     """Охват раздела: договоры класса тендера, если у них набирается `min_objects` разных
-    объектов, иначе договоры всех классов; не набирают и они — истории нет.
+    объектов, иначе договоры всех классов; не набирают и они — истории нет. `tender_class_id=None`
+    — класс не учитывается: охват — все пригодные договоры.
 
     `contracts` — раздел вида по каждому договору.
     """
@@ -101,10 +102,14 @@ def section_history(
     def objects_of(ids: list[int]) -> int:
         return len({history.contract(contract_id).object_id for contract_id in ids})
 
-    ids = [c for c in fit if history.contract(c).rate_class_id == tender_class_id]
-    scope: Literal["class", "other_class"] = "class"
-    if objects_of(ids) < kind.min_objects:
-        ids, scope = list(fit), "other_class"
+    scope: Literal["class", "other_class", "any"]
+    if tender_class_id is None:
+        ids, scope = list(fit), "any"
+    else:
+        ids = [c for c in fit if history.contract(c).rate_class_id == tender_class_id]
+        scope = "class"
+        if objects_of(ids) < kind.min_objects:
+            ids, scope = list(fit), "other_class"
     if objects_of(ids) < kind.min_objects:
         return None
     # Номинал без ИПЦ раздел не хранит: `nominal` равен ставке.

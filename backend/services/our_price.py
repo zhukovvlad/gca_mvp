@@ -73,6 +73,8 @@ class LineState(str, Enum):
     in_progress = "in_progress"
     unknown_vat_base = "unknown_vat_base"
     no_price = "no_price"
+    #: Система при оценке по объёмам: построчно на м² здания не сравнивается.
+    not_by_area = "not_by_area"
     no_area = "no_area"
     no_variant = "no_variant"
     lump_sum = "lump_sum"
@@ -707,7 +709,7 @@ def _compare(
     rung_rates: Sequence[ContractRate],
     *,
     quantity: Decimal,
-    tender_class_id: int,
+    tender_class_id: int | None,
     target_month: YearMonth | None,
 ) -> _Comparison:
     """Цена системы против ставок ступени; `quantity` — площадь объекта.
@@ -789,7 +791,7 @@ def work_ladder_of(
     *,
     kp_vat_base: Decimal | None,
     work_history: WorkHistory,
-    tender_class_id: int,
+    tender_class_id: int | None,
     tender_contractor_id: int,
     target_month: YearMonth | None,
     not_analog: Mapping[FormKey, frozenset[int]],
@@ -825,7 +827,7 @@ def _evaluate_work(
     kp_unit_net: Decimal,
     kp_total_net: Decimal | None,
     work_history: WorkHistory,
-    tender_class_id: int,
+    tender_class_id: int | None,
     tender_contractor_id: int,
     target_month: YearMonth | None,
     not_analog: Mapping[FormKey, frozenset[int]],
@@ -908,7 +910,7 @@ class _SystemEntry:
 
 
 def _system_rates(
-    history: HistoryIndex, rung: Rung, key_value: Hashable, *, tender_class_id: int
+    history: HistoryIndex, rung: Rung, key_value: Hashable, *, tender_class_id: int | None
 ) -> list[ContractRate]:
     return history.rates(
         rung.level,
@@ -951,7 +953,7 @@ def _evaluate_family(
     history: HistoryIndex,
     *,
     tender_area: Decimal,
-    tender_class_id: int,
+    tender_class_id: int | None,
     target_month: YearMonth | None,
     choice: RungChoice | None,
     saved: SavedRungs | None,
@@ -1084,13 +1086,14 @@ def evaluate_offer(
     families: Mapping[int, FamilyLadderInfo],
     kp_vat_base: Decimal | None,
     tender_area: Decimal | None,
-    tender_class_id: int,
+    tender_class_id: int | None,
     tender_contractor_id: int,
     target_month: YearMonth | None,
     factors: Mapping[int, Decimal] | None,
     not_analog: Mapping[FormKey, frozenset[int]],
     choice: RungChoice | None = None,
     saved: SavedRungs | None = None,
+    compare_systems: bool = True,
 ) -> OfferEvaluation:
     """Состояние и сравнение каждой строки КП; порядок проверок — спека лестницы аналогов §2.10.
 
@@ -1099,6 +1102,8 @@ def evaluate_offer(
     — множитель ИПЦ по смете аналога; `None` — без приведения. `choice` — ступень системы из
     предпросмотра, она побеждает сохранённую `saved` на своей семье; у работы ступеней нет. `not_analog` —
     тендерные отметки: ключ формы -> строки договоров, которые строка с этим ключом не берёт.
+    `tender_class_id=None` — класс не учитывается. `compare_systems=False` — системы построчно не
+    сравниваются (`not_by_area`).
     `work_history` — строки истории либо уже разложенная по семьям `WorkHistory` сцены (тогда она
     обязана быть собрана из тех же `families`, договоров `history` и `factors`).
     """
@@ -1126,6 +1131,8 @@ def evaluate_offer(
         elif line.is_system:
             if not is_price(line.total):
                 state = LineState.no_price
+            elif not compare_systems:
+                state = LineState.not_by_area
             elif not is_price(tender_area):
                 state = LineState.no_area
             elif line.key is None:

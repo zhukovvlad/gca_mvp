@@ -158,7 +158,7 @@ def build_section_scene(
     round_estimates: Sequence[int],
     history: HistoryIndex,
     factors: Mapping[int, Decimal] | None,
-    tender_class_id: int,
+    tender_class_id: int | None,
     target_month: YearMonth | None,
 ) -> SectionScene | None:
     """Разделы КП этапа (сравнённые с договорами) и разделы договоров `history`; `None` — у

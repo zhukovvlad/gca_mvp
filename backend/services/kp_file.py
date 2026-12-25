@@ -139,7 +139,7 @@ class FileContext:
     #: База НДС КП; КП с неизвестной базой отсекается раньше.
     kp_vat_base: Decimal
     history: HistoryIndex
-    tender_class_id: int
+    tender_class_id: int | None
     tender_area: Decimal | None
     #: Подрядчик участника.
     tender_contractor_id: int
@@ -179,7 +179,7 @@ def line_comment_inputs(
     result: LineResult,
     *,
     history: HistoryIndex,
-    tender_class_id: int,
+    tender_class_id: int | None,
     tender_contractor_id: int,
     tender_area: Decimal | None,
     kp_vat_base: Decimal,
