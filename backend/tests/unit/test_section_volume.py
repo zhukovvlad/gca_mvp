@@ -683,3 +683,69 @@ def test_unclear_part_of_work_drops_confirmation():
 )
 def test_thickness_source_is_a_chapter_or_a_row(source, expected):
     assert thickness_source(source) == expected
+
+
+# --- строки объёмов ---
+
+@pytest.mark.parametrize(("mode", "expected_ids", "volume"), [("sum", (1, 2, 3), "22"),
+                                                             ("max", (2,), "8")])
+def test_check_basis_is_the_rows_of_the_check_volume(mode, expected_ids, volume):
+    # при равенстве в `max` — первая из равных по порядку сметы (строка 2, а не 3)
+    spec = replace(PUMPING, check_mode=mode)
+    rows = [row(1, qty="6", unit="MON", family=PUMP), row(2, qty="8", unit="MON", family=PUMP),
+            row(3, qty="8", unit="MON", family=PUMP), row(4, qty="9", unit="MON", family=OTHER),
+            row(5, qty=None, unit="MON", family=PUMP)]
+    case = Case(rows, {10: spec.title}, {spec.title: [(1, None, None)]}, kinds=[spec])
+    result = case.volume(spec)
+    assert (result.check_basis, result.check_volume) == (expected_ids, D(volume))
+    assert result.model_basis == (1,)
+
+
+def test_wall_check_basis_picks_the_largest_volume_after_the_thickness():
+    spec = replace(WALL, check_mode="max")
+    # кубы 300 и 250, квадраты 500 и 625
+    rows = [row(1, qty="300", thickness="600"), row(2, qty="250", thickness="400")]
+    result = Case(rows, {10: spec.title}, {spec.title: []}, kinds=[spec]).volume(spec)
+    assert (result.state, result.check_basis, result.check_volume) == ("none", (2,), D("625"))
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [[row(1, family=OTHER)], [row(1), row(2, thickness=None)], [row(1), row(2, unit="M2")]],
+    ids=["no-check-rows", "no-thickness", "foreign-unit"],
+)
+def test_without_check_volume_the_check_basis_is_empty(rows):
+    result = wall_case(rows).volume()
+    assert (result.check_volume, result.check_basis) == (None, ())
+
+
+@pytest.mark.parametrize("volume", ["1622.04", "3244.08", "1000"], ids=["model", "check", "manual"])
+def test_admin_confirmation_keeps_both_bases(volume):
+    case = pile_case()
+    confirmation = Confirmation("volume", D(volume), None, case.mark(PILES)[0])
+    result = case.volume(PILES, confirmation=confirmation)
+    assert result.state == "confirmed_by_admin"
+    assert (result.model_basis, result.check_basis) == ((1,), (1, 2))
+
+
+def test_fingerprints_stay_byte_for_byte():
+    """Сохранённые подтверждения держатся на этих значениях: менять их нельзя."""
+    wall = wall_case(
+        [row(1, title="Бетон 600 мм"), row(2, title="Бетон 400 мм", thickness="400")],
+        [(1, 600, "1"), (2, 400, "2")],
+    )
+    piles = pile_case()
+    unpriced = piles.price(PILES).unpriced
+
+    def mark(case, spec, unpriced=None):
+        request = replace(case.request, request_hash="0" * 64)
+        volume = volume_state(spec, case.ownership, case.answer, request, {},
+                              request_status="done", confirmation=None)
+        return fingerprint(spec, case.ownership, request, case.answer, volume,
+                           unpriced=unpriced)[0]
+
+    assert mark(wall, WALL) == "7f065b224d502fb276635da07688a9827aa3941202504cc8172f4f55be70ca1d"
+    assert mark(piles, PILES) == "4229c026bbb391695f6d96d4abe71847458a1a4a6c2022ad5251f6ee7cb0c1c2"
+    assert mark(piles, PILES, unpriced) == (
+        "4a94eeaa59d3d0ecc189e8022e698010c0cd88506c8f484cbf10266996be841e"
+    )

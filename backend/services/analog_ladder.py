@@ -561,7 +561,7 @@ def evaluate_work_ladder(
     families: Mapping[int, FamilyLadderInfo],
     contracts: Mapping[int, HistoryContract],
     *,
-    tender_class_id: int,
+    tender_class_id: int | None,
     tender_contractor_id: int,
     target_month: YearMonth | None,
     factors: Mapping[int, Decimal] | None,
@@ -587,7 +587,7 @@ def ladder_for(
     kp: KpWork,
     history: WorkHistory,
     *,
-    tender_class_id: int,
+    tender_class_id: int | None,
     tender_contractor_id: int,
     target_month: YearMonth | None,
 ) -> WorkLadder:
@@ -734,7 +734,7 @@ class _Search:
     """
 
     def __init__(
-        self, kp: KpWork, history: WorkHistory, pool: _FamilyPool, excluded: frozenset[int], tender_class_id: int
+        self, kp: KpWork, history: WorkHistory, pool: _FamilyPool, excluded: frozenset[int], tender_class_id: int | None
     ) -> None:
         self.kp = kp
         self.pool = pool
@@ -763,7 +763,7 @@ class _Search:
 
     # Ступень берёт строки области: ступени 1 и 3 — с вариантом строки КП, ступени 2 и 4 — с её значениями
     # неотпускаемых параметров на действующей версии схемы, и только если у строки КП доступна лестница
-    # отпускаемых. Класс: 1 и 2 — класс тендера.
+    # отпускаемых. Класс: 1 и 2 — класс тендера; без класса (`None`) они берут все договоры, а 3 и 4 пусты.
     def rung_slice(self, scope: ZoneScope, rung_no: RungNo, zoned: Mapping, anywhere: Mapping) -> tuple:
         kp = self.kp
         if rung_no in (1, 3):
@@ -787,6 +787,8 @@ class _Search:
         return self.rung_slice(scope, rung_no, *_known_maps(rung_no, self.pool))
 
     def class_fits(self, rung_no: RungNo, contract: HistoryContract) -> bool:
+        if self.tender_class_id is None:
+            return rung_no in (1, 2)
         return (contract.rate_class_id == self.tender_class_id) == (rung_no in (1, 2))
 
     def dropped_on(
@@ -830,7 +832,7 @@ class _Search:
         return None
 
 
-def excluded_trace(kp: KpWork, history: WorkHistory, *, tender_class_id: int) -> ExcludedTrace:
+def excluded_trace(kp: KpWork, history: WorkHistory, *, tender_class_id: int | None) -> ExcludedTrace:
     """След исключённого (спека «Не аналог» §3 п. 5): отмеченные кандидаты (с «ошибкой в цене» или из
     `kp.excluded`) в парах «область, ступень» от `S0` до `S1` включительно, каждый — с первой парой, где он
     стоял бы. `S0` — первая пара подбора по пулу без отметок и без `kp.excluded`, `S1` — первая пара по
@@ -970,7 +972,11 @@ def parts_reference(
         for value_id, text in composite.parts:
             in_parameter = [c for c in matching if c.line.main_values.get(parameter_id) == value_id]
             matched, zone_scope = _part_scope(in_parameter, kp.zone, strict=strict)
-            in_class = [c for c in matched if c.contract.rate_class_id == tender_class_id]
+            in_class = (
+                matched
+                if tender_class_id is None
+                else [c for c in matched if c.contract.rate_class_id == tender_class_id]
+            )
             picked = in_class or matched
             ratios = _outlier_ratios(picked)
             remainder = [c for c in picked if ratios[c.line.position_item_id] is None]

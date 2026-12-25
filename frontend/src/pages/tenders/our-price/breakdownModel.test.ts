@@ -16,6 +16,8 @@ import {
   type BreakdownGroup,
   type ReasonKey,
 } from "./breakdownModel";
+import { sectionTotalsFixture } from "@/test/fixtures";
+import { LINE_STATE_LABEL } from "./ourPriceCopy";
 
 const pair = (net: string, shown: string | null = net): MoneyPair => ({ net, shown });
 
@@ -490,5 +492,27 @@ describe("строки сравнённых разделов в разборе",
     const parts = stripParts(found, breakdownGroups(found));
     expect(parts.reduce((sum, part) => sum + Number(part.amount.net), 0)).toBe(1000);
     expect(parts.find((part) => part.key === "compared")?.amount.net).toBe("700.00");
+  });
+});
+
+describe("not_by_area", () => {
+  it("в группе «нет аналога» со своим текстом; группы вместе дают «Не с чем сравнить»", () => {
+    const totals = sectionTotalsFixture({
+      not_comparable: {
+        total: pair("170"),
+        by_state: {
+          not_by_area: { lines: 2, amount: pair("20") },
+          no_history: { lines: 1, amount: pair("100"), by_reason: { no_family: { lines: 1, amount: pair("100") } } },
+          no_price: { lines: 1, amount: pair("50") },
+        },
+      },
+    });
+    const groups = breakdownGroups(totals);
+    const none = group(groups, "no_analog");
+    expect(none.reasons.map((r) => r.key)).toEqual(["no_history:no_family", "not_by_area"]);
+    expect(none.amount.net).toBe("120");
+    expect(group(groups, "contractor").amount.net).toBe("50");
+    expect(groups.map((g) => g.amount.net).reduce((a, b) => String(Number(a) + Number(b)))).toBe("170");
+    expect(LINE_STATE_LABEL.not_by_area).toBe("комплект: в нулевом цикле цена на м² здания не сравнивается");
   });
 });

@@ -12,6 +12,7 @@ import { OfferComposition } from "./OfferComposition";
 import type { OfferFilter } from "./offerFilter";
 import { FILTER_LABEL } from "./ourPriceCopy";
 import type { VatView } from "./money";
+import { ourPriceVolumeOfferFixture } from "@/test/fixtures";
 
 const pair = (net: string, shown: string | null = net): MoneyPair => ({ net, shown });
 
@@ -217,5 +218,66 @@ describe("разделы, сравнённые целиком, в «Из чег�
     renderComposition(offerWith({ comparable_lines: 4, compared_sections: 0 }));
     expect(text()).toContain("4 стр. ");
     expect(text()).not.toContain("целиком");
+  });
+});
+
+describe("оценка по объёмам", () => {
+  const volumeOffer = (negative: MoneyPair): OurPriceOffer => {
+    const offer = ourPriceVolumeOfferFixture({ negative });
+    const [participant] = offer.participants;
+    return {
+      ...offer,
+      participants: [
+        {
+          ...participant,
+          totals: {
+            ...(participant.totals as OurPriceTotals),
+            kp_total: pair("150000000", "183000000"),
+            comparable_amount: pair("80000000", "97600000"),
+            unit_mismatch_amount: pair("0", "0"),
+            not_comparable: {
+              total: pair("100000000", "122000000"),
+              by_state: {
+                no_history: {
+                  lines: 2,
+                  amount: pair("100000000", "122000000"),
+                  by_reason: { no_family: { lines: 2, amount: pair("100000000", "122000000") } },
+                },
+              },
+            },
+            outside_lines: pair("0", "0"),
+          },
+        },
+      ],
+    };
+  };
+  const block = () => screen.getByTestId("composition");
+  const text = () => (block().textContent ?? "").replace(/\s/g, " ");
+
+  it("с корректировками: ни полосы, ни процентов, суммы прежние и строка корректировок", () => {
+    renderComposition(volumeOffer(pair("-30000000", "-36600000")));
+    expect(screen.queryByTestId("breakdown-strip")).not.toBeInTheDocument();
+    expect(text()).not.toContain("% суммы КП");
+    expect(text()).toContain("Сумма КП 150,00 млн ₽");
+    expect(text()).toContain("80,00 млн ₽");
+    expect(screen.getByTestId("part-corrections").textContent?.replace(/\s/g, " ")).toContain(
+      "В том числе корректировки со знаком минус−30,00 млн ₽"
+    );
+  });
+
+  it("без отрицательных сумм блок прежний; подпись — против самых низких и свежих расценок", () => {
+    renderComposition(volumeOffer(pair("0", "0")));
+    expect(screen.getByTestId("strip-bar")).toBeInTheDocument();
+    expect(text()).toContain("% суммы КП");
+    expect(screen.queryByTestId("part-corrections")).not.toBeInTheDocument();
+    expect(text()).toContain("Из них против самых низких и самых свежих расценок:");
+  });
+
+  it("при area отрицательного вывода нет и подпись прежняя", () => {
+    const offer = volumeOffer(pair("-30000000", "-36600000"));
+    renderComposition({ ...offer, tender: { ...offer.tender, price_basis: "area" } });
+    expect(screen.getByTestId("strip-bar")).toBeInTheDocument();
+    expect(screen.queryByTestId("part-corrections")).not.toBeInTheDocument();
+    expect(text()).toContain("Из них против наших расценок:");
   });
 });

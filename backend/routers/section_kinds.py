@@ -8,15 +8,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any, Literal, TypeVar
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from auth import require_admin
 from config import settings
 from crud.common import DomainError
+from crud.comparison import validate_single_rate
 from crud.section_scene import kind_estimates_view
 from database import get_db
 from models import User
@@ -124,15 +126,22 @@ def release_request(
 
 
 @router.get("/{kind_id}/estimates")
-def kind_estimates(kind_id: int, tender_id: int, round_id: int, db: Session = Depends(get_db)):
-    return decimal_json(
-        _run(
-            db,
-            lambda: kind_estimates_view(
-                db, kind_id=kind_id, tender_id=tender_id, round_id=round_id
-            ),
+def kind_estimates(
+    kind_id: int,
+    tender_id: int,
+    round_id: int,
+    single_rate: Decimal | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    """`single_rate` — единая ставка показа с теми же границами, что у разбора участника."""
+
+    def view() -> dict:
+        validate_single_rate(single_rate)
+        return kind_estimates_view(
+            db, kind_id=kind_id, tender_id=tender_id, round_id=round_id, single_rate=single_rate
         )
-    )
+
+    return decimal_json(_run(db, view))
 
 
 @router.post("/{kind_id}/preview")

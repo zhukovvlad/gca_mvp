@@ -100,7 +100,7 @@ def pick_source(
     result: LineResult,
     history: HistoryIndex,
     *,
-    tender_class_id: int,
+    tender_class_id: int | None,
     tender_contractor_id: int,
 ) -> SourceContract | None:
     """Договор, давший нашу расценку системы (спека 4б §2.7, «Подстановки»). У работы источник —
@@ -110,7 +110,8 @@ def pick_source(
         if rate.net != result.ours:
             continue
         contract = history.contract(rate.contract_id)
-        if not result.ours_from_all_classes and contract.rate_class_id != tender_class_id:
+        by_class = tender_class_id is not None and not result.ours_from_all_classes
+        if by_class and contract.rate_class_id != tender_class_id:
             continue
         candidates.append(SourceContract(contract, rate))
     if not candidates:

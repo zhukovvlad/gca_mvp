@@ -6,11 +6,26 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { compareDecimalStrings } from "@/lib/decimal";
 import { cn } from "@/lib/utils";
-import type { Decimal, SectionKindView, SectionRowView } from "@/types/domain";
+import type {
+  Decimal,
+  MoneyPair,
+  SectionConfirmSubject,
+  SectionKindView,
+  SectionRowView,
+  VolumeVerdict,
+} from "@/types/domain";
 
 import { absDecimal, formatBelow, formatMoney, formatQuantity, formatSigned, pick, type VatView } from "./money";
 import {
+  SECTION_ADMIN_CONFIRMS,
   SECTION_BY_LINES,
+  SECTION_CHANGE,
+  SECTION_CHANGE_PRICE_LABEL,
+  SECTION_CHANGE_VOLUME_LABEL,
+  SECTION_CHECK_VOLUME,
+  SECTION_CONFIRMED_NO_HISTORY,
+  SECTION_IN_TOTALS_LINES,
+  SECTION_SHOW_PRICE,
   SECTION_NOT_FILLED,
   SECTION_ONE_CONTRACT_CAPTION,
   SECTION_ONE_OBJECT_CAPTION,
@@ -31,9 +46,13 @@ import {
   sectionVolumeUnit,
   sectionVolumeWarning,
   unitCodeLabel,
+  VOLUME_PER_SQM_REFERENCE,
+  VOLUME_SAME_VOLUMES,
+  volumeInKp,
 } from "./ourPriceCopy";
 import { formatShortSum, sectionPrice } from "./sectionModel";
 import { formatCompact, pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
+import { volumeDeviation } from "./volumeVerdictModel";
 
 const DASH = "—";
 const COLUMNS = 8;
@@ -114,6 +133,50 @@ export function DiffCell({
   );
 }
 
+/** «По нашим ценам» и «К медиане договоров» при оценке по объёмам: суммы сравнимых работ и отклонение. */
+export function VolumeCells({
+  rowKey,
+  verdict,
+  vat,
+}: {
+  rowKey: string;
+  verdict: VolumeVerdict | null;
+  vat: VatView;
+}) {
+  const ours = pick(verdict?.ours ?? null, vat);
+  const amount = pick(verdict?.amount ?? null, vat);
+  const deviation = verdict === null ? null : volumeDeviation(verdict);
+  const sign = deviation?.sign ?? 0;
+  return (
+    <>
+      <TableCell data-testid={`art-fork-${rowKey}`} className={cn(SECTION_NUMBER_CELL, "text-fg-secondary")}>
+        {ours === null ? DASH : formatCompact(ours)}
+        {ours !== null && <span className={SECTION_UNIT}>{VOLUME_SAME_VOLUMES}</span>}
+        {ours !== null && amount !== null && <span className={SECTION_UNIT}>{volumeInKp(formatCompact(amount))}</span>}
+      </TableCell>
+      <TableCell
+        data-testid={`art-pct-${rowKey}`}
+        data-sign={sign}
+        className={cn(SECTION_NUMBER_CELL, sign === 0 ? "text-fg-secondary" : SIGN_TEXT_CLASS[sign])}
+      >
+        {deviation === null ? DASH : deviation.text}
+        {deviation?.compared != null && <span className={SECTION_UNIT}>{deviation.compared}</span>}
+      </TableCell>
+    </>
+  );
+}
+
+/** «КП за единицу» статьи при оценке по объёмам: ₽/м² здания справочно; неположительная сумма — прочерк. */
+export function VolumePerSqmCell({ rowKey, perSqm, vat }: { rowKey: string; perSqm: MoneyPair | null; vat: VatView }) {
+  const value = perSqm !== null && pctSign(perSqm.net) > 0 ? pick(perSqm, vat) : null;
+  return (
+    <TableCell data-testid={`art-persqm-${rowKey}`} className={SECTION_NUMBER_CELL}>
+      {value === null ? DASH : formatMoney(value, "")}
+      <span className={SECTION_UNIT}>{VOLUME_PER_SQM_REFERENCE}</span>
+    </TableCell>
+  );
+}
+
 /** Ячейки «← ниже · дороже →», «Дороже», «Ниже» и «Не с чем» из итогов по строкам узла. */
 function DifferenceCells({ row, vat, scale }: { row: SectionRowView; vat: VatView; scale: Decimal | null }) {
   const totals = row.lines_totals;
@@ -167,28 +230,89 @@ function volumeCaption(row: SectionKindView): string | null {
   return note === null ? volume : `${volume} — ${note}`;
 }
 
-/** Всё под названием раздела: объём, «проверьте объём», состав цены и почему не сравнён. */
-function KindNotes({ row }: { row: SectionKindView }) {
+/** Кнопка под предупреждением; не администратору на её месте — кто подтверждает. */
+function CheckAction({ label, onClick }: { label: string; onClick?: () => void }) {
+  return (
+    <span className="mt-[5px] mb-0.5 ml-5 block text-xs font-normal">
+      {onClick === undefined ? (
+        <span className="text-fg-tertiary">{SECTION_ADMIN_CONFIRMS}</span>
+      ) : (
+        <Button type="button" variant="outline" size="sm" className="text-xs" onClick={onClick}>
+          {label}
+        </Button>
+      )}
+    </span>
+  );
+}
+
+/** «Изменить» рядом с подтверждённым администратором. */
+function ChangeAction({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Button
+      type="button"
+      variant="link"
+      size="sm"
+      aria-label={label}
+      className="ml-1.5 h-auto p-0 align-baseline text-xs text-accent-text dark:text-accent"
+      onClick={onClick}
+    >
+      {SECTION_CHANGE}
+    </Button>
+  );
+}
+
+/** Всё под названием раздела: объём, «проверьте объём», состав цены, кнопки и почему не сравнён. */
+function KindNotes({ row, onConfirm }: { row: SectionKindView; onConfirm?: (subject: SectionConfirmSubject) => void }) {
   const unit = sectionVolumeUnit(row.unit_label);
   const quantity = (value: Decimal | null) => (value === null ? null : `${formatQuantity(value)} ${unit}`);
   const caption = volumeCaption(row);
   if (isNotFilled(row)) return <span className={cn(SUB_TEXT, "text-fg-tertiary")}>{SECTION_NOT_FILLED}</span>;
+  // Подтверждать можно, пока есть ответ модели и раздел участником оценён.
+  const askVolume =
+    row.volume_state === "check" && row.price_state !== "none" && !row.volume_reasons.includes("model_failed");
+  const askPrice = row.price_state === "check" && row.price_place === null && row.unpriced.length > 0;
+  const changeVolume =
+    onConfirm !== undefined && row.volume_state === "confirmed_by_admin" && row.price_state !== "none";
+  const changePrice = onConfirm !== undefined && row.price_place !== null;
+  const price = onConfirm === undefined ? undefined : () => onConfirm("price");
   return (
     <>
-      {caption !== null && <span className={cn(SUB_TEXT, "text-fg-secondary")}>{caption}</span>}
+      {caption !== null && (
+        <span className={cn(SUB_TEXT, "text-fg-secondary")}>
+          {caption}
+          {changeVolume && <ChangeAction label={SECTION_CHANGE_VOLUME_LABEL} onClick={() => onConfirm("volume")} />}
+        </span>
+      )}
       {row.volume_state === "check" && (
         <span className={cn(SUB_TEXT, "text-warning-text dark:text-warning")}>
           {sectionVolumeWarning(quantity(row.model_volume), quantity(row.check_volume), row.volume_reasons)}
         </span>
       )}
+      {askVolume && (
+        <CheckAction
+          label={SECTION_CHECK_VOLUME}
+          onClick={onConfirm === undefined ? undefined : () => onConfirm("volume")}
+        />
+      )}
       {row.price_state === "check" && (
         <span className={cn(SUB_TEXT, "text-warning-text dark:text-warning")}>
           {row.price_place === "elsewhere" ? SECTION_PRICE_ELSEWHERE : sectionPriceWarning(row.unpriced)}
+          {changePrice && <ChangeAction label={SECTION_CHANGE_PRICE_LABEL} onClick={price!} />}
         </span>
       )}
-      {row.price_state === "inside" && <span className={cn(SUB_TEXT, "text-fg-tertiary")}>{SECTION_PRICE_INSIDE}</span>}
+      {askPrice && <CheckAction label={SECTION_SHOW_PRICE} onClick={price} />}
+      {row.price_state === "inside" && (
+        <span className={cn(SUB_TEXT, "text-fg-tertiary")}>
+          {SECTION_PRICE_INSIDE}
+          {changePrice && <ChangeAction label={SECTION_CHANGE_PRICE_LABEL} onClick={price!} />}
+        </span>
+      )}
       {!row.compared && row.reason !== null && (
-        <span className={cn(SUB_TEXT, "text-fg-tertiary")}>{sectionNotComparedCaption(row.reason)}</span>
+        <span className={cn(SUB_TEXT, "text-fg-tertiary")}>
+          {row.reason === "no_history" && row.volume_state === "confirmed_by_admin"
+            ? `${SECTION_CONFIRMED_NO_HISTORY}, ${SECTION_IN_TOTALS_LINES}`
+            : sectionNotComparedCaption(row.reason)}
+        </span>
       )}
     </>
   );
@@ -234,7 +358,20 @@ function HistoryCell({ row, vat }: { row: SectionKindView; vat: VatView }) {
 }
 
 /** Колонки «КП за единицу», «Наши договоры» и «К медиане»: у остатка и статьи без вида — только сумма. */
-function PriceCells({ row, vat }: { row: SectionRowView; vat: VatView }) {
+function PriceCells({ row, vat, byVolume }: { row: SectionRowView; vat: VatView; byVolume: boolean }) {
+  // При оценке по объёмам у всего, что не сравнено целиком, — суммы вместо цены за единицу.
+  if (byVolume && (row.type !== "kind" || !row.compared)) {
+    const total = row.type === "kind" && isNotFilled(row) ? null : pick(row.net_total, vat);
+    return (
+      <>
+        <TableCell data-testid={`art-persqm-${row.key}`} className={SECTION_NUMBER_CELL}>
+          {DASH}
+          {total !== null && <span className={SECTION_UNIT}>{formatCompact(total)}</span>}
+        </TableCell>
+        <VolumeCells rowKey={row.key} verdict={row.volume_verdict ?? null} vat={vat} />
+      </>
+    );
+  }
   if (row.type !== "kind") {
     const total = pick(row.net_total, vat);
     return (
@@ -294,12 +431,16 @@ function PriceCells({ row, vat }: { row: SectionRowView; vat: VatView }) {
 export interface SectionKindRowProps {
   row: SectionRowView;
   vat: VatView;
+  /** Тендер с оценкой по объёмам работ. */
+  byVolume?: boolean;
   /** Наибольшая сумма «дороже»/«ниже» по корневым статьям — масштаб полос. */
   scale: Decimal | null;
   /** Включён ли поток запросов главного объёма. */
   workerOn: boolean;
   open: boolean;
   onToggle: () => void;
+  /** Окно проверки объёма или места цены; задаётся администратору. */
+  onConfirm?: (subject: SectionConfirmSubject) => void;
   /** «Что с запросом» у статьи с задержанным или неудавшимся запросом; задаётся администратору. */
   onOpenRequest?: (requestId: number) => void;
   /** Раскрытие: у раздела — его состав, у остатка и статьи — строки. */
@@ -310,7 +451,7 @@ export interface SectionKindRowProps {
  * Строка второго уровня под корневой статьёй: раздел своего вида, остаток статьи или статья без вида.
  * Деньги, проценты и состояния — только из ответа.
  */
-export function SectionKindRow({ row, vat, scale, workerOn, open, onToggle, onOpenRequest, children }: SectionKindRowProps) {
+export function SectionKindRow({ row, vat, byVolume = false, scale, workerOn, open, onToggle, onConfirm, onOpenRequest, children }: SectionKindRowProps) {
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <>
@@ -333,7 +474,7 @@ export function SectionKindRow({ row, vat, scale, workerOn, open, onToggle, onOp
             </span>
           </button>
           {row.type === "kind" ? (
-            <KindNotes row={row} />
+            <KindNotes row={row} onConfirm={onConfirm} />
           ) : (
             <span className={cn(SUB_TEXT, "text-fg-tertiary")}>
               {row.type === "article" && row.request_status !== null
@@ -357,7 +498,7 @@ export function SectionKindRow({ row, vat, scale, workerOn, open, onToggle, onOp
               </Button>
             )}
         </TableCell>
-        <PriceCells row={row} vat={vat} />
+        <PriceCells row={row} vat={vat} byVolume={byVolume} />
         <DifferenceCells row={row} vat={vat} scale={scale} />
       </TableRow>
       {open && (

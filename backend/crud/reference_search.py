@@ -233,7 +233,7 @@ def search_reference(
         row.line,
         kp_vat_base=participant.base,
         work_history=history,
-        tender_class_id=head.rate_class_id,
+        tender_class_id=head.calc_class_id,
         tender_contractor_id=participant.contractor_id,
         target_month=target_month,
         not_analog=not_analog,
@@ -259,7 +259,7 @@ def search_reference(
             zones = zone_groups(
                 kp,
                 history,
-                tender_class_id=head.rate_class_id,
+                tender_class_id=head.calc_class_id,
                 tender_contractor_id=participant.contractor_id,
                 target_month=target_month,
             )
@@ -271,7 +271,7 @@ def search_reference(
                 states,
                 link_unit_symbols,
                 values,
-                tender_class_id=head.rate_class_id,
+                tender_class_id=head.calc_class_id,
                 target_month=target_month,
             )
     marks = reference_marks(ladder, zones, links)

@@ -65,6 +65,7 @@ from crud.section_scene import (
 )
 from crud.stage_summary import pct_str
 from crud.suspicious_lines import analog_suspicions
+from crud.volume_verdict_view import volume_parts_view, volume_verdict_view
 from models import (
     Contractor,
     Estimate,
@@ -79,6 +80,7 @@ from models import (
 )
 from money.inflation import YearMonth, adjust_amount
 from money.price import is_price
+from money.vat import gross_to_net
 from services.analog_ladder import (
     ExcludedTrace,
     FamilyLadderInfo,
@@ -158,6 +160,7 @@ from services.reference_math import Conversion, factor_shown, price_in_kp_unit, 
 from services.section_compare import SectionResult
 from services.stage_cache import SceneKey, is_dirty, stage_scene_cache
 from services.value_scale import Scale
+from services.volume_verdict import volume_parts, volume_verdict
 from services.work_types_filter import WorkTypeKey, contracts_of_types
 
 logger = logging.getLogger(__name__)
@@ -166,6 +169,8 @@ logger = logging.getLogger(__name__)
 TOTAL_ROW_TITLE = "Итого на м² объекта"
 #: Подпись «Нераспределённого» — та же, что у свода по этапам.
 UNALLOCATED_TITLE = "Нераспределённое"
+#: `area` — цена на м² здания и класс объекта, `volume` — оценка по объёмам без класса.
+PriceBasis = Literal["area", "volume"]
 
 
 @dataclass(frozen=True)
@@ -184,6 +189,14 @@ class _Head:
     #: Вид работ тендера и его название; `None` — вид не указан (своя группа договоров истории).
     work_type_id: int | None
     work_type_title: str | None
+    #: Признак вида работ тендера; вид не указан — `area`.
+    price_basis: PriceBasis
+
+    @property
+    def calc_class_id(self) -> int | None:
+        """Класс для подбора аналогов: `None` при `volume` — класс не учитывается. `rate_class_id`
+        остаётся только для показа."""
+        return None if self.price_basis == "volume" else self.rate_class_id
 
 
 @dataclass(frozen=True)
@@ -262,6 +275,11 @@ class _Scene:
     #: Разделы участников всего этапа и договоров истории; `None` — у вида работ тендера нет
     #: видов разделов. Подтверждения и ответы модели кэш сцены сбрасывают.
     sections: SectionScene | None = None
+    #: Дополнительные работы смет КП: смета -> пары (статья или `None`, валовая сумма). Читаются только
+    #: при `volume`, при `area` пусто.
+    additional_works: Mapping[int, Sequence[tuple[int | None, Decimal]]] = field(default_factory=dict)
+    #: Корень каждой статьи классификатора.
+    root_of: Mapping[int, int] = field(default_factory=dict)
 
 
 def _load_head(db: Session, tender_id: int, round_id: int) -> _Head:
@@ -276,6 +294,7 @@ def _load_head(db: Session, tender_id: int, round_id: int) -> _Head:
             RateClass.title,
             Tender.work_type_id,
             WorkType.title,
+            WorkType.price_basis,
         )
         .select_from(Tender)
         .join(ObjectModel, ObjectModel.id == Tender.object_id)
@@ -306,6 +325,7 @@ def _load_head(db: Session, tender_id: int, round_id: int) -> _Head:
         held_on=rnd[3],
         work_type_id=tender[7],
         work_type_title=tender[8],
+        price_basis=tender[9] or "area",
     )
 
 
@@ -528,7 +548,11 @@ def _build_scene(
     roots_by_estimate = net_by_root(
         category_rows(db, kp_ids + [contract.estimate_id for contract in contracts]), root_of
     )
-    class_contracts = {c.contract_id for c in contracts if c.rate_class_id == head.rate_class_id}
+    # без класса медиан и вилок класса нет
+    calc_class_id = head.calc_class_id
+    class_contracts = (
+        set() if calc_class_id is None else {c.contract_id for c in contracts if c.rate_class_id == calc_class_id}
+    )
     history = _history_sums(contracts, roots_by_estimate, factors)
     # разделы считаются по КП всех участников этапа и в разборе одного: предусмотрена ли работа,
     # решает и чужая цена
@@ -540,7 +564,7 @@ def _build_scene(
             round_estimates=[raw[3] for raw in _load_participants(db, head.round_id) if raw[3] is not None],
             history=index,
             factors=factors,
-            tender_class_id=head.rate_class_id,
+            tender_class_id=head.calc_class_id,
             target_month=target_month,
         )
     return _Scene(
@@ -567,6 +591,8 @@ def _build_scene(
         other_history_lines=[line for line in all_history_lines if line.contract_id not in own_ids],
         other_work_lines=[line for line in all_work_lines if line.contract_id not in own_ids],
         sections=sections,
+        additional_works=load_additional_works(db, kp_ids) if head.price_basis == "volume" else {},
+        root_of=root_of,
     )
 
 
@@ -637,13 +663,14 @@ def _evaluate(
         families=scene.families,
         kp_vat_base=participant.base,
         tender_area=scene.head.area,
-        tender_class_id=scene.head.rate_class_id,
+        tender_class_id=scene.head.calc_class_id,
         tender_contractor_id=participant.contractor_id,
         target_month=scene.target_month,
         factors=scene.plan.factor_by_estimate if scene.plan is not None else None,
         choice=choice,
         saved=scene.decisions[participant.estimate_id].saved,
         not_analog={key: frozenset(marks) for key, marks in scene.not_analog.items()},
+        compare_systems=scene.head.price_basis == "area",
     )
 
 
@@ -668,11 +695,84 @@ def _section_requests_field(scene: _Scene) -> dict:
     }
 
 
+def _additional_net(scene: _Scene, participant: _Participant) -> list[tuple[int | None, Decimal]]:
+    """Дополнительные работы считаемого участника: пары (корень статьи или `None`, нетто). Без суммы
+    и с неконечной суммой в расчёт не идут."""
+    return [
+        (
+            UNALLOCATED if category_id is None else scene.root_of[category_id],
+            gross_to_net(amount, participant.base),
+        )
+        for category_id, amount in scene.additional_works.get(participant.estimate_id, ())
+        if amount is not None and amount.is_finite()
+    ]
+
+
+def _line_weights(scene: _Scene, participant: _Participant) -> dict[int, Decimal | None]:
+    return {row.line.position_item_id: row.line.weight for row in scene.kp_lines[participant.estimate_id]}
+
+
+def _volume_verdict_of(
+    scene: _Scene,
+    participant: _Participant,
+    evaluation: OfferEvaluation | None,
+    single_rate: Decimal | None,
+    *,
+    line_ids: Collection[int] | None = None,
+    additional: Sequence[Decimal] = (),
+) -> dict | None:
+    """Вывод по объёмам по всему КП или по строкам `line_ids`; `None` — участник не считается.
+    Вызывать только при `volume`."""
+    if participant.state != "ok":
+        return None
+    verdict = volume_verdict(
+        evaluation,
+        _line_weights(scene, participant),
+        _section_results(scene, participant.estimate_id),
+        additional=additional,
+        line_ids=line_ids,
+    )
+    return volume_verdict_view(verdict, show_rate(participant, single_rate))
+
+
+def _volume_parts_of(
+    scene: _Scene,
+    participant: _Participant,
+    evaluation: OfferEvaluation,
+    single_rate: Decimal | None,
+    tree: Mapping[int, CategoryMeta],
+) -> list[dict]:
+    """Из чего сложилась разница; у несчитаемого участника частей нет."""
+    if participant.state != "ok":
+        return []
+    kinds = () if scene.sections is None else scene.sections.kinds
+    category_of = {kind.id: kind.work_category_id for kind in kinds}
+
+    def article_order(section: SectionResult) -> tuple:
+        chain = category_chain(tree, category_of[section.figures.kind_id])
+        return tuple((node.sort_order, node.id) for node in chain)
+
+    parts = volume_parts(
+        evaluation,
+        _line_weights(scene, participant),
+        sorted(_section_results(scene, participant.estimate_id), key=article_order),
+        additional=[net for _, net in _additional_net(scene, participant)],
+    )
+    return volume_parts_view(parts, kinds, show_rate(participant, single_rate))
+
+
 def _ours_class_median(
-    values: Mapping[int, Decimal], class_contract_ids: set[int], rate: Decimal | None, kp_value: Decimal | None
+    values: Mapping[int, Decimal],
+    class_contract_ids: set[int],
+    rate: Decimal | None,
+    kp_value: Decimal | None,
+    *,
+    by_volume: bool,
 ) -> dict:
     """Медиана ₽/м² договоров класса по статье или смете, число этих договоров и отклонение КП от неё
-    (`kp_value` — нетто ₽/м² КП)."""
+    (`kp_value` — нетто ₽/м² КП). Без класса (`by_volume`) все три пусты."""
+    if by_volume:
+        return {"ours_class_median": None, "ours_class_contracts": None, "ours_class_median_pct": None}
     found = [value for contract_id, value in values.items() if contract_id in class_contract_ids]
     return {
         "ours_class_median": money_pair(_median(found), rate, unit=True) if found else None,
@@ -721,6 +821,16 @@ def _participant_view(
         )
     elif participant.state == "unknown_vat_base":
         view["per_sqm_reason"] = "unknown_vat_base"
+    if scene.head.price_basis == "volume":
+        view["volume_verdict"] = _volume_verdict_of(
+            scene,
+            participant,
+            evaluation,
+            single_rate,
+            additional=()
+            if participant.state != "ok"
+            else [net for _, net in _additional_net(scene, participant)],
+        )
     return view, kp_value
 
 
@@ -739,6 +849,24 @@ def _cell_of(
     посчитана (нет сметы или база НДС неизвестна). У участника с неизвестной базой при единой ставке
     вилка нашего класса всё же показана в ней (её нетто от базы КП не зависит), поля КП — `null`."""
     cell: dict = {"per_sqm": None, "whole": None, "unit_mismatch_lines": 0, "ours_class_per_sqm": None}
+    if scene.head.price_basis == "volume":
+        cell["volume_verdict"] = None
+        if participant.state == "ok":
+            additional = _additional_net(scene, participant)
+            cell["volume_verdict"] = _volume_verdict_of(
+                scene,
+                participant,
+                evaluation,
+                single_rate,
+                line_ids=None
+                if is_total
+                else [
+                    row.line.position_item_id
+                    for row in scene.kp_lines[participant.estimate_id]
+                    if row.article_root_id == root
+                ],
+                additional=[net for found, net in additional if is_total or found == root],
+            )
     if participant.state == "unknown_vat_base" and single_rate is not None:
         cell["ours_class_per_sqm"] = _fork_view(fork, single_rate)
         return cell
@@ -813,6 +941,7 @@ def _tender_view(head: _Head) -> dict:
         "title": head.tender_title,
         "object": {"id": head.object_id, "title": head.object_title, "area_total_sp": head.area},
         "rate_class": {"id": head.rate_class_id, "title": head.rate_class_title},
+        "price_basis": head.price_basis,
     }
 
 
@@ -870,7 +999,10 @@ def _history_view(scene: _Scene, rate: Decimal | None) -> dict:
             for c in scene.contracts
         ],
         "shown_rate": rate,
-        "per_sqm": [
+        # без класса ₽/м² договоров не сравниваются и не показываются
+        "per_sqm": []
+        if scene.head.price_basis == "volume"
+        else [
             {"contract_id": contract_id, **money_pair(value, rate, unit=True)}
             for contract_id, value in scene.history.total.items()
         ],
@@ -1407,7 +1539,7 @@ def _comment_inputs(
         kp_source_line(row, unit_text),
         result,
         history=scene.index,
-        tender_class_id=scene.head.rate_class_id,
+        tender_class_id=scene.head.calc_class_id,
         tender_contractor_id=participant.contractor_id,
         tender_area=scene.head.area,
         kp_vat_base=participant.base,
@@ -1857,7 +1989,14 @@ def build_offer_view(
     references = _reference_targets(db, scene, participant, evaluation, single_rate=single_rate)
     steps = chapter_steps(db, {row.chapter_item_id for row in rows if row.chapter_item_id is not None})
     _, tree = category_tree(db)
-    extra = load_additional_works(db, [participant.estimate_id])[participant.estimate_id]
+    by_volume = head.price_basis == "volume"
+    extra = (
+        scene.additional_works
+        if by_volume
+        else load_additional_works(db, [participant.estimate_id])
+    )[participant.estimate_id]
+    if by_volume:
+        view["volume_parts"] = _volume_parts_of(scene, participant, evaluation, single_rate, tree)
 
     def flat_cell(root: int | None, *, is_total: bool) -> dict:
         fork = scene.total_fork if is_total else _fork(scene.history.by_root.get(root, {}), scene.class_contracts)
@@ -1889,6 +2028,7 @@ def build_offer_view(
                 per_sqm(article_net(scene.roots_by_estimate.get(participant.estimate_id, {}).get(root)), head.area)
                 if participant.state == "ok"
                 else None,
+                by_volume=by_volume,
             )
         )
         articles.append(
@@ -1913,7 +2053,9 @@ def build_offer_view(
             **(
                 {}
                 if scene.sections is None
-                else _ours_class_median(scene.history.total, scene.class_contracts, rate, kp_value)
+                else _ours_class_median(
+                    scene.history.total, scene.class_contracts, rate, kp_value, by_volume=by_volume
+                )
             ),
         },
         "categories": _categories_view(tree, rows, extra),
@@ -1939,6 +2081,10 @@ def build_offer_view(
                 sections=True,
             )
 
+        def section_verdict(line_ids: Sequence[int]) -> dict | None:
+            # дополнительные работы в строки второго уровня не входят
+            return _volume_verdict_of(scene, participant, evaluation, single_rate, line_ids=line_ids)
+
         result["section_rows"] = section_rows_view(
             scene.sections,
             participant.estimate_id,
@@ -1948,6 +2094,7 @@ def build_offer_view(
             tree=tree,
             contracts=scene.index,
             lines_totals=section_totals,
+            volume_of=section_verdict if by_volume else None,
         )
     if scene.plan is not None:
         result["inflation"] = _inflation_view(scene.plan)
@@ -2040,7 +2187,7 @@ def _zone_groups_of(
     return zone_groups(
         _kp_work(scene, row, result.kp_unit_net),
         scene.work_history,
-        tender_class_id=scene.head.rate_class_id,
+        tender_class_id=scene.head.calc_class_id,
         tender_contractor_id=participant.contractor_id,
         target_month=scene.target_month,
     )
@@ -2116,7 +2263,8 @@ def _vat_dropped_view(scene: _Scene, row: KpLineRow, result: LineResult) -> list
             scene.index.contract(contract_id)
             for contract_id in scene.index.vat_dropped(rung.level, line.key.at(rung.level), is_system=line.is_system)
         ]
-        dropped = [c for c in dropped if rung.scope == "all" or c.rate_class_id == scene.head.rate_class_id]
+        class_id = scene.head.calc_class_id if rung.scope == "cls" else None
+        dropped = [c for c in dropped if class_id is None or c.rate_class_id == class_id]
         if dropped:
             return [
                 {"contract_id": c.contract_id, "object_title": c.object_title, "number": c.number, "year": c.year}
@@ -2258,7 +2406,7 @@ def _excluded_trace_of(
     if result.ladder is None or result.kp_unit_net is None:
         return ()
     return excluded_trace(
-        _kp_work(scene, row, result.kp_unit_net), scene.work_history, tender_class_id=scene.head.rate_class_id
+        _kp_work(scene, row, result.kp_unit_net), scene.work_history, tender_class_id=scene.head.calc_class_id
     )
 
 
@@ -2328,7 +2476,7 @@ def _parts_reference_view(
     groups = parts_reference(
         _kp_work(scene, row, result.kp_unit_net),
         scene.work_history,
-        tender_class_id=scene.head.rate_class_id,
+        tender_class_id=scene.head.calc_class_id,
         composites=load_composites(db, row.line),
         tender_contractor_id=participant.contractor_id,
         target_month=scene.target_month,
@@ -2431,7 +2579,7 @@ def _reference_blocks_from(
         states,
         link_units(states),
         values,
-        tender_class_id=scene.head.rate_class_id,
+        tender_class_id=scene.head.calc_class_id,
         target_month=scene.target_month,
     )
     return _ReferenceBlocks(zones=zones, links=links, states=states)
@@ -3115,7 +3263,7 @@ def build_file_inputs(
     context = FileContext(
         kp_vat_base=participant.base,
         history=scene.index,
-        tender_class_id=head.rate_class_id,
+        tender_class_id=head.calc_class_id,
         tender_area=head.area,
         tender_contractor_id=participant.contractor_id,
         inflation=_inflation_label(plan),

@@ -13,6 +13,7 @@ import type {
   OurPriceLine,
   OurPriceOffer,
   OurPriceOfferArticle,
+  SectionConfirmSubject,
   SectionRowView,
 } from "@/types/domain";
 
@@ -38,14 +39,26 @@ import {
   SECTION_KIND_COPY,
   SECTION_ONE_CONTRACT_CAPTION,
   sectionContractsCaption,
+  VOLUME_OURS_COLUMN,
+  VOLUME_TOTAL_LABEL,
   sectionMedianCaption,
   sectionPct,
   WHY_BACK_BUTTON,
   WHY_BACK_TEXT,
 } from "./ourPriceCopy";
 import { articleKey } from "./ourPriceScreen";
+import { SectionConfirmDialog } from "./SectionConfirmDialog";
 import { SectionDetails } from "./SectionDetails";
-import { DiffCell, SECTION_CELL, SECTION_NUMBER_CELL, SECTION_UNIT, SectionKindRow, TwoBar } from "./SectionKindRow";
+import {
+  DiffCell,
+  SECTION_CELL,
+  SECTION_NUMBER_CELL,
+  SECTION_UNIT,
+  SectionKindRow,
+  TwoBar,
+  VolumeCells,
+  VolumePerSqmCell,
+} from "./SectionKindRow";
 import { articleSectionRows, sectionMatchesFilter } from "./sectionModel";
 import { pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
 
@@ -56,6 +69,8 @@ export interface OfferArticlesTableProps {
   /** Ключ статьи, раскрытой при входе (`?article=`): `work_category_id` либо `unallocated`. */
   initialOpen: string | null;
   rateClass: string;
+  /** Единая ставка показанного ответа: окно проверки запрашивает деньги в ней же. */
+  singleRate?: Decimal | null;
   /** Подпись «ждёт решения администратора» — ссылка на карточку контекста (только `admin`). */
   canResolve?: boolean;
   onOpenLine: (positionItemId: number) => void;
@@ -131,6 +146,7 @@ export function OfferArticlesTable({
   filter,
   initialOpen,
   rateClass,
+  singleRate = null,
   canResolve,
   onOpenLine,
   onFilter,
@@ -149,6 +165,8 @@ export function OfferArticlesTable({
     return keys;
   });
   const [mode, setMode] = useState<NoPriceMode>("show");
+  /** Открытое окно проверки: раздел и предмет. */
+  const [confirming, setConfirming] = useState<{ key: string; subject: SectionConfirmSubject } | null>(null);
 
   const tree = useMemo(() => buildOfferTree(offer), [offer]);
   const rootNodes = useMemo(() => new Map(tree.map((node) => [articleKey(node.kind === "category" ? node.id : null), node])), [tree]);
@@ -168,6 +186,9 @@ export function OfferArticlesTable({
   const scale = useMemo(() => barScale(offer.articles), [offer.articles]);
   // Виды разделов действуют: колонки «за единицу», а корень раскрывается в разделы и остаток.
   const withSections = offer.section_rows !== undefined;
+  const byVolume = offer.tender.price_basis === "volume";
+  // Колонки «за единицу» и отступы разделов: при видах разделов и при оценке по объёмам.
+  const sectionLayout = withSections || byVolume;
   /** Разделы и остатки, где есть строки без цены: их раскрывает режим «только они». */
   const noPriceRows = useMemo(() => {
     const noPrice = new Set(
@@ -245,6 +266,16 @@ export function OfferArticlesTable({
     );
   }
 
+  /** Три первые ячейки «Итого» и статьи при оценке по объёмам. */
+  function volumeHeadCells(row: OurPriceOfferArticle | OurPriceOffer["total"], key: string) {
+    return (
+      <>
+        <VolumePerSqmCell rowKey={key} perSqm={row.per_sqm} vat={vat} />
+        <VolumeCells rowKey={key} verdict={row.volume_verdict ?? null} vat={vat} />
+      </>
+    );
+  }
+
   /** Строки раздела или остатка: та же таблица строк, суженная до `line_ids`. */
   function sectionLines(row: SectionRowView, rootNode: OfferTreeNode | undefined, rootTitle: string) {
     const root = rootNode !== undefined && rootNode.kind === "category" ? rootNode.children : [];
@@ -289,11 +320,13 @@ export function OfferArticlesTable({
           key={row.key}
           row={row}
           vat={vat}
+          byVolume={byVolume}
           scale={scale}
           workerOn={offer.section_requests?.worker_on ?? false}
           open={forced || open.has(row.key)}
           onToggle={() => toggle(row.key)}
           onOpenRequest={canResolve ? onOpenRequest : undefined}
+          onConfirm={canResolve ? (subject) => setConfirming({ key: row.key, subject }) : undefined}
         >
           {row.type === "kind" ? (
             <SectionDetails
@@ -323,6 +356,37 @@ export function OfferArticlesTable({
     });
   }
 
+  function renderConfirm() {
+    const row = offer.section_rows?.find((item) => item.key === confirming?.key);
+    const estimateId = offer.participants[0].estimate_id;
+    if (confirming === null || row?.type !== "kind" || estimateId === null) return null;
+    return (
+      <SectionConfirmDialog
+        key={`${confirming.key}:${confirming.subject}`}
+        kindId={row.kind_id}
+        estimateId={estimateId}
+        subject={confirming.subject}
+        tenderId={offer.tender.id}
+        roundId={offer.round.id}
+        stageNo={offer.round.stage_no}
+        vat={vat}
+        singleRate={singleRate}
+        hints={{ peersMedianVolume: row.peers_median_volume, contractsMedian: row.history?.median ?? null }}
+        shownRow={row}
+        onClose={() => {
+          const { key } = confirming;
+          setConfirming(null);
+          // Кнопка, открывшая окно, после записи пропадает: фокус — на название раздела.
+          requestAnimationFrame(() => {
+            if (document.activeElement === document.body) {
+              document.querySelector<HTMLElement>(`[data-testid="section-toggle-${key}"]`)?.focus();
+            }
+          });
+        }}
+      />
+    );
+  }
+
   function renderTotal() {
     // Итоговая строка — все четыре суммы: «Статья целиком» и «Дороже / Ниже / Не с чем» — из итогов участника.
     const totals = offer.participants[0].totals;
@@ -332,18 +396,24 @@ export function OfferArticlesTable({
         data-testid="article-total"
         className={cn(
           "border-b-2 bg-surface-sunken font-semibold",
-          withSections && "[&>td]:px-3 [&>td]:py-[11px] [&>td]:align-top [&>td]:text-[13px]"
+          sectionLayout && "[&>td]:px-3 [&>td]:py-[11px] [&>td]:align-top [&>td]:text-[13px]"
         )}
       >
-        <TableCell>{OFFER_TOTAL_LABEL}</TableCell>
-        {withSections ? (
+        <TableCell>{byVolume ? VOLUME_TOTAL_LABEL : OFFER_TOTAL_LABEL}</TableCell>
+        {sectionLayout ? (
           <>
-            <TableCell data-testid="art-persqm-total" className={SECTION_NUMBER_CELL}>
-              {money(offer.total.per_sqm, vat, (v) => formatMoney(v, ""))}
-              <span className={SECTION_UNIT}>{PER_SQM_BUILDING_UNIT}</span>
-            </TableCell>
-            <TableCell />
-            <TableCell />
+            {byVolume ? (
+              volumeHeadCells(offer.total, "total")
+            ) : (
+              <>
+                <TableCell data-testid="art-persqm-total" className={SECTION_NUMBER_CELL}>
+                  {money(offer.total.per_sqm, vat, (v) => formatMoney(v, ""))}
+                  <span className={SECTION_UNIT}>{PER_SQM_BUILDING_UNIT}</span>
+                </TableCell>
+                <TableCell />
+                <TableCell />
+              </>
+            )}
             <TableCell>
               <TwoBar
                 testKey="total"
@@ -359,7 +429,7 @@ export function OfferArticlesTable({
             <TableCell />
           </>
         )}
-        {withSections ? (
+        {sectionLayout ? (
           <>
             <DiffCell testId="art-above-total" side="above" value={pick(totals?.over_lowest ?? null, vat)} />
             <DiffCell testId="art-below-total" side="below" value={pick(totals?.below ?? null, vat)} />
@@ -410,14 +480,14 @@ export function OfferArticlesTable({
       <Fragment key={key}>
         <TableRow
           data-testid={`article-${key}`}
-          className={withSections ? cn("hover:bg-surface-hover", expanded && "bg-surface-hover") : undefined}
+          className={sectionLayout ? cn("hover:bg-surface-hover", expanded && "bg-surface-hover") : undefined}
         >
-          <TableCell className={cn("min-w-48 whitespace-normal", withSections && SECTION_CELL)}>
+          <TableCell className={cn("min-w-48 whitespace-normal", sectionLayout && SECTION_CELL)}>
             <button
               type="button"
               data-testid={`article-toggle-${key}`}
               aria-expanded={expanded}
-              className={cn("flex items-center gap-1 text-left", withSections && "cursor-pointer font-medium")}
+              className={cn("flex items-center gap-1 text-left", sectionLayout && "cursor-pointer font-medium")}
               onClick={() => toggle(key)}
             >
               {expanded ? <ChevronDown className="size-4" aria-hidden /> : <ChevronRight className="size-4" aria-hidden />}
@@ -425,12 +495,16 @@ export function OfferArticlesTable({
               {article.title}
             </button>
           </TableCell>
-          {withSections ? sectionHeadCells(article, key) : headCells(article, key)}
-          <TableCell className={withSections ? SECTION_CELL : undefined}>
-            {withSections && (
+          {byVolume
+            ? volumeHeadCells(article, key)
+            : withSections
+              ? sectionHeadCells(article, key)
+              : headCells(article, key)}
+          <TableCell className={sectionLayout ? SECTION_CELL : undefined}>
+            {sectionLayout && (
               <TwoBar testKey={key} above={above?.net ?? null} below={below?.net ?? null} scale={scale} />
             )}
-            {!withSections && scale !== null && (
+            {!sectionLayout && scale !== null && (
               <div className="flex w-28 items-center">
                 <div className="flex flex-1 justify-end">
                   {belowValue !== null && (
@@ -446,7 +520,7 @@ export function OfferArticlesTable({
               </div>
             )}
           </TableCell>
-          {withSections ? (
+          {sectionLayout ? (
             <>
               <DiffCell testId={`art-above-${key}`} side="above" value={hasAbove ? pick(above, vat) : null} />
               <DiffCell testId={`art-below-${key}`} side="below" value={hasBelow ? pick(below, vat) : null} />
@@ -520,7 +594,7 @@ export function OfferArticlesTable({
 
   return (
     <section aria-label={OFFER_ARTICLES_TITLE} className="flex flex-col gap-3">
-      {withSections ? (
+      {sectionLayout ? (
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
           <h2 className="text-base font-semibold leading-[1.35]">{OFFER_ARTICLES_TITLE}</h2>
           <span className="text-xs text-fg-secondary">{SECTION_HEAD_NOTE}</span>
@@ -578,20 +652,20 @@ export function OfferArticlesTable({
         </div>
       )}
       <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface">
-        <Table className={withSections ? "min-w-[1260px]" : "min-w-[1180px]"}>
+        <Table className={sectionLayout ? "min-w-[1260px]" : "min-w-[1180px]"}>
           <TableHeader>
-            <TableRow className={withSections ? SECTION_HEAD_ROW : undefined}>
-              <TableHead className={cn("whitespace-normal", withSections ? "w-[29%]" : "w-[26%]")}>{OFFER_COLUMN.article}</TableHead>
+            <TableRow className={sectionLayout ? SECTION_HEAD_ROW : undefined}>
+              <TableHead className={cn("whitespace-normal", sectionLayout ? "w-[29%]" : "w-[26%]")}>{OFFER_COLUMN.article}</TableHead>
               <TableHead className="min-w-24 whitespace-normal text-right">
-                {withSections ? SECTION_COLUMN.kp : OFFER_COLUMN.perSqm}
+                {sectionLayout ? SECTION_COLUMN.kp : OFFER_COLUMN.perSqm}
               </TableHead>
               <TableHead className="min-w-24 whitespace-normal text-right">
-                {withSections ? SECTION_COLUMN.ours : FORK_COLUMN_LABEL}
+                {byVolume ? VOLUME_OURS_COLUMN : withSections ? SECTION_COLUMN.ours : FORK_COLUMN_LABEL}
               </TableHead>
               <TableHead className="min-w-24 whitespace-normal text-right">
-                {withSections ? SECTION_COLUMN.toMedian : OFFER_COLUMN.whole}
+                {sectionLayout ? SECTION_COLUMN.toMedian : OFFER_COLUMN.whole}
               </TableHead>
-              <TableHead className="whitespace-normal">{withSections ? SECTION_COLUMN.bars : OFFER_COLUMN.bars}</TableHead>
+              <TableHead className="whitespace-normal">{sectionLayout ? SECTION_COLUMN.bars : OFFER_COLUMN.bars}</TableHead>
               <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.above}</TableHead>
               <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.below}</TableHead>
               <TableHead className="min-w-24 whitespace-normal text-right">{OFFER_COLUMN.none}</TableHead>
@@ -603,6 +677,7 @@ export function OfferArticlesTable({
           </TableBody>
         </Table>
       </div>
+      {renderConfirm()}
     </section>
   );
 }

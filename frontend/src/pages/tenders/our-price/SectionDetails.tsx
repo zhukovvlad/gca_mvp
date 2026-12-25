@@ -90,7 +90,11 @@ function ShareBars({ row, parts }: { row: SectionKindView; parts: SectionPartVie
     {
       key: "contracts",
       label:
-        row.history?.scope === "other_class" ? SECTION_SIDE_LABEL.contractsOtherClass : SECTION_SIDE_LABEL.contracts,
+        row.history?.scope === "any"
+          ? SECTION_SIDE_LABEL.contractsAnyClass
+          : row.history?.scope === "other_class"
+            ? SECTION_SIDE_LABEL.contractsOtherClass
+            : SECTION_SIDE_LABEL.contracts,
     },
   ];
   return (

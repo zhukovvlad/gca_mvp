@@ -913,7 +913,11 @@ not_error_marks                      -- «не ошибка»: админист�
 ```
 work_types                           -- справочник видов работ
   id bigint PK, title text NOT NULL, created_at, updated_at timestamptz NOT NULL default now()
+  price_basis text NOT NULL default 'area'   -- миграция 0042: area — цена на м² здания и класс объекта,
+                                       --   volume — вывод по объёмам, класс не учитывается; `volume` миграция даёт
+                                       --   виду «Нулевой цикл», экраны справочника признак не показывают
   # CHECK ck_work_types_title_not_blank: btrim(title) <> ''
+  # CHECK ck_work_types_price_basis: price_basis IN ('area', 'volume')
   # UNIQUE INDEX uq_work_types_title_ci ON (lower(btrim(title)))   -- сырой SQL, в RAW_SQL_INDEXES (alembic/env.py)
   # засев: Благоустройство, Генеральный подряд, Инженерные системы, Отделка, Фасады
 

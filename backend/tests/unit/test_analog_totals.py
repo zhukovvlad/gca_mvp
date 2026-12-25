@@ -177,6 +177,7 @@ def test_line_state_declaration_order_puts_no_zone_between_no_variant_and_no_his
         "in_progress",
         "unknown_vat_base",
         "no_price",
+        "not_by_area",
         "no_area",
         "no_variant",
         "lump_sum",

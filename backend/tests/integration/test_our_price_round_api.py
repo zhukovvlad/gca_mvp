@@ -278,6 +278,7 @@ class TestRoute:
             "title": stage.tender.title,
             "object": {"id": stage.tender.object_id, "title": stage.tender.object.title, "area_total_sp": "1000"},
             "rate_class": {"id": stage.rate_class.id, "title": "Класс Т"},
+            "price_basis": "area",
         }
         assert body["round"] == {
             "id": rnd.id,

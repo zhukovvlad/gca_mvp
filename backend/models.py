@@ -268,11 +268,15 @@ class WorkType(Base):
 
     id = Column(BigInteger, primary_key=True)
     title = Column(Text, nullable=False)
+    #: `area` — цена на м² здания и класс, `volume` — оценка по объёмам, класс не учитывается
+    #: (миграция 0042). Экраны справочника признак не показывают и не принимают.
+    price_basis = Column(Text, nullable=False, server_default="area")
     created_at = _created_at()
     updated_at = _updated_at()
 
     __table_args__ = (
         CheckConstraint("btrim(title) <> ''", name="ck_work_types_title_not_blank"),
+        CheckConstraint("price_basis IN ('area', 'volume')", name="ck_work_types_price_basis"),
     )
 
 

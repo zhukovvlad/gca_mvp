@@ -4259,10 +4259,15 @@ export function useSectionKinds(enabled: boolean) {
 }
 
 /** Окно вида: сметы с объёмами. Пока поток ждёт ответов модели, окно опрашивается. */
-export function useSectionKindEstimates(kindId: number, tenderId: number, roundId: number) {
+export function useSectionKindEstimates(
+  kindId: number,
+  tenderId: number,
+  roundId: number,
+  singleRate: Decimal | null = null
+) {
   return useQuery({
-    queryKey: qk.sectionKinds.window(kindId, tenderId, roundId),
-    queryFn: () => sectionKindsApi.estimates(kindId, tenderId, roundId),
+    queryKey: qk.sectionKinds.window(kindId, tenderId, roundId, singleRate),
+    queryFn: () => sectionKindsApi.estimates(kindId, tenderId, roundId, singleRate),
     retry: false,
     refetchInterval: (q) =>
       q.state.data?.worker_on && q.state.data.estimates.some((e) => e.request_status === "pending")

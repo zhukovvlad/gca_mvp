@@ -198,6 +198,7 @@ def test_line_state_declaration_order_is_the_check_order():
         "in_progress",
         "unknown_vat_base",
         "no_price",
+        "not_by_area",
         "no_area",
         "no_variant",
         "lump_sum",

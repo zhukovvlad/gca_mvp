@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import {
   sectionRestFixture,
   sectionTotalsFixture,
 } from "@/test/fixtures";
-import type { MoneyPair, SectionReason, SectionRowView } from "@/types/domain";
+import type { MoneyPair, SectionConfirmSubject, SectionKindView, SectionReason, SectionRowView } from "@/types/domain";
 
 import { SectionKindRow } from "./SectionKindRow";
 
@@ -19,7 +19,15 @@ const pair = (net: string, shown: string = net): MoneyPair => ({ net, shown });
 /** Пробелы разрядов — неразрывные: тест читает их обычными. */
 const text = (node: HTMLElement) => node.textContent?.replace(/\s+/g, " ") ?? "";
 
-function renderRow(row: SectionRowView, props: { workerOn?: boolean; open?: boolean; vat?: "net" | "shown" } = {}) {
+function renderRow(
+  row: SectionRowView,
+  props: {
+    workerOn?: boolean;
+    open?: boolean;
+    vat?: "net" | "shown";
+    onConfirm?: (subject: SectionConfirmSubject) => void;
+  } = {}
+) {
   const onToggle = vi.fn();
   const table = (children: ReactNode) => (
     <Table>
@@ -35,6 +43,7 @@ function renderRow(row: SectionRowView, props: { workerOn?: boolean; open?: bool
         workerOn={props.workerOn ?? true}
         open={props.open ?? false}
         onToggle={onToggle}
+        onConfirm={props.onConfirm}
       >
         <div>раскрытие</div>
       </SectionKindRow>
@@ -350,5 +359,92 @@ describe("«Что с запросом» у статьи", () => {
     render_(sectionArticleFixture({ request_status: "failed", request_id: 61 }));
     expect(button()).not.toBeInTheDocument();
     expect(screen.getByText("модель не ответила")).toBeInTheDocument();
+  });
+});
+
+describe("строка раздела: кнопки проверки", () => {
+  const unpriced = [{ position_item_id: 1, title: "Армирование", reason: "no_rate" as const, excluded: false, comment: null }];
+  const checkVolume = (overrides: Partial<SectionKindView> = {}) =>
+    sectionKindFixture({
+      volume_state: "check",
+      volume_reasons: ["mismatch"],
+      model_volume: "620",
+      check_volume: "1240",
+      compared: false,
+      reason: "volume_check",
+      median_pct: null,
+      ...overrides,
+    });
+  const checkPrice = (overrides: Partial<SectionKindView> = {}) =>
+    sectionKindFixture({ price_state: "check", unpriced, compared: false, reason: "price_check", ...overrides });
+  const VOLUME = "Проверить объём";
+  const PRICE = "Указать, где цена";
+  const names = (row: HTMLElement) =>
+    within(row)
+      .queryAllByRole("button")
+      .map((button) => button.getAttribute("aria-label") ?? button.textContent)
+      .filter((name) => [VOLUME, PRICE, "Изменить объём", "Изменить место цены"].includes(name ?? ""));
+
+  it.each([
+    ["объём на проверке", checkVolume(), [VOLUME]],
+    ["на проверке при неоценённом составе цены", checkVolume({ price_state: "check", unpriced }), [VOLUME, PRICE]],
+    ["модель не ответила", checkVolume({ volume_reasons: ["model_failed"] }), []],
+    ["раздел не оценён", checkVolume({ price_state: "none" }), []],
+    ["аналогов нет", checkVolume({ history: null }), [VOLUME]],
+    ["состав цены на проверке", checkPrice(), [PRICE]],
+    ["строк без цены нет", checkPrice({ unpriced: [] }), []],
+    ["всё сверено", sectionKindFixture(), []],
+    ["объём подтверждён", sectionKindFixture({ volume_state: "confirmed_by_admin" }), ["Изменить объём"]],
+    ["подтверждён, но раздел не оценён", sectionKindFixture({ volume_state: "confirmed_by_admin", price_state: "none" }), []],
+    ["цена внутри раздела", sectionKindFixture({ price_state: "inside", price_place: "inside", unpriced }), ["Изменить место цены"]],
+    ["цена не в разделе", checkPrice({ price_place: "elsewhere" }), ["Изменить место цены"]],
+  ] as const)("%s", (_, row, expected) => {
+    const rendered = renderRow(row, { onConfirm: vi.fn() });
+    expect(names(rendered.row)).toEqual([...expected]);
+    expect(rendered.row).not.toHaveTextContent("подтверждает администратор");
+    if (row.type === "kind" && row.volume_state === "check") expect(rendered.row).toHaveTextContent("⚠ проверьте объём");
+  });
+
+  it.each([
+    ["объём", checkVolume(), VOLUME, "volume"],
+    ["цена", checkPrice(), PRICE, "price"],
+    ["изменить объём", sectionKindFixture({ volume_state: "confirmed_by_admin" }), "Изменить объём", "volume"],
+    ["изменить место", sectionKindFixture({ price_state: "inside", price_place: "inside" }), "Изменить место цены", "price"],
+  ] as const)("кнопка «%s» называет предмет", async (_, row, name, subject) => {
+    const onConfirm = vi.fn();
+    renderRow(row, { onConfirm });
+    await userEvent.click(screen.getByRole("button", { name }));
+    expect(onConfirm).toHaveBeenCalledWith(subject);
+  });
+
+  it.each([
+    ["объём", checkVolume()],
+    ["цена", checkPrice()],
+  ])("не администратору вместо кнопки (%s) — кто подтверждает; предупреждение остаётся", (_, row) => {
+    const rendered = renderRow(row);
+    expect(names(rendered.row)).toEqual([]);
+    expect(rendered.row).toHaveTextContent("подтверждает администратор");
+    expect(rendered.row).toHaveTextContent("⚠ проверьте");
+  });
+
+  it.each([
+    sectionKindFixture({ volume_state: "confirmed_by_admin" }),
+    sectionKindFixture({ price_state: "inside", price_place: "inside" }),
+  ])("не администратору «Изменить» не видно и подписи о подтверждении нет", (row) => {
+    const rendered = renderRow(row);
+    expect(names(rendered.row)).toEqual([]);
+    expect(rendered.row).not.toHaveTextContent("подтверждает администратор");
+  });
+
+  it("объём подтверждён, договоров нет — «объём подтверждён, аналогов пока нет»", () => {
+    const rendered = renderRow(
+      sectionKindFixture({ volume_state: "confirmed_by_admin", compared: false, reason: "no_history", history: null })
+    );
+    expect(rendered.row).toHaveTextContent("объём подтверждён, аналогов пока нет, в итогах — строки");
+  });
+
+  it("без подтверждения «аналогов нет» подписано по-прежнему", () => {
+    const rendered = renderRow(sectionKindFixture({ compared: false, reason: "no_history", history: null }));
+    expect(rendered.row).toHaveTextContent("в истории нет такого раздела, в итогах — строки");
   });
 });

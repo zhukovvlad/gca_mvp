@@ -1343,10 +1343,15 @@ export const workPricesApi = {
 export const sectionKindsApi = {
   list: (): Promise<SectionKindDef[]> => api.get<SectionKindDef[]>("/v1/section-kinds").then((r) => r.data),
 
-  estimates: (kindId: number, tenderId: number, roundId: number): Promise<SectionKindWindow> =>
+  estimates: (
+    kindId: number,
+    tenderId: number,
+    roundId: number,
+    singleRate: string | null = null
+  ): Promise<SectionKindWindow> =>
     api
       .get<SectionKindWindow>(`/v1/section-kinds/${kindId}/estimates`, {
-        params: { tender_id: tenderId, round_id: roundId },
+        params: { tender_id: tenderId, round_id: roundId, ...(singleRate === null ? {} : { single_rate: singleRate }) },
       })
       .then((r) => r.data),
 
