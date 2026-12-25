@@ -30,6 +30,7 @@ from tests.integration.test_our_price_round_api import Stage, _participant
 from tests.integration.test_our_price_round_api import _ok as _round_ok
 from tests.integration.test_ref_analogs_panel import Linked
 from tests.integration.test_section_scene import Sections
+from tests.integration.test_simplify_target import _parts_scene
 
 pytestmark = pytest.mark.integration
 
@@ -428,3 +429,46 @@ def test_the_contractor_file_names_the_cheapest_contract(member_client, db_sessi
     (row,) = (r for r in preview["rows"] if r.get("position_item_id") == item.id)
     named = other if basis == "volume" else own
     assert f"договор № {named.contract_number}," in row["source"]
+
+
+# -- блок «по частям» и справочный поиск ---------------------------------------
+
+
+@pytest.mark.parametrize(("basis", "other"), [("volume", False), ("area", True)])
+def test_parts_block_of_the_panel(member_client, db_session, world, stage, basis, other):
+    work_type = _work_type(db_session, stage, basis)
+    _types, scene = _parts_scene(stage, world, db_session)
+    for contract in scene.contracts.values():
+        _typed(contract, work_type)
+    db_session.flush()
+
+    panel = _panel(member_client, stage.tender, scene.rnd, scene.part, scene.item)
+
+    _plates, beams, _columns = panel["parts_reference"][0]["parts"]
+    assert (beams["analogs"], beams["other_class"]) == (3, other)
+
+
+@pytest.mark.parametrize(("basis", "flagged"), [("volume", True), ("area", False)])
+def test_search_outliers_of_another_zone(member_client, db_session, world, stage, basis, flagged):
+    work_type = _work_type(db_session, stage, basis)
+    elsewhere = world.chain(("Раздел снаружи",), "territory")
+    expensive = []
+    for price, own in (("1000", True), ("1000", True), ("100", False), ("100", False), ("100", False)):
+        contract = world.contract(rate_class=stage.rate_class if own else stage.f.RateClassFactory.create())
+        _typed(contract, work_type)
+        _, proposal = world.estimate(contract, vat_rate=D("0"))
+        item = _zone_line(stage, proposal, price, elsewhere)
+        if own:
+            expensive.append(item.id)
+    rnd = stage.round()
+    part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
+    item = _zone_line(stage, part.proposal, "120", world.chain(("Раздел сверху",), "aboveground"))
+    db_session.execute(sa.update(WorkFamily).where(WorkFamily.id == stage.family.id).values(zone_required=True))
+
+    response = member_client.get(
+        f"/api/v1/tenders/{stage.tender.id}/rounds/{rnd.id}/our-price/offers/{part.offer.id}"
+        f"/lines/{item.id}/reference-search", params={"q": "Работа"},
+    )
+    assert response.status_code == 200, response.text
+    rows = {r["analog_id"]: r["outlier_ratio"] for r in response.json()["rows"]}
+    assert [rows[i] is not None for i in expensive] == [flagged, flagged]
