@@ -1870,6 +1870,56 @@ export const SECTION_REQUEST_COPY = {
   actionFailed: "Не удалось выполнить действие.",
 } as const;
 
+/** Кнопки проверки под названием раздела. */
+export const SECTION_CHECK_VOLUME = "Проверить объём";
+export const SECTION_SHOW_PRICE = "Указать, где цена";
+export const SECTION_ADMIN_CONFIRMS = "подтверждает администратор";
+export const SECTION_CHANGE = "Изменить";
+export const SECTION_CHANGE_VOLUME_LABEL = "Изменить объём";
+export const SECTION_CHANGE_PRICE_LABEL = "Изменить место цены";
+export const SECTION_CONFIRMED_NO_HISTORY = "объём подтверждён, аналогов пока нет";
+
+/** Окно проверки раздела одной сметы. */
+export const SECTION_CONFIRM_COPY = {
+  volumeTitle: (kind: string | null) => (kind === null ? "Объём раздела" : `Объём раздела: ${lowerFirst(kind)}`),
+  priceTitle: (kind: string | null) => (kind === null ? "Где цена" : `Где цена: ${lowerFirst(kind)}`),
+  subtitle: (contractor: string, stageNo: number) =>
+    `КП ${contractor}, этап ${stageNo}. Смета участника не меняется.`,
+  volumeIntro: (reasons: SectionVolumeReason[], total: string | null) => {
+    const divided = total === null ? "на него делится сумма раздела." : `на него делится сумма раздела, ${total}.`;
+    if (reasons.includes("mismatch")) return `Два расчёта объёма не сходятся. Выберите верный: ${divided}`;
+    const why = reasons.map((reason) => SECTION_VOLUME_REASON_LABEL[reason]).join("; ");
+    return `${why === "" ? "" : `${why.charAt(0).toUpperCase()}${why.slice(1)}. `}Выберите объём: ${divided}`;
+  },
+  volumeGroup: "Объём раздела",
+  model: (value: string) => `${value} — выбрала модель`,
+  check: (value: string) => `${value} — сверка по каталогу`,
+  missed: (rows: string) => `Не учтено: ${rows}.`,
+  sectionPrice: (value: string) => `Цена раздела — ${value}.`,
+  manualLabel: (unit: string) => `Свой объём, ${unit}`,
+  peers: (value: string) => `У других участников, медиана — ${value}.`,
+  contracts: (value: string) => `Наши договоры, медиана — ${value}.`,
+  noContracts: "Наших договоров с таким разделом нет: объём сохранится, а сравнение появится вместе с договором.",
+  priceIntro: (unpriced: SectionUnpriced[]) => {
+    const what = unpriced.every((row) => row.reason === "no_total")
+      ? "суммы"
+      : unpriced.every((row) => row.reason === "no_rate")
+        ? "цены"
+        : "цены или суммы";
+    const one = unpriced.length === 1;
+    const rows = `${one ? "У строки" : "У строк"} ${quoted(unpriced.map((row) => row.title))}`;
+    return `${rows} в КП нет ${what}. Где подрядчик ${one ? "её" : "их"} учёл?`;
+  },
+  priceGroup: "Где цена",
+  insideText: "Стоимость этих работ сидит в ценах других строк раздела. Раздел сравнивается целиком.",
+  elsewhereText:
+    "Эти работы в цену раздела не входят. Раздел целиком не сравнивается, остаётся сравнение по строкам.",
+  comment: (comment: string) => `Примечание участника: „${comment}“.`,
+  changed: "Состав раздела изменился: показаны новые данные, выберите заново.",
+  nothing: "Подтверждать пока нечего: ответа модели по этой смете нет.",
+  footer: "Описание раздела и другие сметы — в раскрытом разделе",
+} as const;
+
 /** Окно вида раздела. */
 export const SECTION_KIND_COPY = {
   edit: "Изменить описание",

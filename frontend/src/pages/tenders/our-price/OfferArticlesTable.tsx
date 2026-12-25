@@ -13,6 +13,7 @@ import type {
   OurPriceLine,
   OurPriceOffer,
   OurPriceOfferArticle,
+  SectionConfirmSubject,
   SectionRowView,
 } from "@/types/domain";
 
@@ -46,6 +47,7 @@ import {
   WHY_BACK_TEXT,
 } from "./ourPriceCopy";
 import { articleKey } from "./ourPriceScreen";
+import { SectionConfirmDialog } from "./SectionConfirmDialog";
 import { SectionDetails } from "./SectionDetails";
 import {
   DiffCell,
@@ -67,6 +69,8 @@ export interface OfferArticlesTableProps {
   /** Ключ статьи, раскрытой при входе (`?article=`): `work_category_id` либо `unallocated`. */
   initialOpen: string | null;
   rateClass: string;
+  /** Единая ставка показанного ответа: окно проверки запрашивает деньги в ней же. */
+  singleRate?: Decimal | null;
   /** Подпись «ждёт решения администратора» — ссылка на карточку контекста (только `admin`). */
   canResolve?: boolean;
   onOpenLine: (positionItemId: number) => void;
@@ -142,6 +146,7 @@ export function OfferArticlesTable({
   filter,
   initialOpen,
   rateClass,
+  singleRate = null,
   canResolve,
   onOpenLine,
   onFilter,
@@ -160,6 +165,8 @@ export function OfferArticlesTable({
     return keys;
   });
   const [mode, setMode] = useState<NoPriceMode>("show");
+  /** Открытое окно проверки: раздел и предмет. */
+  const [confirming, setConfirming] = useState<{ key: string; subject: SectionConfirmSubject } | null>(null);
 
   const tree = useMemo(() => buildOfferTree(offer), [offer]);
   const rootNodes = useMemo(() => new Map(tree.map((node) => [articleKey(node.kind === "category" ? node.id : null), node])), [tree]);
@@ -319,6 +326,7 @@ export function OfferArticlesTable({
           open={forced || open.has(row.key)}
           onToggle={() => toggle(row.key)}
           onOpenRequest={canResolve ? onOpenRequest : undefined}
+          onConfirm={canResolve ? (subject) => setConfirming({ key: row.key, subject }) : undefined}
         >
           {row.type === "kind" ? (
             <SectionDetails
@@ -346,6 +354,37 @@ export function OfferArticlesTable({
         </SectionKindRow>
       );
     });
+  }
+
+  function renderConfirm() {
+    const row = offer.section_rows?.find((item) => item.key === confirming?.key);
+    const estimateId = offer.participants[0].estimate_id;
+    if (confirming === null || row?.type !== "kind" || estimateId === null) return null;
+    return (
+      <SectionConfirmDialog
+        key={`${confirming.key}:${confirming.subject}`}
+        kindId={row.kind_id}
+        estimateId={estimateId}
+        subject={confirming.subject}
+        tenderId={offer.tender.id}
+        roundId={offer.round.id}
+        stageNo={offer.round.stage_no}
+        vat={vat}
+        singleRate={singleRate}
+        hints={{ peersMedianVolume: row.peers_median_volume, contractsMedian: row.history?.median ?? null }}
+        shownRow={row}
+        onClose={() => {
+          const { key } = confirming;
+          setConfirming(null);
+          // Кнопка, открывшая окно, после записи пропадает: фокус — на название раздела.
+          requestAnimationFrame(() => {
+            if (document.activeElement === document.body) {
+              document.querySelector<HTMLElement>(`[data-testid="section-toggle-${key}"]`)?.focus();
+            }
+          });
+        }}
+      />
+    );
   }
 
   function renderTotal() {
@@ -638,6 +677,7 @@ export function OfferArticlesTable({
           </TableBody>
         </Table>
       </div>
+      {renderConfirm()}
     </section>
   );
 }

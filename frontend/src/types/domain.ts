@@ -3848,6 +3848,9 @@ export interface SectionBasisRow {
   thickness_from: "chapter" | "row" | null;
 }
 
+/** Строка объёма в окне проверки: толщина из параметров строки бывает дробной и приходит строкой. */
+export type SectionEstimateBasisRow = Omit<SectionBasisRow, "thickness_mm"> & { thickness_mm: number | string | null };
+
 export interface SectionHistoryContract {
   contract_id: number;
   number: string;
@@ -5800,6 +5803,14 @@ export interface SectionEstimateView {
   volume_reasons: SectionVolumeReason[];
   model_volume: Decimal | null;
   check_volume: Decimal | null;
+  /** Сумма раздела в ставке показа; `null` — суммы или раздела нет. */
+  net_total: MoneyPair | null;
+  /** Строки, из которых сложены объёмы модели и сверки. */
+  model_basis: SectionEstimateBasisRow[];
+  check_basis: SectionEstimateBasisRow[];
+  /** Сумма раздела, делённая на свой объём; `null` — объёма или суммы нет. */
+  model_unit_price: MoneyPair | null;
+  check_unit_price: MoneyPair | null;
   price_state: SectionPriceState | null;
   unpriced: SectionUnpriced[];
   /** `null`, пока ответа модели нет: подтверждать нечего. */

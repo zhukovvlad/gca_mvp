@@ -171,8 +171,8 @@ export const qk = {
   sectionKinds: {
     all: ["section-kinds"] as const,
     list: ["section-kinds", "list"] as const,
-    window: (kindId: number, tenderId: number, roundId: number) =>
-      ["section-kinds", "window", kindId, tenderId, roundId] as const,
+    window: (kindId: number, tenderId: number, roundId: number, singleRate: string | null = null) =>
+      ["section-kinds", "window", kindId, tenderId, roundId, singleRate] as const,
     request: (requestId: number) => ["section-kinds", "request", requestId] as const,
     /** Ключ записей: пока запись идёт, прежние цифры под слоем пересчёта. */
     writes: ["section-kinds", "write"] as const,

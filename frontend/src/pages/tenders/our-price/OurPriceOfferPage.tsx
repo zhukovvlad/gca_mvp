@@ -368,6 +368,7 @@ export default function OurPriceOfferPage() {
             filter={filter}
             initialOpen={initialArticle}
             rateClass={tender.rate_class.title}
+            singleRate={shown.rate}
             canResolve={currentUser?.role === "admin"}
             onOpenLine={openLineFrom}
             onFilter={why.setFilter}

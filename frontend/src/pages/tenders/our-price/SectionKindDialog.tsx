@@ -16,7 +16,6 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { compareDecimalStrings } from "@/lib/decimal";
 import { formatDate, formatUsd } from "@/lib/format";
 import {
   apiErrorCode,
@@ -41,6 +40,7 @@ import type {
   SectionKindWindow,
 } from "@/types/domain";
 
+import { manualVolume } from "./confirmVolumeInput";
 import { formatQuantity } from "./money";
 import {
   SECTION_KIND_COPY as COPY,
@@ -62,17 +62,6 @@ const NUMBER_CELL = `${CELL} text-right tabular-nums whitespace-nowrap`;
 
 function divideLabel(code: string): string {
   return code === "MON" ? "месяц" : unitCodeLabel(code);
-}
-
-/**
- * Свой объём: запятая или точка, больше нуля, не больше 10¹² и шести знаков после запятой — пределы
- * сервера. `null` — не отправлять. Число остаётся строкой.
- */
-function manualVolume(text: string): Decimal | null {
-  const value = text.replace(/\s/g, "").replace(",", ".");
-  if (!/^\d+(\.\d{1,6})?$/.test(value)) return null;
-  if (compareDecimalStrings(value, "0") !== 1 || compareDecimalStrings(value, "1000000000000") === 1) return null;
-  return value;
 }
 
 /** Несохранённые правки; `version` — версия вида на момент первой правки. */
