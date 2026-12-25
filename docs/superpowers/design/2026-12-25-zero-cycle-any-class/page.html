@@ -803,9 +803,9 @@ a.b-tag .go { margin-left: 1px; opacity: .8; }
   .dlg .hint { margin: 0; font-size: 12.5px; color: var(--text-secondary); } .dlg footer { align-items: center; } .dlg footer .sp { flex: 1; } .btn:disabled { opacity: .5; cursor: not-allowed; }
 </style>
 <body>
-<div class="svc" role="region" aria-label="Служебная полоса макета"><div class="svc-in"><b>Макет</b>
+<div class="svc" role="region" aria-label="Служебная полоса макета"><div class="svc-in"><b>Макет 4</b>
   <span class="svc-group"><span class="svc-note">Экран:</span><button type="button" data-set="screen:offer">Участник</button><button type="button" data-set="screen:round">Этап</button></span>
-  <span class="svc-group"><span class="svc-note">КП:</span><button type="button" data-set="state:up">дороже</button><button type="button" data-set="state:down">дешевле</button><button type="button" data-set="state:low">сравнено мало</button><button type="button" data-set="state:none">нет аналогов</button></span>
+  <span class="svc-group"><span class="svc-note">КП:</span><button type="button" data-set="state:up">дороже</button><button type="button" data-set="state:down">дешевле</button><button type="button" data-set="state:equal">вровень</button><button type="button" data-set="state:corr">с корректировкой</button><button type="button" data-set="state:half">ровно 50 %</button><button type="button" data-set="state:edge">49,99 %</button><button type="button" data-set="state:low">сравнено мало</button><button type="button" data-set="state:none">нет аналогов</button></span>
   <span class="svc-group"><span class="svc-note">Роль:</span><button type="button" data-set="role:admin">админ</button><button type="button" data-set="role:user">не админ</button></span>
   <span class="svc-group"><span class="svc-note">Тема:</span><button type="button" data-set="theme:light">Светлая</button><button type="button" data-set="theme:dark">Тёмная</button></span>
   <span class="svc-note">Данные вымышленные</span></div></div>
@@ -838,31 +838,38 @@ const D = { contractor: "ООО «Северстрой»", object: "Ясный, 
 };
 const LOW = 50;
 const med = (a) => { const s = [...a].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
-const tone = (x) => x > 0.05 ? "up" : x < -0.05 ? "down" : "";
+const sign = (x) => Math.sign(Math.round(x * 10)), tone = (x) => ["down", "", "up"][sign(x) + 1];
 // c — сравнимые работы КП, o — те же объёмы по медиане, none — не с чем сравнить, mis — разные единицы; млн ₽
 function items() {
   const f = S.state === "down" ? 0.84 : 1, none = S.state === "none", low = S.state === "low";
   const sec = (k, code, t, u, vol, vt, kp, h) => {
     const p = Math.round(kp * f), sum = p * vol / 1e6;
-    if (none || (low && (k === "strut" || (k === "wall" && S.price !== "inside")))) return { k, code, t, rows: none ? "в наших договорах такого раздела нет" : k === "wall" ? (S.price ? "цена не в разделе — подтвердил администратор" : "состав цены не проверен") : "в истории нет такого раздела", warn: low && k === "wall" && !S.price ? "проверьте состав цены: нет цены у „Армирование стены“" : null, ask: low && k === "wall" && !S.price ? "price" : null, sum, c: 0, o: 0, above: 0, below: 0, none: sum, mis: 0 };
+    if (none || (low && (k === "strut" || (k === "wall" && S.price !== "inside")))) return { k, code, t, rows: none ? "в наших договорах такого раздела нет" : k === "wall" ? (S.price ? "цена не в разделе — подтвердил администратор" : "состав цены не проверен") : "в истории нет такого раздела", warn: low && k === "wall" && !S.price ? "проверьте состав цены: нет цены у „Армирование стены“" : null, ask: low && k === "wall" && !S.price ? "price" : null, undo: low && k === "wall" && S.price ? "price" : null, sum, c: 0, o: 0, above: 0, below: 0, none: sum, mis: 0 };
     const d = (p - Math.min(...h)) * vol / 1e6;
     return { k, code, t, u, vt, kp: p, h, sum, c: sum, o: med(h) * vol / 1e6, above: Math.max(0, d), below: Math.min(0, d), none: 0, mis: 0 };
   };
   const byRows = (o) => { const c = none ? 0 : o.c * f, net = o.above + o.below - o.c * (1 - f), up = f < 1 ? Math.max(net, o.above * .3) : o.above; return { ...o, c, o: none ? 0 : o.o, sum: c + (none ? o.c : 0) + o.none + (o.mis || 0), none: o.none + (none ? o.c : 0), mis: o.mis || 0, above: none ? 0 : up, below: none ? 0 : net - up }; };
-  return [
+  const list = [
     byRows({ k: "prep", root: "1", n: 24, c: 39.74, o: 37.10, above: 8.40, below: -3.40, none: 11.00, mis: 3.20 }),
     byRows({ k: "piles", code: "2.1", t: "Устройство свайного основания", rows: "в наших договорах таких свай нет", n: 6, c: 0, o: 0, above: 0, below: 0, none: 118.40 }),
     sec("strut", "2.3", "Распорная система", "₽/т", 310, "310 т — по описанию, сверено", 214000, [182000, 196000]),
     sec("wall", "2.4", "Стена в грунте", "₽/м² стены", 4850, "4 850 м² — 2 910 м³ ÷ 0,6 м, сверено" + (low && S.price === "inside" ? "; цена внутри раздела — подтвердил администратор" : ""), 31200, [29400]),
-    S.vol && !none ? sec("secant", "2.4", "Буросекущиеся сваи", "₽/м³ бетона", S.vol, num(S.vol, 0) + " м³ — подтверждён администратором", 52390000 / S.vol, [39900]) : byRows({ k: "secant", ask: "volume", code: "2.4", t: "Буросекущиеся сваи", rows: "объём раздела пока не подтверждён", warn: "проверьте объём: модель 620 м³, сверка 1 240 м³", n: 5, c: 42.59, o: 41.90, above: 4.10, below: -2.30, none: 9.80 }),
+    S.vol && !none ? sec("secant", "2.4", "Буросекущиеся сваи", "₽/м³ бетона", S.vol, num(S.vol, 0) + " м³ — подтверждён администратором", 52390000 / S.vol, [39900]) : byRows({ k: "secant", ask: "volume", code: "2.4", t: "Буросекущиеся сваи", rows: S.vol ? "объём подтверждён, аналогов пока нет" : "объём раздела пока не подтверждён", vt: S.vol ? num(S.vol, 0) + " м³ — подтверждён администратором" : null, undo: S.vol ? "vol" : null, warn: S.vol ? null : "проверьте объём: модель 620 м³, сверка 1 240 м³", n: 5, c: 42.59, o: 41.90, above: 4.10, below: -2.30, none: 9.80 }),
     sec("guide", "2.4", "Форшахта", "₽/м³", 240, "240 м³ — по описанию, сверено", 36100, [33500, 41200]),
     byRows({ k: "rest24", code: "2.4", t: "Остальное статьи", rows: "обвязочная балка; Jet и анкеры, вынесенные из стены", n: 8, c: 9.30, o: 8.10, above: 3.10, below: -0.40, none: 22.60 }),
     sec("dewater", "2.5", "Водопонижение", "₽/мес", 5, "5 мес — по описанию, сверено", 2480000, [2150000, 2600000, 3050000]),
     sec("earth", "2.6", "Земляные работы", "₽/м³ вывоза", 42300, "42 300 м³ — по описанию, сверено", 1590, [1540, 1610, 1655]),
   ];
+  const T = total(list), piles = list.find((x) => x.k === "piles"), grow = (share) => { piles.none += T.c / share - T.pos; piles.sum = piles.none; };
+  if (S.state === "equal") list[0].o += T.d;
+  if (S.state === "half") grow(0.5);
+  if (S.state === "edge") grow(0.4999);
+  if (S.state === "corr") list.push(byRows({ k: "corr", code: "2.9", t: "Корректировка стоимости", rows: "сумма со знаком минус, в долю сравнённого не входит", n: 1, c: 0, o: 0, above: 0, below: 0, none: -50 }));
+  return list;
 }
-function total(a) { const s = (f) => a.reduce((x, y) => x + y[f], 0); const r = { sum: s("sum"), c: s("c"), o: s("o"), above: s("above"), below: s("below"), none: s("none"), mis: s("mis") }; r.d = r.c - r.o; r.pct = r.o ? r.c / r.o * 100 - 100 : null; r.cov = r.sum ? r.c / r.sum * 100 : 0; return r; }
-const p0 = (x) => num(x, 0) + NB + "%";
+function total(a) { const s = (f) => a.reduce((x, y) => x + y[f], 0); const r = { sum: s("sum"), c: s("c"), o: s("o"), above: s("above"), below: s("below"), none: s("none"), mis: s("mis") }; r.d = r.c - r.o; r.pct = r.o ? r.c / r.o * 100 - 100 : null; r.pos = a.reduce((x, y) => x + (y.pos ?? Math.max(0, y.c) + Math.max(0, y.none) + Math.max(0, y.mis)), 0); r.neg = r.sum - r.pos; r.cov = r.pos ? r.c / r.pos * 100 : 0; r.low = r.cov < LOW - 1e-6; return r; }
+// доля всегда округляется вниз: 49,99 не превращается в 50
+const share = (x) => x > 0 && x < 0.1 ? "меньше 0,1" + NB + "%" : num(Math.floor(x * 10 + 1e-5) / 10, x === 0 || Math.abs(x - Math.round(x)) < 1e-6 ? 0 : 1) + NB + "%";
 function bars(a, b, scale) {
   return '<div class="twobar" aria-hidden="true"><div class="half l">' + (b ? '<i class="down-bg" style="width:' + Math.min(100, Math.abs(b) / scale * 100).toFixed(1) + '%"></i>' : "") +
     '</div><span class="axis"></span><div class="half">' + (a ? '<i class="up-bg" style="width:' + Math.min(100, a / scale * 100).toFixed(1) + '%"></i>' : "") + '</div></div>';
@@ -871,19 +878,19 @@ function bars(a, b, scale) {
 const plur = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c;
 
 function verdict(I) {
-  const T = total(I), sqm = T.sum * 1e6 / D.area, low = T.cov < LOW, none = !T.c;
+  const T = total(I), sqm = T.sum * 1e6 / D.area, low = T.low, none = !T.c;
   const main = none ? '<span class="v-reason">Не с чем сравнить: таких работ нет в наших договорах</span>'
     : low ? '<span class="v-reason">Сравнено мало, вывод по КП не делаем</span>'
-    : '<span class="v-big num ' + tone(T.pct) + '">' + (T.pct > 0 ? "+" : "") + num(T.pct, 1) + '<span class="pct">%</span></span><span class="v-word"><strong>' + (T.pct > 0 ? "КП дороже" : "КП ниже") + '</strong><span>к медиане наших договоров, те же объёмы работ</span></span>';
+    : '<span class="v-big num ' + tone(T.pct) + '">' + (sign(T.pct) > 0 ? "+" : "") + num(sign(T.pct) ? T.pct : 0, 1) + '<span class="pct">%</span></span><span class="v-word"><strong>' + ["Сравнимые работы дешевле", "Сравнимые работы на уровне", "Сравнимые работы дороже"][sign(T.pct) + 1] + '</strong><span>медианы наших договоров на те же объёмы</span></span>';
   const pair = none ? "" : '<div class="v-pair"><div><span class="k">Сравнимые работы в КП</span><span class="v num">' + mln(T.c) + '</span></div><div class="ours"><span class="k">По нашим ценам, медиана</span><span class="v num">' + mln(T.o) + '</span></div><div><span class="k">Разница</span><span class="v num ' + (low ? "" : tone(T.d)) + '">' + smln(T.d) + '</span></div></div>';
-  const secs = I.filter((x) => x.h), rows = I.filter((x) => !x.h && x.c), R = total(rows), n = rows.reduce((a, x) => a + x.n, 0);
+  const secs = I.filter((x) => x.h), rows = I.filter((x) => !x.h && x.c), R = total(I.filter((x) => !x.h)), n = rows.reduce((a, x) => a + x.n, 0);
   const list = [...secs.map((x) => ({ t: x.t, s: mln(x.c) + ", " + (x.h.length === 1 ? "один договор" : x.h.length + " " + plur(x.h.length, "договор", "договора", "договоров")), d: x.c - x.o, p: x.c / x.o * 100 - 100 })),
-    ...(rows.length ? [{ t: "Остальные работы, " + n + " " + plur(n, "строка", "строки", "строк"), s: mln(R.c) + ", по строкам", d: R.d, p: R.pct }] : [])].sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+    ...(rows.length ? [{ t: "Остальные работы, " + n + " " + plur(n, "строка", "строки", "строк"), s: mln(R.c) + ", по строкам; сравнено " + share(R.cov) + " таких работ", d: R.d, p: R.low ? null : R.pct }] : [])].sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
   const mx = Math.max(...list.map((x) => Math.abs(x.d)), .01);
-  const from = none ? "" : '<div class="rows-from"><p class="h">Из чего сложилась разница</p>' + list.map((x) => '<div class="fr"><span>' + x.t + '<small class="num">' + x.s + '</small></span>' + bars(x.d > 0 ? x.d : 0, x.d < 0 ? x.d : 0, mx) + '<span class="r num ' + tone(x.p) + '">' + spct(x.p) + '</span><span class="r num">' + smln(x.d) + '</span></div>').join("") + '</div>';
-  const one = secs.filter((x) => x.h.length === 1).reduce((a, x) => a + x.c, 0) / T.sum * 100;
+  const from = none ? "" : '<div class="rows-from"><p class="h">' + (low ? "Отклонения отдельных частей от медианы. Вывод по всему КП из них не следует" : "Из чего сложилась разница с медианой") + '</p>' + list.map((x) => '<div class="fr"><span>' + x.t + '<small class="num">' + x.s + '</small></span>' + bars(x.d > 0 ? x.d : 0, x.d < 0 ? x.d : 0, mx) + '<span class="r num ' + (x.p === null ? "muted" : tone(x.p)) + '">' + (x.p === null ? "мало" : spct(x.p)) + '</span><span class="r num">' + smln(x.d) + '</span></div>').join("") + '</div>';
+  const one = secs.filter((x) => x.h.length === 1).reduce((a, x) => a + x.c, 0) / T.pos * 100;
   return '<section class="surface verdict" aria-label="Вывод"><p class="lead">Цены работ КП против наших договоров нулевого цикла</p><div class="v-main">' + main + '</div>' + pair +
-    '<p class="v-cov">Сравнено <b class="num">' + p0(T.cov) + '</b> суммы КП.' + (one ? " На один договор опирается " + p0(one) + "." : "") + '</p>' + from +
+    '<p class="v-cov">Сравнено <b class="num">' + share(T.cov) + '</b> стоимости работ КП.' + (one ? " На один договор опирается " + share(one) + "." : "") + (T.neg < -1e-9 ? " Корректировки со знаком минус, " + smln(T.neg) + ", в долю не входят; сумма КП вместе с ними — " + mln(T.sum) + "." : "") + '</p>' + from +
     '<p class="v-note">' + (none ? "" : "Сравниваются цены, а не объёмы: лишние объёмы здесь не видны. ") + 'Справочно: <span class="num">' + num(sqm, 0) + NB + '₽</span> на м² здания.</p></section>';
 }
 function composition(I) {
@@ -893,7 +900,7 @@ function composition(I) {
   const nS = I.filter((x) => x.h).length, nR = I.filter((x) => !x.h && x.c).reduce((a, x) => a + x.n, 0);
   return '<section class="surface compo" aria-label="Из чего состоит КП"><div class="compo-head"><h2>Из чего состоит КП</h2><span class="num">Сумма КП ' + mln(T.sum) + '</span></div>' +
     '<div class="strip" role="img" aria-label="Доли частей суммы КП"><span class="c-compared" style="' + w(T.c) + '"></span><span class="c-units" style="' + w(T.mis) + '"></span><span style="' + w(can) + ';background:var(--warning)"></span><span class="c-ask" style="' + w(ask) + '"></span></div><div class="cparts">' +
-    '<div class="part"><span class="sw c-compared"></span><span class="t">Система сравнила</span><span class="v num">' + mln(T.c) + '</span><span class="m">' + pc(T.c) + (T.c ? " · " + nR + " " + plur(nR, "строка", "строки", "строк") + (nS ? " и " + nS + " " + plur(nS, "раздел", "раздела", "разделов") + " целиком" : "") + ". Из них против наших расценок:" : "") + '</span></div><div class="kids">' +
+    '<div class="part"><span class="sw c-compared"></span><span class="t">Система сравнила</span><span class="v num">' + mln(T.c) + '</span><span class="m">' + pc(T.c) + (T.c ? " · " + nR + " " + plur(nR, "строка", "строки", "строк") + (nS ? " и " + nS + " " + plur(nS, "раздел", "раздела", "разделов") + " целиком" : "") + ". Из них против самых низких и самых свежих расценок:" : "") + '</span></div><div class="kids">' +
     kid("a", "КП выше самых низких", T.c ? smln(T.above) : "—", "", "up") + kid("b", "КП выше самых свежих", T.c ? smln(T.above * .62) : "—", "", "up") + kid("c", "Ниже самой низкой", T.c ? (T.below ? smln(T.below) : "0") : "—", "", "down") + '</div>' +
     btn("u", "part", '<span class="sw c-units"></span><span class="t">Разные единицы</span><span class="v num">' + mln(T.mis) + '</span><span class="m">' + pc(T.mis) + '</span>') +
     btn("n", "part", '<span class="sw" style="background:var(--text-muted)"></span><span class="t">Не с чем сравнить</span><span class="v num">' + mln(T.none) + '</span><span class="m">' + pc(T.none) + ' · в том числе гарантия, мобилизация, охрана комплектом</span>') +
@@ -909,7 +916,7 @@ function dialog() {
       opt("620", "620 м³ — выбрала модель", line(R, "620 м³") + "Не учтено: " + P + ", 620 м³. Цена раздела — 84 500 ₽/м³.") +
       opt("1240", "1 240 м³ — сверка по каталогу", line(R, "620 м³") + line(P, "620 м³") + "Цена раздела — 42 250 ₽/м³.") +
       opt("man", "Своё число", '<input type="text" inputmode="decimal" id="man" value="' + S.man + '" placeholder="Объём" aria-label="Свой объём, м³"> м³') +
-      '<p class="hint">У других участников, медиана — 1 240 м³. Наш договор — 39 900 ₽/м³.</p>'
+      '<p class="hint">У других участников, медиана — 1 240 м³. ' + (S.state === "none" ? "Наших договоров с таким разделом нет: объём сохранится, а сравнение появится вместе с договором." : "Наш договор — 39 900 ₽/м³.") + '</p>'
     : '<p class="hint">У строки „Армирование стены“, 290 т, в КП нет цены. Где подрядчик её учёл?</p>' +
       opt("inside", "Внутри раздела", "Стоимость армирования сидит в ценах других строк раздела. Раздел сравнивается целиком.") +
       opt("elsewhere", "Не в разделе", "Армирование в цену раздела не входит. Раздел целиком не сравнивается, остаётся сравнение по строкам.") +
@@ -920,7 +927,7 @@ function rowsOf(x) {
   const q = x.k === "secant" ? [["Сваи Ø800 армированные, бетон B30", "620 м³"], ["Сваи Ø800 без армирования, бетон B7,5", "620 м³"], ["Бурение скважин Ø800", "2 470 м"], ["Армокаркасы свай", "74 т"], ["Вывоз грунта от бурения", "1 240 м³"]] : null;
   return q ? '<div class="compo-in"><div class="rule"><span class="k">Главный объём:</span><span>' + (S.vol ? num(S.vol, 0) + " м³, подтверждён администратором" + undo("vol") : "модель 620 м³, сверка 1 240 м³") + '</span><span class="sp"></span><button type="button" class="btn btn-sm">' + (S.role === "admin" ? "Изменить описание" : "Описание объёма") + '</button></div><table class="parts" style="max-width:640px"><thead><tr><th>Строка сметы</th><th class="r">Объём</th></tr></thead><tbody>' + q.map((a) => '<tr><td>' + a[0] + '</td><td class="r num">' + a[1] + '</td></tr>').join("") + '</tbody></table></div>' : '<p class="svc-empty">Состав и строки раздела — как сейчас, в макете свёрнуты.</p>';
 }
-function dev(T) { return !T.c ? '<td class="r muted">не с чем<span class="unit">сравнить</span></td>' : T.cov < LOW ? '<td class="r muted">сравнено мало<span class="unit">' + p0(T.cov) + ' суммы</span></td>' : '<td class="r num pctc ' + tone(T.pct) + '">' + spct(T.pct) + '<span class="unit">сравнено ' + p0(T.cov) + '</span></td>'; }
+function dev(T) { return !T.pos ? '<td class="r muted">—</td>' : !T.c ? '<td class="r muted">не с чем сравнить<span class="unit">сравнено 0' + NB + '%</span></td>' : T.low ? '<td class="r muted">мало данных<span class="unit">сравнено ' + share(T.cov) + '</span></td>' : '<td class="r num pctc ' + tone(T.pct) + '">' + spct(T.pct) + '<span class="unit">сравнено ' + share(T.cov) + '</span></td>'; }
 function money(T, W) { return '<td>' + bars(T.above, T.below, W) + '</td><td class="r num up">' + (T.above ? smln(T.above) : "0") + '</td><td class="r num down">' + (T.below ? smln(T.below) : "0") + '</td><td class="r num">' + (T.none + T.mis ? mln(T.none + T.mis) : "0") + '</td>'; }
 const ours = (T) => T.c ? '<td class="r num muted c-hist">' + mln(T.o) + '<span class="unit">за те же объёмы</span><span class="unit">в КП ' + mln(T.c) + '</span></td>' : '<td class="r muted">—</td>';
 function articles(I) {
@@ -936,7 +943,7 @@ function sub(x, W) {
   const open = S.openSub.has(x.k), T = total([x]);
   const b = '<button type="button" class="arttog" data-tog="openSub:' + x.k + '" aria-expanded="' + open + '">' + ICON_R + '<span><span class="code">' + x.code + '</span> ' + x.t + '</span></button>';
   let c;
-  if (!x.h) c = '<td>' + b + (x.warn && S.state !== "none" ? '<span class="vol warn">⚠ ' + x.warn + '</span><span class="chk">' + (S.role === "admin" ? '<button type="button" class="btn btn-sm" data-ask="' + x.ask + '">' + (x.ask === "volume" ? "Проверить объём" : "Указать, где цена") + '</button>' : '<span class="q">подтверждает администратор</span>') + '</span>' : "") + '<span class="bytag">по строкам: ' + x.rows + '</span></td><td class="r num c-unit">—<span class="unit">' + mln(x.sum) + '</span></td>' + ours(T) + dev(T);
+  if (!x.h) c = '<td>' + b + (x.vt ? '<span class="vol">' + x.vt + undo(x.undo) + '</span>' : "") + (x.warn ? '<span class="vol warn">⚠ ' + x.warn + '</span><span class="chk">' + (S.role === "admin" ? '<button type="button" class="btn btn-sm" data-ask="' + x.ask + '">' + (x.ask === "volume" ? "Проверить объём" : "Указать, где цена") + '</button>' : '<span class="q">подтверждает администратор</span>') + '</span>' : "") + '<span class="bytag">по строкам: ' + x.rows + (x.undo === "price" ? undo("price") : "") + '</span></td><td class="r num c-unit">—<span class="unit">' + mln(x.sum) + '</span></td>' + ours(T) + dev(T);
   else { const m = med(x.h), one = x.h.length === 1;
     c = '<td>' + b + '<span class="vol">' + x.vt + (x.k === "secant" ? undo("vol") : x.k === "wall" && S.state === "low" ? undo("price") : "") + '</span></td><td class="r num c-unit">' + num(x.kp, 0) + '<span class="unit">' + x.u + '</span></td><td class="r num muted c-hist">' + num(m, 0) + '<span class="unit">' + x.u + '</span><span class="unit">' + (one ? "один договор" : num(Math.min(...x.h), 0) + " – " + num(Math.max(...x.h), 0) + ", " + x.h.length + " договора") + '</span></td><td class="r num pctc ' + tone(T.pct) + '">' + spct(T.pct) + (one ? '<span class="unit">к одному договору</span>' : "") + '</td>'; }
   return '<tr class="sub' + (open ? " open" : "") + '">' + c + money(x, W) + '</tr>' + (open ? '<tr class="nest"><td colspan="8"><div class="nest-in">' + (x.k === "wall" && S.state === "up" ? compo("wall", x.t) : rowsOf(x)) + '</div></td></tr>' : "");
@@ -978,12 +985,12 @@ function people(I) {
 }
 function round(I) {
   const P = people(I).map(([n, a, b]) => ({ n, a: total([a]), b: total([b]), t: total([a, b]) })), sq = (T) => num(T.sum * 1e6 / D.area, 0), best = Math.min(...P.map((p) => p.t.sum));
-  const say = (T) => !T.c ? '<span class="q">не с чем сравнить</span>' : T.cov < LOW ? '<span class="q">сравнено мало, ' + p0(T.cov) + ' суммы КП</span>' : '<span><span class="dv num ' + tone(T.pct) + '">' + spct(T.pct) + '</span> <small>к нашим ценам, сравнено ' + p0(T.cov) + '</small></span>';
+  const say = (T) => !T.c ? '<span class="q">Не с чем сравнить, сравнено 0' + NB + '%</span>' : T.low ? '<span class="q">Мало данных для вывода, сравнено ' + share(T.cov) + '</span>' : '<span><span class="dv num ' + tone(T.pct) + '">' + spct(T.pct) + '</span> <small>сравнимые работы к медиане, сравнено ' + share(T.cov) + '</small></span>';
   const cards = '<div class="cards">' + P.map((p) => '<div class="surface pc"><h3>' + p.n + '</h3>' + say(p.t) + '<span class="sq num"><b>' + sq(p.t) + '</b> <small>₽/м² здания' + (p.t.sum === best ? ", дешевле всех" : "") + '</small></span><dl><dt>КП выше самых низких расценок</dt><dd class="num up">' + (p.t.c ? smln(p.t.above) : "—") + '</dd><dt>Ниже самой низкой расценки</dt><dd class="num down">' + (p.t.c ? smln(p.t.below) : "—") + '</dd><dt>Не с чем сравнить</dt><dd class="num">' + mln(p.t.none + p.t.mis) + '</dd></dl></div>').join("") + '</div>';
-  const cell = (T) => '<td class="r num">' + sq(T) + '<span class="unit ' + (T.c && T.cov >= LOW ? tone(T.pct) : "") + '">' + (!T.c ? "не с чем сравнить" : T.cov < LOW ? "сравнено мало, " + p0(T.cov) : spct(T.pct)) + '</span></td>';
+  const cell = (T) => '<td class="r num">' + sq(T) + '<span class="unit ' + (T.c && !T.low ? tone(T.pct) : "") + '">' + (!T.c ? "не с чем сравнить" : T.low ? "мало данных" : spct(T.pct)) + '</span><span class="unit">сравнено ' + share(T.cov) + '</span></td>';
   const row = (t, k, c) => '<tr class="' + c + '"><td>' + t + '</td>' + P.map((p) => cell(p[k])).join("") + '</tr>';
   return '<header class="head"><div><h1>Этап 3 против нашей цены</h1><p class="sub">15.09.2026 · объект ' + D.object + ' · ' + num(D.area, 0) + NB + 'м² · нулевой цикл</p></div></header><div class="stack">' + cards +
-    '<h2>Статьи и участники</h2><div class="surface tablebox"><table class="mx" style="width:100%"><thead><tr><th>Статья</th>' + P.map((p) => '<th class="r">' + p.n + '</th>').join("") + '</tr></thead><tbody>' + row("Итого", "t", "total") + row('<span class="code">1</span> Подготовительные работы, содержание площадки', "a", "") + row('<span class="code">2</span> Котлован', "b", "") + '</tbody></table></div><p class="refnote">Сверху — ₽ на м² здания: по этой цене участники сравниваются между собой. Под ней — отклонение от медианы наших договоров на те же объёмы работ. Проценты участников между собой не сравнивайте: у каждого сравнена своя часть КП.</p></div>';
+    '<h2>Статьи и участники</h2><div class="surface tablebox"><table class="mx" style="width:100%"><thead><tr><th>Статья</th>' + P.map((p) => '<th class="r">' + p.n + '</th>').join("") + '</tr></thead><tbody>' + row("Итого", "t", "total") + row('<span class="code">1</span> Подготовительные работы, содержание площадки', "a", "") + row('<span class="code">2</span> Котлован', "b", "") + '</tbody></table></div><p class="refnote">Сверху — ₽ на м² здания: по этой цене участники сравниваются между собой. Под ней — отклонение сравнимых работ от медианы наших договоров на те же объёмы и доля стоимости, которую удалось сравнить. Проценты участников между собой не сравнивайте: у каждого сравнена своя часть КП.</p></div>';
 }
 function offer(I) {
   const sw = D.participants.map((t) => t === D.contractor ? '<button type="button" aria-current="true">' + t + '</button>' : '<a href="#" onclick="return false">' + t + '</a>').join("");
