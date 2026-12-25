@@ -26,6 +26,7 @@ import {
   VAT_BASE_SAVE_LABEL,
   errorLabel,
 } from "./ourPriceCopy";
+import { ourPriceVolumeRoundFixture } from "@/test/fixtures";
 
 const ROUND_PATH = "/api/v1/tenders/:id/rounds/:roundId/our-price";
 const ROUTE = `/tenders/${OUR_PRICE_TENDER_ID}/rounds/${OUR_PRICE_ROUND_ID}/our-price`;
@@ -1222,5 +1223,31 @@ describe("запись о разделах ещё идёт", () => {
       await running;
     });
     await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+  });
+});
+
+describe("оценка по объёмам", () => {
+  it("подзаголовок без класса; КП с неположительной суммой не получает «дешевле всех»", async () => {
+    const round = ourPriceVolumeRoundFixture();
+    const [a, b, c] = round.participants;
+    const second = { ...a, offer_id: 7002, contractor: b.contractor, per_sqm: { net: "-20", shown: "-24.4" } };
+    server.use(
+      http.get(ROUND_PATH, () =>
+        HttpResponse.json({
+          ...round,
+          tender_work_type: { id: 5, title: "Нулевой цикл" },
+          participants: [a, second, c],
+        })
+      )
+    );
+    renderPage();
+    await loaded();
+    const header = screen.getByTestId("round-header");
+    expect(header).not.toHaveTextContent("Класс 2");
+    expect(header).toHaveTextContent("нулевой цикл");
+    expect(screen.getByTestId("card-7001")).toHaveTextContent("дешевле всех");
+    expect(screen.getByTestId("card-7002")).not.toHaveTextContent("дешевле всех");
+    expect(screen.getByTestId("card-7002")).toHaveTextContent("— ₽/м² здания");
+    expect(screen.queryByTestId("fork-head")).not.toBeInTheDocument();
   });
 });

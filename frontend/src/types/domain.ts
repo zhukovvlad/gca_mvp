@@ -3621,6 +3621,7 @@ export type OurPriceLineState =
   | "unknown_vat_base"
   | "no_price"
   | "no_area"
+  | "not_by_area"
   | "no_variant"
   | "no_zone"
   | "no_history"
@@ -3639,11 +3640,43 @@ export interface OurPriceProgress {
   waiting_admin: number;
 }
 
+/** Основание цены вида работ тендера: на м² здания (`area`) или по объёмам работ (`volume`). */
+export type PriceBasis = "area" | "volume";
+
+/** Вывод по объёмам работ: сравнимые работы КП против медианы наших договоров на те же объёмы. */
+export interface VolumeVerdict {
+  status: "ok" | "low" | "none";
+  amount: MoneyPair | null;
+  ours: MoneyPair | null;
+  difference: MoneyPair | null;
+  /** Корректировки со знаком минус: в сравнение и в долю не входят. */
+  negative: MoneyPair;
+  pct: string | null;
+  /** Доли строками, округлены вниз до одного знака; `null` — работ с положительной стоимостью нет. */
+  coverage_pct: string | null;
+  single_contract_pct: string | null;
+}
+
+/** Часть разницы: сравнённый раздел либо «остальные работы» (`kind_id = null`). */
+export interface VolumePart {
+  kind_id: number | null;
+  title: string;
+  lines: number;
+  contracts: number | null;
+  amount: MoneyPair | null;
+  ours: MoneyPair | null;
+  difference: MoneyPair | null;
+  pct: string | null;
+  coverage_pct: string | null;
+}
+
 export interface OurPriceTender {
   id: number;
   title: string;
   object: { id: number; title: string; area_total_sp: Decimal | null };
   rate_class: { id: number; title: string };
+  /** Нет поля (старый сервер) — как `area`. */
+  price_basis?: PriceBasis;
 }
 
 export interface OurPriceRoundHead {
@@ -3743,6 +3776,10 @@ export interface OurPriceParticipant {
   /** Сколько файлов подрядчику уже отправлено по офферу. */
   sent_files_count: number;
   totals: OurPriceTotals | null;
+  /** Только у вида работ с оценкой по объёмам; `null` — участник не посчитан. */
+  volume_verdict?: VolumeVerdict | null;
+  /** Только в разборе участника. */
+  volume_parts?: VolumePart[];
 }
 
 export interface OurPriceFork {
@@ -3755,6 +3792,7 @@ export interface OurPriceCell {
   whole: MoneyPair | null;
   unit_mismatch_lines: number;
   ours_class_per_sqm: OurPriceFork | null;
+  volume_verdict?: VolumeVerdict | null;
 }
 
 export interface OurPriceArticleHead {
@@ -3774,7 +3812,7 @@ export interface OurPriceRoundArticle extends OurPriceArticleHead {
 export interface OurPriceOfferArticle extends OurPriceArticleHead, OurPriceCell {
   lines_totals: OurPriceTotals | null;
   ours_class_median?: MoneyPair | null;
-  ours_class_contracts?: number;
+  ours_class_contracts?: number | null;
   ours_class_median_pct?: string | null;
 }
 
@@ -3823,7 +3861,8 @@ export interface SectionHistoryContract {
 }
 
 export interface SectionHistoryView {
-  scope: "class" | "other_class";
+  /** `any` — класс не учитывается. */
+  scope: "class" | "other_class" | "any";
   contracts: SectionHistoryContract[];
   min: MoneyPair;
   max: MoneyPair;
@@ -3863,6 +3902,7 @@ export interface SectionRowBase {
   net_total: MoneyPair | null;
   lines_totals: OurPriceTotals | null;
   line_ids: number[];
+  volume_verdict?: VolumeVerdict | null;
 }
 
 export interface SectionKindView extends SectionRowBase {

@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import type { Decimal, MoneyPair, OurPriceParticipant } from "@/types/domain";
+import type { Decimal, MoneyPair, OurPriceParticipant, PriceBasis, VolumeVerdict } from "@/types/domain";
 
 import { VatBaseDialog } from "./VatBaseDialog";
 import { formatBelow, formatMoney, pick, type VatView } from "./money";
@@ -21,16 +21,25 @@ import {
   linesCount,
   medianCaption,
   PER_SQM_UNIT,
+  sectionPct,
   VAT_NET_LABEL,
   VAT_UNKNOWN_LABEL,
   vatShownLabel,
+  VOLUME_CARD,
+  VOLUME_CHEAPEST,
+  VOLUME_PER_SQM_UNIT,
+  volumeCompared,
 } from "./ourPriceCopy";
+import { pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
+import { coverageText, volumeVerdictKind } from "./volumeVerdictModel";
 
 export interface ParticipantCardProps {
   participant: OurPriceParticipant;
   view: VatView;
   /** Единая ставка показанного ответа: подпись карточки при `single`. */
   singleRate?: string | null;
+  /** Основание цены тендера; без него — как `area`. */
+  priceBasis?: PriceBasis;
   /** Минимальный ₽/м² среди участников этапа — решает страница по нетто. */
   cheapest: boolean;
   /** Адрес разбора; `null` — разбирать нечего (КП не загружено). */
@@ -78,22 +87,59 @@ function Row({
   );
 }
 
+/** Верх карточки при оценке по объёмам: отклонение сравнимых работ и доля сравнённого. */
+function VolumeHeadline({ verdict }: { verdict: VolumeVerdict }) {
+  const kind = volumeVerdictKind(verdict);
+  if (kind === "no_works") return <p className="text-xs text-fg-secondary">{VOLUME_CARD.no_works}</p>;
+  const compared = volumeCompared(coverageText(verdict.coverage_pct as string, verdict.amount));
+  if (kind === "nothing" || kind === "low") {
+    return (
+      <p className="text-xs text-fg-secondary">
+        {VOLUME_CARD[kind]}, {compared}
+      </p>
+    );
+  }
+  const pct = verdict.pct as string;
+  const sign = pctSign(pct);
+  return (
+    <p>
+      <span
+        data-testid="card-volume-pct"
+        className={cn("text-lg font-semibold whitespace-nowrap tabular-nums", SIGN_TEXT_CLASS[sign])}
+      >
+        {sectionPct(pct)}
+      </span>{" "}
+      <small className="text-xs text-fg-secondary">
+        {VOLUME_CARD.toMedian}, {compared}
+      </small>
+    </p>
+  );
+}
+
 /**
  * Карточка участника экрана этапа (спека 4а §2.13): ₽/м² и отклонение от медианы
  * наших договоров класса, суммы «выше самых низких и самых свежих / ниже самой низкой / разные
  * единицы / не с чем сравнить» и вход в разбор. Числа выбирает `pick`.
+ * При оценке по объёмам сначала отклонение по объёмам, ₽/м² ниже и без площади карточка не гаснет.
  */
 export function ParticipantCard({
   participant,
   view,
   singleRate = null,
+  priceBasis = "area",
   cheapest,
   href,
   tenderId,
   roundId,
 }: ParticipantCardProps) {
-  const reason = emptyReasonOf(participant);
-  const perSqm = pick(participant.per_sqm, view);
+  const byVolume = priceBasis === "volume";
+  const emptyReason = emptyReasonOf(participant);
+  // Без площади работы всё равно сравнены: вместо ₽/м² — прочерк.
+  const reason = byVolume && emptyReason === "no_area" ? null : emptyReason;
+  const perSqm =
+    byVolume && participant.per_sqm !== null && pctSign(participant.per_sqm.net) <= 0
+      ? null
+      : pick(participant.per_sqm, view);
   const totals = participant.totals;
   const money = (pair: MoneyPair | null, format: (v: Decimal) => string = formatMoney): string => {
     const value: Decimal | null = pick(pair, view);
@@ -108,7 +154,7 @@ export function ParticipantCard({
       <CardHeader>
         <CardTitle className="flex flex-wrap items-baseline justify-between gap-2">
           <span>{participant.contractor.title}</span>
-          {cheapest && <Badge variant="secondary">{CHEAPEST_PER_SQM_LABEL}</Badge>}
+          {!byVolume && cheapest && <Badge variant="secondary">{CHEAPEST_PER_SQM_LABEL}</Badge>}
         </CardTitle>
         {participant.state !== "no_estimate" && (
           <p className="text-xs text-fg-secondary">{vatCaption(participant, view, singleRate)}</p>
@@ -124,11 +170,18 @@ export function ParticipantCard({
           </>
         ) : (
           <>
+            {byVolume && participant.volume_verdict != null && (
+              <VolumeHeadline verdict={participant.volume_verdict} />
+            )}
             <p>
               <span className="text-xl tabular-nums">
                 {perSqm === null ? "—" : formatMoney(perSqm, "")}
               </span>
-              <span className="text-xs text-fg-secondary"> {PER_SQM_UNIT}</span>
+              <span className="text-xs text-fg-secondary">
+                {" "}
+                {byVolume ? VOLUME_PER_SQM_UNIT : PER_SQM_UNIT}
+                {byVolume && cheapest && `, ${VOLUME_CHEAPEST}`}
+              </span>
               {participant.class_median_pct !== null && (
                 <span
                   className={cn(

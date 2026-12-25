@@ -15,6 +15,8 @@ import {
   WAITING_ADMIN_LABEL,
 } from "./ourPriceCopy";
 import type { VatView } from "./money";
+import { volumeVerdictFixture } from "@/test/fixtures";
+import type { VolumeVerdict } from "@/types/domain";
 
 const [OK, NO_ESTIMATE, UNKNOWN_BASE] = ourPriceRoundFixture().participants;
 
@@ -263,5 +265,70 @@ describe("карточка участника: разделы, сравнённ�
     renderCard(withSections(n));
     expect(screen.queryByTestId("card-compared")).not.toBeInTheDocument();
     expect(screen.getByTestId("card-7001")).not.toHaveTextContent("целиком");
+  });
+});
+
+describe("ParticipantCard при оценке по объёмам", () => {
+  function volumeCard(
+    over: Partial<VolumeVerdict> = {},
+    patch: Partial<OurPriceParticipant> = {},
+    cheapest = false
+  ) {
+    renderWithProviders(
+      <ParticipantCard
+        tenderId={1}
+        roundId={2}
+        priceBasis="volume"
+        participant={{
+          ...OK,
+          class_median_pct: null,
+          class_median_per_sqm: null,
+          volume_verdict: volumeVerdictFixture(over),
+          ...patch,
+        }}
+        view="net"
+        cheapest={cheapest}
+        href="/o/7001"
+      />,
+      { initialUser: { id: 1, email: "u@example.test", role: "admin" } }
+    );
+    return (screen.getByTestId("card-7001").textContent ?? "").replace(/\s/g, " ");
+  }
+
+  it("сначала отклонение и доля, ниже ₽/м² здания; «дешевле всех» в строке", () => {
+    const text = volumeCard({}, {}, true);
+    expect(text).toContain("+20,0 %");
+    expect(text).toContain("сравнимые работы к медиане, сравнено 80 %");
+    expect(text).toContain("110 000,00 ₽/м² здания, дешевле всех");
+    expect(text.indexOf("+20,0 %")).toBeLessThan(text.indexOf("110 000,00"));
+    expect(screen.getByTestId("card-volume-pct")).toHaveClass("text-delta-up");
+    expect(text).not.toContain("к медиане наших");
+  });
+
+  it("на уровне — без знака и цвета", () => {
+    expect(volumeCard({ pct: "-0.0" })).toContain("0,0 %");
+    expect(screen.getByTestId("card-volume-pct").className).not.toMatch(/text-delta/);
+  });
+
+  it.each([
+    [{ status: "low", pct: null, coverage_pct: "49.9" }, "Мало данных для вывода, сравнено 49,9 %"],
+    [{ status: "none", pct: null, coverage_pct: "0.0", amount: null }, "Не с чем сравнить, сравнено 0 %"],
+    [{ status: "none", pct: null, coverage_pct: null, amount: null }, "Нет работ для сравнения, доля не считается"],
+  ] as const)("%o", (over, expected) => {
+    expect(volumeCard(over)).toContain(expected);
+  });
+
+  it("без площади карточка не гаснет: прочерк вместо ₽/м², суммы на месте", () => {
+    const text = volumeCard({}, { per_sqm: null, per_sqm_reason: "no_area" });
+    expect(screen.getByTestId("card-7001")).not.toHaveAttribute("data-reason");
+    expect(text).toContain("— ₽/м² здания");
+    expect(text).toContain("+20,0 %");
+    expect(text).toContain("120 000,00");
+  });
+
+  it("неположительная сумма КП — прочерк вместо ₽/м²", () => {
+    const text = volumeCard({}, { per_sqm: { net: "-20", shown: "-24.4" } });
+    expect(text).toContain("— ₽/м² здания");
+    expect(text).not.toContain("-20,00");
   });
 });

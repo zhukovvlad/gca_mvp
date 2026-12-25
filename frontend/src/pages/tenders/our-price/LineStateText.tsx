@@ -72,6 +72,8 @@ function reasonLook(line: OurPriceLine): { tone: ReasonTone; icon: ReactNode } {
     case "no_price":
     case "unknown_vat_base":
       return { tone: "con", icon: <MessageSquare className={ICON} /> };
+    case "not_by_area":
+      return { tone: "none", icon: <Ban className={ICON} /> };
     case "no_area":
       return { tone: "obj", icon: <Ruler className={ICON} /> };
     default:

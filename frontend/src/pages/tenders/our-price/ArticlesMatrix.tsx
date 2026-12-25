@@ -38,9 +38,14 @@ import {
   VAT_UNKNOWN_LABEL,
   vatShownLabel,
   UNALLOCATED_ARTICLE,
+  VOLUME_MATRIX_HINT,
+  VOLUME_MATRIX_TITLE,
+  VOLUME_TOTAL_LABEL,
 } from "./ourPriceCopy";
 import { SortHead } from "./SortHead";
 import { ariaSort, compareNullable, nextSort, type SortDir, type SortState } from "./sorting";
+import { pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
+import { volumeDeviation } from "./volumeVerdictModel";
 
 export interface ArticlesMatrixProps {
   round: OurPriceRound;
@@ -83,6 +88,12 @@ function toneOf(perSqmNet: Decimal | null, fork: OurPriceFork | null): Tone | nu
   return null;
 }
 
+/** ₽/м² ячейки, которую печатают: при оценке по объёмам неположительная сумма — прочерк. */
+function printedPerSqm(cell: OurPriceCell | undefined, byVolume: boolean) {
+  const perSqm = cell?.per_sqm ?? null;
+  return perSqm !== null && byVolume && pctSign(perSqm.net) <= 0 ? null : perSqm;
+}
+
 /**
  * Подпись ставки участника под его заголовком колонки: участник без базы — «база НДС неизвестна»
  * в любом режиме; при единой ставке — она (эхо ответа), иначе ставка КП.
@@ -112,10 +123,13 @@ function forkView(round: OurPriceRound, view: VatView, singleRate: string | null
  * Таблица «статьи × участники» экрана этапа (спека 4а §2.13): первая строка —
  * «Итого», дальше статьи по номеру классификатора; колонка вилки наших договоров
  * класса и по колонке на участника. Цену и сумму «целиком» выбирает `pick` — ни
- * одной арифметики над деньгами.
+ * одной арифметики над деньгами. При оценке по объёмам колонки вилки и фона нет,
+ * под ценой — отклонение сравнимых работ и доля сравнённого.
  */
 export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: ArticlesMatrixProps) {
   const [sort, setSort] = useState<SortState<SortKey>>({ key: "article", dir: "asc" });
+
+  const byVolume = round.tender.price_basis === "volume";
 
   function onSort(key: SortKey) {
     setSort((prev) => nextSort(prev, key));
@@ -124,7 +138,7 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
   const rows = useMemo(() => {
     const { dir, key } = sort;
     const cellNet = (article: OurPriceRoundArticle, offerId: number) =>
-      article.cells.find((c) => c.offer_id === offerId)?.per_sqm?.net ?? null;
+      printedPerSqm(article.cells.find((c) => c.offer_id === offerId), byVolume)?.net ?? null;
     return [...round.articles].sort((a, b) => {
       let result: number;
       if (key === "fork") {
@@ -140,15 +154,18 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
       }
       return result !== 0 ? result : compareOrder(a.sort_order, b.sort_order, "asc");
     });
-  }, [round.articles, sort]);
+  }, [round.articles, sort, byVolume]);
 
   const fView = forkView(round, view, singleRate);
 
   function renderCell(article: OurPriceRoundArticle, rowKey: string, participant: OurPriceParticipant) {
     const cell: OurPriceCell | undefined = article.cells.find((c) => c.offer_id === participant.offer_id);
-    const value = pick(cell?.per_sqm ?? null, view);
+    const perSqm = printedPerSqm(cell, byVolume);
+    const value = pick(perSqm, view);
+    const verdict = byVolume ? (cell?.volume_verdict ?? null) : null;
+    const deviation = verdict === null ? null : volumeDeviation(verdict);
     const testId = `cell-${rowKey}-${participant.offer_id}`;
-    if (cell === undefined || value === null) {
+    if (cell === undefined || (value === null && deviation === null)) {
       const reason = emptyReasonOf(participant);
       return (
         <TableCell
@@ -162,16 +179,14 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
         </TableCell>
       );
     }
-    const tone = toneOf(cell.per_sqm?.net ?? null, article.ours_class_per_sqm);
+    const tone = byVolume ? null : toneOf(cell.per_sqm?.net ?? null, article.ours_class_per_sqm);
     const cheapestNet = article.cells.reduce<Decimal | null>((best, c) => {
-      const net = c.per_sqm?.net ?? null;
+      const net = printedPerSqm(c, byVolume)?.net ?? null;
       if (net === null) return best;
       return best === null || compareDecimalStrings(net, best) === -1 ? net : best;
     }, null);
     const cheapest =
-      cell.per_sqm !== null &&
-      cheapestNet !== null &&
-      compareDecimalStrings(cell.per_sqm.net, cheapestNet) === 0;
+      perSqm !== null && cheapestNet !== null && compareDecimalStrings(perSqm.net, cheapestNet) === 0;
     const whole = pick(cell.whole, view);
     return (
       <TableCell
@@ -194,8 +209,22 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
               cheapest && "underline decoration-2 underline-offset-4"
             )}
           >
-            {formatMoney(value, "")}
+            {value === null ? "—" : formatMoney(value, "")}
           </span>
+          {deviation !== null && (
+            <span
+              data-testid={`${testId}-volume`}
+              className={cn(
+                "block text-xs whitespace-nowrap tabular-nums",
+                deviation.sign === 0 ? "text-fg-secondary" : SIGN_TEXT_CLASS[deviation.sign]
+              )}
+            >
+              {deviation.text}
+            </span>
+          )}
+          {deviation?.compared != null && (
+            <span className="block text-xs whitespace-nowrap text-fg-tertiary tabular-nums">{deviation.compared}</span>
+          )}
           <span className="block whitespace-normal tabular-nums text-xs text-fg-secondary">
             {whole !== null && formatSigned(whole)}
             {cell.unit_mismatch_lines > 0 && (
@@ -228,13 +257,13 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
           {article.code !== null && (
             <span className="mr-1 font-mono text-xs text-fg-muted">{article.code}</span>
           )}
-          {article.title}
+          {isTotal && byVolume ? VOLUME_TOTAL_LABEL : article.title}
         </TableCell>
-        <TableCell data-testid={`fork-${rowKey}`} className="text-right tabular-nums">
-          {min !== null && max !== null
-            ? `${formatMoney(min, "")} – ${formatMoney(max, "")}`
-            : "—"}
-        </TableCell>
+        {!byVolume && (
+          <TableCell data-testid={`fork-${rowKey}`} className="text-right tabular-nums">
+            {min !== null && max !== null ? `${formatMoney(min, "")} – ${formatMoney(max, "")}` : "—"}
+          </TableCell>
+        )}
         {round.participants.map((participant) => renderCell(article, rowKey, participant))}
       </TableRow>
     );
@@ -243,10 +272,14 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{ARTICLES_TITLE}</CardTitle>
+        <CardTitle>{byVolume ? VOLUME_MATRIX_TITLE : ARTICLES_TITLE}</CardTitle>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-fg-secondary">
-          <span className="rounded-md bg-delta-up-soft px-1.5 text-delta-up">{LEGEND_DEAR}</span>
-          <span className="rounded-md bg-delta-down-soft px-1.5 text-delta-down">{LEGEND_CHEAP}</span>
+          {!byVolume && (
+            <>
+              <span className="rounded-md bg-delta-up-soft px-1.5 text-delta-up">{LEGEND_DEAR}</span>
+              <span className="rounded-md bg-delta-down-soft px-1.5 text-delta-down">{LEGEND_CHEAP}</span>
+            </>
+          )}
           <span>{LEGEND_BEST}</span>
           <span>{LEGEND_MISMATCH}</span>
         </div>
@@ -263,12 +296,14 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
                   onSort={onSort}
                 />
               </TableHead>
-              <TableHead data-testid="fork-head" aria-sort={ariaSort(sort, "fork")} className="text-right">
-                <SortHead label={FORK_COLUMN_LABEL} sortKey="fork" sort={sort} onSort={onSort} align="right" />
-                <span className="block text-xs font-normal text-fg-secondary">
-                  {forkCaption(round, view, singleRate)}
-                </span>
-              </TableHead>
+              {!byVolume && (
+                <TableHead data-testid="fork-head" aria-sort={ariaSort(sort, "fork")} className="text-right">
+                  <SortHead label={FORK_COLUMN_LABEL} sortKey="fork" sort={sort} onSort={onSort} align="right" />
+                  <span className="block text-xs font-normal text-fg-secondary">
+                    {forkCaption(round, view, singleRate)}
+                  </span>
+                </TableHead>
+              )}
               {round.participants.map((participant) => (
                 <TableHead
                   key={participant.offer_id}
@@ -296,7 +331,7 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
           </TableBody>
         </Table>
         <p data-testid="matrix-hint" className="mt-2 text-xs text-fg-secondary">
-          {MATRIX_HINT}
+          {byVolume ? VOLUME_MATRIX_HINT : MATRIX_HINT}
         </p>
       </CardContent>
     </Card>

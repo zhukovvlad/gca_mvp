@@ -6,7 +6,7 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { compareDecimalStrings } from "@/lib/decimal";
 import { cn } from "@/lib/utils";
-import type { Decimal, SectionKindView, SectionRowView } from "@/types/domain";
+import type { Decimal, MoneyPair, SectionKindView, SectionRowView, VolumeVerdict } from "@/types/domain";
 
 import { absDecimal, formatBelow, formatMoney, formatQuantity, formatSigned, pick, type VatView } from "./money";
 import {
@@ -31,9 +31,13 @@ import {
   sectionVolumeUnit,
   sectionVolumeWarning,
   unitCodeLabel,
+  VOLUME_PER_SQM_REFERENCE,
+  VOLUME_SAME_VOLUMES,
+  volumeInKp,
 } from "./ourPriceCopy";
 import { formatShortSum, sectionPrice } from "./sectionModel";
 import { formatCompact, pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
+import { volumeDeviation } from "./volumeVerdictModel";
 
 const DASH = "—";
 const COLUMNS = 8;
@@ -110,6 +114,50 @@ export function DiffCell({
     >
       {value === null ? DASH : formatShortSum(value, side)}
       {mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
+    </TableCell>
+  );
+}
+
+/** «По нашим ценам» и «К медиане договоров» при оценке по объёмам: суммы сравнимых работ и отклонение. */
+export function VolumeCells({
+  rowKey,
+  verdict,
+  vat,
+}: {
+  rowKey: string;
+  verdict: VolumeVerdict | null;
+  vat: VatView;
+}) {
+  const ours = pick(verdict?.ours ?? null, vat);
+  const amount = pick(verdict?.amount ?? null, vat);
+  const deviation = verdict === null ? null : volumeDeviation(verdict);
+  const sign = deviation?.sign ?? 0;
+  return (
+    <>
+      <TableCell data-testid={`art-fork-${rowKey}`} className={cn(SECTION_NUMBER_CELL, "text-fg-secondary")}>
+        {ours === null ? DASH : formatCompact(ours)}
+        {ours !== null && <span className={SECTION_UNIT}>{VOLUME_SAME_VOLUMES}</span>}
+        {ours !== null && amount !== null && <span className={SECTION_UNIT}>{volumeInKp(formatCompact(amount))}</span>}
+      </TableCell>
+      <TableCell
+        data-testid={`art-pct-${rowKey}`}
+        data-sign={sign}
+        className={cn(SECTION_NUMBER_CELL, sign === 0 ? "text-fg-secondary" : SIGN_TEXT_CLASS[sign])}
+      >
+        {deviation === null ? DASH : deviation.text}
+        {deviation?.compared != null && <span className={SECTION_UNIT}>{deviation.compared}</span>}
+      </TableCell>
+    </>
+  );
+}
+
+/** «КП за единицу» статьи при оценке по объёмам: ₽/м² здания справочно; неположительная сумма — прочерк. */
+export function VolumePerSqmCell({ rowKey, perSqm, vat }: { rowKey: string; perSqm: MoneyPair | null; vat: VatView }) {
+  const value = perSqm !== null && pctSign(perSqm.net) > 0 ? pick(perSqm, vat) : null;
+  return (
+    <TableCell data-testid={`art-persqm-${rowKey}`} className={SECTION_NUMBER_CELL}>
+      {value === null ? DASH : formatMoney(value, "")}
+      <span className={SECTION_UNIT}>{VOLUME_PER_SQM_REFERENCE}</span>
     </TableCell>
   );
 }
@@ -234,7 +282,20 @@ function HistoryCell({ row, vat }: { row: SectionKindView; vat: VatView }) {
 }
 
 /** Колонки «КП за единицу», «Наши договоры» и «К медиане»: у остатка и статьи без вида — только сумма. */
-function PriceCells({ row, vat }: { row: SectionRowView; vat: VatView }) {
+function PriceCells({ row, vat, byVolume }: { row: SectionRowView; vat: VatView; byVolume: boolean }) {
+  // При оценке по объёмам у всего, что не сравнено целиком, — суммы вместо цены за единицу.
+  if (byVolume && (row.type !== "kind" || !row.compared)) {
+    const total = row.type === "kind" && isNotFilled(row) ? null : pick(row.net_total, vat);
+    return (
+      <>
+        <TableCell data-testid={`art-persqm-${row.key}`} className={SECTION_NUMBER_CELL}>
+          {DASH}
+          {total !== null && <span className={SECTION_UNIT}>{formatCompact(total)}</span>}
+        </TableCell>
+        <VolumeCells rowKey={row.key} verdict={row.volume_verdict ?? null} vat={vat} />
+      </>
+    );
+  }
   if (row.type !== "kind") {
     const total = pick(row.net_total, vat);
     return (
@@ -294,6 +355,8 @@ function PriceCells({ row, vat }: { row: SectionRowView; vat: VatView }) {
 export interface SectionKindRowProps {
   row: SectionRowView;
   vat: VatView;
+  /** Тендер с оценкой по объёмам работ. */
+  byVolume?: boolean;
   /** Наибольшая сумма «дороже»/«ниже» по корневым статьям — масштаб полос. */
   scale: Decimal | null;
   /** Включён ли поток запросов главного объёма. */
@@ -310,7 +373,7 @@ export interface SectionKindRowProps {
  * Строка второго уровня под корневой статьёй: раздел своего вида, остаток статьи или статья без вида.
  * Деньги, проценты и состояния — только из ответа.
  */
-export function SectionKindRow({ row, vat, scale, workerOn, open, onToggle, onOpenRequest, children }: SectionKindRowProps) {
+export function SectionKindRow({ row, vat, byVolume = false, scale, workerOn, open, onToggle, onOpenRequest, children }: SectionKindRowProps) {
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <>
@@ -357,7 +420,7 @@ export function SectionKindRow({ row, vat, scale, workerOn, open, onToggle, onOp
               </Button>
             )}
         </TableCell>
-        <PriceCells row={row} vat={vat} />
+        <PriceCells row={row} vat={vat} byVolume={byVolume} />
         <DifferenceCells row={row} vat={vat} scale={scale} />
       </TableRow>
       {open && (

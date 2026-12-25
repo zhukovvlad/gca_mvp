@@ -50,6 +50,7 @@ import {
   VAT_BASE_SAVE_LABEL,
   WAITING_ADMIN_LABEL,
 } from "./ourPriceCopy";
+import { ourPriceVolumeOfferFixture, volumeVerdictFixture, sectionHistoryFixture } from "@/test/fixtures";
 
 const OFFER_PATH = "/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId";
 const TENDER_PATH = "/api/v1/tenders/:id";
@@ -2310,5 +2311,62 @@ describe("разделы: деньги «Итого»", () => {
       "118,40 млн",
     ]);
     expect(cell("above").title.replace(/\s/g, " ")).toBe("+30 240 000,00 ₽");
+  });
+});
+
+describe("оценка по объёмам", () => {
+  const flat = (node: HTMLElement) => (node.textContent ?? "").replace(/\s/g, " ");
+
+  function volumeSections(): OurPriceOffer {
+    const offer = ourPriceVolumeOfferFixture();
+    const sections = ourPriceSectionOfferFixture();
+    return {
+      ...offer,
+      lines: sections.lines,
+      categories: sections.categories,
+      node_totals: sections.node_totals,
+      section_rows: [
+        sectionKindFixture({ history: sectionHistoryFixture({ scope: "any" }), volume_verdict: volumeVerdictFixture() }),
+        sectionRestFixture({ volume_verdict: volumeVerdictFixture({ status: "low", pct: null, coverage_pct: "33.3" }) }),
+      ],
+    };
+  }
+
+  it("вывод по объёмам вместо ₽/м²: ни шкалы, ни ранга, ни «Всех договоров», класса нет", async () => {
+    serve(ourPriceVolumeOfferFixture());
+    renderPage();
+    await loaded();
+    expect(screen.getByTestId("verdict-card")).toHaveTextContent("Сравнимые работы дороже");
+    expect(screen.queryByTestId("per-sqm-strip")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("verdict-rank")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("verdict-all-toggle")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 }).parentElement).not.toHaveTextContent("Класс 2");
+    const total = screen.getByTestId("article-total");
+    expect(flat(total)).toContain("Итого");
+    expect(flat(screen.getByTestId("art-persqm-total"))).toBe("110 000,00₽/м² здания, справочно");
+    expect(flat(screen.getByTestId("art-fork-total"))).toBe("125,00 млн ₽за те же объёмыв КП 150,00 млн ₽");
+    expect(flat(screen.getByTestId("art-pct-11"))).toBe("+20,0 %сравнено 80 %");
+    expect(screen.getByRole("columnheader", { name: "По нашим ценам" })).toBeInTheDocument();
+  });
+
+  it("строки второго уровня: у сравнённого раздела цена за единицу без «другого класса», у прочих — суммы", async () => {
+    serve(volumeSections());
+    renderPage("?article=11");
+    await loaded();
+    await userEvent.click(screen.getByTestId("section-toggle-kind:1"));
+    expect(screen.getByTestId("section-row-kind:1")).not.toHaveTextContent("другой класс");
+    expect(screen.getByTestId("section-bar-contracts").getAttribute("aria-label")).toMatch(/^Наши договоры, медиана:/);
+    expect(flat(screen.getByTestId("art-persqm-kind:1"))).toContain("₽/м² стены");
+    expect(flat(screen.getByTestId("art-persqm-rest:21"))).toBe("—3,00 млн ₽");
+    expect(flat(screen.getByTestId("art-pct-rest:21"))).toBe("мало данныхсравнено 33,3 %");
+    expect(flat(screen.getByTestId("art-fork-rest:21"))).toContain("за те же объёмы");
+  });
+
+  it("строка-система: своя причина состояния на экране", async () => {
+    const offer = ourPriceVolumeOfferFixture();
+    serve({ ...offer, lines: [ourPriceLineFixture({ state: "not_by_area", article_id: 11, category_id: 11 })] });
+    renderPage("?article=11");
+    await loaded();
+    expect(await screen.findByText("комплект: в нулевом цикле цена на м² здания не сравнивается")).toBeInTheDocument();
   });
 });

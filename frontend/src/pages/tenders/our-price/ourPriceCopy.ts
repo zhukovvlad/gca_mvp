@@ -42,6 +42,7 @@ export const LINE_STATE_LABEL: Record<OurPriceLineState, string> = {
   unknown_vat_base: "база НДС КП неизвестна",
   no_price: "в КП нет цены",
   no_area: "у объекта нет площади",
+  not_by_area: "комплект: в нулевом цикле цена на м² здания не сравнивается",
   no_variant: "вариант не определён",
   no_zone: "зона раздела не определена",
   no_history: "нет наших договоров для сравнения",
@@ -236,7 +237,10 @@ interface SubtitleParts {
   heldOn: string | null;
   objectTitle: string;
   area: Decimal | null;
-  rateClass: string;
+  /** `null` — класс объекта не учитывается и не печатается. */
+  rateClass: string | null;
+  /** Вид работ в конце подзаголовка: там, где класса нет. */
+  workType?: string | null;
 }
 
 function subtitleOf(first: string | null, parts: SubtitleParts): string {
@@ -244,7 +248,8 @@ function subtitleOf(first: string | null, parts: SubtitleParts): string {
     first,
     `объект ${parts.objectTitle}`,
     parts.area !== null ? `${formatDecimalMoney(parts.area, "", 2)} м²` : null,
-    `класс ${parts.rateClass}`,
+    parts.rateClass === null ? null : `класс ${parts.rateClass}`,
+    parts.workType ? lowerFirst(parts.workType) : null,
   ]
     .filter((part): part is string => part !== null)
     .join(" · ");
@@ -1521,6 +1526,7 @@ export const BREAKDOWN_COPY = {
     no_price: "нет цены или количества — спросить подрядчика",
     unknown_vat_base: "уточнить у подрядчика базу НДС",
     no_area: "заполнить площадь объекта",
+    not_by_area: "такие работы на м² здания не оцениваются",
     "no_history:no_family": "нужен новый договор",
     "no_history:no_zone_match": "нужен новый договор",
     "no_history:none": "нужен новый договор",
@@ -1771,6 +1777,7 @@ export const SECTION_SIDE_LABEL = {
   peers: "Другие участники этапа, медиана",
   contracts: "Наши договоры класса, медиана",
   contractsOtherClass: "Наши договоры других классов, медиана",
+  contractsAnyClass: "Наши договоры, медиана",
 } as const;
 export const SECTION_PART_ZERO = "— у КП 0 ₽";
 export function sectionMissingNote(titles: string[]): string {
@@ -1943,3 +1950,72 @@ export const SECTION_KIND_COPY = {
   loadFailed: "Не удалось загрузить вид раздела.",
   writeFailed: "Не удалось сохранить.",
 } as const;
+
+/** Вывод по объёмам работ: вид работ, цена которого не сравнивается на м² здания. */
+export const VOLUME_LEAD = "Цены работ КП против наших договоров нулевого цикла";
+export const VOLUME_HEADLINE = {
+  above: "Сравнимые работы дороже",
+  below: "Сравнимые работы дешевле",
+  level: "Сравнимые работы на уровне",
+  low: "Сравнено мало, вывод по КП не делаем",
+  nothing: "Не с чем сравнить: таких работ нет в наших договорах",
+  no_works: "Нет работ для сравнения: в КП только корректировки со знаком минус",
+} as const;
+export const VOLUME_BASE = "медианы наших договоров на те же объёмы";
+export const VOLUME_PAIR = {
+  kp: "Сравнимые работы в КП",
+  ours: "По нашим ценам, медиана",
+  difference: "Разница",
+} as const;
+export const VOLUME_NO_SHARE = "Доля сравнённого не считается.";
+export const VOLUME_COVERAGE_LEAD = "Сравнено";
+export const VOLUME_COVERAGE_TAIL = "стоимости работ КП.";
+export function volumeSingleContract(share: string): string {
+  return `На один договор опирается ${share}.`;
+}
+export function volumeCorrections(negative: string, total: string): string {
+  return `Корректировки со знаком минус, ${negative}, в долю не входят; сумма КП вместе с ними — ${total}.`;
+}
+export const VOLUME_PARTS_TITLE = "Из чего сложилась разница с медианой";
+export const VOLUME_PARTS_LOW_TITLE = "Отклонения отдельных частей от медианы. Вывод по всему КП из них не следует";
+export const VOLUME_PART_LOW = "мало";
+export function volumePartContracts(n: number): string {
+  return n === 1 ? "один договор" : `${formatNumber(n)} ${pluralForm(n, "договор", "договора", "договоров")}`;
+}
+export function volumeRestTitle(title: string, lines: number): string {
+  return `${title}, ${formatNumber(lines)} ${pluralForm(lines, "строка", "строки", "строк")}`;
+}
+export function volumeRestCaption(share: string): string {
+  return `по строкам; сравнено ${share} таких работ`;
+}
+export const VOLUME_NOTE_PRICES = "Сравниваются цены, а не объёмы: лишние объёмы здесь не видны.";
+export const VOLUME_NOTE_PER_SQM_LEAD = "Справочно:";
+export const VOLUME_NOTE_PER_SQM_TAIL = "на м² здания.";
+
+/** Отклонение и доля сравнённого в карточке участника, матрице и таблице статей. */
+export function volumeCompared(share: string): string {
+  return `сравнено ${share}`;
+}
+export const VOLUME_SHORT = { low: "мало данных", nothing: "не с чем сравнить" } as const;
+export const VOLUME_CARD = {
+  no_works: "Нет работ для сравнения, доля не считается",
+  nothing: "Не с чем сравнить",
+  low: "Мало данных для вывода",
+  toMedian: "сравнимые работы к медиане",
+} as const;
+export const VOLUME_PER_SQM_UNIT = "₽/м² здания";
+export const VOLUME_CHEAPEST = "дешевле всех";
+export const VOLUME_MATRIX_TITLE = "Статьи и участники";
+export const VOLUME_MATRIX_HINT =
+  "Сверху — ₽ на м² здания: по этой цене участники сравниваются между собой. Под ней — отклонение сравнимых работ от медианы наших договоров на те же объёмы и доля стоимости, которую удалось сравнить; прочерк — работ с положительной стоимостью нет. Проценты участников между собой не сравнивайте: у каждого сравнена своя часть КП.";
+export const VOLUME_TOTAL_LABEL = "Итого";
+export const VOLUME_OURS_COLUMN = "По нашим ценам";
+export const VOLUME_PER_SQM_REFERENCE = "₽/м² здания, справочно";
+export const VOLUME_SAME_VOLUMES = "за те же объёмы";
+export function volumeInKp(amount: string): string {
+  return `в КП ${amount}`;
+}
+export const VOLUME_COMPOSITION_NOTE = "Из них против самых низких и самых свежих расценок:";
+export const VOLUME_CORRECTIONS_ROW = "В том числе корректировки со знаком минус";
+export const VOLUME_CORRECTIONS_NOTE =
+  "Уже учтены в суммах выше. Из-за них части нельзя показать долями суммы КП.";

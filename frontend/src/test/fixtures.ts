@@ -88,6 +88,8 @@ import type {
   SectionRequests,
   SectionRowView,
   OurPriceTotals,
+  VolumePart,
+  VolumeVerdict,
   RungLevel,
   RungScope,
   StageSummary,
@@ -3054,6 +3056,99 @@ export function ourPriceRoundFixture(
       ours_class_per_sqm: fork,
       cells,
     },
+  };
+}
+
+/** Вывод по объёмам: по умолчанию «дороже» на 20 %, сравнено 80 %. */
+export function volumeVerdictFixture(overrides: Partial<VolumeVerdict> = {}): VolumeVerdict {
+  return {
+    status: "ok",
+    amount: pair("150000000.00", "183000000.00"),
+    ours: pair("125000000.00", "152500000.00"),
+    difference: pair("25000000.00", "30500000.00"),
+    negative: pair("0", "0"),
+    pct: "20.0",
+    coverage_pct: "80.0",
+    single_contract_pct: "0.0",
+    ...overrides,
+  };
+}
+
+export function volumePartFixture(overrides: Partial<VolumePart> = {}): VolumePart {
+  return {
+    kind_id: 1,
+    title: "Стена в грунте",
+    lines: 2,
+    contracts: 1,
+    amount: pair("100000000.00", "122000000.00"),
+    ours: pair("80000000.00", "97600000.00"),
+    difference: pair("20000000.00", "24400000.00"),
+    pct: "25.0",
+    coverage_pct: "100.0",
+    ...overrides,
+  };
+}
+
+/** Разбор участника тендера с оценкой по объёмам: вывод у участника, статьи и «Итого», класса нет. */
+export function ourPriceVolumeOfferFixture(overrides: Partial<VolumeVerdict> = {}): OurPriceOffer {
+  const base = ourPriceOfferFixture();
+  const verdict = volumeVerdictFixture(overrides);
+  const cell = { whole: null, ours_class_per_sqm: null, volume_verdict: verdict };
+  return {
+    ...base,
+    tender: { ...base.tender, price_basis: "volume" },
+    history: { ...base.history, per_sqm: [] },
+    participants: [
+      {
+        ...base.participants[0],
+        class_median_pct: null,
+        class_median_per_sqm: null,
+        totals: { ...(base.participants[0].totals as OurPriceTotals), kp_total: pair("190000000.00", "231800000.00") },
+        volume_verdict: verdict,
+        volume_parts: [
+          volumePartFixture(),
+          volumePartFixture({
+            kind_id: null,
+            title: "Остальные работы",
+            lines: 3,
+            contracts: null,
+            amount: pair("50000000.00", "61000000.00"),
+            ours: pair("45000000.00", "54900000.00"),
+            difference: pair("5000000.00", "6100000.00"),
+            pct: "11.1",
+            coverage_pct: "62.5",
+          }),
+        ],
+      },
+    ],
+    articles: base.articles.map((article) => ({ ...article, ...cell, ours_class_median: null, ours_class_contracts: null, ours_class_median_pct: null })),
+    total: { ...base.total, ...cell },
+  };
+}
+
+/** Этап тендера с оценкой по объёмам: участник 7001 посчитан, остальные — без вывода. */
+export function ourPriceVolumeRoundFixture(overrides: Partial<VolumeVerdict> = {}): OurPriceRound {
+  const base = ourPriceRoundFixture();
+  const verdict = volumeVerdictFixture(overrides);
+  const cells = (list: OurPriceRound["total"]["cells"]) =>
+    list.map((cell) => ({
+      ...cell,
+      whole: null,
+      ours_class_per_sqm: null,
+      volume_verdict: cell.offer_id === 7001 ? verdict : null,
+    }));
+  return {
+    ...base,
+    tender: { ...base.tender, price_basis: "volume" },
+    history: { ...base.history, per_sqm: [] },
+    participants: base.participants.map((p) => ({
+      ...p,
+      class_median_pct: null,
+      class_median_per_sqm: null,
+      volume_verdict: p.offer_id === 7001 ? verdict : null,
+    })),
+    articles: base.articles.map((a) => ({ ...a, ours_class_per_sqm: null, cells: cells(a.cells) })),
+    total: { ...base.total, ours_class_per_sqm: null, cells: cells(base.total.cells) },
   };
 }
 

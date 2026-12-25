@@ -54,6 +54,7 @@ import { RecalcOverlay } from "./RecalcOverlay";
 import { SectionKindDialog } from "./SectionKindDialog";
 import { SectionRequestDialog } from "./SectionRequestDialog";
 import { VerdictCard } from "./VerdictCard";
+import { VolumeVerdictCard } from "./VolumeVerdictCard";
 
 /** Кнопка выгрузки по макету: рамка, фон поверхности; запертая — приглушённая, без полупрозрачности. */
 const EXPORT_CLASS = "bg-surface hover:bg-surface-hover dark:bg-surface dark:hover:bg-surface-hover";
@@ -207,8 +208,9 @@ export default function OurPriceOfferPage() {
     heldOn: round.held_on,
     objectTitle: tender.object.title,
     area: tender.object.area_total_sp,
-    rateClass: tender.rate_class.title,
+    rateClass: tender.price_basis === "volume" ? null : tender.rate_class.title,
   });
+  const byVolume = tender.price_basis === "volume";
 
   return (
     <div
@@ -328,7 +330,11 @@ export default function OurPriceOfferPage() {
       <RecalcOverlay active={screen.recalculating || writingSections} label={RECALC_LABEL}>
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 min-[1101px]:grid-cols-2">
-            <VerdictCard offer={data} vat={view} allOpen={allOpen} onToggleAll={() => setAllOpen((open) => !open)} />
+            {byVolume ? (
+              <VolumeVerdictCard offer={data} vat={view} />
+            ) : (
+              <VerdictCard offer={data} vat={view} allOpen={allOpen} onToggleAll={() => setAllOpen((open) => !open)} />
+            )}
             <OfferComposition
               offer={data}
               vat={view}
@@ -354,7 +360,7 @@ export default function OurPriceOfferPage() {
               onClose={() => why.setFilter("all")}
             />
           )}
-          {allOpen && <AllContractsTable offer={data} vat={view} />}
+          {allOpen && !byVolume && <AllContractsTable offer={data} vat={view} />}
           <OfferArticlesTable
             key={`${offerId}:${searchParams.get("article") ?? ""}`}
             offer={data}

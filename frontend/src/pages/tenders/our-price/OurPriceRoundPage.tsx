@@ -40,12 +40,14 @@ import {
 import { ParticipantCard } from "./ParticipantCard";
 import { PriceControls } from "./PriceControls";
 import { RecalcOverlay } from "./RecalcOverlay";
+import { pctSign } from "./verdictModel";
 
 /** Минимальный ₽/м² среди участников по нетто: числа сравниваются как десятичные строки. */
-function cheapestNet(participants: OurPriceRound["participants"]): Decimal | null {
+function cheapestNet(participants: OurPriceRound["participants"], byVolume: boolean): Decimal | null {
   return participants.reduce<Decimal | null>((best, p) => {
     const net = p.per_sqm?.net ?? null;
-    if (net === null) return best;
+    // При оценке по объёмам неположительная сумма печатается прочерком и «дешевле всех» не бывает.
+    if (net === null || (byVolume && pctSign(net) <= 0)) return best;
     return best === null || compareDecimalStrings(net, best) === -1 ? net : best;
   }, null);
 }
@@ -109,13 +111,15 @@ export default function OurPriceRoundPage() {
   const singleRate = shown.view === "single" ? shown.rate : null;
   const inflationCaption =
     shown.inflation === null ? NO_INFLATION_CAPTION : inflationCaptionOf(shown.inflation.sentence);
-  const best = cheapestNet(participants);
+  const byVolume = tender.price_basis === "volume";
+  const best = cheapestNet(participants, byVolume);
 
   const subtitle = roundSubtitle({
     heldOn: round.held_on,
     objectTitle: tender.object.title,
     area: tender.object.area_total_sp,
-    rateClass: tender.rate_class.title,
+    rateClass: byVolume ? null : tender.rate_class.title,
+    workType: byVolume ? data.tender_work_type?.title : null,
   });
 
   return (
@@ -175,6 +179,7 @@ export default function OurPriceRoundPage() {
                 participant={participant}
                 view={view}
                 singleRate={singleRate}
+                priceBasis={tender.price_basis}
                 cheapest={
                   best !== null &&
                   participant.per_sqm !== null &&

@@ -8,6 +8,8 @@ import type { MoneyPair, OurPriceCell, OurPriceRound, OurPriceRoundArticle } fro
 
 import { EMPTY_REASON_LABEL, VAT_MIXED_RATES_LABEL } from "./ourPriceCopy";
 import type { VatView } from "./money";
+import { ourPriceVolumeRoundFixture, volumeVerdictFixture } from "@/test/fixtures";
+import type { VolumeVerdict } from "@/types/domain";
 
 const pair = (net: string, shown: string | null): MoneyPair => ({ net, shown });
 const FORK = { min: pair("100", "122"), max: pair("200", "244") };
@@ -344,5 +346,70 @@ describe("сравнения — по полным строкам сервера
     renderMatrix(roundWith([article(11, 1, [pair("200.004", "244")])]));
     expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("200,00");
     expect(screen.getByTestId("cell-11-7001")).toHaveAttribute("data-tone", "dear");
+  });
+});
+
+describe("ArticlesMatrix при оценке по объёмам", () => {
+  const flat = (node: HTMLElement) => (node.textContent ?? "").replace(/\s/g, " ");
+  const cellOf = () => screen.getByTestId("cell-11-7001");
+
+  function volumeMatrix(over: Partial<VolumeVerdict> = {}, perSqm: MoneyPair | null = pair("110000", "134200")) {
+    const round = ourPriceVolumeRoundFixture(over);
+    const patch = (cells: OurPriceRound["total"]["cells"]) =>
+      cells.map((c) => (c.offer_id === 7001 ? { ...c, per_sqm: perSqm } : c));
+    return renderMatrix({
+      ...round,
+      articles: round.articles.map((a) => ({ ...a, cells: patch(a.cells) })),
+      total: { ...round.total, cells: patch(round.total.cells) },
+    });
+  }
+
+  it("без вилки и фона; под ценой отклонение цветом и доля; ячейка ведёт в разбор", () => {
+    volumeMatrix();
+    expect(screen.queryByTestId("fork-head")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("fork-11")).not.toBeInTheDocument();
+    expect(cellOf()).not.toHaveAttribute("data-tone");
+    expect(cellOf().className).not.toMatch(/bg-delta/);
+    expect(flat(cellOf())).toContain("110 000,00+20,0 %сравнено 80 %");
+    expect(screen.getByTestId("cell-11-7001-volume")).toHaveClass("text-delta-up");
+    expect(within(cellOf()).getByRole("link")).toHaveAttribute("href", expect.stringContaining("7001"));
+    expect(flat(screen.getByTestId("matrix-hint"))).toContain("Проценты участников между собой не сравнивайте");
+  });
+
+  it.each([
+    [{ pct: "0.0" }, "0,0 %сравнено 80 %"],
+    [{ status: "low", pct: null, coverage_pct: "33.3" }, "мало данныхсравнено 33,3 %"],
+    [{ status: "none", pct: null, coverage_pct: "0.0", amount: null }, "не с чем сравнитьсравнено 0 %"],
+  ] as const)("%o — без цвета", (over, expected) => {
+    volumeMatrix(over);
+    expect(flat(cellOf())).toContain(expected);
+    expect(screen.getByTestId("cell-11-7001-volume").className).not.toMatch(/text-delta/);
+  });
+
+  it("доля не считается — прочерк без «сравнено»", () => {
+    volumeMatrix({ status: "none", pct: null, coverage_pct: null, amount: null });
+    expect(screen.getByTestId("cell-11-7001-volume")).toHaveTextContent("—");
+    expect(cellOf()).not.toHaveTextContent("сравнено");
+  });
+
+  it("неположительная сумма — прочерк без метки «дешевле всех»; без площади отклонение видно", () => {
+    const view = volumeMatrix({}, pair("-5", "-6.1"));
+    expect(cellOf()).not.toHaveAttribute("data-cheapest");
+    expect(flat(cellOf()).startsWith("—")).toBe(true);
+    view.unmount();
+    volumeMatrix({}, null);
+    expect(flat(cellOf())).toContain("—+20,0 %сравнено 80 %");
+  });
+
+  it("переключатель НДС меняет цену, проценты — нет", () => {
+    const round = ourPriceVolumeRoundFixture();
+    renderMatrix({ ...round, articles: round.articles.map((a) => ({ ...a })) }, "shown");
+    expect(flat(cellOf())).toContain("134 200,00+20,0 %сравнено 80 %");
+  });
+
+  it("у посчитанного участника без вывода прежний прочерк", () => {
+    renderMatrix({ ...ourPriceVolumeRoundFixture(), articles: ourPriceVolumeRoundFixture().articles.map((a) => ({ ...a, cells: a.cells.map((c) => ({ ...c, volume_verdict: c.offer_id === 7002 ? volumeVerdictFixture() : null, per_sqm: null })) })) });
+    expect(cellOf()).toHaveTextContent("—");
+    expect(within(cellOf()).queryByRole("link")).not.toBeInTheDocument();
   });
 });

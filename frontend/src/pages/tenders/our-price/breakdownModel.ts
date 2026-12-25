@@ -54,7 +54,7 @@ const GROUP_REASONS: Array<{ key: GroupKey; reasons: ReasonKey[] }> = [
   { key: "object", reasons: ["no_area"] },
   {
     key: "no_analog",
-    reasons: ["no_history:no_family", "no_history:no_zone_match", "no_history:excluded", "no_history:none"],
+    reasons: ["no_history:no_family", "no_history:no_zone_match", "no_history:excluded", "no_history:none", "not_by_area"],
   },
 ];
 

@@ -32,11 +32,15 @@ import {
   freshestCoverageNote,
   linesCount,
   comparedSectionsCaption,
+  VOLUME_COMPOSITION_NOTE,
+  VOLUME_CORRECTIONS_NOTE,
+  VOLUME_CORRECTIONS_ROW,
   WHY_CTA_CLOSED,
   WHY_CTA_OPEN,
   whyCtaSummary,
 } from "./ourPriceCopy";
 import { formatCompact, formatWholeSigned } from "./verdictModel";
+import { hasCorrections } from "./volumeVerdictModel";
 
 export type { OfferFilter } from "./offerFilter";
 
@@ -97,16 +101,20 @@ export function OfferComposition({
   const parts = totals !== null && kp !== null ? stripParts(totals, groups) : [];
   const mode = kp === null ? null : stripShareMode(kp, parts, groups);
   const shares = mode === null || mode.kind === "shares";
+  const byVolume = offer.tender.price_basis === "volume";
+  const verdict = byVolume ? (offer.participants[0].volume_verdict ?? null) : null;
+  // Корректировки со знаком минус: ни полосы, ни процентов, суммы частей печатаются как обычно.
+  const corrections = verdict !== null && hasCorrections(verdict) ? verdict.negative : null;
   const partOf = (key: StripPartKey): StripPart | undefined => parts.find((p) => p.key === key);
 
   const count = (key: OfferFilter) => offer.lines.filter((line) => matchesFilter(line, key)).length;
   const text = (pair: MoneyPair | null): string => {
     const value = pick(pair, vat);
     if (value === null) return "—";
-    return shares ? formatCompact(value) : formatWholeSigned(value);
+    return shares || corrections !== null ? formatCompact(value) : formatWholeSigned(value);
   };
   const share = (pair: MoneyPair | null): string =>
-    shares && kp !== null && pair !== null ? `${BREAKDOWN_COPY.shareOfKp(shareOf(pair, kp))} · ` : "";
+    shares && corrections === null && kp !== null && pair !== null ? `${BREAKDOWN_COPY.shareOfKp(shareOf(pair, kp))} · ` : "";
 
   // Возврат фокуса: разбор закрыт «Свернуть» — кнопка исчезла вместе с ним, фокус уходит на плашку.
   const whyButton = useRef<HTMLButtonElement>(null);
@@ -247,7 +255,7 @@ export function OfferComposition({
         </span>
       </div>
 
-      {kp !== null && mode !== null && (
+      {kp !== null && mode !== null && corrections === null && (
         <div data-testid="breakdown-strip" className="space-y-2">
           {mode.kind === "list" && (
             <p data-testid="strip-plaque" className="rounded-md bg-warning-soft px-3 py-2 text-[13px] text-warning-text">
@@ -336,7 +344,7 @@ export function OfferComposition({
             {share(comparedPair)}
             {totals !== null ? `${linesCount(comparedLines)} ` : ""}
             {(totals?.compared_sections ?? 0) > 0 && `и ${comparedSectionsCaption(totals?.compared_sections ?? 0)}. `}
-            {COMPOSITION_COMPARED_NOTE}
+            {byVolume ? VOLUME_COMPOSITION_NOTE : COMPOSITION_COMPARED_NOTE}
           </span>
         </div>
         <div className="mb-1 ml-[26px] flex flex-col gap-0.5 !border-t-0">
@@ -416,7 +424,19 @@ export function OfferComposition({
             <span className="font-medium">{BREAKDOWN_COPY.parts.outside}</span>
             <span className="text-right font-semibold tabular-nums">{text(outside.amount)}</span>
             <span className="col-span-2 col-start-2 text-xs leading-[1.4] text-fg-secondary">
-              {kp !== null && shares ? BREAKDOWN_COPY.shareOfKp(shareOf(outside.amount, kp)) : ""}
+              {kp !== null && shares && corrections === null ? BREAKDOWN_COPY.shareOfKp(shareOf(outside.amount, kp)) : ""}
+            </span>
+          </div>
+        )}
+        {corrections !== null && (
+          <div data-testid="part-corrections" className={PART_GRID}>
+            <Swatch className="bg-delta-down" />
+            <span className="font-medium">{VOLUME_CORRECTIONS_ROW}</span>
+            <span className="text-right font-semibold tabular-nums">
+              {pick(corrections, vat) === null ? "—" : formatWholeSigned(pick(corrections, vat) as string)}
+            </span>
+            <span className="col-span-2 col-start-2 text-xs leading-[1.4] text-fg-secondary">
+              {VOLUME_CORRECTIONS_NOTE}
             </span>
           </div>
         )}
