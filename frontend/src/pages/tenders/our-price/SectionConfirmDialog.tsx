@@ -45,8 +45,19 @@ export interface SectionConfirmDialogProps {
   singleRate: Decimal | null;
   /** Ориентиры из строки разбора. */
   hints: { peersMedianVolume: Decimal | null; contractsMedian: MoneyPair | null };
-  /** Числа раздела на странице: если окно покажет другие, закрытие без записи перечитает разбор. */
-  shownRow?: Pick<SectionKindView, "volume" | "model_volume" | "check_volume" | "net_total" | "unpriced">;
+  /** Числа и состояния раздела на странице: если окно покажет другие, закрытие без записи перечитает разбор. */
+  shownRow?: Pick<
+    SectionKindView,
+    | "volume"
+    | "volume_state"
+    | "volume_reasons"
+    | "model_volume"
+    | "check_volume"
+    | "net_total"
+    | "price_state"
+    | "price_place"
+    | "unpriced"
+  >;
   onClose: () => void;
 }
 
@@ -54,17 +65,22 @@ const sameNumber = (a: Decimal | null, b: Decimal | null) =>
   a === null || b === null ? a === b : compareDecimalStrings(a, b) === 0;
 
 function differs(row: NonNullable<SectionConfirmDialogProps["shownRow"]>, estimate: SectionEstimateView): boolean {
-  const ids = (rows: { position_item_id: number }[]) =>
+  const lines = (rows: SectionEstimateView["unpriced"]) =>
     rows
-      .map((item) => item.position_item_id)
-      .sort((a, b) => a - b)
+      .map((item) => `${item.position_item_id}:${item.reason}:${item.excluded}`)
+      .sort()
       .join();
+  const place = estimate.confirmations.find((item) => item.subject === "price" && item.active)?.price_place ?? null;
   return !(
+    row.volume_state === estimate.volume_state &&
+    [...row.volume_reasons].sort().join() === [...estimate.volume_reasons].sort().join() &&
+    row.price_state === estimate.price_state &&
+    row.price_place === place &&
     sameNumber(row.volume, estimate.volume) &&
     sameNumber(row.model_volume, estimate.model_volume) &&
     sameNumber(row.check_volume, estimate.check_volume) &&
     sameNumber(row.net_total?.net ?? null, estimate.net_total?.net ?? null) &&
-    ids(row.unpriced) === ids(estimate.unpriced)
+    lines(row.unpriced) === lines(estimate.unpriced)
   );
 }
 
@@ -294,9 +310,17 @@ function lostTotal(estimate: SectionEstimateView): boolean {
   return estimate.unpriced.some((row) => row.reason === "no_total" && !row.excluded);
 }
 
+/** Почему по свежей смете подтверждать нечего; `null` — есть что. */
+function refusal(estimate: SectionEstimateView, subject: SectionConfirmSubject): string | null {
+  if (estimate.fingerprint === null) return COPY.nothing;
+  if (subject === "price") return estimate.unpriced.length === 0 ? COPY.allPriced : null;
+  return estimate.price_state === "none" ? COPY.notPriced : null;
+}
+
 function allowed(estimate: SectionEstimateView, subject: SectionConfirmSubject, choice: Choice, text: string): boolean {
+  if (refusal(estimate, subject) !== null) return false;
   if (subject === "price") {
-    if (estimate.unpriced.length === 0 || lostTotal(estimate)) return false;
+    if (lostTotal(estimate)) return false;
     if (choice === "elsewhere") return true;
     return choice === "inside" && !estimate.unpriced.some((row) => row.excluded);
   }
@@ -348,9 +372,11 @@ export function SectionConfirmDialog({
     if (seen !== undefined) setChanged(true);
   }
 
-  const ready = data !== undefined && estimate !== undefined && mark !== null;
+  const refused = estimate === undefined ? null : refusal(estimate, subject);
+  const ready = data !== undefined && estimate !== undefined && refused === null;
+  // Не удалось перечитать — в запросе остался прежний ответ: записывать по нему нельзя.
   const submittable =
-    ready && !query.isFetching && !confirm.isPending && choice !== null && allowed(estimate, subject, choice, text);
+    ready && !query.isError && !query.isFetching && !confirm.isPending && choice !== null && allowed(estimate, subject, choice, text);
 
   function pickChoice(value: Choice) {
     setChoice(value);
@@ -413,12 +439,17 @@ export function SectionConfirmDialog({
               : COPY.subtitle(estimate.title, stageNo)}
           </DialogDescription>
         </div>
-        {changed && (
+        {changed && !query.isError && (
           <p role="status" className="text-[13px] text-warning-text dark:text-warning">
             {COPY.changed}
           </p>
         )}
-        {estimate !== undefined && mark === null && <p className="text-[13px]">{COPY.nothing}</p>}
+        {estimate !== undefined && query.isError && (
+          <p role="alert" className="text-[13px] text-danger-text">
+            {apiErrorDetail(query.error) ?? SECTION_KIND_COPY.loadFailed}
+          </p>
+        )}
+        {refused !== null && <p className="text-[13px]">{refused}</p>}
         {ready &&
           (subject === "volume" ? (
             <VolumeOptions

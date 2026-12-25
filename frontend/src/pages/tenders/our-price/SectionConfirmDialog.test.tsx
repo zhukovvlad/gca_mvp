@@ -379,6 +379,55 @@ describe("окно: только свежий ответ", () => {
     expect(radio(MODEL)).not.toBeChecked();
   });
 
+  it("409, а перечитать не удалось: ошибка видна, по прежним числам записать нельзя", async () => {
+    let broken = false;
+    const { sent } = serve(
+      () => checking(),
+      () => {
+        broken = true;
+        return conflict();
+      }
+    );
+    server.use(
+      http.get(WINDOW, () =>
+        broken
+          ? HttpResponse.json({ detail: "сервер не ответил" }, { status: 500 })
+          : HttpResponse.json(sectionWindowFixture([checking()], piles))
+      )
+    );
+    const { client } = renderDialog();
+    await loaded();
+    await userEvent.click(radio(CHECK));
+    await userEvent.click(confirmButton());
+    expect(await within(dialog()).findByRole("alert")).toHaveTextContent("сервер не ответил");
+    expect(changed()).not.toBeInTheDocument();
+    await userEvent.click(radio(CHECK));
+    expect(confirmButton()).toBeDisabled();
+    expect(sent).toHaveLength(1);
+
+    broken = false;
+    await refetch(client);
+    await waitFor(() => expect(within(dialog()).queryByRole("alert")).not.toBeInTheDocument());
+    await userEvent.click(radio(CHECK));
+    expect(confirmButton()).toBeEnabled();
+  });
+
+  it("свежая смета без оценённого раздела: объём не подтвердить", async () => {
+    serve(() => checking("1240", { price_state: "none", net_total: null }));
+    renderDialog();
+    expect(await screen.findByText(/подрядчик не оценил этот раздел/)).toBeInTheDocument();
+    expect(within(dialog()).queryByRole("radio")).not.toBeInTheDocument();
+    expect(confirmButton()).toBeDisabled();
+  });
+
+  it("строк без цены в свежей смете уже нет: место цены не подтвердить", async () => {
+    serve(() => sectionEstimateFixture());
+    renderDialog("price");
+    expect(await screen.findByText(/строк без цены в разделе нет/)).toBeInTheDocument();
+    expect(within(dialog()).queryByRole("radio")).not.toBeInTheDocument();
+    expect(confirmButton()).toBeDisabled();
+  });
+
   it("ответ по смете пропал — подтверждать нечего", async () => {
     serve(() => checking("1240", { fingerprint: null }));
     renderDialog();
@@ -668,6 +717,39 @@ describe("окно на странице разбора", () => {
     expect(page.requests()).toBe(1);
     await userEvent.click(within(dialog()).getByRole("button", { name: "Отмена" }));
     await waitFor(() => expect(page.requests()).toBe(2));
+  });
+
+  it.each([
+    ["место цены прежнее", "inside", 1],
+    ["место цены сменил другой администратор", "elsewhere", 2],
+  ] as const)("%s: закрытие без записи", async (_, place, requests) => {
+    const lines = [unpriced()];
+    serve(() =>
+      checking("1240", {
+        price_state: place === "inside" ? "inside" : "check",
+        unpriced: lines,
+        confirmations: [
+          {
+            subject: "price",
+            active: true,
+            volume: null,
+            volume_source: null,
+            price_place: place,
+            confirmed_at: "2026-03-14T09:30:00+00:00",
+            confirmed_by: { id: 2, email: "b@example.test" },
+            changed: [],
+          },
+        ],
+      })
+    );
+    const page = renderPage(() =>
+      ourPriceSectionOfferFixture([{ ...onCheck(), price_state: "inside", price_place: "inside", unpriced: lines }])
+    );
+    await userEvent.click(within(await row()).getByRole("button", { name: "Изменить место цены" }));
+    await loaded();
+    await userEvent.click(within(dialog()).getByRole("button", { name: "Отмена" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(page.requests()).toBe(requests));
   });
 
   it("«Изменить» открывает то же окно; после записи фокус — на строке раздела, если кнопка пропала", async () => {
