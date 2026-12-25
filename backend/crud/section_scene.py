@@ -732,12 +732,14 @@ def section_rows_view(
     tree: Mapping[int, CategoryMeta],
     contracts: HistoryIndex,
     lines_totals: Callable[[Sequence[int]], dict | None],
+    volume_of: Callable[[Sequence[int]], dict | None] | None = None,
 ) -> list[dict]:
     """Строки второго уровня под корнями, где есть статьи видов: разделы видов, остальное
     статьи и прочие статьи. Каждая строка КП такого корня — ровно в одной из них.
 
     `base` — база НДС КП, `rate` — ставка показа, `rows` — все строки КП, `lines_totals` —
-    итоги по подмножеству строк (`None` — участник не считается).
+    итоги по подмножеству строк (`None` — участник не считается), `volume_of` — вывод по объёмам по
+    нему же; не передан — поля `volume_verdict` нет.
     """
     sections = scene.offers[estimate_id]
     article_of = {
@@ -784,6 +786,7 @@ def section_rows_view(
             "net_total": money_pair(net, rate, unit=False),
             "lines_totals": lines_totals(line_ids),
             "line_ids": list(line_ids),
+            **({} if volume_of is None else {"volume_verdict": volume_of(line_ids)}),
         }
 
     rows_root = {category_id: found[0].article_root_id for category_id, found in groups.items()}
