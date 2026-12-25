@@ -1,7 +1,7 @@
 # Нулевой цикл: вывод по объёмам работ, без класса здания — спека (гейт 2)
 
 **Дизайн:** [`2026-12-25-zero-cycle-any-class.md`](../design/2026-12-25-zero-cycle-any-class.md), макет
-[`page.html`](../design/2026-12-25-zero-cycle-any-class/page.html). Гейт 1 пройден 25.12.2026.
+[`page.html`](../design/2026-12-25-zero-cycle-any-class/page.html). Гейты 1 и 2 пройдены 25.12.2026.
 Ветка `feat/zero-cycle-any-class`, PR #149. Зачем и почему — в дизайне; здесь — контракт.
 
 Спека меняет правило «сначала класс объекта» из [спеки главного объёма](2026-12-23-article-main-volume-design.md) (§0 п. 5, §5.1,
