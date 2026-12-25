@@ -803,9 +803,9 @@ a.b-tag .go { margin-left: 1px; opacity: .8; }
   .dlg .hint { margin: 0; font-size: 12.5px; color: var(--text-secondary); } .dlg footer { align-items: center; } .dlg footer .sp { flex: 1; } .btn:disabled { opacity: .5; cursor: not-allowed; }
 </style>
 <body>
-<div class="svc" role="region" aria-label="Служебная полоса макета"><div class="svc-in"><b>Макет 4</b>
+<div class="svc" role="region" aria-label="Служебная полоса макета"><div class="svc-in"><b>Макет 5</b>
   <span class="svc-group"><span class="svc-note">Экран:</span><button type="button" data-set="screen:offer">Участник</button><button type="button" data-set="screen:round">Этап</button></span>
-  <span class="svc-group"><span class="svc-note">КП:</span><button type="button" data-set="state:up">дороже</button><button type="button" data-set="state:down">дешевле</button><button type="button" data-set="state:equal">вровень</button><button type="button" data-set="state:corr">с корректировкой</button><button type="button" data-set="state:half">ровно 50 %</button><button type="button" data-set="state:edge">49,99 %</button><button type="button" data-set="state:low">сравнено мало</button><button type="button" data-set="state:none">нет аналогов</button></span>
+  <span class="svc-group"><span class="svc-note">КП:</span><button type="button" data-set="state:up">дороже</button><button type="button" data-set="state:down">дешевле</button><button type="button" data-set="state:equal">вровень</button><button type="button" data-set="state:corr">с корректировкой</button><button type="button" data-set="state:corr2">80 млн и −30 млн</button><button type="button" data-set="state:only">только корректировка</button><button type="button" data-set="state:half">ровно 50 %</button><button type="button" data-set="state:edge">49,99 %</button><button type="button" data-set="state:low">сравнено мало</button><button type="button" data-set="state:none">нет аналогов</button></span>
   <span class="svc-group"><span class="svc-note">Роль:</span><button type="button" data-set="role:admin">админ</button><button type="button" data-set="role:user">не админ</button></span>
   <span class="svc-group"><span class="svc-note">Тема:</span><button type="button" data-set="theme:light">Светлая</button><button type="button" data-set="theme:dark">Тёмная</button></span>
   <span class="svc-note">Данные вымышленные</span></div></div>
@@ -864,11 +864,15 @@ function items() {
   if (S.state === "equal") list[0].o += T.d;
   if (S.state === "half") grow(0.5);
   if (S.state === "edge") grow(0.4999);
-  if (S.state === "corr") list.push(byRows({ k: "corr", code: "2.9", t: "Корректировка стоимости", rows: "сумма со знаком минус, в долю сравнённого не входит", n: 1, c: 0, o: 0, above: 0, below: 0, none: -50 }));
+  if (S.state === "corr2") list.splice(0, list.length, byRows({ k: "rest24", code: "2.4", t: "Остальное статьи", rows: "обвязочная балка", n: 3, c: 80 - 67.257, o: 12.1, above: 0.9, below: -0.2, none: 0 }), list.find((x) => x.k === "earth"));
+  if (S.state === "only") list.length = 0;
+  const minus = { corr: -50, corr2: -30, only: -50 }[S.state];
+  if (minus) list.push(byRows({ k: "corr", code: "2.9", t: "Корректировка стоимости", rows: "сумма со знаком минус, в долю сравнённого не входит", n: 1, c: 0, o: 0, above: 0, below: 0, none: minus }));
   return list;
 }
 function total(a) { const s = (f) => a.reduce((x, y) => x + y[f], 0); const r = { sum: s("sum"), c: s("c"), o: s("o"), above: s("above"), below: s("below"), none: s("none"), mis: s("mis") }; r.d = r.c - r.o; r.pct = r.o ? r.c / r.o * 100 - 100 : null; r.pos = a.reduce((x, y) => x + (y.pos ?? Math.max(0, y.c) + Math.max(0, y.none) + Math.max(0, y.mis)), 0); r.neg = r.sum - r.pos; r.cov = r.pos ? r.c / r.pos * 100 : 0; r.low = r.cov < LOW - 1e-6; return r; }
 // доля всегда округляется вниз: 49,99 не превращается в 50
+const perSqm = (T) => T.sum > 0 ? num(T.sum * 1e6 / D.area, 0) : "—";
 const share = (x) => x > 0 && x < 0.1 ? "меньше 0,1" + NB + "%" : num(Math.floor(x * 10 + 1e-5) / 10, x === 0 || Math.abs(x - Math.round(x)) < 1e-6 ? 0 : 1) + NB + "%";
 function bars(a, b, scale) {
   return '<div class="twobar" aria-hidden="true"><div class="half l">' + (b ? '<i class="down-bg" style="width:' + Math.min(100, Math.abs(b) / scale * 100).toFixed(1) + '%"></i>' : "") +
@@ -878,8 +882,8 @@ function bars(a, b, scale) {
 const plur = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c;
 
 function verdict(I) {
-  const T = total(I), sqm = T.sum * 1e6 / D.area, low = T.low, none = !T.c;
-  const main = none ? '<span class="v-reason">Не с чем сравнить: таких работ нет в наших договорах</span>'
+  const T = total(I), low = T.low, none = !T.c, empty = !T.pos;
+  const main = empty ? '<span class="v-reason">Нет работ для сравнения: в КП только корректировки со знаком минус</span>' : none ? '<span class="v-reason">Не с чем сравнить: таких работ нет в наших договорах</span>'
     : low ? '<span class="v-reason">Сравнено мало, вывод по КП не делаем</span>'
     : '<span class="v-big num ' + tone(T.pct) + '">' + (sign(T.pct) > 0 ? "+" : "") + num(sign(T.pct) ? T.pct : 0, 1) + '<span class="pct">%</span></span><span class="v-word"><strong>' + ["Сравнимые работы дешевле", "Сравнимые работы на уровне", "Сравнимые работы дороже"][sign(T.pct) + 1] + '</strong><span>медианы наших договоров на те же объёмы</span></span>';
   const pair = none ? "" : '<div class="v-pair"><div><span class="k">Сравнимые работы в КП</span><span class="v num">' + mln(T.c) + '</span></div><div class="ours"><span class="k">По нашим ценам, медиана</span><span class="v num">' + mln(T.o) + '</span></div><div><span class="k">Разница</span><span class="v num ' + (low ? "" : tone(T.d)) + '">' + smln(T.d) + '</span></div></div>';
@@ -890,22 +894,23 @@ function verdict(I) {
   const from = none ? "" : '<div class="rows-from"><p class="h">' + (low ? "Отклонения отдельных частей от медианы. Вывод по всему КП из них не следует" : "Из чего сложилась разница с медианой") + '</p>' + list.map((x) => '<div class="fr"><span>' + x.t + '<small class="num">' + x.s + '</small></span>' + bars(x.d > 0 ? x.d : 0, x.d < 0 ? x.d : 0, mx) + '<span class="r num ' + (x.p === null ? "muted" : tone(x.p)) + '">' + (x.p === null ? "мало" : spct(x.p)) + '</span><span class="r num">' + smln(x.d) + '</span></div>').join("") + '</div>';
   const one = secs.filter((x) => x.h.length === 1).reduce((a, x) => a + x.c, 0) / T.pos * 100;
   return '<section class="surface verdict" aria-label="Вывод"><p class="lead">Цены работ КП против наших договоров нулевого цикла</p><div class="v-main">' + main + '</div>' + pair +
-    '<p class="v-cov">Сравнено <b class="num">' + share(T.cov) + '</b> стоимости работ КП.' + (one ? " На один договор опирается " + share(one) + "." : "") + (T.neg < -1e-9 ? " Корректировки со знаком минус, " + smln(T.neg) + ", в долю не входят; сумма КП вместе с ними — " + mln(T.sum) + "." : "") + '</p>' + from +
-    '<p class="v-note">' + (none ? "" : "Сравниваются цены, а не объёмы: лишние объёмы здесь не видны. ") + 'Справочно: <span class="num">' + num(sqm, 0) + NB + '₽</span> на м² здания.</p></section>';
+    '<p class="v-cov">' + (empty ? 'Доля сравнённого не считается.' : 'Сравнено <b class="num">' + share(T.cov) + '</b> стоимости работ КП.') + (one ? " На один договор опирается " + share(one) + "." : "") + (T.neg < -1e-9 ? " Корректировки со знаком минус, " + smln(T.neg) + ", в долю не входят; сумма КП вместе с ними — " + mln(T.sum) + "." : "") + '</p>' + from +
+    '<p class="v-note">' + (none ? "" : "Сравниваются цены, а не объёмы: лишние объёмы здесь не видны. ") + (T.sum > 0 ? 'Справочно: <span class="num">' + perSqm(T) + NB + '₽</span> на м² здания.' : "") + '</p></section>';
 }
 function composition(I) {
-  const T = total(I), pc = (x) => num(x / T.sum * 100, 1) + NB + "% суммы КП", ask = T.none * .13, can = T.none - ask, w = (x) => "width:" + (x / T.sum * 100).toFixed(1) + "%";
+  const T = total(I), minus = T.neg < -1e-9, pc = (x) => minus ? "" : num(x / T.sum * 100, 1) + NB + "% суммы КП", dot = minus ? "" : " · ", ask = Math.max(0, T.none - T.neg) * .13, can = T.none - ask, w = (x) => "width:" + (x / T.sum * 100).toFixed(1) + "%";
   const btn = (k, cls, inner) => '<button type="button" class="' + cls + '" style="cursor:pointer" data-filter="' + k + '" aria-pressed="' + (S.filter === k) + '">' + inner + '</button>';
   const kid = (k, t, v, m, tn) => btn(k, "kid", '<span class="t">' + t + '</span><span class="v num ' + tn + '">' + v + '</span><span class="m">' + m + '</span>');
   const nS = I.filter((x) => x.h).length, nR = I.filter((x) => !x.h && x.c).reduce((a, x) => a + x.n, 0);
   return '<section class="surface compo" aria-label="Из чего состоит КП"><div class="compo-head"><h2>Из чего состоит КП</h2><span class="num">Сумма КП ' + mln(T.sum) + '</span></div>' +
-    '<div class="strip" role="img" aria-label="Доли частей суммы КП"><span class="c-compared" style="' + w(T.c) + '"></span><span class="c-units" style="' + w(T.mis) + '"></span><span style="' + w(can) + ';background:var(--warning)"></span><span class="c-ask" style="' + w(ask) + '"></span></div><div class="cparts">' +
-    '<div class="part"><span class="sw c-compared"></span><span class="t">Система сравнила</span><span class="v num">' + mln(T.c) + '</span><span class="m">' + pc(T.c) + (T.c ? " · " + nR + " " + plur(nR, "строка", "строки", "строк") + (nS ? " и " + nS + " " + plur(nS, "раздел", "раздела", "разделов") + " целиком" : "") + ". Из них против самых низких и самых свежих расценок:" : "") + '</span></div><div class="kids">' +
+    (minus ? "" : '<div class="strip" role="img" aria-label="Доли частей суммы КП"><span class="c-compared" style="' + w(T.c) + '"></span><span class="c-units" style="' + w(T.mis) + '"></span><span style="' + w(can) + ';background:var(--warning)"></span><span class="c-ask" style="' + w(ask) + '"></span></div>') + '<div class="cparts">' +
+    '<div class="part"><span class="sw c-compared"></span><span class="t">Система сравнила</span><span class="v num">' + mln(T.c) + '</span><span class="m">' + pc(T.c) + (T.c ? dot + nR + " " + plur(nR, "строка", "строки", "строк") + (nS ? " и " + nS + " " + plur(nS, "раздел", "раздела", "разделов") + " целиком" : "") + ". Из них против самых низких и самых свежих расценок:" : "") + '</span></div><div class="kids">' +
     kid("a", "КП выше самых низких", T.c ? smln(T.above) : "—", "", "up") + kid("b", "КП выше самых свежих", T.c ? smln(T.above * .62) : "—", "", "up") + kid("c", "Ниже самой низкой", T.c ? (T.below ? smln(T.below) : "0") : "—", "", "down") + '</div>' +
     btn("u", "part", '<span class="sw c-units"></span><span class="t">Разные единицы</span><span class="v num">' + mln(T.mis) + '</span><span class="m">' + pc(T.mis) + '</span>') +
-    btn("n", "part", '<span class="sw" style="background:var(--text-muted)"></span><span class="t">Не с чем сравнить</span><span class="v num">' + mln(T.none) + '</span><span class="m">' + pc(T.none) + ' · в том числе гарантия, мобилизация, охрана комплектом</span>') +
+    btn("n", "part", '<span class="sw" style="background:var(--text-muted)"></span><span class="t">Не с чем сравнить</span><span class="v num">' + mln(T.none) + '</span><span class="m">' + pc(T.none) + dot + 'в том числе гарантия, мобилизация, охрана комплектом</span>') +
     '<div class="kids"><div class="part sub"><span class="sw" style="background:var(--warning)"></span><span class="t">Пока не умеет сравнить</span><span class="v num">' + mln(can) + '</span><span class="m">' + pc(can) + '</span></div><div class="part sub"><span class="sw c-ask"></span><span class="t">Спросить подрядчика</span><span class="v num">' + mln(ask) + '</span><span class="m">' + pc(ask) + '</span></div></div>' +
-    '<button type="button" class="why-cta" data-why aria-expanded="' + S.why + '"><span class="tx"><b>' + (S.why ? "Разбор по причинам открыт ниже" : "Разобрать по причинам") + '</b><span>почему эти работы не с чем сравнить</span></span></button></div></section>';
+    '<button type="button" class="why-cta" data-why aria-expanded="' + S.why + '"><span class="tx"><b>' + (S.why ? "Разбор по причинам открыт ниже" : "Разобрать по причинам") + '</b><span>почему эти работы не с чем сравнить</span></span></button></div>' +
+    (minus ? '<div class="part"><span class="sw" style="background:var(--delta-down)"></span><span class="t">В том числе корректировки со знаком минус</span><span class="v num">' + smln(T.neg) + '</span><span class="m">Уже учтены в суммах выше. Из-за них части нельзя показать долями суммы КП.</span></div>' : "") + '</div></section>';
 }
 const undo = (k) => S.role === "admin" ? ' <button type="button" class="linkbtn" style="font-size:12px" data-undo="' + k + '">Изменить</button>' : "";
 function dialog() {
@@ -932,7 +937,7 @@ function money(T, W) { return '<td>' + bars(T.above, T.below, W) + '</td><td cla
 const ours = (T) => T.c ? '<td class="r num muted c-hist">' + mln(T.o) + '<span class="unit">за те же объёмы</span><span class="unit">в КП ' + mln(T.c) + '</span></td>' : '<td class="r muted">—</td>';
 function articles(I) {
   const roots = [["1", "Подготовительные работы, содержание площадки", I.filter((x) => x.root)], ["2", "Котлован", I.filter((x) => !x.root)]], T = total(I), W = Math.max(...I.map((x) => Math.max(x.above, -x.below)), 1) * 1.6;
-  const kp = (T) => '<td class="r num c-unit">' + num(T.sum * 1e6 / D.area, 0) + '<span class="unit">₽/м² здания, справочно</span></td>';
+  const kp = (T) => '<td class="r num c-unit">' + perSqm(T) + '<span class="unit">₽/м² здания, справочно</span></td>';
   let h = '<table class="arts"><thead><tr><th style="width:27%">Статья</th><th class="r">КП за единицу</th><th class="r">По нашим ценам</th><th class="r">К медиане договоров</th><th>← ниже · дороже →</th><th class="r">Дороже расценки</th><th class="r">Ниже платили</th><th class="r">Не с чем / разные ед.</th></tr></thead><tbody><tr class="total"><td>Итого</td>' + kp(T) + ours(T) + dev(T) + money(T, W) + '</tr>';
   roots.forEach(([k, t, a]) => { const R = total(a), open = k === "2" && S.openRoot.has("2");
     h += '<tr class="art' + (open ? " open" : "") + '"><td><button type="button" class="arttog" data-tog="openRoot:' + k + '" aria-expanded="' + open + '">' + ICON_R + '<span><span class="code">' + k + '</span> ' + t + '</span></button></td>' + kp(R) + ours(R) + dev(R) + money(R, W) + '</tr>';
@@ -984,13 +989,13 @@ function people(I) {
     [D.contractor, g(true), g(false)], ["ООО «Каскад»", mk([52.0, 38.1, 37.0, 6.0, -2.9]), mk([498.6, 193.4, 188.2, 14.3, -5.0])]];
 }
 function round(I) {
-  const P = people(I).map(([n, a, b]) => ({ n, a: total([a]), b: total([b]), t: total([a, b]) })), sq = (T) => num(T.sum * 1e6 / D.area, 0), best = Math.min(...P.map((p) => p.t.sum));
-  const say = (T) => !T.c ? '<span class="q">Не с чем сравнить, сравнено 0' + NB + '%</span>' : T.low ? '<span class="q">Мало данных для вывода, сравнено ' + share(T.cov) + '</span>' : '<span><span class="dv num ' + tone(T.pct) + '">' + spct(T.pct) + '</span> <small>сравнимые работы к медиане, сравнено ' + share(T.cov) + '</small></span>';
+  const P = people(I).map(([n, a, b]) => ({ n, a: total([a]), b: total([b]), t: total([a, b]) })), sq = perSqm, best = Math.min(...P.filter((p) => p.t.pos).map((p) => p.t.sum));
+  const say = (T) => !T.pos ? '<span class="q">Нет работ для сравнения, доля не считается</span>' : !T.c ? '<span class="q">Не с чем сравнить, сравнено 0' + NB + '%</span>' : T.low ? '<span class="q">Мало данных для вывода, сравнено ' + share(T.cov) + '</span>' : '<span><span class="dv num ' + tone(T.pct) + '">' + spct(T.pct) + '</span> <small>сравнимые работы к медиане, сравнено ' + share(T.cov) + '</small></span>';
   const cards = '<div class="cards">' + P.map((p) => '<div class="surface pc"><h3>' + p.n + '</h3>' + say(p.t) + '<span class="sq num"><b>' + sq(p.t) + '</b> <small>₽/м² здания' + (p.t.sum === best ? ", дешевле всех" : "") + '</small></span><dl><dt>КП выше самых низких расценок</dt><dd class="num up">' + (p.t.c ? smln(p.t.above) : "—") + '</dd><dt>Ниже самой низкой расценки</dt><dd class="num down">' + (p.t.c ? smln(p.t.below) : "—") + '</dd><dt>Не с чем сравнить</dt><dd class="num">' + mln(p.t.none + p.t.mis) + '</dd></dl></div>').join("") + '</div>';
-  const cell = (T) => '<td class="r num">' + sq(T) + '<span class="unit ' + (T.c && !T.low ? tone(T.pct) : "") + '">' + (!T.c ? "не с чем сравнить" : T.low ? "мало данных" : spct(T.pct)) + '</span><span class="unit">сравнено ' + share(T.cov) + '</span></td>';
+  const cell = (T) => '<td class="r num">' + sq(T) + '<span class="unit ' + (T.c && !T.low ? tone(T.pct) : "") + '">' + (!T.pos ? "—" : !T.c ? "не с чем сравнить" : T.low ? "мало данных" : spct(T.pct)) + '</span>' + (T.pos ? '<span class="unit">сравнено ' + share(T.cov) + '</span>' : "") + '</td>';
   const row = (t, k, c) => '<tr class="' + c + '"><td>' + t + '</td>' + P.map((p) => cell(p[k])).join("") + '</tr>';
   return '<header class="head"><div><h1>Этап 3 против нашей цены</h1><p class="sub">15.09.2026 · объект ' + D.object + ' · ' + num(D.area, 0) + NB + 'м² · нулевой цикл</p></div></header><div class="stack">' + cards +
-    '<h2>Статьи и участники</h2><div class="surface tablebox"><table class="mx" style="width:100%"><thead><tr><th>Статья</th>' + P.map((p) => '<th class="r">' + p.n + '</th>').join("") + '</tr></thead><tbody>' + row("Итого", "t", "total") + row('<span class="code">1</span> Подготовительные работы, содержание площадки', "a", "") + row('<span class="code">2</span> Котлован', "b", "") + '</tbody></table></div><p class="refnote">Сверху — ₽ на м² здания: по этой цене участники сравниваются между собой. Под ней — отклонение сравнимых работ от медианы наших договоров на те же объёмы и доля стоимости, которую удалось сравнить. Проценты участников между собой не сравнивайте: у каждого сравнена своя часть КП.</p></div>';
+    '<h2>Статьи и участники</h2><div class="surface tablebox"><table class="mx" style="width:100%"><thead><tr><th>Статья</th>' + P.map((p) => '<th class="r">' + p.n + '</th>').join("") + '</tr></thead><tbody>' + row("Итого", "t", "total") + row('<span class="code">1</span> Подготовительные работы, содержание площадки', "a", "") + row('<span class="code">2</span> Котлован', "b", "") + '</tbody></table></div><p class="refnote">Сверху — ₽ на м² здания: по этой цене участники сравниваются между собой. Под ней — отклонение сравнимых работ от медианы наших договоров на те же объёмы и доля стоимости, которую удалось сравнить; прочерк — работ с положительной стоимостью нет. Проценты участников между собой не сравнивайте: у каждого сравнена своя часть КП.</p></div>';
 }
 function offer(I) {
   const sw = D.participants.map((t) => t === D.contractor ? '<button type="button" aria-current="true">' + t + '</button>' : '<a href="#" onclick="return false">' + t + '</a>').join("");
