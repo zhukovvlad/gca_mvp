@@ -187,6 +187,19 @@ def test_an_article_takes_its_own_additional_works(member_client, db_session, st
     assert _of_root(offer["articles"], stage, root)["volume_verdict"] == cell
 
 
+def test_an_additional_work_of_a_nested_article_goes_to_its_root(member_client, db_session, stage):
+    scene = Lines(stage, db_session, additional=False)
+    _additional(db_session, scene.part, "120", stage.cats["G"], ordinal=1)
+
+    round_ = scene.round_view(member_client)
+    offer = scene.offer_view(member_client)
+
+    # 1200 из 1200 + 100
+    cell = _cell(_of_root(round_["articles"], stage, "R"), scene.part)["volume_verdict"]
+    assert cell["coverage_pct"] == "92.3"
+    assert _of_root(offer["articles"], stage, "R")["volume_verdict"] == cell
+
+
 def test_a_negative_additional_work_goes_to_the_negative_of_its_root(
     member_client, db_session, stage, monkeypatch
 ):
