@@ -9,6 +9,9 @@
 
 **Редакция 1, 25.12.2026.**
 
+**Редакция 2, 25.12.2026** — по ревью Codex к `b0d4f04d`: комплект внутри сравнённого раздела (задачи 1–3, спека §0 п. 8), оба запрета окна
+цены (задача 6), запускаемые команды ДО и ПОСЛЕ, основание режима проверок.
+
 **Goal:** КП нулевого цикла оценивается по ценам работ против медианы наших договоров, без класса и без цены на м² здания; объём и
 состав цены подтверждаются прямо от предупреждения.
 
@@ -30,8 +33,11 @@
   `TEST_DATABASE_URL="postgresql+psycopg://postgres@localhost:5459/gca_test"`.
 - Репозиторий публичный: в тестах и документах вымышленные объекты, подрядчики и цены.
 - Компоненты — только shadcn/ui, лоадер — `RecalcOverlay`, тексты — `ourPriceCopy.ts`. Vitest запускать из `C:\…` (заглавная буква).
-- **Проверки по риску**: ревью Opus, не больше 7 снятий на задачу, — задачи 1–4. Задачи 5 и 6 — приёмка оркестратором: тесты, `tsc`,
-  `eslint`, снимок рядом с макетом. Исполнители гоняют наборы своей «Проверки», полный `just ci` — GitHub Actions. Итог — Codex.
+- **Проверки по риску — отступление от `docs/process/implementation.md` и `AGENTS.md` §9.3 по решениям пользователя** (28.10, 10.11 и
+  02.12.2026, так же шли планы «Цены работ» и «Главный объём статьи»): ревью Opus, не больше 7 снятий на задачу, — задачи 1–4. Задачи 5
+  и 6 — приёмка оркестратором: тесты, `tsc`, `eslint`, снимок рядом с макетом, а у задачи 6 ещё и сценарий со сменой данных в браузере.
+  Исполнители гоняют наборы своей «Проверки»; полный `just ci` идёт в GitHub Actions после каждого пуша, красный прогон чинится до
+  следующей задачи. Итог — Codex.
 
 ## Review Focus
 
@@ -137,7 +143,9 @@ class SectionHistory:
 - Тендер `area` с подключёнными в панели договорами вида `volume` учитывает класс; тендер `volume` с подключёнными договорами `area` — нет.
 - `volume`: строка-система с пригодной историей на м² — `not_by_area`, без ступеней, групп, цели и текста цены. Без цены —
   `no_price`; в разборе моделью — `in_progress`; при неизвестной базе НДС — `unknown_vat_base`. Просмотр ступени отвечает `unknown_rung`.
-- Её сумма — в «Не с чем сравнить»; сумма КП равна сравнимым, разным единицам, несравнимым и отдельно посчитанным дополнительным работам.
+- **Комплект внутри раздела**, работы 100 и комплект 20: раздел сравнён — сравнимо 120, «Не с чем сравнить» 0; раздел не сравнён, работы
+  сравнимы построчно — 100 и 20. Сумма КП 120 в обоих случаях. Состав раздела, цена за единицу и отпечатки те же, что до задачи.
+- Сумма комплекта вне сравнённого раздела — в «Не с чем сравнить»; сумма КП равна сравнимым, разным единицам, несравнимым и отдельно посчитанным дополнительным работам.
 - `volume` без площади объекта: работы и разделы сравнены.
 - Файл подрядчику при `volume` называет договор другого класса, когда самая низкая расценка у него.
 - `area`: ответы этапа, разбора, панели и файл равны прежним, кроме `tender.price_basis`; проверено и у вида работ с видами разделов.
@@ -147,9 +155,14 @@ class SectionHistory:
 - Существуют, проверено `grep`-ом: функции из «Потребляет», `LineState`, `SectionHistory`, `_Head`, `WorkType`.
 
 **Проверка**
-- `cd backend && uv run pytest -n 0 tests/unit/test_any_class.py tests/integration/test_price_basis_schema.py
-  tests/integration/test_price_basis_scene.py` — ДО 0 (файлов нет), ПОСЛЕ ≥ 34.
-- Без правок ожиданий: unit `test_analog_ladder.py` 153, `test_our_price_systems.py` 38, `test_section_compare.py` 57,
+- ДО: новых файлов нет, запускать нечего — 0. ПОСЛЕ: `cd backend && uv run pytest -n 0 tests/unit/test_any_class.py
+  tests/integration/test_price_basis_schema.py tests/integration/test_price_basis_scene.py` — ≥ 36.
+- Регрессии, одна команда ДО и ПОСЛЕ — 1 152: `cd backend && uv run pytest -n 0 tests/unit/test_analog_ladder.py
+  tests/unit/test_our_price_systems.py tests/unit/test_section_compare.py tests/unit/test_kp_file_comment.py
+  tests/unit/test_kp_file_rows.py tests/integration/test_section_scene.py tests/integration/test_section_kinds_api.py
+  tests/integration/test_our_price_round_api.py tests/integration/test_our_price_offer_api.py tests/integration/test_work_types_api.py
+  tests/integration/test_work_types_surfaces.py tests/integration/test_ref_analogs_panel.py tests/integration/test_kp_file_export.py`.
+  По наборам, без правок ожиданий: unit `test_analog_ladder.py` 153, `test_our_price_systems.py` 38, `test_section_compare.py` 57,
   `test_kp_file_comment.py` 165, `test_kp_file_rows.py` 195; integration `test_section_scene.py` 33, `test_section_kinds_api.py` 91,
   `test_our_price_round_api.py` 84, `test_our_price_offer_api.py` 177, `test_work_types_api.py` 12, `test_work_types_surfaces.py` 22,
   `test_ref_analogs_panel.py` 18, `test_kp_file_export.py` 107. Допустимая правка — новый ключ в точном составе `tender`.
@@ -219,7 +232,8 @@ def floor_pct(share: Decimal | None) -> str | None
   положительные дополнительные работы; дополнительная работа без цены в истории долю уменьшает.
 - Сравнимая строка −30 против −24 рядом с работой 80 против 80: `amount` 80, `pct` 0, доля 100 %, `negative` −30. При −100 против −80 —
   то же, `ok`.
-- `works + negative` равно сумме всех строк, разделов и дополнительных работ набора.
+- `works + negative` равно сумме набора по одному разбиению: сравнённые разделы целиком, строки **вне** них и дополнительные работы.
+- Комплект 20 внутри сравнённого раздела 120: доля 100 %, части — один раздел на 120. Тот же раздел не сравнён: доля 83,3 %.
 - Порог по неокруглённой доле: ровно 0,5 — `ok`; 0,4999 — `low`, `pct` пуст, остальное заполнено.
 - `none`: нет единиц — доля 0; нет положительных сумм — доля пуста; только отрицательная сравнимая — доля пуста. Делений на ноль нет.
 - Один договор: строка, у которой все аналоги без выбросов из одного договора, входит; два договора одного объекта — нет; выброс из
@@ -233,8 +247,9 @@ def floor_pct(share: Decimal | None) -> str | None
 - Существуют, проверено `grep`-ом: имена из «Потребляет».
 
 **Проверка**
-- `cd backend && uv run pytest -n 0 tests/unit/test_volume_verdict.py` — ДО 0 (файла нет), ПОСЛЕ ≥ 30.
-- Без правок: `tests/unit/test_section_totals.py` 12, `tests/unit/test_breakdown_totals.py` 9, `tests/unit/test_analog_totals.py` 56.
+- ДО: файла нет — 0. ПОСЛЕ: `cd backend && uv run pytest -n 0 tests/unit/test_volume_verdict.py` — ≥ 31.
+- Регрессии, ДО и ПОСЛЕ — 77 (12 + 9 + 56), без правок: `cd backend && uv run pytest -n 0 tests/unit/test_section_totals.py
+  tests/unit/test_breakdown_totals.py tests/unit/test_analog_totals.py`.
 
 ### Task 3: вывод в ответах этапа и разбора
 
@@ -266,6 +281,7 @@ def section_rows_view(..., volume_of: Callable[[Sequence[int]], dict | None] | N
 
 **Утверждения**
 - `volume`: `volume_verdict` участника на этапе и в разборе равны, равны и ячейки с теми же статьями разбора.
+- Комплект внутри сравнённого раздела: доля, корзины и сумма КП сходятся в обоих ответах.
 - Дополнительная работа входит в долю КП и своего корня, без статьи — «Нераспределённого»; в строках второго уровня её нет. Работа со
   знаком минус — в `negative` того же корня.
 - `class_median_pct`, `class_median_per_sqm`, `whole`, все `ours_class_*` — `null`, `history.per_sqm` — `[]`; `per_sqm` участника и ячеек
@@ -286,9 +302,11 @@ def section_rows_view(..., volume_of: Callable[[Sequence[int]], dict | None] | N
 - Существуют, проверено `grep`-ом: имена из «Потребляет», `KindSpec`.
 
 **Проверка**
-- `cd backend && uv run pytest -n 0 tests/integration/test_volume_verdict_api.py` — ДО 0 (файла нет), ПОСЛЕ ≥ 26.
-- Без правок: `test_our_price_round_api.py` 84, `test_our_price_offer_api.py` 177, `test_our_price_single_rate.py` 23,
-  `test_our_price_inflation.py` 33, `test_section_kinds_api.py` 91, `test_stage_cache_api.py` 24, `test_stage_cache_tracking.py` 40.
+- ДО: файла нет — 0. ПОСЛЕ: `cd backend && uv run pytest -n 0 tests/integration/test_volume_verdict_api.py` — ≥ 27.
+- Регрессии, ДО и ПОСЛЕ — 472 (84 + 177 + 23 + 33 + 91 + 24 + 40), без правок: `cd backend && uv run pytest -n 0
+  tests/integration/test_our_price_round_api.py tests/integration/test_our_price_offer_api.py
+  tests/integration/test_our_price_single_rate.py tests/integration/test_our_price_inflation.py
+  tests/integration/test_section_kinds_api.py tests/integration/test_stage_cache_api.py tests/integration/test_stage_cache_tracking.py`.
 
 ### Task 4: данные окна проверки
 
@@ -333,9 +351,10 @@ def kind_estimates_view(db, *, kind_id: int, tender_id: int, round_id: int, sing
 - Существуют, проверено `grep`-ом: имена из «Потребляет», `coverage_changed`.
 
 **Проверка**
-- `cd backend && uv run pytest -n 0 tests/integration/test_section_window_data.py tests/unit/test_section_volume.py` — ДО 159 (только
-  `test_section_volume.py`), ПОСЛЕ ≥ 180.
-- Без правок: `test_section_kinds_api.py` 91, `test_section_scene.py` 33, `test_section_volume_queue.py` 64.
+- ДО: `cd backend && uv run pytest -n 0 tests/unit/test_section_volume.py` — 159.
+- ПОСЛЕ: `cd backend && uv run pytest -n 0 tests/unit/test_section_volume.py tests/integration/test_section_window_data.py` — ≥ 180.
+- Регрессии, ДО и ПОСЛЕ — 188 (91 + 33 + 64), без правок: `cd backend && uv run pytest -n 0 tests/integration/test_section_kinds_api.py
+  tests/integration/test_section_scene.py tests/integration/test_section_volume_queue.py`.
 
 ### Task 5: экраны этапа и разбора
 
@@ -391,12 +410,20 @@ export function hasCorrections(verdict: VolumeVerdict): boolean
 - Существуют, проверено `grep`-ом: имена из «Потребляет», `GROUP_REASONS`, `LINE_STATE_LABEL`, `SECTION_SIDE_LABEL`, `SECTION_OTHER_CLASS`.
 
 **Проверка**
-Из `C:\Users\…\frontend`, `P = src/pages/tenders/our-price`:
+Git Bash, папка `/c/Users/<имя>/Projects/GCA_MVP/frontend`. Сначала `P=src/pages/tenders/our-price`, затем:
 
-- `npx vitest run P/VolumeVerdictCard.test.tsx P/volumeVerdictModel.test.ts P/ParticipantCard.test.tsx P/ArticlesMatrix.test.tsx
-  P/OurPriceOfferPage.test.tsx P/OurPriceRoundPage.test.tsx P/OfferComposition.test.tsx P/breakdownModel.test.ts` — ДО 310
-  (31 + 29 + 142 + 69 + 12 + 27), ПОСЛЕ ≥ 350.
-- Без правок: `P/VerdictCard.test.tsx` 15, `P/verdictModel.test.ts` 11, `P/SectionKindRow.test.tsx` 48, `P/SectionDetails.test.tsx` 16.
+```bash
+# ДО — 310 (31 + 29 + 142 + 69 + 12 + 27)
+npx vitest run $P/ParticipantCard.test.tsx $P/ArticlesMatrix.test.tsx $P/OurPriceOfferPage.test.tsx \
+  $P/OurPriceRoundPage.test.tsx $P/OfferComposition.test.tsx $P/breakdownModel.test.ts
+# ПОСЛЕ — ≥ 350: те же файлы и два новых
+npx vitest run $P/ParticipantCard.test.tsx $P/ArticlesMatrix.test.tsx $P/OurPriceOfferPage.test.tsx \
+  $P/OurPriceRoundPage.test.tsx $P/OfferComposition.test.tsx $P/breakdownModel.test.ts \
+  $P/VolumeVerdictCard.test.tsx $P/volumeVerdictModel.test.ts
+# регрессии без правок, ДО и ПОСЛЕ — 90 (15 + 11 + 48 + 16)
+npx vitest run $P/VerdictCard.test.tsx $P/verdictModel.test.ts $P/SectionKindRow.test.tsx $P/SectionDetails.test.tsx
+```
+
 - `npx tsc -b --noEmit`, `npm run lint`; снимки с фикстурой рядом с макетом той же ширины, обе темы и ширина телефона.
 
 ### Task 6: кнопки проверки и окно подтверждения
@@ -437,7 +464,9 @@ export function useSectionKindEstimates(kindId: number, tenderId: number, roundI
   `source = check` и отпечаток этого ответа.
 - Новый ответ с другим отпечатком при открытом окне — выбор снят, текст «состав раздела изменился». Ответ с тем же отпечатком выбор не
   трогает. 409 `coverage_changed` — окно перечитано, выбор снят, повторной записи нет.
-- Окно цены: «Внутри раздела» заперто при вынесенной строке и при `no_total`, причина подписана; примечания участника видны.
+- Окно цены, доступность вариантов: у своей строки `no_total` — заперты **оба**; у вынесенной строки без цены — заперт только «Внутри
+  раздела», «Не в разделе» доступен и записывается; обычная строка без цены — доступны оба. Причина запрета подписана, примечания
+  участника видны.
 - «Изменить» — у объёма, подтверждённого администратором, у «внутри» и у «не в разделе»; нынешний выбор отмечен.
 - После записи этап, разбор, панель и окно перечитаны, прежние цифры под `RecalcOverlay`, раздел сравнён без перезагрузки. Без аналогов —
   «объём подтверждён, аналогов пока нет». Закрытие без записи перечитывает разбор, если его числа отличались от показанных в окне.
@@ -449,9 +478,19 @@ export function useSectionKindEstimates(kindId: number, tenderId: number, roundI
 - Существуют, проверено `grep`-ом: имена из «Потребляет», `manualVolume`, `SectionConfirmSubject`, `VatView`.
 
 **Проверка**
-- Из `C:\Users\…\frontend`, `P = src/pages/tenders/our-price`: `npx vitest run P/SectionConfirmDialog.test.tsx P/confirmVolumeInput.test.ts
-  P/SectionKindRow.test.tsx P/SectionKindDialog.test.tsx` — ДО 86 (48 + 38), ПОСЛЕ ≥ 118.
+Git Bash, папка `/c/Users/<имя>/Projects/GCA_MVP/frontend`. Сначала `P=src/pages/tenders/our-price`, затем:
+
+```bash
+# ДО — 86 (48 + 38)
+npx vitest run $P/SectionKindRow.test.tsx $P/SectionKindDialog.test.tsx
+# ПОСЛЕ — ≥ 120: те же файлы и два новых
+npx vitest run $P/SectionKindRow.test.tsx $P/SectionKindDialog.test.tsx \
+  $P/SectionConfirmDialog.test.tsx $P/confirmVolumeInput.test.ts
+```
+
 - `npx tsc -b --noEmit`, `npm run lint`; снимки окна рядом с макетом, обе темы.
+- Браузерный сценарий: разбор открыт, объём сверки сменён в копии базы, окно показывает новое число, запись сохраняет его; оба запрета
+  окна цены видны на своих строках.
 
 ### Task 7: документы, стенд, приёмка
 
