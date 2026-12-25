@@ -72,6 +72,13 @@ class VolumeResult:
     basis: tuple[int, ...]
     #: Предусмотренные строки семей сверки без объёма участника.
     no_volume: tuple[int, ...] = ()
+    #: `position_item_id` строк, давших `check_volume`; в отпечаток не входит.
+    check_basis: tuple[int, ...] = ()
+
+    @property
+    def model_basis(self) -> tuple[int, ...]:
+        """Строки, из которых сложен `model_volume`."""
+        return self.basis
 
 
 @dataclass(frozen=True)
@@ -244,25 +251,34 @@ def _model_volume(
     return (total, tuple(used)) if used else (None, ())
 
 
-def _check_volume(kind: KindSpec, ownership: Ownership) -> Decimal | None:
-    """Объём по строкам семей сверки; цена строки значения не имеет. Строка с объёмом в
-    чужой единице или без толщины лишает раздел сверки целиком."""
-    values: list[Decimal] = []
+def _check_volume(
+    kind: KindSpec, ownership: Ownership
+) -> tuple[Decimal | None, tuple[int, ...]]:
+    """Объём по строкам семей сверки и сами эти строки; у `max` — одна, с наибольшим
+    объёмом, при равенстве первая по порядку сметы. Цена строки значения не имеет. Строка с
+    объёмом в чужой единице или без толщины лишает раздел сверки целиком."""
+    values: list[tuple[Decimal, int]] = []
     for row in ownership.by_kind.get(kind.id, ()):
         volume = row_volume(row)
         if row.family_id not in kind.check_families or volume is None:
             continue
         if row.unit_code != _row_unit(kind):
-            return None
+            return None, ()
         if kind.divisor == "thickness":
             thickness = row.thickness_mm
             if thickness is None or not thickness.is_finite() or thickness <= 0:
-                return None
+                return None, ()
             volume = volume * 1000 / thickness
-        values.append(volume)
+        values.append((volume, row.position_item_id))
     if not values:
-        return None
-    return max(values) if kind.check_mode == "max" else sum(values, Decimal(0))
+        return None, ()
+    if kind.check_mode == "max":
+        volume, row_id = max(values, key=lambda item: item[0])
+        return volume, (row_id,)
+    return (
+        sum((volume for volume, _ in values), Decimal(0)),
+        tuple(row_id for _, row_id in values),
+    )
 
 
 def _rows_without_volume(
@@ -299,7 +315,7 @@ def volume_state(
 
     groups = answer.groups.get(kind.title, ())
     model, basis = _model_volume(kind, ownership, groups, request)
-    check = _check_volume(kind, ownership)
+    check, check_basis = _check_volume(kind, ownership)
     missing = _rows_without_volume(kind, ownership, peers)
     reasons: list[str] = []
     if model is not None and check is not None and abs(model - check) > check * _TOLERANCE:
@@ -313,17 +329,20 @@ def volume_state(
     if missing:
         reasons.append("no_volume")
     if not groups:
-        result = VolumeResult("none", (), None, None, check, (), missing)
+        result = VolumeResult("none", (), None, None, check, (), missing, check_basis)
     elif reasons:
-        result = VolumeResult("check", tuple(reasons), model, model, check, basis, missing)
+        result = VolumeResult(
+            "check", tuple(reasons), model, model, check, basis, missing, check_basis
+        )
     else:
-        result = VolumeResult("confirmed", (), model, model, check, basis, missing)
+        result = VolumeResult("confirmed", (), model, model, check, basis, missing, check_basis)
 
     if confirmation is not None and confirmation.subject == "volume":
         current, _ = fingerprint(kind, ownership, request, answer, result, unpriced=None)
         if confirmation.fingerprint == current:
             return VolumeResult(
-                "confirmed_by_admin", (), confirmation.volume, model, check, basis, missing
+                "confirmed_by_admin", (), confirmation.volume, model, check, basis, missing,
+                check_basis,
             )
     return result
 

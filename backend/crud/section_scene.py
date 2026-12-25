@@ -84,6 +84,8 @@ class SectionDetail:
     basis: tuple[tuple[SectionRow, int | None, str | None], ...]
     #: `volume` | `price` -> (нынешний отпечаток охвата, запись охвата).
     marks: Mapping[str, tuple[str, dict]]
+    #: Строки объёма сверки в той же форме; толщина — из параметров строки, без источника.
+    check_basis: tuple[tuple[SectionRow, int | Decimal | None, str | None], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -471,6 +473,7 @@ def _details(
                     price=price,
                 ),
                 basis=tuple(_basis_row(by_id[i], thickness[i]) for i in volume.basis),
+                check_basis=tuple(_check_row(kind, by_id[i]) for i in volume.check_basis),
                 marks=marks,
             )
     return found
@@ -479,6 +482,14 @@ def _details(
 def _basis_row(row: SectionRow, group: AnswerGroup) -> tuple[SectionRow, int | None, str | None]:
     found = None if group.thickness_mm is None else thickness_source(group.thickness_from)
     return row, group.thickness_mm, None if found is None else found[0]
+
+
+def _check_row(kind: KindSpec, row: SectionRow) -> tuple[SectionRow, int | Decimal | None, None]:
+    """Толщина — только там, где объём сверки на неё делится."""
+    if kind.divisor != "thickness":
+        return row, None, None
+    mm = row.thickness_mm
+    return row, int(mm) if mm == mm.to_integral_value() else mm, None
 
 
 def _net_total(rows: Sequence[SectionRow], factor: Decimal | None) -> Decimal | None:
@@ -578,6 +589,20 @@ def _part_view(part: SectionPart, rate: Decimal | None) -> dict:
         "missing_titles": list(part.missing_titles),
         **sides,
     }
+
+
+def _basis_view(entries: Sequence[tuple]) -> list[dict]:
+    return [
+        {
+            "position_item_id": row.position_item_id,
+            "title": row.title,
+            "unit_code": row.unit_code,
+            "volume": row_volume(row),
+            "thickness_mm": thickness,
+            "thickness_from": source,
+        }
+        for row, thickness, source in entries
+    ]
 
 
 def _unpriced_view(detail: SectionDetail) -> list[dict]:
@@ -693,17 +718,7 @@ def _kind_fields(
         "volume_reasons": list(volume.reasons),
         "model_volume": volume.model_volume,
         "check_volume": volume.check_volume,
-        "basis": [
-            {
-                "position_item_id": row.position_item_id,
-                "title": row.title,
-                "unit_code": row.unit_code,
-                "volume": row_volume(row),
-                "thickness_mm": thickness,
-                "thickness_from": source,
-            }
-            for row, thickness, source in detail.basis
-        ],
+        "basis": _basis_view(detail.basis),
         "price_state": figures.price.state,
         "price_place": figures.price.place,
         "unpriced": _unpriced_view(detail),
@@ -834,9 +849,12 @@ def section_rows_view(
     return result_views
 
 
-def kind_estimates_view(db: Session, *, kind_id: int, tender_id: int, round_id: int) -> dict:
-    """Окно вида: участники этапа и договоры истории с объёмами, состояниями, запросами,
-    отпечатками и подтверждениями. Денег нет.
+def kind_estimates_view(
+    db: Session, *, kind_id: int, tender_id: int, round_id: int, single_rate: Decimal | None = None
+) -> dict:
+    """Окно вида: участники этапа и договоры истории с объёмами и строками, из которых они
+    сложены, суммой раздела и ценой за единицу, состояниями, запросами, отпечатками и
+    подтверждениями. Деньги — в ставке своей сметы, при `single_rate` — в ней.
 
     Raises:
         DomainError 404: тендера или этапа нет либо вид не этого вида работ.
@@ -854,7 +872,9 @@ def kind_estimates_view(db: Session, *, kind_id: int, tender_id: int, round_id: 
 
     estimates = [
         {
-            **_estimate_view(sections, kind, p.estimate_id, sections.offers[p.estimate_id]),
+            **_estimate_view(
+                sections, kind, p.estimate_id, sections.offers[p.estimate_id], single_rate
+            ),
             "offer_id": p.offer_id,
             "contract_id": None,
             "title": p.contractor_title,
@@ -869,7 +889,7 @@ def kind_estimates_view(db: Session, *, kind_id: int, tender_id: int, round_id: 
             continue
         estimates.append(
             {
-                **_estimate_view(sections, kind, contract.estimate_id, past),
+                **_estimate_view(sections, kind, contract.estimate_id, past, single_rate),
                 "offer_id": None,
                 "contract_id": contract.contract_id,
                 "title": contract.object_title,
@@ -884,8 +904,41 @@ def kind_estimates_view(db: Session, *, kind_id: int, tender_id: int, round_id: 
     }
 
 
+def _money_view(detail: SectionDetail | None, single_rate: Decimal | None) -> dict:
+    """Строки обоих объёмов, сумма раздела и цена за единицу при каждом из объёмов."""
+    if detail is None:
+        return {
+            "net_total": None,
+            "model_basis": [],
+            "check_basis": [],
+            "model_unit_price": None,
+            "check_unit_price": None,
+        }
+    net = detail.figures.net_total
+    rate = single_rate if single_rate is not None else detail.rows[0].vat_base
+    volume = detail.figures.volume
+
+    def unit_price(quantity: Decimal | None) -> dict | None:
+        if net is None or not is_price(quantity):
+            return None
+        with localcontext(_CONTEXT):
+            return money_pair(net / quantity, rate, unit=True)
+
+    return {
+        "net_total": money_pair(net, rate, unit=False),
+        "model_basis": _basis_view(detail.basis),
+        "check_basis": _basis_view(detail.check_basis),
+        "model_unit_price": unit_price(volume.model_volume),
+        "check_unit_price": unit_price(volume.check_volume),
+    }
+
+
 def _estimate_view(
-    scene: SectionScene, kind: KindSpec, estimate_id: int, sections: EstimateSections
+    scene: SectionScene,
+    kind: KindSpec,
+    estimate_id: int,
+    sections: EstimateSections,
+    single_rate: Decimal | None,
 ) -> dict:
     category_id = kind.work_category_id
     has_rows = category_id in sections.requests
@@ -936,6 +989,7 @@ def _estimate_view(
         "volume_reasons": reasons,
         "model_volume": None if volume is None else volume.model_volume,
         "check_volume": None if volume is None else volume.check_volume,
+        **_money_view(detail, single_rate),
         "price_state": None if detail is None else detail.figures.price.state,
         "unpriced": [] if detail is None else _unpriced_view(detail),
         "fingerprint": (

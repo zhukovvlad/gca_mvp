@@ -879,7 +879,7 @@ def _keys(value) -> set[str]:
 
 
 @pytest.mark.parametrize("role", ["admin", "member"])
-def test_window_shows_requests_of_every_estimate_and_no_money(
+def test_window_shows_requests_of_every_estimate_with_money_only_for_the_section(
     admin_client, sections, world, db_session, factories, admin_user, role
 ):
     jet = world.family("Семья вынесенная")[0]
@@ -909,7 +909,12 @@ def test_window_shows_requests_of_every_estimate_and_no_money(
     assert (of_kp["model_volume"], of_kp["check_volume"]) == ("100", "100")
     assert [(u["title"] != "", u["reason"]) for u in of_kp["unpriced"]] == [(True, "no_rate")]
     money = {"net", "shown", "net_total", "unit_price", "rate", "total", "amount"}
-    assert not money & _keys(_window(admin_client, sections))
+    window = _window(admin_client, sections)
+    # деньги окна — только сумма раздела и цена за единицу при каждом объёме
+    for entry in window["estimates"]:
+        for field in ("net_total", "model_unit_price", "check_unit_price"):
+            entry.pop(field)
+    assert not money & _keys(window)
 
 
 def test_window_of_a_kind_of_another_work_type_is_404(admin_client, sections, db_session):
