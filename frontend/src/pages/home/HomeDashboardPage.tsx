@@ -263,7 +263,6 @@ export default function HomeDashboardPage() {
   return (
     <div className="container-page py-8">
       <PageHeader
-        serif
         title="База расценок генподряда"
         subtitle="Договоры ГП 2024–2027, объекты и загруженные сметы"
       />

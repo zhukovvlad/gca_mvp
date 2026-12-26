@@ -250,7 +250,6 @@ export default function ContractLinePage() {
 
       <div className="mt-4">
         <PageHeader
-          serif
           title={contractLineTitle(contract.number)}
           actions={
             estimate.file === null ? undefined : (

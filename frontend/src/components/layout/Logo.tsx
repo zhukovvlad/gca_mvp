@@ -1,17 +1,13 @@
 import { Link } from "react-router-dom";
-import { FileSpreadsheet } from "lucide-react";
 
 export function Logo() {
   return (
     <Link
       to="/"
-      className="flex items-center gap-2 text-fg hover:text-fg"
+      className="mr-3 rounded-sm text-base font-semibold whitespace-nowrap text-nav-fg nav-focus-ring hover:text-nav-fg"
       aria-label="База расценок ГП — на главную"
     >
-      <FileSpreadsheet size={18} className="text-accent" />
-      <span className="font-serif text-base leading-none font-medium tracking-tight">
-        База&nbsp;расценок&nbsp;ГП
-      </span>
+      База&nbsp;расценок&nbsp;ГП
     </Link>
   );
 }

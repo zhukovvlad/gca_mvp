@@ -113,7 +113,7 @@ export function InflationControls({
 
   return (
     <fieldset className="mt-4 rounded-lg border border-accent-border bg-accent-soft px-4 py-3">
-      <legend className={cn(CONTROL_LABEL_CLASS, "px-1.5 font-bold text-accent-text")}>
+      <legend className={cn(CONTROL_LABEL_CLASS, "px-1.5 font-semibold text-accent-text")}>
         Поправка на инфляцию
       </legend>
 

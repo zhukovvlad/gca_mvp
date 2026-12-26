@@ -157,7 +157,6 @@ export default function StageSummaryPage() {
         ]}
       />
       <PageHeader
-        serif
         title={`Свод по этапам · ${participant.title}`}
         subtitle={`${tender.title} · ${tender.object_title} · этапов в своде ${kpi.stages_selected} из ${kpi.stages_loaded}`}
       />

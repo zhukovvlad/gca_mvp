@@ -54,7 +54,6 @@ export default function SettingsPage() {
   return (
     <div className="container-page py-8">
       <PageHeader
-        serif
         title="Настройки"
         subtitle="Значения, влияющие на печатные формы и выгрузки."
       />

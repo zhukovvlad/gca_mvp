@@ -98,7 +98,6 @@ export default function ObjectCardPage() {
 
       <div className="mt-4">
         <PageHeader
-          serif
           title={object.title}
           subtitle={object.address.trim() ? object.address : "Адрес не указан"}
           actions={

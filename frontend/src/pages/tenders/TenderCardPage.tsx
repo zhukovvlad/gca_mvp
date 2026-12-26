@@ -259,7 +259,6 @@ export default function TenderCardPage() {
 
       <div className="mt-4">
         <PageHeader
-          serif
           title={card.tender_number}
           subtitle={`${card.title} · ${card.object_title}`}
           actions={

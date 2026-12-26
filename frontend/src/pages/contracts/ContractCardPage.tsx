@@ -132,7 +132,6 @@ export default function ContractCardPage() {
 
       <div className="mt-4">
         <PageHeader
-          serif
           title={contract.contract_number}
           subtitle={
             <>

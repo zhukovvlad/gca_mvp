@@ -48,7 +48,7 @@ export function PanelVerdict({ line, vat, compact, state }: PanelVerdictProps) {
     if (pct === null || sign === null || tone === null) return null;
     return (
       <span data-testid="panel-verdict-compact">
-        <b className={cn("font-[650]", tone === "up" && "text-delta-up", tone === "down" && "text-delta-down")}>
+        <b className={cn("font-semibold", tone === "up" && "text-delta-up", tone === "down" && "text-delta-down")}>
           {signMark(sign)}
           {pctDigits(pct)}
           {" "}%
@@ -103,7 +103,7 @@ export function PanelVerdict({ line, vat, compact, state }: PanelVerdictProps) {
         <span
           data-testid="panel-verdict-pct"
           className={cn(
-            "text-[34px] leading-[1.05] font-[650] tracking-[-0.02em] tabular-nums",
+            "text-[34px] leading-[1.05] font-semibold tracking-[-0.02em] tabular-nums",
             tone === "up" && "text-delta-up",
             tone === "down" && "text-delta-down"
           )}

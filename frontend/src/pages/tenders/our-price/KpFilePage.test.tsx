@@ -75,10 +75,10 @@ afterEach(() => {
 });
 
 describe("KpFilePage: загрузка и вид", () => {
-  it("корень страницы несёт container-page; заголовок, таблица и список отправленных", async () => {
+  it("корень страницы несёт container-wide; заголовок, таблица и список отправленных", async () => {
     const { container } = renderPage();
     await loaded();
-    expect(container.querySelector(".container-page")).not.toBeNull();
+    expect(container.querySelector(".container-wide")).not.toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: KP_FILE_TITLE })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: KP_FILE_SENT_TITLE })).toBeInTheDocument();
     expect(await screen.findByTestId("sent-file-12")).toBeInTheDocument();

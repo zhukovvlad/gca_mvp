@@ -99,12 +99,17 @@ describe("FamiliesPage", () => {
     });
   });
 
-  it("пункт меню «Семьи» виден admin и скрыт от member", () => {
+  it("пункт «Семьи и контексты» виден admin в меню каталога и скрыт от member", async () => {
+    const user = userEvent.setup();
     const { unmount } = renderWithProviders(<TopNav />, { initialUser: ADMIN });
-    expect(screen.getByRole("link", { name: /Семьи/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Каталог и настройки" }));
+    expect(await screen.findByRole("menuitem", { name: "Семьи и контексты" })).toHaveAttribute("href", "/families");
     unmount();
+
     renderWithProviders(<TopNav />, { initialUser: MEMBER });
-    expect(screen.queryByRole("link", { name: /Семьи/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Открыть меню разделов" }));
+    expect(await screen.findByRole("menuitem", { name: "Ручной матчинг" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Семьи/ })).not.toBeInTheDocument();
   });
 
   it("две вкладки — «Семьи» и «Контексты»; вкладки «Операции» нет (спека §2.1)", async () => {

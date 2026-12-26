@@ -53,7 +53,6 @@ export default function ReportsPage() {
   return (
     <div className="container-page py-8">
       <PageHeader
-        serif
         title="Отчёты"
         subtitle="Выгрузки в Excel: свод расценок по договору и сравнение с нормативами для банка."
       />

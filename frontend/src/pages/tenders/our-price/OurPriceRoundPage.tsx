@@ -91,7 +91,7 @@ export default function OurPriceRoundPage() {
   if (failure !== null) {
     const status = isAxiosError(failure) ? failure.response?.status : undefined;
     return (
-      <div className="container-page py-8">
+      <div className="container-wide py-8">
         <EmptyState title={ERROR_TITLE} description={errorLabel(status, screen.position.adjust, apiErrorDetail(failure))} action={backLink} />
       </div>
     );
@@ -99,7 +99,7 @@ export default function OurPriceRoundPage() {
 
   if (frame === undefined) {
     return (
-      <div className="container-page py-8">
+      <div className="container-wide py-8">
         <Skeleton className="h-96" />
       </div>
     );
@@ -123,7 +123,7 @@ export default function OurPriceRoundPage() {
   });
 
   return (
-    <div className="container-page space-y-4 py-8">
+    <div className="kp-screen container-wide space-y-4 py-8">
       <Breadcrumbs
         items={[
           { label: BREADCRUMB_TENDERS, to: "/tenders" },
@@ -133,7 +133,7 @@ export default function OurPriceRoundPage() {
       />
       <div data-testid="round-header" className="space-y-4">
         <div className="min-w-0">
-          <h1 className="font-serif text-3xl font-medium tracking-tight text-fg">
+          <h1 className="text-3xl font-semibold text-fg">
             {roundTitle(round.stage_no, participants.length)}
           </h1>
           <p className="mt-1 text-sm text-fg-secondary">{subtitle}</p>

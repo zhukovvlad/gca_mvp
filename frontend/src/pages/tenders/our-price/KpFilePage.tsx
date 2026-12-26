@@ -85,7 +85,7 @@ function KpFileScreen({ tenderId, roundId, offerId }: { tenderId: number; roundI
   if (failure !== null) {
     const status = isAxiosError(failure) ? failure.response?.status : undefined;
     return (
-      <div data-testid="kp-file-error" className="container-page py-8">
+      <div data-testid="kp-file-error" className="container-wide py-8">
         <EmptyState
           title={KP_FILE_ERROR_TITLE}
           description={kpFileErrorLabel(status, url.position.adjust, apiErrorDetail(failure))}
@@ -101,7 +101,7 @@ function KpFileScreen({ tenderId, roundId, offerId }: { tenderId: number; roundI
 
   if (preview === undefined) {
     return (
-      <div className="container-page py-8">
+      <div className="container-wide py-8">
         <Skeleton className="h-96" />
       </div>
     );
@@ -114,7 +114,7 @@ function KpFileScreen({ tenderId, roundId, offerId }: { tenderId: number; roundI
   const inflationCaption = header.inflation_series === null ? NO_INFLATION_CAPTION : header.level_label;
 
   return (
-    <div data-testid="kp-file-page" className="container-page space-y-4 py-8">
+    <div data-testid="kp-file-page" className="kp-screen container-wide space-y-4 py-8">
       <Breadcrumbs
         items={[
           { label: BREADCRUMB_TENDERS, to: "/tenders" },
@@ -125,7 +125,7 @@ function KpFileScreen({ tenderId, roundId, offerId }: { tenderId: number; roundI
       />
       <div className="space-y-4">
         <div className="min-w-0">
-          <h1 className="font-serif text-3xl font-medium tracking-tight text-fg">{KP_FILE_TITLE}</h1>
+          <h1 className="text-3xl font-semibold text-fg">{KP_FILE_TITLE}</h1>
           <p className="mt-1 text-sm text-fg-secondary">
             {header.contractor} · {header.round}
           </p>

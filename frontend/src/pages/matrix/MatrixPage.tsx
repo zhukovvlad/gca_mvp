@@ -232,7 +232,6 @@ export default function MatrixPage() {
   return (
     <div className="container-page py-8">
       <PageHeader
-        serif
         title="Сквозная матрица"
         subtitle="Одна работа — по всем договорам. В ячейке средневзвешенная ставка и отклонение от норматива."
       />

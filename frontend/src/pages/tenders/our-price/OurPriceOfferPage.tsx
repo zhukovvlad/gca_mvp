@@ -216,7 +216,7 @@ export default function OurPriceOfferPage() {
     <div
       data-testid="offer-page"
       data-open-line={openLine ?? undefined}
-      className="container-wide space-y-4 py-8"
+      className="kp-screen container-wide space-y-4 py-8"
     >
       <div className="flex min-h-[34px] flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
         <Breadcrumbs
@@ -265,7 +265,7 @@ export default function OurPriceOfferPage() {
             <h1
               ref={h1Ref}
               tabIndex={-1}
-              className="font-serif text-[40px] leading-[1.1] font-medium tracking-[-0.005em] text-fg outline-none"
+              className="text-3xl font-semibold text-fg outline-none"
             >
               {offerTitle(participant.contractor.title)}
             </h1>

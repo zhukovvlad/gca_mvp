@@ -70,26 +70,26 @@ afterEach(() => {
 });
 
 describe("состояния экрана", () => {
-  it("первая загрузка — скелет без чужих цифр, затем экран; корень — container-page", async () => {
+  it("первая загрузка — скелет без чужих цифр, затем экран; корень — container-wide", async () => {
     const hold = holdRequests("get", ROUND_PATH);
     const { container } = renderPage();
-    expect(container.querySelector(".container-page .animate-pulse")).not.toBeNull();
+    expect(container.querySelector(".container-wide .animate-pulse")).not.toBeNull();
     expect(screen.queryByTestId("cell-11-7001")).not.toBeInTheDocument();
     hold.release();
     await loaded();
     expect(container.querySelector(".animate-pulse")).toBeNull();
-    expect(container.querySelector(".container-page [data-testid='round-header']")).not.toBeNull();
+    expect(container.querySelector(".container-wide [data-testid='round-header']")).not.toBeNull();
   });
 
   it.each([
     [404, errorLabel(404)],
     [500, errorLabel(500)],
-  ])("ответ %i: подпись причины, без пустого молчания и без скелета; корень — container-page", async (status, label) => {
+  ])("ответ %i: подпись причины, без пустого молчания и без скелета; корень — container-wide", async (status, label) => {
     server.use(http.get(ROUND_PATH, () => HttpResponse.json({ detail: "x" }, { status })));
     const { container } = renderPage();
     expect(await screen.findByText(label)).toBeInTheDocument();
     expect(container.querySelector(".animate-pulse")).toBeNull();
-    expect(screen.getByText(label).closest(".container-page")).not.toBeNull();
+    expect(screen.getByText(label).closest(".container-wide")).not.toBeNull();
     expect(errorLabel(404)).not.toBe(errorLabel(500));
   });
 
@@ -496,7 +496,7 @@ describe("первое чтение по неполной ссылке (A4.4)", 
       })
     );
     const { container } = renderPage("?vat_mode=single&inflation=adjust");
-    expect(container.querySelector(".container-page .animate-pulse")).not.toBeNull();
+    expect(container.querySelector(".container-wide .animate-pulse")).not.toBeNull();
     releaseRound();
     await new Promise((resolve) => setTimeout(resolve, 50));
     // Ряда ещё нет (список задержан): ни одного запроса, цифр нет — под «Единой» нет чужих цифр.
@@ -509,7 +509,7 @@ describe("первое чтение по неполной ссылке (A4.4)", 
       expect(roundRequests().some((r) => new URL(r.url).searchParams.has("single_rate"))).toBe(true)
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(container.querySelector(".container-page .animate-pulse")).not.toBeNull();
+    expect(container.querySelector(".container-wide .animate-pulse")).not.toBeNull();
     expect(screen.queryByTestId("cell-11-7001")).not.toBeInTheDocument();
     expect(screen.queryByTestId("prices-caption")).not.toBeInTheDocument();
     releaseSingle();
@@ -1090,7 +1090,7 @@ describe("прежние цифры под слоем — только свое�
     await waitFor(() => expect(hold.seen.count).toBe(1));
     expect(screen.queryByTestId("cell-11-7001")).not.toBeInTheDocument();
     expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
-    expect(container.querySelector(".container-page .animate-pulse")).not.toBeNull();
+    expect(container.querySelector(".container-wide .animate-pulse")).not.toBeNull();
     hold.release();
   });
 });

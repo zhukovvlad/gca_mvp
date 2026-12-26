@@ -145,7 +145,6 @@ export default function FamiliesPage() {
           другой страницы), а не собственная вёрстка заголовка. */}
       <Tabs value={tab} onValueChange={(v) => v && goTab(v)}>
         <PageHeader
-          serif
           title="Семьи и контексты"
           subtitle="Семьи работ, семантика контекстов каталога и операции над ними"
           actions={

@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { TopNav } from "./TopNav";
 import { renderWithProviders } from "@/test/utils";
+
+const CATALOG = "Каталог и настройки";
+const ACTIVE = "bg-nav-fg/13";
+const MEMBER = { id: 2, email: "member@example.com", role: "member" as const };
 
 /**
  * Навигация верхнего меню (Ф6 фазы 7, задача 11, §2.13).
@@ -42,13 +46,16 @@ describe("TopNav: ширина контейнера", () => {
     narrow.unmount();
   });
 
-  it("на странице участника «Против нашей цены» — container-wide; на экране этапа и файле — container-page", () => {
-    const offer = "/tenders/5/rounds/31/our-price/offers/7001";
-    const wide = renderWithProviders(<TopNav />, { initialRoute: offer });
-    expect(wrapper(wide.container)).toHaveClass("container-wide");
-    wide.unmount();
+  it("этап, КП участника и файл подрядчику — container-wide; карточка тендера и свод — container-page", () => {
+    const stage = "/tenders/5/rounds/31/our-price";
+    const offer = `${stage}/offers/7001`;
+    for (const route of [stage, offer, `${offer}/file`]) {
+      const { container, unmount } = renderWithProviders(<TopNav />, { initialRoute: route });
+      expect(wrapper(container)).toHaveClass("container-wide");
+      unmount();
+    }
 
-    for (const route of ["/tenders/5/rounds/31/our-price", `${offer}/file`, "/tenders/5/rounds/31/our-price/offers/abc"]) {
+    for (const route of ["/tenders/5", "/tenders/5/summary", `${stage}/offers/abc`, `${stage}/file`]) {
       const { container, unmount } = renderWithProviders(<TopNav />, { initialRoute: route });
       expect(wrapper(container)).toHaveClass("container-page");
       unmount();
@@ -86,89 +93,87 @@ describe("TopNav", () => {
     expect(screen.queryByText("Настройки")).not.toBeInTheDocument();
   });
 
-  it("в навигации есть «Главная», «Договоры», «Ручной матчинг», «Справочники», «Пользователи»", () => {
-    // Справочники и Пользователи — adminOnly: видны благодаря дефолтному
-    // тестовому пользователю (admin) из renderWithProviders.
+  it("admin: пять прямых пунктов по порядку, затем меню «Каталог и настройки» с четырьмя", async () => {
+    const user = userEvent.setup();
     renderWithProviders(<TopNav />);
 
-    expect(screen.getByText("Главная")).toBeInTheDocument();
-    expect(screen.getByText("Договоры")).toBeInTheDocument();
-    expect(screen.getByText("Ручной матчинг")).toBeInTheDocument();
-    expect(screen.getByText("Справочники")).toBeInTheDocument();
-    expect(screen.getByText("Пользователи")).toBeInTheDocument();
+    const nav = screen.getByRole("navigation");
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual(["Главная", "Объекты", "Тендеры", "Договоры", "Цены работ"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/", "/objects", "/tenders", "/contracts", "/work-prices",
+    ]);
+
+    const trigger = screen.getByRole("button", { name: CATALOG });
+    expect(nav.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(trigger);
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Ручной матчинг", "Семьи и контексты", "Справочники", "Пользователи",
+    ]);
+    expect(items.map((item) => item.getAttribute("href"))).toEqual([
+      "/review", "/families", "/standards", "/admin/users",
+    ]);
   });
 
-  /**
-   * Тендер предшествует договору в самом домене (спека контура §2.13) —
-   * пункт «Тендеры» обязан стоять МЕЖДУ «Договоры» и «Ручной матчинг», а не
-   * просто где-то в списке: `getByText` выше прошёл бы и при пункте,
-   * закинутом в конец меню.
-   */
-  it("«Тендеры» стоит между «Договоры» и «Ручной матчинг»", () => {
-    renderWithProviders(<TopNav />);
+  it("member: меню каталога нет, «Ручной матчинг» — прямой пункт, трёх остальных нет нигде", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<TopNav />, { initialUser: MEMBER });
 
-    const labels = screen.getAllByRole("link").map((link) => link.textContent);
-    const contractsIdx = labels.findIndex((l) => l === "Договоры");
-    const tendersIdx = labels.findIndex((l) => l === "Тендеры");
-    const reviewIdx = labels.findIndex((l) => l === "Ручной матчинг");
+    const links = within(screen.getByRole("navigation")).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual([
+      "Главная", "Объекты", "Тендеры", "Договоры", "Цены работ", "Ручной матчинг",
+    ]);
+    expect(screen.queryByRole("button", { name: CATALOG })).not.toBeInTheDocument();
 
-    expect(tendersIdx).toBeGreaterThan(contractsIdx);
-    expect(tendersIdx).toBeLessThan(reviewIdx);
+    await user.click(screen.getByRole("button", { name: "Открыть меню разделов" }));
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Главная", "Объекты", "Тендеры", "Договоры", "Цены работ", "Ручной матчинг",
+    ]);
   });
 
-  it("admin видит «Объекты» вторым, после «Главная», и «Справочники» вместо «Нормативы»", () => {
-    renderWithProviders(<TopNav />);
+  it.each(["/review", "/families", "/families/42", "/standards", "/admin/users", "/admin/users/new"])(
+    "меню «Каталог и настройки» подсвечено на %s",
+    (route) => {
+      renderWithProviders(<TopNav />, { initialRoute: route });
+      expect(screen.getByRole("button", { name: CATALOG })).toHaveClass(ACTIVE);
+    }
+  );
 
-    const labels = screen.getAllByRole("link").map((link) => link.textContent);
-    expect(labels.indexOf("Объекты")).toBe(labels.indexOf("Главная") + 1);
-    expect(screen.getByRole("link", { name: "Объекты" })).toHaveAttribute("href", "/objects");
-    expect(screen.getByRole("link", { name: "Справочники" })).toHaveAttribute("href", "/standards");
-    expect(screen.queryByText("Нормативы")).not.toBeInTheDocument();
-  });
-
-  it("member видит «Объекты» и не видит «Справочники»", () => {
-    renderWithProviders(<TopNav />, {
-      initialUser: { id: 2, email: "member@example.com", role: "member" },
-    });
-
-    expect(screen.getByRole("link", { name: "Объекты" })).toBeInTheDocument();
-    expect(screen.queryByText("Справочники")).not.toBeInTheDocument();
-    expect(screen.queryByText("Пользователи")).not.toBeInTheDocument();
-  });
-
-  it("«Цены работ» видны и admin, и member, ведут на /work-prices и стоят сразу после «Договоры»", () => {
-    const admin = renderWithProviders(<TopNav />);
-    let labels = screen.getAllByRole("link").map((link) => link.textContent);
-    expect(labels.indexOf("Цены работ")).toBe(labels.indexOf("Договоры") + 1);
-    expect(screen.getByRole("link", { name: "Цены работ" })).toHaveAttribute("href", "/work-prices");
-    admin.unmount();
-
-    renderWithProviders(<TopNav />, { initialUser: { id: 2, email: "member@example.com", role: "member" } });
-    labels = screen.getAllByRole("link").map((link) => link.textContent);
-    expect(labels.indexOf("Цены работ")).toBe(labels.indexOf("Договоры") + 1);
-    expect(screen.getByRole("link", { name: "Цены работ" })).toHaveAttribute("href", "/work-prices");
+  it.each(["/", "/tenders", "/contracts", "/families-x"])("меню «Каталог и настройки» не подсвечено на %s", (route) => {
+    renderWithProviders(<TopNav />, { initialRoute: route });
+    expect(screen.getByRole("button", { name: CATALOG })).not.toHaveClass(ACTIVE);
   });
 
   it("на /work-prices и подпутях пункт «Цены работ» активен, на /contracts — нет", () => {
     const on = renderWithProviders(<TopNav />, { initialRoute: "/work-prices/701" });
-    expect(screen.getByRole("link", { name: "Цены работ" })).toHaveClass("bg-surface-hover");
+    expect(screen.getByRole("link", { name: "Цены работ" })).toHaveClass(ACTIVE);
     on.unmount();
     renderWithProviders(<TopNav />, { initialRoute: "/contracts" });
-    expect(screen.getByRole("link", { name: "Цены работ" })).not.toHaveClass("bg-surface-hover");
+    expect(screen.getByRole("link", { name: "Цены работ" })).not.toHaveClass(ACTIVE);
+  });
+
+  it("неработающих «Поиска» и «Уведомлений» нет", () => {
+    renderWithProviders(<TopNav />);
+    expect(screen.queryByRole("button", { name: "Поиск" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Уведомления" })).not.toBeInTheDocument();
   });
 });
 
 describe("TopNav: меню разделов для узкого окна", () => {
-  it("несёт те же пункты, что строка, и помечает текущий", async () => {
+  it("несёт все пункты роли и помечает текущий", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<TopNav />, { initialRoute: "/work-prices/701" });
-    const inline = screen.getAllByRole("link").map((link) => link.textContent).filter(Boolean);
+    renderWithProviders(<TopNav />, { initialRoute: "/standards" });
 
     await user.click(screen.getByRole("button", { name: "Открыть меню разделов" }));
 
     const items = await screen.findAllByRole("menuitem");
-    expect(items.map((item) => item.textContent)).toEqual(inline.filter((label) => !label?.includes("расценок")));
-    expect(screen.getByRole("menuitem", { name: "Цены работ" })).toHaveAttribute("aria-current", "page");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Главная", "Объекты", "Тендеры", "Договоры", "Цены работ",
+      "Ручной матчинг", "Семьи и контексты", "Справочники", "Пользователи",
+    ]);
+    expect(screen.getByRole("menuitem", { name: "Справочники" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("menuitem", { name: "Главная" })).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("menuitem", { name: "Объекты" })).toHaveAttribute("href", "/objects");
   });

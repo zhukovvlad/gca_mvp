@@ -165,7 +165,6 @@ export default function ReviewPage() {
   return (
     <div className="container-wide py-8">
       <PageHeader
-        serif
         title="Ручной матчинг"
         subtitle={
           data

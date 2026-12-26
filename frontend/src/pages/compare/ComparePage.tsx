@@ -929,7 +929,7 @@ export default function ComparePage() {
   if (!hasSelection) {
     return (
       <div className="container-page py-8">
-        <PageHeader serif title="Сравнение договоров" />
+        <PageHeader title="Сравнение договоров" />
         <EmptyState
           className="mt-6"
           title="Выборка не задана"
@@ -942,7 +942,6 @@ export default function ComparePage() {
   return (
     <div className="container-page py-8">
       <PageHeader
-        serif
         title="Сравнение договоров"
         subtitle="Строки — статьи классификатора, колонки — договоры выборки. Тот же свод, что в паспорте объекта, только на несколько договоров сразу."
         actions={

@@ -10,13 +10,13 @@ export const WORK_PRICES_ROUTE = "/work-prices";
 
 const WIDE_PAGE_ROUTES = [WIDE_PAGE_ROUTE, REVIEW_PAGE_ROUTE, WORK_PRICES_ROUTE];
 
-/** Страница участника «Против нашей цены»: дерево статей и разделов с таблицей строк шире обычной страницы. */
-const OFFER_PAGE_PATH = /^\/tenders\/\d+\/rounds\/\d+\/our-price\/offers\/\d+\/?$/;
+/** Экраны «Против нашей цены» — этап, КП участника и файл подрядчику: их таблицы шире обычной страницы. */
+const OUR_PRICE_PATH = /^\/tenders\/\d+\/rounds\/\d+\/our-price(\/offers\/\d+(\/file)?)?\/?$/;
 
-/** Путь раздела с широкой страницей: сам маршрут и его подпути, а также страница участника «Против нашей цены». */
+/** Путь раздела с широкой страницей: сам маршрут и его подпути, а также экраны «Против нашей цены». */
 export function isWidePagePath(pathname: string): boolean {
   return (
     WIDE_PAGE_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`)) ||
-    OFFER_PAGE_PATH.test(pathname)
+    OUR_PRICE_PATH.test(pathname)
   );
 }

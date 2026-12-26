@@ -9,7 +9,7 @@ export function ThemeToggle() {
     <button
       type="button"
       onClick={() => setTheme(isDark ? "light" : "dark")}
-      className="grid h-8 w-8 place-items-center rounded-md text-fg-secondary hover:bg-surface-hover hover:text-fg focus-ring"
+      className="grid h-8 w-8 place-items-center rounded-md text-nav-fg-secondary hover:bg-nav-fg/12 hover:text-nav-fg nav-focus-ring"
       aria-label={isDark ? "Светлая тема" : "Тёмная тема"}
       title={isDark ? "Светлая тема" : "Тёмная тема"}
     >

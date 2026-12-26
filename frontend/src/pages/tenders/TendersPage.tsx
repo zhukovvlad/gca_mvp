@@ -40,7 +40,6 @@ export default function TendersPage() {
   return (
     <div className="container-page py-8">
       <PageHeader
-        serif
         title="Тендеры"
         subtitle={data ? `Всего: ${data.total}` : "Тендеры, раунды и участники"}
         actions={
