@@ -43,6 +43,8 @@ class SectionRow:
     comment: str | None
     #: Статья вида, в ветке которой лежит строка (не собственная статья строки).
     work_category_id: int
+    #: Строка записана комплектом. Считается только для видов способа `rows`.
+    is_lump: bool = False
 
 
 def canonical_number(value: Decimal) -> str:
