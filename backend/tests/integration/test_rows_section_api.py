@@ -460,6 +460,45 @@ def test_structures_have_no_prices_while_the_section_is_not_divided_by_the_sum(a
     assert prices() == ("Вид не указан", D(100), None)
 
 
+def _walls(client, gp_, part):
+    (found,) = _kind_row(_offer(client, gp_, part), gp_.under)["structures"]
+    price, median = _money(found["unit_price"]), _money(found["contracts_median"])
+    return price, median, found["contracts"], found["median_pct"]
+
+
+def test_own_volume_equal_to_the_sum_gives_no_price_of_a_structure(admin_client, gp):
+    past = [gp.past({"price": "8000"}) for _ in range(2)]
+    part = gp.bid("Подрядчик А", {"price": "12000"})
+    _name_structures(gp, [(c.rows[0], "стены") for c in (*past, part)])
+
+    _ok_put(admin_client, gp, part, "volume", source="check")
+    assert _walls(admin_client, gp, part) == (D(10000), D(8000), 2, "25.0")
+    _ok_put(admin_client, gp, part, "volume", source="manual", volume="100")
+
+    assert _kind_row(_offer(admin_client, gp, part), gp.under)["compared"] is True
+    assert _walls(admin_client, gp, part) == (None, D(8000), 2, None)
+
+
+def test_contract_with_own_volume_equal_to_the_sum_is_not_in_the_median(admin_client, gp):
+    past = [gp.past({"price": "8000"}) for _ in range(2)]
+    part = gp.bid("Подрядчик А", {"price": "12000"})
+    _name_structures(gp, [(c.rows[0], "стены") for c in (*past, part)])
+
+    _ok_put(admin_client, gp, past[0], "volume", source="manual", volume="100")
+
+    # раздел сравнён с обоими договорами, вид — ни с одним: объект остался один
+    assert _kind_row(_offer(admin_client, gp, part), gp.under)["compared"] is True
+    assert _walls(admin_client, gp, part) == (D(10000), None, 0, None)
+
+
+def test_section_without_history_gives_no_price_of_a_structure(member_client, gp):
+    part = gp.bid("Подрядчик А", {"price": "12000"})
+    _name_structures(gp, [(part.rows[0], "стены")])
+
+    assert _kind_row(_offer(member_client, gp, part), gp.under)["reason"] == "no_history"
+    assert _walls(member_client, gp, part) == (None, None, 0, None)
+
+
 def test_own_volume_with_the_price_elsewhere_is_shown_without_a_rate(admin_client, gp):
     gp.past()
     gp.past()

@@ -10,7 +10,7 @@ import datetime as dt
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, localcontext
 from functools import cached_property
 from itertools import groupby
@@ -687,9 +687,8 @@ def _basis_view(entries: Sequence[tuple]) -> list[dict]:
 
 def _structure_source(detail: SectionDetail) -> StructureSource:
     facts = detail.facts
-    return StructureSource(
-        detail.rows, detail.factor, facts.divisor is not None and facts.divisor == facts.sum_volume
-    )
+    by_sum = facts.volume_source != "manual" and facts.divisor == facts.sum_volume
+    return StructureSource(detail.rows, detail.factor, by_sum)
 
 
 def _structures_view(
@@ -698,8 +697,13 @@ def _structures_view(
     past: Mapping[int, SectionDetail],
     contracts: HistoryIndex,
     rate: Decimal | None,
+    *,
+    compared: bool,
 ) -> list[dict]:
-    """Сводка раздела «сумма строк» по видам конструкций; `past` — договоры охвата."""
+    """Сводка раздела «сумма строк» по видам конструкций; `past` — договоры охвата. У
+    несравнённого раздела цен по видам нет."""
+    own = _structure_source(detail)
+    own = replace(own, by_sum=own.by_sum and compared)
     by_object: dict[int, list[StructureSource]] = {}
     for contract_id, found in past.items():
         by_object.setdefault(contracts.contract(contract_id).object_id, []).append(
@@ -716,7 +720,7 @@ def _structures_view(
             "contracts": s.contracts,
             "median_pct": pct_str(s.median_pct),
         }
-        for s in section_structures(kind, _structure_source(detail), by_object)
+        for s in section_structures(kind, own, by_object)
     ]
 
 
@@ -889,7 +893,8 @@ def _kind_fields(
             else {
                 **_rows_fields(detail),
                 "structures": _structures_view(
-                    rows_kind, detail, dict(zip(history_ids, past, strict=True)), contracts, rate
+                    rows_kind, detail, dict(zip(history_ids, past, strict=True)), contracts, rate,
+                    compared=result.compared,
                 ),
             }
         ),

@@ -34,6 +34,8 @@ _GROUPS = {
     "покрытия": _SLABS,
     "колонны": _COLUMNS,
     "пилоны": _COLUMNS,
+    "марши": _STAIRS,
+    "площадки": _STAIRS,
 }
 #: Внутри этих строк работы разные: цена куба ни с чем не сравнивается.
 _MIXED = frozenset({SEVERAL, UNKNOWN, OTHER_WORKS})
@@ -50,7 +52,7 @@ class Structure:
     volume: Decimal | None
     #: Доля стоимости раздела, 0…1.
     share: Decimal
-    #: Нетто за куб; `None` — раздел не делится на сумму кубов или у части строк вида их нет.
+    #: Нетто за куб; `None` — раздел не сравним по сумме кубов или у части строк вида их нет.
     unit_price: Decimal | None
     #: Медиана договоров; `None` — вид не сравнивается или договоров мало.
     median: Decimal | None = None
@@ -62,7 +64,8 @@ class Structure:
 
 @dataclass(frozen=True)
 class StructureSource:
-    """Раздел одной сметы: строки, множитель ИПЦ и делится ли раздел на сумму кубов."""
+    """Раздел одной сметы: строки, множитель ИПЦ и `by_sum` — раздел сравним и делится на сумму
+    кубов строк, а не на число администратора, даже равное ей."""
 
     rows: Sequence[SectionRow]
     factor: Decimal | None
