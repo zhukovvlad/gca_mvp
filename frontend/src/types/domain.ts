@@ -3841,6 +3841,22 @@ export interface SectionUnpriced {
   comment: string | null;
   /** Недостающие кубы строки; только у раздела «сумма строк», у потерянной суммы — `null`. */
   missing_volume?: Decimal | null;
+  /** Вид конструкции строки; только в разборе участника у раздела «сумма строк». */
+  structure?: string;
+}
+
+/** Строка сводки раздела «сумма строк» по видам конструкций. */
+export interface SectionStructureView {
+  title: string;
+  /** У «Остального» — виды, которые в него свёрнуты; у прочих пусто. */
+  titles: string[];
+  volume: Decimal | null;
+  share: string | null;
+  /** `null` — раздел не делится на сумму кубов или у части строк вида кубов нет. */
+  unit_price: MoneyPair | null;
+  contracts_median: MoneyPair | null;
+  contracts: number;
+  median_pct: string | null;
 }
 
 /** Поля, которые есть только у раздела «сумма строк». */
@@ -3853,6 +3869,8 @@ export interface RowsVolumeFields {
   /** Доли — проценты строкой; `null` — строк раздела в смете нет. */
   volume_facts?: { lump_share: string; no_volume_share: string; other_volume: Decimal } | null;
   rows_count?: number;
+  /** Только в разборе участника. */
+  structures?: SectionStructureView[];
 }
 
 export interface SectionBasisRow {

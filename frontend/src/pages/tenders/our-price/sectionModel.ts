@@ -3,9 +3,10 @@
  * состояния и суммы приходят из ответа; здесь только выбор и знак.
  */
 import { compareDecimalStrings } from "@/lib/decimal";
+import { roundDecimal } from "@/lib/format";
 import type { Decimal, MoneyPair, OurPriceOffer, SectionKindView, SectionRowView } from "@/types/domain";
 
-import { absDecimal, formatMoney } from "./money";
+import { absDecimal, formatMoney, formatQuantity } from "./money";
 import type { OfferFilter } from "./offerFilter";
 import { formatCompact, formatRubles, formatWholeSigned } from "./verdictModel";
 
@@ -52,6 +53,11 @@ export function articleSectionRows(offer: OurPriceOffer, rootId: number | null):
 /** Цена за единицу: крупная — до рубля, мелкая — с копейками. */
 export function sectionPrice(value: Decimal): string {
   return compareDecimalStrings(absDecimal(value), "100") === -1 ? formatMoney(value, "") : formatRubles(value);
+}
+
+/** Объём раздела на экране — целыми кубами; мелкий, меньше десяти, — как пришёл. */
+export function wholeQuantity(value: Decimal): string {
+  return formatQuantity(compareDecimalStrings(absDecimal(value), "10") === -1 ? value : roundDecimal(value, 0));
 }
 
 /** Деньги колонок разницы в таблице с разделами — коротко, без знака валюты: «+30,24 млн». */

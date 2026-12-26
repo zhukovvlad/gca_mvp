@@ -45,6 +45,8 @@ class SectionRow:
     work_category_id: int
     #: Строка записана комплектом. Считается только для видов способа `rows`.
     is_lump: bool = False
+    #: Значение параметра «Тип конструкции». Читается только для видов способа `rows`.
+    structure: str | None = None
 
 
 def canonical_number(value: Decimal) -> str:

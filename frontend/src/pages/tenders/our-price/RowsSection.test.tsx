@@ -19,7 +19,7 @@ import {
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
-import type { MoneyPair, OurPriceOffer, SectionKindView, SectionUnpriced } from "@/types/domain";
+import type { MoneyPair, OurPriceOffer, SectionKindView, SectionStructureView, SectionUnpriced } from "@/types/domain";
 
 import { NotComparableBreakdown } from "./NotComparableBreakdown";
 import OurPriceOfferPage from "./OurPriceOfferPage";
@@ -40,14 +40,14 @@ function renderRow(row: SectionKindView, role: "admin" | "member" = "admin") {
       <TableBody>{children}</TableBody>
     </Table>
   );
-  render(
+  const { unmount } = render(
     wrap(
       <SectionKindRow row={row} vat="net" scale="20000000" workerOn open={false} onToggle={vi.fn()} onConfirm={onConfirm}>
         <div />
       </SectionKindRow>
     )
   );
-  return { onConfirm, row: screen.getByTestId(`section-row-${row.key}`) };
+  return { onConfirm, unmount, row: screen.getByTestId(`section-row-${row.key}`) };
 }
 
 const cell = (name: "persqm" | "fork" | "pct" | "above" | "below" | "none") =>
@@ -366,12 +366,98 @@ describe("разбор генподряда с разделами «сумма �
     expect(document.body.textContent).not.toContain("для справки");
   });
 
-  it("описание ещё не загружено — основание всё равно названо; состав по семьям показан", async () => {
+  it("описание ещё не загружено — основание всё равно названо; состава по семьям нет", async () => {
     renderPage(ourPriceRowsOfferFixture([rowsSectionFixture({ parts: [sectionPartFixture()] })]));
     await loaded();
     await openSection("kind:7");
     expect(text(screen.getByTestId("section-basis"))).toBe("сумма объёмов строк");
-    expect(screen.getByTestId("section-parts")).toBeInTheDocument();
+    expect(screen.queryByTestId("section-parts")).toBeNull();
+    expect(screen.queryByTestId("section-structures")).toBeNull();
+    expect(screen.queryByTestId("section-unpriced-toggle")).toBeNull();
+  });
+
+  it("сводка по видам конструкций: объём, доля, цены и отклонение; без договоров — «не с чем сравнить»", async () => {
+    const structure = (overrides: Partial<SectionStructureView>): SectionStructureView => ({
+      title: "Фундаментная плита",
+      titles: [],
+      volume: "9100.40",
+      share: "37.6",
+      unit_price: pair("33000", "39600"),
+      contracts_median: pair("31800", "38160"),
+      contracts: 8,
+      median_pct: "3.8",
+      ...overrides,
+    });
+    const none = { contracts_median: null, contracts: 0, median_pct: null };
+    renderPage(
+      ourPriceRowsOfferFixture([
+        rowsSectionFixture({
+          structures: [
+            structure({}),
+            structure({ title: "Стены", median_pct: "-2.7" }),
+            structure({ title: "Остальное", titles: ["Рампы", "Лестницы"], volume: null, unit_price: null, ...none }),
+          ],
+        }),
+      ])
+    );
+    await loaded();
+    await openSection("kind:7");
+    const rows = within(screen.getByTestId("section-structures")).getAllByRole("row");
+    const cells = (row: HTMLElement) => [...row.children].map((el) => text(el as HTMLElement));
+    expect(rows.map(cells)).toEqual([
+      ["Вид конструкции", "Объём, м³", "Доля стоимости", "КП, ₽/м³", "Наши договоры, ₽/м³", "Отклонение"],
+      ["Фундаментная плита", "9 100", "38 %", "33 000", "31 800", "+3,8 %"],
+      ["Стены", "9 100", "38 %", "33 000", "31 800", "−2,7 %"],
+      ["Остальное: рампы, лестницы", "—", "38 %", "—", "не с чем сравнить", "—"],
+    ]);
+    expect(rows[1].children[5]).toHaveClass("text-delta-up");
+    expect(rows[2].children[5]).toHaveClass("text-delta-down");
+    expect(within(rows[1]).getByTitle("медиана по 8 договорам")).toBeInTheDocument();
+  });
+
+  it("строки без цены свёрнуты, а внутри собраны по примечанию", async () => {
+    const same = "Предусмотрено в пункте Плиты";
+    const at = (id: number, title: string, comment: string | null, structure: string) => ({
+      ...noRate(id, title),
+      comment,
+      structure,
+    });
+    renderPage(
+      ourPriceRowsOfferFixture([
+        rowsSectionFixture({
+          unpriced: [
+            at(1, "Корпус 6", null, "Стены"),
+            at(2, "Корпус 8", same, "Стены"),
+            at(3, "Плиты перекрытий", ` ${same} `, "Перекрытия и покрытие"),
+            at(4, "Корпус 8", same, "Стены"),
+            at(5, "Корпус 9", same, "Вид не указан"),
+          ],
+        }),
+      ])
+    );
+    await loaded();
+    await openSection("kind:7");
+    const details = screen.getByTestId("section-details-kind:7");
+    expect(text(details)).not.toContain(same);
+    const toggle = screen.getByTestId("section-unpriced-toggle");
+    expect(text(toggle)).toBe("Строки без цены (5)");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const rows = within(screen.getByTestId("section-unpriced")).getAllByRole("row").slice(1);
+    const listed = (row: HTMLElement) => [...row.children[1].children].map((el) => text(el as HTMLElement));
+    expect(rows.map((row) => [text(row.children[0] as HTMLElement), listed(row)])).toEqual([
+      [same, ["Стены: Корпус 8 — 2 шт.", "Плиты перекрытий", "Корпус 9"]],
+      ["без примечания", ["Стены: Корпус 6"]],
+    ]);
+    expect(text(screen.getByTestId("section-lines-toggle"))).toBe("Все строки раздела (2)");
+  });
+
+  it("объём раздела — целыми кубами, мелкий — как есть", () => {
+    const { row, unmount } = renderRow(rowsSectionFixture({ volume: "31256.11" }));
+    expect(text(row)).toContain("31 256 м³ бетона — сумма объёмов строк");
+    unmount();
+    expect(text(renderRow(rowsSectionFixture({ volume: "6.25" })).row)).toContain("6,25 м³ бетона");
   });
 
   it("несравнённый раздел так и назван в раскрытии", async () => {

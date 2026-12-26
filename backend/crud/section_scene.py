@@ -50,6 +50,7 @@ from services.section_compare import (
 from services.section_kinds import KindSpec, kinds_view, load_kinds
 from services.section_rows import SectionRow, row_volume, same_customer_row
 from services.section_rows_volume import RowsFacts, rows_section
+from services.section_structures import StructureSource, row_structure, section_structures
 from services.section_volume import (
     Confirmation,
     Ownership,
@@ -684,12 +685,48 @@ def _basis_view(entries: Sequence[tuple]) -> list[dict]:
     ]
 
 
-def _unpriced_view(detail: SectionDetail) -> list[dict]:
-    titles = {row.position_item_id: row.title for row in (*detail.rows, *detail.excluded)}
+def _structure_source(detail: SectionDetail) -> StructureSource:
+    facts = detail.facts
+    return StructureSource(
+        detail.rows, detail.factor, facts.divisor is not None and facts.divisor == facts.sum_volume
+    )
+
+
+def _structures_view(
+    kind: KindSpec,
+    detail: SectionDetail,
+    past: Mapping[int, SectionDetail],
+    contracts: HistoryIndex,
+    rate: Decimal | None,
+) -> list[dict]:
+    """Сводка раздела «сумма строк» по видам конструкций; `past` — договоры охвата."""
+    by_object: dict[int, list[StructureSource]] = {}
+    for contract_id, found in past.items():
+        by_object.setdefault(contracts.contract(contract_id).object_id, []).append(
+            _structure_source(found)
+        )
+    return [
+        {
+            "title": s.title,
+            "titles": list(s.titles),
+            "volume": s.volume,
+            "share": _share(s.share),
+            "unit_price": money_pair(s.unit_price, rate, unit=True),
+            "contracts_median": money_pair(s.median, rate, unit=True),
+            "contracts": s.contracts,
+            "median_pct": pct_str(s.median_pct),
+        }
+        for s in section_structures(kind, _structure_source(detail), by_object)
+    ]
+
+
+def _unpriced_view(detail: SectionDetail, kind: KindSpec | None = None) -> list[dict]:
+    """`kind` — вид «сумма строк», у строк которого называется вид конструкции."""
+    by_id = {row.position_item_id: row for row in (*detail.rows, *detail.excluded)}
     return [
         {
             "position_item_id": u.position_item_id,
-            "title": titles[u.position_item_id],
+            "title": by_id[u.position_item_id].title,
             "reason": u.reason,
             "excluded": u.excluded,
             "comment": u.comment,
@@ -697,6 +734,11 @@ def _unpriced_view(detail: SectionDetail) -> list[dict]:
                 {}
                 if detail.facts is None
                 else {"missing_volume": detail.facts.missing_by_row.get(u.position_item_id)}
+            ),
+            **(
+                {}
+                if kind is None
+                else {"structure": row_structure(kind, by_id[u.position_item_id])}
             ),
         }
         for u in detail.figures.price.unpriced
@@ -809,6 +851,9 @@ def _kind_fields(
         () if result.history is None else tuple(r.contract_id for r in result.history.rates)
     )
     past = [scene.history[cid].details[kind_id] for cid in history_ids]
+    rows_kind = None
+    if detail.facts is not None:
+        rows_kind = next(kind for kind in scene.kinds if kind.id == kind_id)
     parts = section_parts(
         _part_rows(detail.rows, None),
         [_part_rows(d.rows, None) for d in others if d.figures.price.state != "none"],
@@ -824,7 +869,7 @@ def _kind_fields(
         "basis": _basis_view(detail.basis),
         "price_state": figures.price.state,
         "price_place": figures.price.place,
-        "unpriced": _unpriced_view(detail),
+        "unpriced": _unpriced_view(detail, rows_kind),
         "unit_price": money_pair(figures.unit_price, rate, unit=True),
         "compared": result.compared,
         "reason": result.reason,
@@ -838,7 +883,16 @@ def _kind_fields(
         "excluded": _excluded_view(detail, rate),
         "parts": None if parts is None else [_part_view(part, rate) for part in parts],
         # у суммы строк медиана участников своя: только тех, кто ограничивает недостачу
-        **({} if detail.facts is None else _rows_fields(detail)),
+        **(
+            {}
+            if rows_kind is None
+            else {
+                **_rows_fields(detail),
+                "structures": _structures_view(
+                    rows_kind, detail, dict(zip(history_ids, past, strict=True)), contracts, rate
+                ),
+            }
+        ),
     }
 
 
