@@ -53,6 +53,8 @@ REFUSE_NO_SOURCE_VOLUME: Final = "source_has_no_volume"
 REFUSE_EXCLUDED_UNPRICED: Final = "excluded_unpriced"
 REFUSE_TOTAL_MISSING: Final = "total_missing"
 REFUSE_NOTHING_UNPRICED: Final = "nothing_unpriced"
+#: Место цены у суммы строк спрашивается после объёма: без него недостача неизвестна.
+REFUSE_VOLUME_FIRST: Final = "volume_first"
 #: У вида `rows` меняются только описание и семьи сверки.
 REFUSE_ROWS_KIND_FIELD: Final = "rows_kind_field"
 
@@ -833,6 +835,8 @@ def confirm_price(
         raise SectionKindError(
             REFUSE_EXCLUDED_UNPRICED, "без цены вынесенная работа: она не внутри раздела"
         )
+    if detail.facts is not None and detail.facts.missing is None:
+        raise SectionKindError(REFUSE_VOLUME_FIRST, "сначала подтвердите объём раздела")
     _store(
         db, estimate_id, kind_id, "price",
         price_place=place, fingerprint=fingerprint,

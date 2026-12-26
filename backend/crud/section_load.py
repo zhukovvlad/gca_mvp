@@ -11,9 +11,11 @@ from decimal import Decimal, InvalidOperation
 import sqlalchemy as sa
 from sqlalchemy.orm import Session, aliased
 
+from crud.lump_sum import load_lump_overrides, typical_rates
 from crud.our_price_load import category_tree, kp_vat_bases
 from models import (
     CatalogContext,
+    CatalogPosition,
     ContextMember,
     ContextParameterValue,
     FamilyParameter,
@@ -25,8 +27,10 @@ from models import (
     WorkFamily,
     WorkVariant,
 )
+from money.price import is_price, is_weight
+from services.lump_sum import lump_check
 from services.section_kinds import KindSpec
-from services.section_rows import SectionRow
+from services.section_rows import PRICE_FLOOR, SectionRow
 from services.work_variants import normalize_value
 
 #: Параметр толщины опознаётся по имени: номер параметра меняется с версией схемы.
@@ -40,7 +44,8 @@ def load_section_rows(
     (лот, затем `id`); статья вида строки — `work_category_id`.
 
     Статья строки — статья её раздела, с учётом ручного разноса. При вложенных
-    статьях видов строка принадлежит ближайшей.
+    статьях видов строка принадлежит ближайшей. Признак комплекта считается только у строк
+    статей видов `rows`.
     """
     result: dict[int, list[SectionRow]] = {estimate_id: [] for estimate_id in estimate_ids}
     if not result or not kinds:
@@ -72,6 +77,7 @@ def load_section_rows(
         )
     }
     chapter = aliased(PositionItem)
+    item_position = aliased(CatalogPosition)  # единица обычной ставки, как у разбора
     family_id = sa.func.coalesce(WorkVariant.family_id, CatalogContext.work_family_id)
     rows = db.execute(
         sa.select(
@@ -92,12 +98,14 @@ def load_section_rows(
             CatalogContext.semantic_kind,
             WorkFamily.id.label("family_id"),
             WorkFamily.title.label("family_title"),
+            item_position.unit_id.label("catalog_unit_id"),
         )
         .select_from(PositionItem)
         .join(Proposal, Proposal.id == PositionItem.proposal_id)
         .join(Lot, Lot.id == Proposal.lot_id)
         .join(chapter, chapter.id == PositionItem.chapter_item_id)
         .outerjoin(UnitOfMeasure, UnitOfMeasure.id == PositionItem.unit_id)
+        .outerjoin(item_position, item_position.id == PositionItem.catalog_position_id)
         .outerjoin(ContextMember, ContextMember.position_item_id == PositionItem.id)
         .outerjoin(CatalogContext, CatalogContext.id == ContextMember.context_id)
         .outerjoin(WorkVariant, WorkVariant.id == CatalogContext.work_variant_id)
@@ -111,6 +119,12 @@ def load_section_rows(
     ).all()
     thickness = _thickness(db, [row.context_id for row in rows if row.context_id is not None])
     vat_bases = kp_vat_bases(db, ids)
+    summed = {kind.work_category_id for kind in kinds if kind.volume_method == "rows"}
+    lumps = _lumps(
+        db,
+        [row for row in rows if owner_of(row.work_category_id) in summed] if summed else [],
+        vat_bases,
+    )
 
     for row in rows:
         category_id = owner_of(row.work_category_id)
@@ -144,9 +158,41 @@ def load_section_rows(
                 vat_base=vat_bases[row.estimate_id],
                 comment=row.comment_contractor,
                 work_category_id=category_id,
+                is_lump=row.item_id in lumps,
             )
         )
     return result
+
+
+def _lumps(db: Session, rows: Sequence, vat_bases: dict[int, Decimal | None]) -> set[int]:
+    """Номера строк-комплектов среди `rows`: правило разбора с теми же ставками и поправками.
+    Расценки нет или она заглушка — берётся итог на вес: иначе «1 м³» с одним итогом сошла бы за куб."""
+    candidates = [r for r in rows if r.family_id is not None and r.semantic_kind != "SYSTEM"]
+    if not candidates:
+        return set()
+    rates = typical_rates(db)
+    overrides = load_lump_overrides(db, [r.item_id for r in candidates])
+    found: set[int] = set()
+    for row in candidates:
+        weight = row.quantity if row.suggested_quantity is None else row.suggested_quantity
+        rate = row.unit_cost_total
+        if rate is None or not is_price(rate) or rate < PRICE_FLOOR:
+            total = row.total_cost_total
+            if total is None or not is_price(total) or weight is None or not is_weight(weight):
+                continue
+            rate = total / weight
+        check = lump_check(
+            family_id=row.family_id,
+            unit_id=row.catalog_unit_id,
+            unit_price=rate,
+            weight=weight,
+            vat_base=vat_bases[row.estimate_id],
+            override=overrides.get(row.item_id),
+            rates=rates,
+        )
+        if check is not None and check.is_lump:
+            found.add(row.item_id)
+    return found
 
 
 def _thickness(db: Session, context_ids: Sequence[int]) -> dict[int, Decimal]:

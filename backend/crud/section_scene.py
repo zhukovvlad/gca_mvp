@@ -1,8 +1,8 @@
 """Разделы участников этапа и договоров истории для экранов «КП против нашей цены».
 
 Только чтение. Связи «смета → ответ модели» в базе нет: отпечаток запроса считается по
-нынешним строкам сметы, ответ ищется по нему. Число запросов к базе не зависит от числа
-смет.
+нынешним строкам сметы, ответ ищется по нему. Разделы видов `rows` складываются из своих
+строк, и модели о них не спрашивают. Число запросов к базе не зависит от числа смет.
 """
 from __future__ import annotations
 
@@ -48,6 +48,7 @@ from services.section_compare import (
 )
 from services.section_kinds import KindSpec, kinds_view, load_kinds
 from services.section_rows import SectionRow, row_volume, same_customer_row
+from services.section_rows_volume import RowsFacts, rows_section
 from services.section_volume import (
     Confirmation,
     Ownership,
@@ -86,6 +87,8 @@ class SectionDetail:
     marks: Mapping[str, tuple[str, dict]]
     #: Строки объёма сверки в той же форме; толщина — из параметров строки, без источника.
     check_basis: tuple[tuple[SectionRow, int | Decimal | None, str | None], ...] = ()
+    #: Расчёт суммы строк; `None` — вид `model`.
+    facts: RowsFacts | None = None
 
 
 @dataclass(frozen=True)
@@ -107,10 +110,12 @@ class EstimateSections:
 
     @cached_property
     def line_sections(self) -> dict[int, dict]:
-        """Строка -> `{kind_id, compared}` раздела, в котором она лежит."""
+        """Строка -> `{kind_id, compared}` раздела, заменяющего строки; строки разделов
+        `rows` не помечаются."""
         return {
             line_id: {"kind_id": result.figures.kind_id, "compared": result.compared}
             for result in self.results
+            if result.replaces_lines
             for line_id in result.figures.line_ids
         }
 
@@ -183,6 +188,7 @@ def build_section_scene(
     for estimate_id, contract_id in contract_of.items():
         factor = None if factors is None else factors[estimate_id]
         details = _details(articles[estimate_id], estimate_id, stored, {}, factor)
+        details |= _rows_details(kinds, estimate_id, rows_of[estimate_id], (), stored, factor)
         for kind_id, detail in details.items():
             contracts[kind_id][contract_id] = detail.figures
         past[contract_id] = _estimate_sections(articles[estimate_id], details, ())
@@ -198,6 +204,11 @@ def build_section_scene(
     for estimate_id in round_estimates:
         details = _details(
             articles[estimate_id], estimate_id, stored, peers.get(estimate_id, {}), None
+        )
+        details |= _rows_details(
+            kinds, estimate_id, rows_of[estimate_id],
+            [rows_of[other] for other in round_estimates if other != estimate_id],
+            stored, None,
         )
         results = tuple(
             compare_section(kind, details[kind.id].figures, histories[kind.id])
@@ -232,8 +243,8 @@ def _estimate_sections(
 
 
 def section_detail(db: Session, *, kind_id: int, estimate_id: int) -> SectionDetail | None:
-    """Раздел вида в одной смете тем же путём, что в сцене; `None` — ответа нет или строк
-    вида в смете нет.
+    """Раздел вида в одной смете тем же путём, что в сцене; `None` — строк вида в смете нет
+    или у вида `model` нет ответа.
 
     Raises:
         DomainError 404: сметы нет или она не КП и не договор вида работ этого вида.
@@ -270,35 +281,49 @@ def section_detail(db: Session, *, kind_id: int, estimate_id: int) -> SectionDet
     peers = _peers(rows_of) if owner.round_id is not None else {}
     stored = _confirmations(db, [estimate_id], kinds)
     details = _details(articles, estimate_id, stored, peers.get(estimate_id, {}), None)
+    details |= _rows_details(
+        kinds, estimate_id, rows_of[estimate_id],
+        [rows for other, rows in rows_of.items() if other != estimate_id],
+        stored, None,
+    )
     return details.get(kind_id)
 
 
 def _articles(
     db: Session, rows_of: Mapping[int, Sequence[SectionRow]], kinds: Sequence[KindSpec]
 ) -> dict[int, list[_Article]]:
-    """Смета -> её статьи видов. Запрос собирается так же, как при постановке в очередь,
-    иначе ответ по отпечатку не найдётся."""
+    """Смета -> её статьи видов `model`. Запрос собирается так же, как при постановке в
+    очередь, иначе ответ по отпечатку не найдётся."""
+    model_kinds = [k for k in kinds if k.volume_method == "model"]
     built: list[tuple[int, int, tuple[SectionRow, ...], tuple[KindSpec, ...], SectionRequest]] = []
     for estimate_id, rows in rows_of.items():
         by_category: dict[int, list[SectionRow]] = {}
         for row in rows:
             by_category.setdefault(row.work_category_id, []).append(row)
         for category_id, category_rows in by_category.items():
-            category_kinds = tuple(k for k in kinds if k.work_category_id == category_id)
+            category_kinds = tuple(k for k in model_kinds if k.work_category_id == category_id)
+            if not category_kinds:
+                continue
             request = build_request(category_rows, category_kinds, settings=settings)
             built.append((estimate_id, category_id, tuple(category_rows), category_kinds, request))
 
-    stored = {
-        row.request_hash: row
-        for row in db.execute(
-            sa.select(
-                SectionVolumeRequest.request_hash,
-                SectionVolumeRequest.id,
-                SectionVolumeRequest.status,
-                SectionVolumeRequest.answer,
-            ).where(SectionVolumeRequest.request_hash.in_([item[4].request_hash for item in built]))
-        )
-    }
+    stored = {}
+    if model_kinds:
+        stored = {
+            row.request_hash: row
+            for row in db.execute(
+                sa.select(
+                    SectionVolumeRequest.request_hash,
+                    SectionVolumeRequest.id,
+                    SectionVolumeRequest.status,
+                    SectionVolumeRequest.answer,
+                ).where(
+                    SectionVolumeRequest.request_hash.in_(
+                        [item[4].request_hash for item in built]
+                    )
+                )
+            )
+        }
     result: dict[int, list[_Article]] = {estimate_id: [] for estimate_id in rows_of}
     for estimate_id, category_id, rows, category_kinds, request in built:
         found = stored.get(request.request_hash)
@@ -476,6 +501,59 @@ def _details(
                 check_basis=tuple(_check_row(kind, by_id[i]) for i in volume.check_basis),
                 marks=marks,
             )
+    return found
+
+
+def _rows_details(
+    kinds: Sequence[KindSpec],
+    estimate_id: int,
+    rows: Sequence[SectionRow],
+    others: Sequence[Sequence[SectionRow]],
+    stored: Mapping[tuple[int, int, str], StoredConfirmation],
+    factor: Decimal | None,
+) -> dict[int, SectionDetail]:
+    """Разделы видов `rows` одной сметы. `rows` — все строки видов сметы, `others` — то же у
+    других участников этапа; у договора пусто."""
+    found: dict[int, SectionDetail] = {}
+    for kind in kinds:
+        if kind.volume_method != "rows":
+            continue
+        own = tuple(r for r in rows if r.work_category_id == kind.work_category_id)
+        if not own:
+            continue
+        volume = stored.get((estimate_id, kind.id, "volume"))
+        price = stored.get((estimate_id, kind.id, "price"))
+        computed = rows_section(
+            kind,
+            own,
+            [[r for r in o if r.work_category_id == kind.work_category_id] for o in others],
+            volume_confirmation=None if volume is None else volume.confirmation,
+            volume_source=None if volume is None else volume.volume_source,
+            price_confirmation=None if price is None else price.confirmation,
+        )
+        net = _net_total(own, factor)
+        unit_price = None
+        if net is not None and is_price(computed.facts.divisor):
+            with localcontext(_CONTEXT):
+                unit_price = net / computed.facts.divisor
+        found[kind.id] = SectionDetail(
+            kind_id=kind.id,
+            rows=own,
+            excluded=(),
+            factor=factor,
+            figures=SectionFigures(
+                kind_id=kind.id,
+                line_ids=tuple(r.position_item_id for r in own),
+                excluded_ids=(),
+                net_total=net,
+                unit_price=unit_price,
+                volume=computed.volume,
+                price=computed.price,
+            ),
+            basis=(),
+            marks=computed.marks,
+            facts=computed.facts,
+        )
     return found
 
 

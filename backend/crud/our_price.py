@@ -675,8 +675,11 @@ def _evaluate(
 
 
 def _section_results(scene: _Scene, estimate_id: int) -> tuple[SectionResult, ...]:
-    """Разделы сметы КП; без видов разделов их нет."""
-    return () if scene.sections is None else scene.sections.offers[estimate_id].results
+    """Разделы сметы КП, заменяющие свои строки в суммах; без видов разделов их нет. Здесь
+    единственное место отсечения разделов `rows` от денег."""
+    if scene.sections is None:
+        return ()
+    return tuple(r for r in scene.sections.offers[estimate_id].results if r.replaces_lines)
 
 
 def _section_field(scene: _Scene, estimate_id: int, position_item_id: int) -> dict:
