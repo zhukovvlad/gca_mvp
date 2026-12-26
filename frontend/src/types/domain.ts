@@ -5768,6 +5768,8 @@ export interface SectionKindDef {
   unit_label: string;
   description: string;
   divisor: "none" | "thickness";
+  /** Только у вида, объём которого складывается из строк. */
+  volume_method?: "rows";
   check_mode: "sum" | "max";
   min_objects: number;
   sort_order: number;

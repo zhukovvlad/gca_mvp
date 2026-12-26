@@ -375,6 +375,7 @@ export function OfferArticlesTable({
         stageNo={offer.round.stage_no}
         vat={vat}
         singleRate={singleRate}
+        priceBasis={{ vatRate: offer.participants[0].vat_rate, targetMonth: offer.inflation?.target_month ?? null }}
         hints={{ peersMedianVolume: row.peers_median_volume, contractsMedian: row.history?.median ?? null }}
         shownRow={row}
         onClose={() => {
