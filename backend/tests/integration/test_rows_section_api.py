@@ -485,6 +485,34 @@ def test_root_with_a_model_kind_keeps_its_article_entries(
     assert {e["type"] for e in outside} == {"article"}
 
 
+def test_rest_entry_belongs_to_its_own_root(member_client, bare, db_session):
+    """Два корня с видами `rows` и третий с видом модели; строки корней идут в смете вперемешку."""
+    for code in ("2.1", "2.6", "5", "5.1", "5.2"):
+        bare.stage.cats[code] = _Category(_category_id(db_session, code))
+    bare.add_kinds()
+    third = bare.rows_kind("5.1", "Третья часть")
+    bare.add_kind("2.6", "Вид модели")
+    part = bare.bid(
+        "Подрядчик А",
+        {"cat": "5.2"}, {"cat": "4.3"}, {"cat": "5.1"}, {"cat": "4.2"}, {"cat": "2.1"}, {},
+        {"cat": "5"}, {"cat": "2.6", "unit": "M2", "family": None, "variant": False},
+        {"cat": None}, {"cat": "4"},
+    )
+
+    entries = _sections(_offer(member_client, bare, part))
+
+    cats, number = bare.stage.cats, {row.id: i for i, row in enumerate(part.rows)}
+    assert [(e["key"], e["root_id"], [number[i] for i in e["line_ids"]]) for e in entries] == [
+        (f"article:{cats['2.1'].id}", entries[0]["root_id"], [4]),
+        (f"article:{cats['2.6'].id}", entries[0]["root_id"], [7]),
+        (f"kind:{bare.under.id}", cats["4"].id, [5]),
+        (f"kind:{bare.above.id}", cats["4"].id, [3]),
+        (f"rest:{cats['4'].id}", cats["4"].id, [9, 1]),
+        (f"kind:{third.id}", cats["5"].id, [2]),
+        (f"rest:{cats['5'].id}", cats["5"].id, [6, 0]),
+    ]
+
+
 # ---------------------------------------------------------------------------
 #  Окно вида
 # ---------------------------------------------------------------------------

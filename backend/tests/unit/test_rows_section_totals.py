@@ -18,6 +18,7 @@ from services.our_price import (
     covered_by_sections,
     offer_totals,
 )
+from tests.unit.test_analog_totals import evaluate, system
 from tests.unit.test_section_totals import _system_scene, scene, section, work
 
 D = Decimal
@@ -98,3 +99,15 @@ def test_a_system_group_is_not_split_by_a_rows_section():
 
     assert totals == offer_totals(evaluation)
     assert totals.bargain == D(10000)
+
+
+def test_covered_system_lines_without_analogs_agree_with_the_not_comparable_sum():
+    """У системы без аналогов группа есть, а денег в сравнение она не даёт: охват берёт те же
+    строки и те же суммы, что и «не с чем сравнить», целиком и частью группы."""
+    evaluation = evaluate([system(1, "5000"), system(2, "15000"), system(3, None), work(4, "90")])
+    totals = offer_totals(evaluation)
+    lines = sum(bucket.lines for bucket in totals.not_comparable.values())
+    assert (lines, totals.not_comparable_total) == (4, D(20900))
+
+    assert covered_by_sections(evaluation, [rows((1, 2, 3, 4))]) == StateBucket(4, D(20900))
+    assert covered_by_sections(evaluation, [rows((1, 3))]) == StateBucket(2, D(5000))
