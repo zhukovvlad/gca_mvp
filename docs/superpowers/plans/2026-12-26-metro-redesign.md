@@ -7,6 +7,9 @@
 **Ветка:** `feat/metro-redesign`, черновой PR #158
 **Гейт 3 — ждёт повторного ревью Codex и слова пользователя.**
 
+**Редакция 3, 27.12.2026** — по ревью Codex редакции 2: связь строк и разделов файла отдаёт сервер, по номерам и
+месту она не угадывается (решение 13, задача 7).
+
 **Редакция 2, 27.12.2026** — по ревью Codex редакции 1: отборы файла подрядчику строятся, а не «остаются» (задача 7);
 строки, доступные стрелкам, отделены от показанных кнопок (решение 9, задача 6); состояние сохранения в окне о
 несохранённом тексте (решение 11, задача 5); неположительные суммы нулевого цикла внизу в обоих видах (задача 3);
@@ -42,6 +45,8 @@
 - Test: `test_our_price_round_api.py`, `test_our_price_offer_api.py`, `test_our_price_single_rate.py`,
   `test_analog_targets.py`, `test_line_rule_api.py`, `test_stage_cache_api.py`, `test_volume_verdict_api.py`
   (все — `backend/tests/integration/`)
+- Edit (задача 7): `backend/services/kp_file.py`, `backend/crud/{kp_decisions,kp_sent_files}.py`; Test:
+  `tests/unit/test_kp_file_rows.py`, `tests/unit/test_kp_file_xlsx.py`, `tests/integration/test_kp_file_export.py`
 
 **Фронт, общее**
 - Edit: `frontend/package.json` и лок, `src/index.css`, `src/App.tsx`, `src/lib/pageWidth.ts`,
@@ -95,6 +100,9 @@
     уходят, когда поле уже сохраняет своя кнопка, окно ждёт этот запрос, а не шлёт его заново.
 12. **Отборы файла — только показ.** «Все строки, как в файле», «С нашей расценкой» и «С комментарием» живут в
     состоянии `KpFilePage`, на сервер и в выгрузку не передаются.
+13. **Связь строк и разделов файла — `position_items.chapter_item_id`**, записанная импортом. Её читает
+    `load_file_skeleton` тем же запросом, что лоты и главы, и предпросмотр отдаёт её id. Номер и место строки для связи
+    не используются: лоты идут подряд без границ, номера в них повторяются. Книга этих полей не пишет.
 
 ## Задачи
 
@@ -438,14 +446,26 @@ interface AnalogRailProps {
 
 **Files**
 - Edit: `KpFilePage.tsx`, `KpFileTable.tsx`, `SentFilesList.tsx`, `ourPriceCopy.ts`, `docs/reference/screens.md`
+- Edit: `backend/services/kp_file.py`, `backend/crud/kp_decisions.py`, `backend/crud/kp_sent_files.py`,
+  `frontend/src/types/domain.ts`, `frontend/src/test/fixtures.ts`
 - Create: `docs/devlog/2026-12-26-metro-redesign.md`
-- Test: `KpFilePage`, `KpFileTable`, `SentFilesList`, `ourPriceCopy`
+- Test: `KpFilePage`, `KpFileTable`, `SentFilesList`, `ourPriceCopy`; `test_kp_file_rows.py`, `test_kp_file_xlsx.py`,
+  `test_kp_file_export.py`
 
 **Interfaces**
-- Потребляет: всё из задач 1–6, `KpFileRow`, `KpFileLineRow`, `useKpFileExport`.
+- Потребляет: всё из задач 1–6, `KpFileRow`, `KpFileLineRow`, `useKpFileExport`, `load_file_skeleton`,
+  `kp_source_line`, `KpSourceLine`, `FileSection`, `FileLine`, `build_file_rows`, `preview_view`, `build_kp_file`.
 - Производит:
 
+```python
+class KpSourceLine: chapter_item_id: int | None
+class FileSection: position_item_id: int; chapter_item_id: int | None
+class FileLine: chapter_item_id: int | None
+```
+
 ```ts
+interface KpFileSectionRow { position_item_id: number; chapter_item_id: number | null }   // рядом с прежними полями
+interface KpFileLineRow { chapter_item_id: number | null }
 export type KpFileFilter = "all" | "ours" | "comment"
 export function filterFileRows(rows: KpFileRow[], filter: KpFileFilter, editing: ReadonlySet<number>): KpFileRow[]
 ```
@@ -454,10 +474,16 @@ export function filterFileRows(rows: KpFileRow[], filter: KpFileFilter, editing:
 - отборов сейчас нет, их заводит эта задача; при входе — «Все строки, как в файле», состав и порядок ровно как в
   ответе, включая разделы без строк;
 - «С нашей расценкой» — строки с непустым `ours`, «С комментарием» — с непустым `comment`; порядок книги сохранён;
-- при отборе показаны заголовки только тех разделов, в которых есть показанная строка, вместе с их родителями; раздел
-  без таких строк и его пустые соседи не показаны; отбор без строк — пустое состояние, а не голая шапка;
-- родитель раздела — ближайший выше раздел, чей номер есть начало его номера по точкам («1» для «1.2», но не для
-  «10.2»); раздел без номера родителей не имеет и показан, только если строка стоит под ним до следующего раздела;
+- предпросмотр: `chapter_item_id` строки и раздела — id раздела из того же ответа или `null`; сервер берёт его из
+  `position_items`, числа запросов это не меняет;
+- при отборе показаны ровно те разделы, до которых от показанных строк можно подняться по `chapter_item_id`, в порядке
+  книги; отбор без строк — пустое состояние, а не голая шапка;
+- два лота с похожими номерами: в первом раздел «1» и строка в нём, второй начинается с раздела «1.2» без родителя.
+  Отбор оставляет только строку второго лота — показан «1.2», раздела «1» нет;
+- строка без раздела (`null`) сразу после раздела первого лота: при отборе, оставившем только её, заголовков нет;
+- раздел без номера и разделы с одинаковыми номерами различаются по id;
+- книга не изменилась: её ячейки, порядок строк, объединения и имя файла на том же входе прежние, новых столбцов нет.
+  Тесты `test_kp_file_xlsx.py` проходят без правки ожиданий;
 - «Скачать xlsx» при каждом отборе шлёт один и тот же запрос и отдаёт полный файл;
 - строка с открытой правкой комментария остаётся на экране с набранным текстом при смене отбора;
 - тест «сортировок и фильтров нет» заменён: в шапке таблицы по-прежнему нет кнопок, отборы стоят над ней;
@@ -471,11 +497,12 @@ export function filterFileRows(rows: KpFileRow[], filter: KpFileFilter, editing:
 **Имена**
 - Заводятся: `KpFileFilter`, `filterFileRows`.
 - Существуют, проверено `grep`-ом: `KpFilePage`, `KpFileTable`, `SentFilesList`, `KpFileRow`, `KpFileLineRow`,
-  `useKpFileExport`.
+  `KpFileSectionRow`, `useKpFileExport`, имена сервера из «Потребляет», `PositionItem.chapter_item_id`.
 
 **Проверка**
 - `npx vitest --run` по четырём файлам: до — 151 (22 + 17 + 6 + 106) плюс добавленное раньше; после — не меньше
-  чем на 10 больше.
+  чем на 12 больше.
+- `pytest` по трём файлам сервера «Test»: до — 331 (195 + 29 + 107), после — не меньше чем на 6 больше.
 - Весь CI зелёный на последнем коммите.
 - Стенд ветки с копией базы: функции дизайна §4 нажаты по списку в обеих темах; числа сверены с ответами сервера,
   цены — с выгруженным файлом.
