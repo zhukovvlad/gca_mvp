@@ -20,7 +20,7 @@ KIND = KindSpec(
 
 
 def row(rid, qty="1000", *, price="10000", total=..., key=None, title=None, unit="M3",
-        family=CONCRETE, customer=None, lump=False, system=False, comment=None):
+        family=CONCRETE, customer=None, lump=False, system=False, comment=None, vat="20"):
     """Строка сметы; итог без указания — объём на расценку."""
     if total is ...:
         total = None if price is None or qty is None else str(D(qty) * D(price))
@@ -33,7 +33,7 @@ def row(rid, qty="1000", *, price="10000", total=..., key=None, title=None, unit
         chapter_chain=(1,), path=("Конструкции",), title=title or f"Работа {key or rid}",
         unit_code=unit, customer_qty=number(customer), own_qty=number(qty),
         unit_price=number(price), total=number(total), is_system=system, family_id=family,
-        family_title=None, thickness_mm=None, vat_base=None, comment=comment,
+        family_title=None, thickness_mm=None, vat_base=number(vat), comment=comment,
         work_category_id=5, is_lump=lump,
     )
 
@@ -334,6 +334,24 @@ def test_extra_cubes_of_one_row_do_not_cover_the_next():
     facts = run(rows, others).facts
     assert dict(facts.missing_by_row) == {2: D(500), 3: D(500)}
     assert facts.peers_median == D(2100)
+
+
+@pytest.mark.parametrize(("vat", "median", "missing"), [("20", D(1500), D(500)), (None, None, D(500))])
+def test_peer_without_vat_base_does_not_cap_the_missing(vat, median, missing):
+    """Комплект участника без базы НДС не распознан, но кубы его обычной строки известны."""
+    rows = [row(1), blank(2)]
+    others = [[row(1001, "1000", key="1", vat=vat), row(1002, "500", key="2", vat=vat)]]
+    facts = run(rows, others).facts
+    assert (facts.peers_median, facts.missing) == (median, missing)
+
+
+def test_hidden_lump_of_a_peer_without_vat_base_leaves_the_section_stopped():
+    rows = [row(1), blank(2, customer="500")]
+    others = [[
+        row(1001, "1", price="50000000", key="1", vat=None), row(1002, "500", key="2", vat=None)
+    ]]
+    result = run(rows, others)
+    assert (result.facts.missing, result.price.state) == (D(500), "check")
 
 
 @pytest.mark.parametrize(

@@ -186,6 +186,9 @@ def _suitable_sum(
     expected: Mapping[int, Decimal],
 ) -> Decimal | None:
     """Сумма кубов участника, если ему можно верить при ограничении недостачи."""
+    # без базы НДС комплект не распознать: «1 м³» за весь раздел сошёл бы за куб
+    if any(row.vat_base is None for row in rows):
+        return None
     sums = _sums(kind, rows)
     if sums.cost <= 0 or sums.volume <= 0 or sums.too_much(sums.lump_cost):
         return None

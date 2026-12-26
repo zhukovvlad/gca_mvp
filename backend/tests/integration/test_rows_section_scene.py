@@ -853,3 +853,40 @@ def test_confirmation_of_a_stage_is_seen_by_the_cached_scene(admin_client, gp, m
     assert shown() == "confirmed_by_admin"
     _set_lump(admin_client, gp, part.rows[0], "lump")
     assert shown() == "check"
+
+
+def test_a_peer_row_of_another_article_does_not_lift_the_cap(gp):
+    """Ограничение недостачи считается по той же статье соперника, а не по всем разделам."""
+    part = gp.bid(
+        "Подрядчик А", {"qty": "1000", "key": "стены"},
+        {"price": None, "qty": None, "customer": "500", "key": "плита"},
+    )
+    gp.bid(
+        "Подрядчик Б", {"qty": "700", "key": "стены"}, {"qty": "500", "key": "плита"},
+        {"cat": "4.2", "qty": "3000", "key": "башня"},
+    )
+
+    facts = gp.detail(part).facts
+
+    # у соперника в 4.1 всего 1 200 м³: пустые кубы ограничены 200
+    assert (facts.peers_median, facts.missing) == (D(1200), D(200))
+
+
+def test_a_foreign_rate_change_drops_the_decision_only_with_the_lump_flag(admin_client, gp):
+    """Обычная ставка семьи складывается и из чужих смет; отпечаток хранит признак, а не ставку."""
+    usual = [{"price": "12000", "qty": "100"}] * 3
+    part = gp.bid(
+        "Подрядчик А", *usual, {"price": "100000", "qty": "1"}, {"family": "foreign", "qty": "90"}
+    )
+    _ok_put(admin_client, gp, part, "volume", source="check")
+
+    gp.past(*[{"price": "13000", "qty": "50"}] * 4)
+    gp.db.commit()
+    assert [r.is_lump for r in gp.detail(part).rows] == [False, False, False, True, False]
+    assert gp.got(part).figures.volume.state == "confirmed_by_admin"
+
+    # ставка выросла: 100 000 уже не в пять раз выше неё
+    gp.past(*[{"price": "40000", "qty": "50"}] * 9)
+    gp.db.commit()
+    assert not any(r.is_lump for r in gp.detail(part).rows)
+    assert gp.got(part).figures.volume.state == "check"
