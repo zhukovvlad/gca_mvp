@@ -7,6 +7,7 @@ import { FamiliesTab } from "@/pages/families/FamiliesTab";
 import { handlerState } from "@/test/handlers";
 import { server } from "@/test/server";
 import { createTestQueryClient, renderWithProviders } from "@/test/utils";
+import { showDrafts } from "@/test/showDrafts";
 
 /**
  * Категория семьи на вкладке «Семьи» (спека 3б §2.9, §2.13, макет К1): колонка после «Статуса»,
@@ -17,6 +18,7 @@ import { createTestQueryClient, renderWithProviders } from "@/test/utils";
 
 async function renderTab() {
   renderWithProviders(<FamiliesTab />);
+  await showDrafts();
   await waitFor(() => expect(screen.getByText("Семья работ №3")).toBeInTheDocument());
 }
 
@@ -106,6 +108,7 @@ describe("FamiliesTab: категория семьи", () => {
     const user = userEvent.setup();
     const queryClient = createTestQueryClient();
     renderWithProviders(<FamiliesTab />, { queryClient });
+    await showDrafts();
     await waitFor(() => expect(screen.getByText("Семья работ №3")).toBeInTheDocument());
 
     // Пятый элемент ключа — фильтр категории; неактивные запросы кэш тут же отдаёт сборщику,
@@ -204,6 +207,7 @@ describe("FamiliesTab: категория семьи", () => {
   it("переход к семье по ссылке снимает фильтр категории: иначе отфильтрованная семья не открылась бы", async () => {
     const user = userEvent.setup();
     const { rerender } = renderWithProviders(<FamiliesTab focusFamilyId={null} />);
+    await showDrafts();
     await waitFor(() => expect(screen.getByText("Семья работ №3")).toBeInTheDocument());
 
     const filter = () => screen.getByRole("combobox", { name: "Категория (фильтр)" });
@@ -233,6 +237,7 @@ describe("FamiliesTab: категория семьи", () => {
       queries: { ...queryClient.getDefaultOptions().queries, gcTime: Infinity },
     });
     renderWithProviders(<FamiliesTab />, { queryClient });
+    await showDrafts();
     await waitFor(() => expect(screen.getByText("Семья работ №3")).toBeInTheDocument());
     const filter = () => screen.getByRole("combobox", { name: "Категория (фильтр)" });
 

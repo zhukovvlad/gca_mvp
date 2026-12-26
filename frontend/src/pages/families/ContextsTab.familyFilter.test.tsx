@@ -8,6 +8,7 @@ import FamiliesPage from "@/pages/families/FamiliesPage";
 import { ContextsTab } from "@/pages/families/ContextsTab";
 import { handlerState } from "@/test/handlers";
 import { server } from "@/test/server";
+import { showDrafts } from "@/test/showDrafts";
 import { renderWithProviders } from "@/test/utils";
 import type { ContextRow, WorkFamily } from "@/types/domain";
 
@@ -302,6 +303,7 @@ describe("FamiliesPage — «Показать контексты: N»", () => {
 
     // Семья 1 — черновик с двумя контекстами.
     await user.click(screen.getByRole("tab", { name: "Семьи" }));
+    await showDrafts();
     await user.click(await screen.findByText("Семья работ №1"));
     await user.click(await screen.findByRole("button", { name: "Показать контексты: 2" }));
 
@@ -327,6 +329,7 @@ describe("FamiliesPage — «Показать контексты: N»", () => {
     const requests = useContextRows(manyRows(3));
     renderWithProviders(<FamiliesPage />);
 
+    await showDrafts();
     await user.click(await screen.findByText("Семья работ №1"));
     await user.click(await screen.findByRole("button", { name: "Показать контексты: 2" }));
     await waitFor(() => expect(last(requests).get("work_family_id")).toBe("1"));
@@ -335,6 +338,7 @@ describe("FamiliesPage — «Показать контексты: N»", () => {
     await waitFor(() => expect(last(requests).has("work_family_id")).toBe(false));
 
     await user.click(screen.getByRole("tab", { name: "Семьи" }));
+    await showDrafts();
     await user.click(await screen.findByText("Семья работ №1"));
     await user.click(await screen.findByRole("button", { name: "Показать контексты: 2" }));
 
@@ -346,6 +350,7 @@ describe("FamiliesPage — «Показать контексты: N»", () => {
     const user = userEvent.setup();
     renderWithProviders(<FamiliesPage />);
 
+    await showDrafts();
     await user.click(await screen.findByText("Семья работ №3"));
     const panelTitle = await screen.findByRole("heading", { name: /Семья «Семья работ №3»/ });
 

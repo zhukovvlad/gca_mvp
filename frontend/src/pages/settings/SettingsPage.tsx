@@ -56,7 +56,7 @@ export default function SettingsPage() {
       <PageHeader
         serif
         title="Настройки"
-        subtitle="Значения, влияющие на печатные формы и выгрузки. Хранятся в базе, а не в конфиге."
+        subtitle="Значения, влияющие на печатные формы и выгрузки."
       />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[220px_1fr]">
@@ -93,8 +93,7 @@ export default function SettingsPage() {
             />
             <p id="passport-top-n-hint" className="mt-2 text-xs text-fg-tertiary">
               Сколько самых дорогих работ последней сметы попадает в паспорт. Допустимо от {min} до{" "}
-              {max}: верхняя граница подобрана под раскладку экрана паспорта фазы 6, а не взята
-              произвольно.
+              {max}: верхняя граница подобрана так, чтобы паспорт объекта оставался читаемым.
             </p>
 
             {!valid && topN !== "" && (

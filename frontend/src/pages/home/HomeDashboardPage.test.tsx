@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 
 import HomeDashboardPage from "./HomeDashboardPage";
 import { renderWithProviders } from "@/test/utils";
+import { sampleDashboard } from "@/test/fixtures";
 import { handlerState } from "@/test/handlers";
+import { server } from "@/test/server";
 import type { User } from "@/types/auth";
 
 const MEMBER: User = { id: 2, email: "reader@example.com", role: "member" };
@@ -123,5 +126,33 @@ describe("HomeDashboardPage — охваты шапки", () => {
     expect(counters).not.toHaveTextContent("10");
     expect(screen.getByTestId("counter-objects")).toHaveTextContent("в 2 классах");
     expect(screen.getByTestId("counter-contracts")).toHaveTextContent("со сметой — 4");
+  });
+});
+
+describe("HomeDashboardPage — цвет охвата итога", () => {
+  const caption = () => screen.getByText(/^учтено \d+ договор/);
+
+  it("учтены не все договоры — предупреждение", async () => {
+    await renderDashboard();
+
+    expect(caption()).toHaveClass("text-warning-text");
+  });
+
+  it("учтены все — обычный приглушённый текст", async () => {
+    server.use(
+      http.get("/api/v1/analytics/dashboard", () =>
+        HttpResponse.json({
+          ...sampleDashboard,
+          money: {
+            ...sampleDashboard.money,
+            coverage: { ...sampleDashboard.money.coverage, counted: sampleDashboard.money.coverage.total },
+          },
+        })
+      )
+    );
+    await renderDashboard();
+
+    expect(caption()).not.toHaveClass("text-warning-text");
+    expect(caption()).toHaveClass("text-fg-secondary");
   });
 });

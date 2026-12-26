@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AlertTriangle, Download, Link2Off, Pencil, Ruler, Trash2 } from "lucide-react";
 
+import { STATUS_LABEL } from "@/components/imports/jobStatus";
 import { ContractDeleteDialog } from "@/components/contracts/ContractDeleteDialog";
 import { ContractFormDialog } from "@/components/contracts/ContractFormDialog";
 import { EstimateUploadPanel } from "@/components/contracts/EstimateUploadPanel";
@@ -575,7 +576,9 @@ function ImportHistory({
               <TableRow key={job.id}>
                 <TableCell className="tabular-nums">{job.id}</TableCell>
                 <TableCell>
-                  <div className="max-w-xs truncate">{job.filename}</div>
+                  <div className="max-w-xs truncate" title={job.filename}>
+                    {job.filename}
+                  </div>
                   {job.kp_copy && (
                     <p className="mt-0.5 text-2xs text-fg-secondary">
                       Файл всего этапа {job.kp_copy.stage_no} тендера № {job.kp_copy.tender_number}:
@@ -620,7 +623,7 @@ function ImportHistory({
                     tone={
                       job.status === "done" ? "success" : job.status === "error" ? "danger" : "info"
                     }
-                    label={job.status}
+                    label={STATUS_LABEL[job.status]}
                   />
                 </TableCell>
                 <TableCell className="whitespace-nowrap text-2xs tabular-nums text-fg-secondary">

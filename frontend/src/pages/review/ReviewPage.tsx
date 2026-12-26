@@ -8,6 +8,16 @@ import { FilterPill } from "@/components/ui-domain/FilterPill";
 import { PageHeader } from "@/components/ui-domain/PageHeader";
 import { Skeleton } from "@/components/ui-domain/Skeleton";
 import { Surface } from "@/components/ui-domain/Surface";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -26,6 +36,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useUnitSymbol } from "@/hooks/useUnitSymbol";
+import { pluralRu } from "@/lib/format";
 import { useDebounce } from "@/lib/useDebounce";
 import {
   useBatchReviewKind,
@@ -38,6 +50,16 @@ import { MAX_REVIEW_BATCH, type ManualKind, type ReviewQueueItem, type ReviewSor
 const PAGE_SIZE = 50;
 const ALL_UNITS = "all";
 const NO_UNIT = "none";
+
+/** Разметка «не работа», ждущая подтверждения: одна строка или весь выбранный пакет. */
+type PendingMark = { kind: "HEADER" | "TRASH"; item: ReviewQueueItem | null };
+
+const MARK_TEXT = {
+  TRASH: { title: "Пометить как мусор?", action: "Пометить мусором", as: "мусором" },
+  HEADER: { title: "Пометить как заголовок?", action: "Пометить заголовком", as: "заголовком" },
+} as const;
+
+const positionsText = (n: number) => `${n} позици${n % 10 === 1 && n % 100 !== 11 ? "ю" : pluralRu(n) === "а" ? "и" : "й"}`;
 
 /**
  * Экран «Ручной матчинг» (AGENTS.md §7.2, §5).
@@ -58,7 +80,8 @@ export default function ReviewPage() {
   const [unitFilter, setUnitFilter] = useState<string>(ALL_UNITS);
   const [sort, setSort] = useState<ReviewSort>("positions");
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [selected, setSelected] = useState<Map<number, number>>(new Map());
+  const [pending, setPending] = useState<PendingMark | null>(null);
   const [mergeItem, setMergeItem] = useState<ReviewQueueItem | null>(null);
 
   const search = useDebounce(searchInput, 300);
@@ -72,6 +95,7 @@ export default function ReviewPage() {
     page_size: PAGE_SIZE,
   });
 
+  const unitSymbol = useUnitSymbol();
   const setKind = useSetReviewKind();
   const batchKind = useBatchReviewKind();
 
@@ -81,23 +105,25 @@ export default function ReviewPage() {
 
   function resetPage() {
     setPage(1);
-    setSelected(new Set());
+    setSelected(new Map());
   }
 
-  function toggle(id: number) {
+  // Значение — число позиций строки: выделение живёт поверх страниц, и подтверждение
+  // пакета обязано назвать их и для строк, которых сейчас на экране нет.
+  function toggle(item: ReviewQueueItem) {
     setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      const next = new Map(prev);
+      if (next.has(item.id)) next.delete(item.id);
+      else next.set(item.id, item.position_count);
       return next;
     });
   }
 
   function toggleAllOnPage() {
     setSelected((prev) => {
-      const next = new Set(prev);
+      const next = new Map(prev);
       if (allOnPageSelected) items.forEach((item) => next.delete(item.id));
-      else items.forEach((item) => next.add(item.id));
+      else items.forEach((item) => next.set(item.id, item.position_count));
       return next;
     });
   }
@@ -109,7 +135,7 @@ export default function ReviewPage() {
   async function applyBatch(kind: ManualKind) {
     if (selected.size === 0 || batchTooLarge) return;
     try {
-      await batchKind.mutateAsync({ ids: [...selected], kind });
+      await batchKind.mutateAsync({ ids: [...selected.keys()], kind });
     } catch {
       // Причина уже в тосте (`toastApiError`). Выделение НЕ снимаем: пакет не
       // применился, и человеку нужно повторить его — возможно, сняв часть строк.
@@ -123,8 +149,18 @@ export default function ReviewPage() {
     // Разобранные строки ушли из очереди — выделение больше ни к чему не
     // относится, и оставить его значило бы применить следующее действие к
     // строкам, которых на экране уже нет.
-    setSelected(new Set());
+    setSelected(new Map());
   }
+
+  function confirmMark() {
+    if (!pending) return;
+    const { kind, item } = pending;
+    setPending(null);
+    if (item) setKind.mutate({ toReviewId: item.id, kind });
+    else void applyBatch(kind);
+  }
+
+  const selectedPositions = [...selected.values()].reduce((sum, n) => sum + n, 0);
 
   return (
     <div className="container-wide py-8">
@@ -175,7 +211,7 @@ export default function ReviewPage() {
             <SelectItem value={NO_UNIT}>Без единицы</SelectItem>
             {(unitsQ.data ?? []).map((unit) => (
               <SelectItem key={unit.id} value={String(unit.id)}>
-                {unit.name} ({unit.code})
+                {unit.name} ({unit.symbol})
               </SelectItem>
             ))}
           </SelectContent>
@@ -227,7 +263,7 @@ export default function ReviewPage() {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => void applyBatch("HEADER")}
+              onClick={() => setPending({ kind: "HEADER", item: null })}
               disabled={batchKind.isPending || batchTooLarge}
             >
               Пометить заголовками
@@ -235,12 +271,12 @@ export default function ReviewPage() {
             <Button
               size="sm"
               variant="destructive"
-              onClick={() => void applyBatch("TRASH")}
+              onClick={() => setPending({ kind: "TRASH", item: null })}
               disabled={batchKind.isPending || batchTooLarge}
             >
               В мусор
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+            <Button size="sm" variant="ghost" onClick={() => setSelected(new Map())}>
               Снять выделение
             </Button>
           </div>
@@ -295,10 +331,10 @@ export default function ReviewPage() {
                         <Checkbox
                           aria-label={`Выбрать «${item.standard_job_title}»`}
                           checked={selected.has(item.id)}
-                          onCheckedChange={() => toggle(item.id)}
+                          onCheckedChange={() => toggle(item)}
                         />
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="whitespace-normal">
                         <div
                           className="line-clamp-2 font-medium break-words text-fg"
                           title={item.standard_job_title}
@@ -316,7 +352,11 @@ export default function ReviewPage() {
                         )}
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
-                        {item.unit_code ?? <span className="text-fg-tertiary">без единицы</span>}
+                        {item.unit_code ? (
+                          unitSymbol(item.unit_code)
+                        ) : (
+                          <span className="text-fg-tertiary">без единицы</span>
+                        )}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {item.position_count}
@@ -340,7 +380,7 @@ export default function ReviewPage() {
                             size="xs"
                             variant="ghost"
                             disabled={setKind.isPending}
-                            onClick={() => setKind.mutate({ toReviewId: item.id, kind: "HEADER" })}
+                            onClick={() => setPending({ kind: "HEADER", item })}
                           >
                             Заголовок
                           </Button>
@@ -348,7 +388,7 @@ export default function ReviewPage() {
                             size="xs"
                             variant="ghost"
                             disabled={setKind.isPending}
-                            onClick={() => setKind.mutate({ toReviewId: item.id, kind: "TRASH" })}
+                            onClick={() => setPending({ kind: "TRASH", item })}
                           >
                             Мусор
                           </Button>
@@ -364,6 +404,40 @@ export default function ReviewPage() {
           </>
         )}
       </div>
+
+      <AlertDialog open={pending !== null} onOpenChange={(open) => !open && setPending(null)}>
+        <AlertDialogContent>
+          {pending && (
+            <AlertDialogHeader>
+              <AlertDialogTitle>{MARK_TEXT[pending.kind].title}</AlertDialogTitle>
+              <AlertDialogDescription className="break-words">
+                {pending.item ? (
+                  <>
+                    <span className="line-clamp-4">«{pending.item.standard_job_title}»</span>
+                    Пометка {MARK_TEXT[pending.kind].as} затронет{" "}
+                    {positionsText(pending.item.position_count)} в сметах.
+                  </>
+                ) : (
+                  <>
+                    Выбрано строк: {selected.size}. Пометка {MARK_TEXT[pending.kind].as} затронет{" "}
+                    {positionsText(selectedPositions)} в сметах.
+                  </>
+                )}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel>Отмена</AlertDialogCancel>
+            {pending && (
+              <AlertDialogAction variant="destructive" onClick={confirmMark}>
+                {pending.item === null && pending.kind === "HEADER"
+                  ? "Пометить заголовками"
+                  : MARK_TEXT[pending.kind].action}
+              </AlertDialogAction>
+            )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <MergeTargetDialog item={mergeItem} onOpenChange={(open) => !open && setMergeItem(null)} />
     </div>

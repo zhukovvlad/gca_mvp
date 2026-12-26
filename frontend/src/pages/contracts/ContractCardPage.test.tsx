@@ -673,6 +673,19 @@ describe("Карточка договора с основанием «по те�
     return state;
   }
 
+  it("статус задания в истории — словом, а не кодом", async () => {
+    const user = userEvent.setup();
+    serveLinkedContract({ jobs: [copyJob("done")], origin: "from_offer" });
+    renderCard();
+
+    await user.click(await screen.findByRole("tab", { name: /История загрузок \(1\)/ }));
+
+    const row = (await screen.findByText("кп-этап-2.xlsx")).closest("tr") as HTMLElement;
+    expect(within(row).getByText("Готово")).toBeInTheDocument();
+    expect(within(row).queryByText("done")).not.toBeInTheDocument();
+    expect(within(row).getByTitle("кп-этап-2.xlsx")).toBeInTheDocument();
+  });
+
   it("договор без основания: строки «Основание» и кнопки отвязки нет", async () => {
     renderCard();
     await screen.findByRole("heading", { name: "ГП-2026-001" });

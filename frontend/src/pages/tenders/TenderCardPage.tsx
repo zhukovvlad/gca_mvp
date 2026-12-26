@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Download, Pencil, Plus, Trash2 } from "lucide-react";
 
+import { STATUS_LABEL } from "@/components/imports/jobStatus";
 import { RoundDeleteDialog } from "@/components/tenders/RoundDeleteDialog";
 import { RoundUploadPanel } from "@/components/tenders/RoundUploadPanel";
 import { BaselineStatus } from "@/components/tenders/BaselineStatus";
@@ -508,12 +509,14 @@ function RoundImportHistory({ jobs, loading }: { jobs: RoundImportJob[] | undefi
             <TableRow key={job.id}>
               <TableCell className="tabular-nums">{job.id}</TableCell>
               <TableCell>
-                <div className="max-w-xs truncate">{job.filename}</div>
+                <div className="max-w-xs truncate" title={job.filename}>
+                  {job.filename}
+                </div>
               </TableCell>
               <TableCell>
                 <StatusPill
                   tone={job.status === "done" ? "success" : job.status === "error" ? "danger" : "info"}
-                  label={job.status}
+                  label={STATUS_LABEL[job.status]}
                 />
                 {job.is_current && (
                   <Badge className="ml-2" variant="secondary">

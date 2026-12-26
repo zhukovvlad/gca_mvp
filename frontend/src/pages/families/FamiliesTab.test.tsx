@@ -7,6 +7,7 @@ import { FamiliesTab } from "@/pages/families/FamiliesTab";
 import { SCHEMA_FAMILY_ID, handlerState, schemaParameter, schemaValue } from "@/test/handlers";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
+import { showDrafts } from "@/test/showDrafts";
 
 /**
  * Вкладка «Семьи» экрана `/families` (спека
@@ -22,6 +23,7 @@ import { renderWithProviders } from "@/test/utils";
 
 async function renderTab() {
   renderWithProviders(<FamiliesTab />);
+  await showDrafts();
   await waitFor(() => expect(screen.getByText("Семья работ №3")).toBeInTheDocument());
 }
 
@@ -40,9 +42,30 @@ describe("FamiliesTab", () => {
     localStorage.clear();
   });
 
-  it("после seed показывает 42 черновика — штатное первое состояние", async () => {
+  it("открывается на активных семьях", async () => {
+    renderWithProviders(<FamiliesTab />);
+    expect(await screen.findByText("Кровельные работы")).toBeInTheDocument();
+    expect(screen.getByLabelText("Статус")).toHaveTextContent("активна");
+    expect(dataRows()).toHaveLength(1);
+    expect(screen.queryByText("Семья работ №3")).not.toBeInTheDocument();
+  });
+
+  it("новая семья при фильтре активных не пропадает из виду: список переходит на черновики", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<FamiliesTab />);
+    await screen.findByText("Кровельные работы");
+
+    await user.click(screen.getByRole("button", { name: /Новая семья/ }));
+    await user.type(screen.getByLabelText("Название (обязательно)"), "Новая семья работ");
+    await user.click(screen.getByRole("button", { name: "Создать" }));
+
+    await waitFor(() => expect(screen.getByLabelText("Статус")).toHaveTextContent("черновик"));
+    expect(await screen.findByText("1–20 из 43")).toBeInTheDocument();
+  });
+
+  it("фильтр «черновик» показывает 42 черновика из seed", async () => {
     await renderTab();
-    // Фильтр статуса открывается на draft: в фикстуре 44 семьи, из них 42 —
+    // Фильтр статуса стоит на draft: в фикстуре 44 семьи, из них 42 —
     // draft (id 43 — active, id 44 — archived), и счёт «42» обязан быть
     // результатом ФИЛЬТРА, а не длины массива фикстуры (докстринг
     // `initialWorkFamilies`). Пагинация (спека §2.7, размер по умолчанию 20)
@@ -106,7 +129,7 @@ describe("FamiliesTab", () => {
 
   it("сводка над списком считает по ВСЕМ семьям (1 активная, 42 черновика, 1 в архиве) — не по текущему фильтру", async () => {
     await renderTab();
-    // Фильтр по умолчанию — draft, но сводка обязана считать по ПОЛНОМУ
+    // Фильтр стоит на draft, но сводка обязана считать по ПОЛНОМУ
     // списку (решение этой задачи, спека §2.8, сверка с макетом 27.09.2026):
     // иначе на дефолтном экране сводка солгала бы «активных 0».
     expect(screen.getByText("активных 1 · черновиков 42 · в архиве 1")).toBeInTheDocument();
@@ -140,6 +163,7 @@ describe("FamiliesTab", () => {
     );
 
     renderWithProviders(<FamiliesTab />);
+    await showDrafts();
 
     // Отфильтрованный запрос (status=draft) отвечает штатно — список виден.
     await waitFor(() => expect(screen.getByText("Семья работ №3")).toBeInTheDocument());
@@ -167,6 +191,7 @@ describe("FamiliesTab", () => {
     );
 
     renderWithProviders(<FamiliesTab />);
+    await showDrafts();
 
     await waitFor(() => expect(screen.getByText("Семья работ №3")).toBeInTheDocument());
     expect(await screen.findByText("сводка недоступна")).toBeInTheDocument();

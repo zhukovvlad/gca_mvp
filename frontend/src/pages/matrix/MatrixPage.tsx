@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { useDebounce } from "@/lib/useDebounce";
+import { useUnitSymbol } from "@/hooks/useUnitSymbol";
 import { useMatrix, useRateClasses } from "@/services/queries";
 import type { CellRateReason, MatrixCell, MatrixColumn, MatrixRow } from "@/types/domain";
 
@@ -209,9 +210,13 @@ export default function MatrixPage() {
     [matrix?.rows]
   );
 
+  const unitSymbol = useUnitSymbol();
   const columns = useMemo(
-    () => buildColumns(matrix?.columns ?? [], (contractId, row) => setOpenCell({ contractId, row })),
-    [matrix?.columns]
+    () =>
+      buildColumns(matrix?.columns ?? [], unitSymbol, (contractId, row) =>
+        setOpenCell({ contractId, row })
+      ),
+    [matrix?.columns, unitSymbol]
   );
 
   const table = useTable({ features, columns, data: rows });
@@ -270,7 +275,13 @@ export default function MatrixPage() {
               onValueChange={(value) => resetPage(setRateClass)(value ?? ALL_CLASSES)}
             >
               <SelectTrigger id="matrix-class" className="mt-1.5 w-full">
-                <SelectValue />
+                <SelectValue>
+                  {(raw) =>
+                    !raw || raw === ALL_CLASSES
+                      ? "Все классы"
+                      : (classesQ.data?.find((c) => String(c.id) === raw)?.title ?? "Все классы")
+                  }
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={ALL_CLASSES}>Все классы</SelectItem>
@@ -488,6 +499,7 @@ function cellDeviationReason(
  */
 function buildColumns(
   serverColumns: MatrixColumn[],
+  unitSymbol: (code: string) => string,
   onCellClick: (contractId: number, row: MatrixRow) => void
 ) {
   const byObject = new Map<number, { title: string; columns: MatrixColumn[] }>();
@@ -518,7 +530,7 @@ function buildColumns(
           {row.original.job_title}
         </span>
         {row.original.unit_code && (
-          <span className="text-xs text-fg-tertiary">{row.original.unit_code}</span>
+          <span className="text-xs text-fg-tertiary">{unitSymbol(row.original.unit_code)}</span>
         )}
         {/*
           Вес строки — рядом с работой, а не отдельной колонкой на договоры: он

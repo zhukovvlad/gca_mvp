@@ -17,6 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useUnitSymbol } from "@/hooks/useUnitSymbol";
 import { useMatrixCell } from "@/services/queries";
 import type { CellItemExcludedReason, MatrixColumn, MatrixRow } from "@/types/domain";
 
@@ -61,6 +62,7 @@ export function MatrixCellDialog({
   column,
   onClose,
 }: MatrixCellDialogProps) {
+  const unitSymbol = useUnitSymbol();
   const detailQ = useMatrixCell(
     open ? contractId : undefined,
     open ? row?.catalog_position_id : undefined
@@ -137,7 +139,9 @@ export function MatrixCellDialog({
                         {item.job_title}
                       </span>
                     </TableCell>
-                    <TableCell className="text-fg-secondary">{item.unit_code ?? "—"}</TableCell>
+                    <TableCell className="text-fg-secondary">
+                      {item.unit_code ? unitSymbol(item.unit_code) : "—"}
+                    </TableCell>
                     <TableCell className="text-right">
                       <MoneyCell value={item.weight} currency="" />
                     </TableCell>
