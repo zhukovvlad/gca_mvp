@@ -120,6 +120,7 @@ from services.our_price import (
     SavedTarget,
     _median,
     available_rungs,
+    covered_by_sections,
     evaluate_offer,
     kp_work_of,
     lines_totals,
@@ -682,16 +683,21 @@ def _section_results(scene: _Scene, estimate_id: int) -> tuple[SectionResult, ..
     return tuple(r for r in scene.sections.offers[estimate_id].results if r.replaces_lines)
 
 
+def _has_method(scene: _Scene, method: str) -> bool:
+    """Есть ли у вида работ тендера виды разделов этого способа: от него зависят ключи ответов."""
+    return scene.sections is not None and any(k.volume_method == method for k in scene.sections.kinds)
+
+
 def _section_field(scene: _Scene, estimate_id: int, position_item_id: int) -> dict:
-    """Поле `section` строки — только у вида работ с видами разделов."""
-    if scene.sections is None:
+    """Поле `section` строки — только там, где разделы могут заменять строки."""
+    if not _has_method(scene, "model"):
         return {}
     return {"section": line_section(scene.sections, estimate_id, position_item_id)}
 
 
 def _section_requests_field(scene: _Scene) -> dict:
     """Настройка потока читается при ответе, а не берётся из сцены."""
-    if scene.sections is None:
+    if not _has_method(scene, "model"):
         return {}
     return {
         "section_requests": section_requests(scene.sections, worker_on=settings.RUN_SECTION_VOLUME_WORKER)
@@ -820,7 +826,7 @@ def _participant_view(
         view["class_median_pct"] = pct_str(pct_to_median(kp_value, class_pool))
         totals = offer_totals(evaluation, _section_results(scene, participant.estimate_id))
         view["totals"] = _totals_view(
-            totals, rate, estimate_net_total(sums), sections=scene.sections is not None
+            totals, rate, estimate_net_total(sums), sections=_has_method(scene, "model")
         )
     elif participant.state == "unknown_vat_base":
         view["per_sqm_reason"] = "unknown_vat_base"
@@ -1989,6 +1995,13 @@ def build_offer_view(
     rate = show_rate(participant, single_rate)
     rows = scene.kp_lines[participant.estimate_id]
     view, kp_value = _participant_view(scene, participant, evaluation, single_rate)
+    # охват — только в разборе, по всем разделам сцены: от денег разделы `rows` отсечены
+    if view["totals"] is not None and _has_method(scene, "rows"):
+        covered = covered_by_sections(evaluation, scene.sections.offers[participant.estimate_id].results)
+        view["totals"]["covered_by_sections"] = {
+            "lines": covered.lines,
+            "amount": money_pair(covered.amount, rate, unit=False),
+        }
     references = _reference_targets(db, scene, participant, evaluation, single_rate=single_rate)
     steps = chapter_steps(db, {row.chapter_item_id for row in rows if row.chapter_item_id is not None})
     _, tree = category_tree(db)
@@ -2018,7 +2031,7 @@ def build_offer_view(
                     _section_results(scene, participant.estimate_id),
                 ),
                 rate,
-                sections=scene.sections is not None,
+                sections=_has_method(scene, "model"),
             )
         median = (
             {}
@@ -2081,7 +2094,7 @@ def build_offer_view(
             return _totals_view(
                 lines_totals(evaluation, line_ids, _section_results(scene, participant.estimate_id)),
                 rate,
-                sections=True,
+                sections=_has_method(scene, "model"),
             )
 
         def section_verdict(line_ids: Sequence[int]) -> dict | None:

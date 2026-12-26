@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, localcontext
 from functools import cached_property
+from itertools import groupby
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -692,9 +693,33 @@ def _unpriced_view(detail: SectionDetail) -> list[dict]:
             "reason": u.reason,
             "excluded": u.excluded,
             "comment": u.comment,
+            **(
+                {}
+                if detail.facts is None
+                else {"missing_volume": detail.facts.missing_by_row.get(u.position_item_id)}
+            ),
         }
         for u in detail.figures.price.unpriced
     ]
+
+
+def _rows_fields(detail: SectionDetail | None) -> dict:
+    """Поля, которые есть только у раздела «сумма строк»; `None` — строк раздела в смете нет."""
+    facts = None if detail is None else detail.facts
+    return {
+        "volume_method": "rows",
+        "volume_source": None if facts is None else facts.volume_source,
+        "missing_volume": None if facts is None else facts.missing,
+        "peers_median_volume": None if facts is None else facts.peers_median,
+        "volume_facts": None
+        if facts is None
+        else {
+            "lump_share": _share(facts.lump_share),
+            "no_volume_share": _share(facts.no_volume_share),
+            "other_volume": facts.other_volume,
+        },
+        "rows_count": 0 if facts is None else facts.rows_count,
+    }
 
 
 def _history_view(
@@ -812,6 +837,8 @@ def _kind_fields(
         "with_excluded_unit_price": money_pair(with_excluded, rate, unit=True),
         "excluded": _excluded_view(detail, rate),
         "parts": None if parts is None else [_part_view(part, rate) for part in parts],
+        # у суммы строк медиана участников своя: только тех, кто ограничивает недостачу
+        **({} if detail.facts is None else _rows_fields(detail)),
     }
 
 
@@ -828,7 +855,8 @@ def section_rows_view(
     volume_of: Callable[[Sequence[int]], dict | None] | None = None,
 ) -> list[dict]:
     """Строки второго уровня под корнями, где есть статьи видов: разделы видов, остальное
-    статьи и прочие статьи. Каждая строка КП такого корня — ровно в одной из них.
+    статьи и прочие статьи. Каждая строка КП такого корня — ровно в одной из них. У корня,
+    где все виды `rows`, всё вне разделов — одна запись «Остальное статьи» после них.
 
     `base` — база НДС КП, `rate` — ставка показа, `rows` — все строки КП, `lines_totals` —
     итоги по подмножеству строк (`None` — участник не считается), `volume_of` — вывод по объёмам по
@@ -883,46 +911,68 @@ def section_rows_view(
         }
 
     rows_root = {category_id: found[0].article_root_id for category_id, found in groups.items()}
+    rows_root |= {root: root for root in rows_root.values()}
+    methods: dict[int, set[str]] = {}
+    for kind in scene.kinds:
+        root = order(kind.work_category_id)[0][1]
+        methods.setdefault(root, set()).add(kind.volume_method)
+
+    def net_of(remaining: Sequence[KpLineRow]) -> Decimal | None:
+        return None if base is None else _net_sum((r.line.total for r in remaining), base, None)
+
     result_views: list[dict] = []
-    for category_id in sorted(groups, key=order):
-        remaining = groups[category_id]
-        for result in sections.results:
-            kind = next(k for k in scene.kinds if k.id == result.figures.kind_id)
-            if kind.work_category_id != category_id:
+    for root, categories in groupby(sorted(groups, key=order), key=rows_root.__getitem__):
+        rows_only = methods.get(root) == {"rows"}
+        outside: list[KpLineRow] = []
+        for category_id in categories:
+            remaining = groups[category_id]
+            for result in sections.results:
+                kind = next(k for k in scene.kinds if k.id == result.figures.kind_id)
+                if kind.work_category_id != category_id:
+                    continue
+                taken = set(result.figures.line_ids)
+                remaining = [r for r in remaining if r.line.position_item_id not in taken]
+                result_views.append(
+                    {
+                        **view(
+                            "kind", f"kind:{kind.id}", category_id, kind.title,
+                            result.figures.line_ids, result.figures.net_total,
+                        ),
+                        "unit_label": kind.unit_label,
+                        **_kind_fields(scene, estimate_id, result, contracts, rate),
+                    }
+                )
+            if rows_only:
+                outside.extend(remaining)
                 continue
-            taken = set(result.figures.line_ids)
-            remaining = [r for r in remaining if r.line.position_item_id not in taken]
+            if not remaining:
+                continue
+            line_ids = [r.line.position_item_id for r in remaining]
+            net = net_of(remaining)
+            status, request_id = sections.requests.get(category_id, (None, None))
+            if category_id in sections.owned:
+                result_views.append(
+                    view("rest", f"rest:{category_id}", category_id, "Остальное статьи", line_ids, net)
+                )
+            else:
+                result_views.append(
+                    {
+                        **view(
+                            "article", f"article:{category_id}", category_id,
+                            tree[category_id].title, line_ids, net,
+                        ),
+                        "request_status": (
+                            _shown_status(status) if category_id in sections.requests else None
+                        ),
+                        "request_id": request_id,
+                    }
+                )
+        if outside:
             result_views.append(
-                {
-                    **view(
-                        "kind", f"kind:{kind.id}", category_id, kind.title,
-                        result.figures.line_ids, result.figures.net_total,
-                    ),
-                    "unit_label": kind.unit_label,
-                    **_kind_fields(scene, estimate_id, result, contracts, rate),
-                }
-            )
-        if not remaining:
-            continue
-        line_ids = [r.line.position_item_id for r in remaining]
-        net = None if base is None else _net_sum((r.line.total for r in remaining), base, None)
-        status, request_id = sections.requests.get(category_id, (None, None))
-        if category_id in sections.owned:
-            result_views.append(
-                view("rest", f"rest:{category_id}", category_id, "Остальное статьи", line_ids, net)
-            )
-        else:
-            result_views.append(
-                {
-                    **view(
-                        "article", f"article:{category_id}", category_id,
-                        tree[category_id].title, line_ids, net,
-                    ),
-                    "request_status": (
-                        _shown_status(status) if category_id in sections.requests else None
-                    ),
-                    "request_id": request_id,
-                }
+                view(
+                    "rest", f"rest:{root}", root, "Остальное статьи",
+                    [r.line.position_item_id for r in outside], net_of(outside),
+                )
             )
     return result_views
 
@@ -963,7 +1013,13 @@ def kind_estimates_view(
     ]
     for contract in scene.contracts:
         past = sections.history[contract.contract_id]
-        if kind.work_category_id not in past.requests:
+        # о статье вида `model` говорит запрос, у суммы строк запросов нет
+        listed = (
+            kind.id in past.details
+            if kind.volume_method == "rows"
+            else kind.work_category_id in past.requests
+        )
+        if not listed:
             continue
         estimates.append(
             {
@@ -1019,9 +1075,10 @@ def _estimate_view(
     single_rate: Decimal | None,
 ) -> dict:
     category_id = kind.work_category_id
-    has_rows = category_id in sections.requests
-    status, request_id = sections.requests.get(category_id, (None, None))
     detail = sections.details.get(kind.id)
+    by_rows = kind.volume_method == "rows"
+    has_rows = detail is not None if by_rows else category_id in sections.requests
+    status, request_id = sections.requests.get(category_id, (None, None))
     volume = None if detail is None else detail.figures.volume
     state, reasons = (None, []) if volume is None else (volume.state, list(volume.reasons))
     if detail is None and has_rows and status != "done":
@@ -1041,6 +1098,8 @@ def _estimate_view(
                 changed = sorted(
                     key for key in {*before, *after} if before.get(key) != after.get(key)
                 )
+            elif by_rows:
+                changed = ["rows"]
             elif record.coverage.get("request_hash") != sections.hashes.get(category_id):
                 changed = ["request_hash"]
             else:
@@ -1060,7 +1119,7 @@ def _estimate_view(
     return {
         "estimate_id": estimate_id,
         "has_rows": has_rows,
-        "request_status": _shown_status(status) if has_rows else None,
+        "request_status": _shown_status(status) if has_rows and not by_rows else None,
         "request_id": request_id,
         "volume": None if volume is None else volume.volume,
         "volume_state": state,
@@ -1076,4 +1135,5 @@ def _estimate_view(
             else {subject: mark for subject, (mark, _) in detail.marks.items()}
         ),
         "confirmations": confirmations,
+        **(_rows_fields(detail) if by_rows else {}),
     }

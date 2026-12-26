@@ -1337,3 +1337,27 @@ def lines_totals(
     ids = dict.fromkeys(position_item_ids)
     compared = [s for s in sections if s.compared and ids.keys() >= set(s.figures.line_ids)]
     return _totals((evaluation.lines[pid] for pid in ids if pid in evaluation.lines), sections=compared)
+
+
+def covered_by_sections(evaluation: OfferEvaluation, sections: Sequence[SectionResult]) -> StateBucket:
+    """Строки и деньги «не с чем сравнить», лежащие в сравнённых разделах, не заменяющих строки.
+    Это часть `not_comparable`, в других суммах она не участвует; деньги берутся по тем же правилам."""
+    covered = {
+        pid
+        for section in sections
+        if section.compared and not section.replaces_lines
+        for pid in section.figures.line_ids
+    }
+    lines = 0
+    amount = _ZERO
+    with localcontext(_CONTEXT):
+        for result in evaluation.lines.values():
+            if result.position_item_id not in covered or result.state in (
+                LineState.comparable,
+                LineState.unit_mismatch,
+            ):
+                continue
+            lines += 1
+            if result.state is not LineState.unknown_vat_base and result.kp_total_net is not None:
+                amount += result.kp_total_net
+    return StateBucket(lines=lines, amount=amount)

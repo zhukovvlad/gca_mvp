@@ -537,6 +537,7 @@ def test_contract_returns_to_the_range_after_the_place_is_inside(admin_client, g
 # ---------------------------------------------------------------------------
 
 _NEW_KEYS = {"section_requests", "section_rows", "compared_sections", "compared_section_lines",
+             "covered_by_sections",
              "section", "ours_class_median", "ours_class_contracts", "ours_class_median_pct",
              # растёт от самой выгрузки, а не от видов
              "sent_files_count"}
@@ -587,8 +588,8 @@ def test_adding_rows_kinds_keeps_every_money_figure(member_client, world, stage,
     assert _money_only(offer) == _money_only(before[1])
     assert _money_only(line) == _money_only(before[2])
     assert preview == before[3]
-    assert [row["section"] for row in offer["lines"]] == [None, None, None]
-    assert line["line"]["section"] is None
+    assert ["section" in row for row in offer["lines"]] == [False, False, False]
+    assert "section" not in line["line"]
     assert {r["type"] for r in offer["section_rows"]} == {"kind"}
     assert _participant(round_, part)["totals"]["comparable_lines"] > 0
 
