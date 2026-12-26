@@ -1099,6 +1099,7 @@ section_kinds                        -- вид раздела: за что де�
   unit_id FK, unit_label             # единица главного объёма и её подпись («м² стены»)
   description                        # текст для модели, один на все сметы
   divisor ('none|thickness'), check_mode ('sum|max'), min_objects >= 1, sort_order
+  volume_method ('model|rows')       # миграция 0043: объём по ответу модели или сумма объёмов строк
   version, updated_by, updated_at    # правка со старой version — 409 kind_changed
 
 section_kind_families                -- PK(kind_id, family_id)
@@ -1123,3 +1124,5 @@ section_confirmations                -- решение администрато�
 ```
 
 `downgrade` удаляет все пять таблиц вместе с данными.
+
+**Способ объёма** — миграция `0043` ([спека](../superpowers/specs/2026-12-26-concrete-section-design.md), раздел 1). `model` — прежний; `rows` — объём складывается из строк семьи вида, запросов к модели у такой статьи нет, вынесенных семей у вида быть не может, единица и её подпись из окна не меняются. Два вида «Генерального подряда» (подземная и надземная части, м³ бетона) заводит та же команда `python -m cli seed-section-kinds`.
