@@ -68,6 +68,7 @@ def _rows_kind(db, **overrides) -> SectionKind:
 
 
 def _snapshot(db) -> list[tuple]:
+    db.flush()  # иначе `expire_all` выбросит незаписанную правку, и её не видно
     db.expire_all()
     return [
         tuple(row)
@@ -174,6 +175,17 @@ def test_the_model_declares_the_migration_checks(name, constant):
         if isinstance(c, sa.CheckConstraint)
     }
     assert declared[name] == getattr(models, constant) == getattr(migration, constant)
+
+
+def test_the_model_declares_the_migration_partial_index():
+    migration = _load("*0043-section_volume_method.py", "_migration_0043_index_test")
+    (index,) = (
+        i for i in SectionKind.__table__.indexes if i.name == "uq_section_kinds_rows_article"
+    )
+    assert index.unique
+    assert [c.name for c in index.columns] == ["work_category_id", "work_type_id"]
+    where = index.dialect_options["postgresql"]["where"]
+    assert str(where) == migration.UQ_ROWS_ARTICLE_WHERE
 
 
 # ---------------------------------------------------------------------------
