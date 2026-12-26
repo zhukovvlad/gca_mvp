@@ -8,6 +8,9 @@ import type { SectionKindView, SectionPartSide, SectionPartView } from "@/types/
 
 import { formatMoney, formatQuantity, pick, type VatView } from "./money";
 import {
+  ROWS_DETAILS_NOT_COMPARED,
+  ROWS_DETAILS_NOTE,
+  ROWS_SUM_BASIS,
   SECTION_EXCLUDED_NOTE,
   SECTION_MAIN_VOLUME,
   SECTION_MISSING_TITLE,
@@ -31,7 +34,7 @@ import {
   sectionWithExcluded,
   unitCodeLabel,
 } from "./ourPriceCopy";
-import { sectionPrice } from "./sectionModel";
+import { isRowsSection, sectionPrice } from "./sectionModel";
 import { formatCompact } from "./verdictModel";
 
 const DASH = "—";
@@ -256,6 +259,13 @@ export interface SectionDetailsProps {
 export function SectionDetails({ row, vat, description, actions, lines, defaultLinesOpen = false }: SectionDetailsProps) {
   const [linesOpen, setLinesOpen] = useState(defaultLinesOpen);
   const Chevron = linesOpen ? ChevronUp : ChevronDown;
+  const rows = isRowsSection(row);
+  // У суммы строк объём уже стоит под названием раздела: здесь — только чем он считается.
+  const basis = rows
+    ? (description ?? ROWS_SUM_BASIS)
+    : description === undefined
+      ? basisText(row)
+      : `${description.replace(/\.\s*$/, "")}. ${basisText(row)}`;
   const comments = row.unpriced.flatMap((item) =>
     item.comment === null ? [] : [{ id: item.position_item_id, text: sectionUnpricedComment(item.title, item.comment) }]
   );
@@ -264,10 +274,11 @@ export function SectionDetails({ row, vat, description, actions, lines, defaultL
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 text-[13px]">
         <span className="text-fg-secondary">{SECTION_MAIN_VOLUME}</span>
         <span data-testid="section-basis" className="min-w-[16rem] flex-1 [overflow-wrap:anywhere]">
-          {description === undefined ? basisText(row) : `${description.replace(/\.\s*$/, "")}. ${basisText(row)}`}
+          {basis}
         </span>
         {actions}
       </div>
+      {rows && <p className="text-xs text-fg-secondary">{row.compared ? ROWS_DETAILS_NOTE : ROWS_DETAILS_NOT_COMPARED}</p>}
       {row.parts !== null && <ShareBars row={row} parts={row.parts} />}
       <Callouts row={row} vat={vat} />
       {comments.map((comment) => (
@@ -288,7 +299,7 @@ export function SectionDetails({ row, vat, description, actions, lines, defaultL
       </button>
       {linesOpen && (
         <>
-          {row.compared && <p className="text-xs text-fg-secondary">{SECTION_REFERENCE_NOTE}</p>}
+          {row.compared && !rows && <p className="text-xs text-fg-secondary">{SECTION_REFERENCE_NOTE}</p>}
           {lines}
         </>
       )}

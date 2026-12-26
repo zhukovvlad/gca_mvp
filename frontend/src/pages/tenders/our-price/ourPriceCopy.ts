@@ -1450,6 +1450,8 @@ function formatShareNumber(percent: number): string {
 
 /** Тексты блока «Что система сравнила и что нет» и групп причин; подписи состояний и причин — прежние. */
 export const BREAKDOWN_COPY = {
+  coveredBySections: (amount: string) =>
+    `Из них ${amount} — железобетон, который сравнён разделом целиком, за м³ бетона.`,
   stripTitle: "Что система сравнила и что нет",
   stripTotal: (kpTotal: string): string => `Сумма КП ${kpTotal}`,
   parts: {
@@ -1713,6 +1715,9 @@ export const SECTION_VOLUME_REASON_LABEL: Record<SectionVolumeReason, string> = 
   unclear_section: "часть работы — в разделе, вид которого не ясен",
   no_volume: "у части главных работ нет объёма",
   model_failed: "модель не ответила",
+  lump: "часть стоимости стоит комплектом, „1 м³“",
+  empty: "сложить нечего: у строк бетона нет объёма",
+  other_rows: "часть объёма — у строк без семьи каталога или из другой семьи",
 };
 
 export function sectionVolumeWarning(
@@ -1742,6 +1747,65 @@ export function sectionPriceWarning(unpriced: SectionUnpriced[]): string {
     noRate.length === 0 ? null : `нет цены у ${quoted(noRate)}`,
     noTotal.length === 0 ? null : `нет суммы у ${quoted(noTotal)}`,
   ].filter((part): part is string => part !== null);
+  return `⚠ проверьте состав цены${parts.length === 0 ? "" : `: ${parts.join("; ")}`}`;
+}
+
+/* Разделы «сумма строк»: объём складывается из строк, а торг идёт по строкам. */
+
+export const ROWS_HEAD_NOTE = "раздел сравнивается целиком за свой объём; торг идёт по строкам";
+export const ROWS_NOT_COMPARED = "раздел не сравнён, остаётся сравнение по строкам";
+export const ROWS_NEED_HISTORY = "нужны договоры двух объектов";
+export const ROWS_SUM_BASIS = "сумма объёмов строк";
+export const ROWS_CONFIRMED_SUFFIX = ", подтвердил администратор";
+export const ROWS_OWN_NUMBER = "своё число";
+export const ROWS_DETAILS_NOTE =
+  "Раздел отвечает, дорог ли бетон в целом. Торг идёт по строкам: их суммы стоят в «Дороже расценки» и «Ниже платили».";
+export const ROWS_DETAILS_NOT_COMPARED = "Раздел целиком не сравнён.";
+
+export function rowsParts(priced: string, missing: string): string {
+  return `${priced} у строк с ценой и ${missing} недостающих`;
+}
+
+export function rowsPeersVolume(value: string): string {
+  return `у других участников ${value}`;
+}
+
+export function rowsContractsCaption(n: number, className: string | null): string {
+  return `${sectionContractsCaption(n)}${className === null ? ", все классы" : ` класса «${className}»`}`;
+}
+
+/** Причина без своих чисел в ответе берёт общую подпись. */
+export function rowsVolumeWarning(
+  reasons: SectionVolumeReason[],
+  facts: { lumpShare: string; noVolumeShare: string; otherVolume: string } | null
+): string {
+  const why = reasons.map((reason) => {
+    if (facts !== null && reason === "lump") return `${facts.lumpShare} стоимости стоит комплектом, „1 м³“`;
+    if (facts !== null && reason === "no_volume") return `у работ на ${facts.noVolumeShare} стоимости нет объёма`;
+    if (facts !== null && reason === "other_rows")
+      return `${facts.otherVolume} — у строк без семьи каталога или из другой семьи`;
+    return SECTION_VOLUME_REASON_LABEL[reason];
+  });
+  return ["⚠ проверьте объём", why.join("; ")].filter((part) => part !== "").join(": ");
+}
+
+/**
+ * Строки без цены считаются числом, с недостающими кубами; потерянная сумма называется по строкам.
+ * При потерянной сумме и нулевой недостаче строки без цены раздел не останавливают и не названы.
+ */
+export function rowsPriceWarning(unpriced: SectionUnpriced[], missing: string | null, peers: string | null): string {
+  const noRate = unpriced.filter((row) => row.reason === "no_rate").length;
+  const lost = unpriced.filter((row) => row.reason === "no_total").map((row) => row.title);
+  const short =
+    noRate === 0 || (lost.length > 0 && missing === null)
+      ? null
+      : [
+          `${formatNumber(noRate)} ${pluralForm(noRate, "строка", "строки", "строк")} без цены`,
+          missing === null ? null : `не хватает ${missing}${peers === null ? "" : `: у других участников в разделе ${peers}`}`,
+        ]
+          .filter((part) => part !== null)
+          .join(", ");
+  const parts = [short, lost.length === 0 ? null : `нет суммы у ${quoted(lost)}`].filter((part) => part !== null);
   return `⚠ проверьте состав цены${parts.length === 0 ? "" : `: ${parts.join("; ")}`}`;
 }
 

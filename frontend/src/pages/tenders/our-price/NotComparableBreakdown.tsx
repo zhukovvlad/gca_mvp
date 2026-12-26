@@ -100,6 +100,8 @@ export function NotComparableBreakdown({
     return value === null ? "—" : formatMoney(value);
   };
   const pickReason = (key: ReasonKey) => onSelect(selected === key ? null : key);
+  const covered = totals.covered_by_sections?.amount ?? null;
+  const coveredValue = pick(covered, vat);
 
   return (
     <section
@@ -117,6 +119,11 @@ export function NotComparableBreakdown({
           {WHY_CLOSE_LABEL}
         </Button>
       </div>
+      {covered !== null && coveredValue !== null && compareDecimalStrings(covered.net, "0") === 1 && (
+        <p data-testid="why-covered" className="text-sm text-fg-secondary tabular-nums">
+          {BREAKDOWN_COPY.coveredBySections(formatCompact(coveredValue))}
+        </p>
+      )}
       {groupMode.kind === "list" && (
         <p
           data-testid="groups-plaque"
