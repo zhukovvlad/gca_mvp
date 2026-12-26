@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { Button } from "./button";
+import { Button, buttonVariants } from "./button";
 
 describe("Button — состояние загрузки", () => {
   it("loading: кнопка недоступна, помечена занятой, нажатие не доходит до обработчика", async () => {
@@ -39,5 +39,13 @@ describe("Button — состояние загрузки", () => {
     );
     expect(screen.getByRole("button", { name: "Сохранить" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Сохранить" })).not.toHaveAttribute("aria-busy");
+  });
+});
+
+describe("buttonVariants для ссылки-кнопки", () => {
+  it("у outline остаётся одна рамка: прозрачная из базы снята слиянием", () => {
+    const classes = buttonVariants({ variant: "outline" }).split(" ");
+    expect(classes).toContain("border-border");
+    expect(classes).not.toContain("border-transparent");
   });
 });

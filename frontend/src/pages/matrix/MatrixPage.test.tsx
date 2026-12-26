@@ -112,6 +112,14 @@ function clickableCellOf(jobTitle: string, contractNumber: string): HTMLElement 
 }
 
 describe("Сквозная матрица", () => {
+  it("фильтр класса подписан словами, а не значением «all»", async () => {
+    renderWithProviders(<MatrixPage />);
+
+    const trigger = await screen.findByLabelText("Класс объектов");
+    expect(trigger).toHaveTextContent("Все классы");
+    expect(trigger).not.toHaveTextContent("all");
+  });
+
   it("колонки — договоры, сгруппированные по объекту", async () => {
     renderMatrix();
 

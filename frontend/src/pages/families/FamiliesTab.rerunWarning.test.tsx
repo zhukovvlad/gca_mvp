@@ -9,6 +9,7 @@ import { qk } from "@/services/queryKeys";
 import { handlerState } from "@/test/handlers";
 import { server } from "@/test/server";
 import { createTestQueryClient, renderWithProviders } from "@/test/utils";
+import { showDrafts } from "@/test/showDrafts";
 
 /**
  * Предупреждение «идёт перезапрос» в окнах действий над семьёй, меняющих список семей в
@@ -26,6 +27,7 @@ function setBusy(familyId: number, busy: number) {
 async function openActivePanel(queryClient: QueryClient = createTestQueryClient()) {
   const user = userEvent.setup();
   renderWithProviders(<FamiliesTab />, { queryClient });
+  await showDrafts();
   await waitFor(() => expect(screen.getByText("Семья работ №3")).toBeInTheDocument());
   await user.click(screen.getByRole("combobox", { name: "Статус" }));
   await user.click(await screen.findByRole("option", { name: "активна" }));
@@ -457,6 +459,7 @@ describe("FamiliesTab — предупреждение о сбросе пере�
       setBusy(3, 7);
       const user = userEvent.setup();
       renderWithProviders(<FamiliesTab />);
+      await showDrafts();
       await user.click(await screen.findByText("Семья работ №3"));
       await screen.findByLabelText("Определение");
 
@@ -469,6 +472,7 @@ describe("FamiliesTab — предупреждение о сбросе пере�
       const queryClient = createTestQueryClient();
       const user = userEvent.setup();
       renderWithProviders(<FamiliesTab />, { queryClient });
+      await showDrafts();
       await user.click(await screen.findByText("Семья работ №3"));
       await screen.findByLabelText("Определение");
 

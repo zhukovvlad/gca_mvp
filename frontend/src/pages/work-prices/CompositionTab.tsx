@@ -48,7 +48,7 @@ function useScrollToContext(target: { contextId: number; n: number } | null) {
 }
 
 const FOLD_BUTTON =
-  "h-auto w-full justify-start rounded-none border-0 border-b border-border-subtle bg-surface-sunken py-3 pr-6 pl-[46px] text-left text-[13px] font-normal text-fg-secondary hover:bg-surface-sunken hover:text-fg";
+  "h-auto w-full justify-start rounded-none border-0 border-b border-border-subtle bg-surface-sunken py-3 pr-6 pl-[46px] text-left text-[13px] font-normal whitespace-normal text-fg-secondary hover:bg-surface-sunken hover:text-fg";
 
 /** Строка «Ещё N вариантов — у каждого один договор» и обратная «Свернуть»; своя у основной группы и у неуточнённой. */
 function SinglesFold({

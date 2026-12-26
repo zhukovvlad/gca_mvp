@@ -13,6 +13,7 @@ import { mergeZoneRequiredWarning, zoneRequiredAuthor } from "@/pages/families/l
 import { handlerState } from "@/test/handlers";
 import { server } from "@/test/server";
 import { createTestQueryClient, renderWithProviders } from "@/test/utils";
+import { showDrafts } from "@/test/showDrafts";
 import type { WorkFamily } from "@/types/domain";
 
 const ACTIVE_ID = 43; // «Кровельные работы», активна
@@ -34,6 +35,7 @@ function invalidatedKeys(spy: { mock: { calls: unknown[][] } }): string[] {
 async function openFamily(id: number, status: "active" | "archived" = "active", qc?: QueryClient) {
   const user = userEvent.setup();
   renderWithProviders(<FamiliesTab />, qc ? { queryClient: qc } : {});
+  await showDrafts();
   await waitFor(() => expect(screen.getByText("Семья работ №3")).toBeInTheDocument());
   await user.click(screen.getByRole("combobox", { name: "Статус" }));
   await user.click(await screen.findByRole("option", { name: status === "active" ? "активна" : "в архиве" }));

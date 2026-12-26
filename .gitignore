@@ -50,3 +50,5 @@ test-results/
 /tasks
 /temp
 .superpowers/
+# Рабочие файлы скилла impeccable (снимки, отчёты, состояние)
+.impeccable/

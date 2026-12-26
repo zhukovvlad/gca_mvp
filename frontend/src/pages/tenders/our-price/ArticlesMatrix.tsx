@@ -173,7 +173,7 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
           data-testid={testId}
           data-reason={reason ?? undefined}
           title={reason === null ? undefined : EMPTY_REASON_LABEL[reason]}
-          className="text-right text-fg-muted"
+          className="text-right text-fg-tertiary"
         >
           —
         </TableCell>
@@ -255,7 +255,7 @@ export function ArticlesMatrix({ round, view, singleRate = null, offerHref }: Ar
           )}
         >
           {article.code !== null && (
-            <span className="mr-1 font-mono text-xs text-fg-muted">{article.code}</span>
+            <span className="mr-1 font-mono text-xs text-fg-tertiary">{article.code}</span>
           )}
           {isTotal && byVolume ? VOLUME_TOTAL_LABEL : article.title}
         </TableCell>

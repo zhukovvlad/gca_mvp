@@ -69,7 +69,7 @@ function Lane({
             {lane.spread
               ? `${formatDecimalMoney(lane.spread.min, "", 0)}–${formatDecimalMoney(lane.spread.max, "", 0)}`
               : formatDecimalMoney(lane.points[0]?.per_sqm ?? null, "", 0)}
-            <i className="not-italic text-fg-muted"> · {lane.points.length} об.</i>
+            <i className="not-italic text-fg-tertiary"> · {lane.points.length} об.</i>
           </em>
         </span>
       </div>

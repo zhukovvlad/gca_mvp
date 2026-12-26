@@ -120,8 +120,13 @@ export default function TendersPage() {
                           {tender.tender_number}
                         </Link>
                       </TableCell>
-                      <TableCell>{tender.title}</TableCell>
-                      <TableCell>{tender.object_title}</TableCell>
+                      <TableCell className="whitespace-normal">
+                        {/* Не добавлять `block`: он отменяет `display: -webkit-box`, и зажим пропадает. */}
+                        <div className="line-clamp-2 min-w-56 break-words" title={tender.title}>
+                          {tender.title}
+                        </div>
+                      </TableCell>
+                      <TableCell className="min-w-40 whitespace-normal break-words">{tender.object_title}</TableCell>
                       <TableCell>
                         <Badge variant="secondary">{tender.rate_class_title}</Badge>
                       </TableCell>

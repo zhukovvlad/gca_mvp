@@ -6,6 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCurrentUser } from "@/hooks/useAuth";
 import { formatDecimalMoney, formatNumber, pluralRu } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { useDashboard, useDashboardAttention } from "@/services/queries";
 import { AttentionPanel } from "./AttentionPanel";
 import { ObjectRanking } from "./ObjectRanking";
@@ -107,7 +108,14 @@ function MoneyTile({ data }: { data: Dashboard }) {
       <div className="mt-2 tabular-nums text-2xl text-accent-text">
         {formatDecimalMoney(data.money.amount, "₽", 0)}
       </div>
-      <div className="mt-2 text-xs text-warning">
+      <div
+        className={cn(
+          "mt-2 text-xs",
+          data.money.coverage.counted < data.money.coverage.total
+            ? "text-warning-text"
+            : "text-fg-secondary"
+        )}
+      >
         {describeContractCoverage(data.money.coverage)}
       </div>
     </div>
@@ -147,7 +155,7 @@ function AreaTile({ areas }: { areas: Dashboard["areas"] }) {
                 {areaValue(part.block.value)}
               </span>
               {/* Охват СВОЕГО слагаемого: у полезной он свой, отличный от пары. */}
-              <span className="w-9 text-right tabular-nums text-2xs text-fg-muted">
+              <span className="w-9 text-right tabular-nums text-2xs text-fg-tertiary">
                 {coverageRatio(part.block.coverage)}
               </span>
             </div>

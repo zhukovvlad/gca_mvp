@@ -9,6 +9,7 @@ import { TopNav } from "@/components/layout/TopNav";
 import FamiliesPage from "@/pages/families/FamiliesPage";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
+import { showDrafts } from "@/test/showDrafts";
 import type { User } from "@/types/auth";
 
 /**
@@ -177,6 +178,7 @@ describe("FamiliesPage", () => {
   it("выбор семьи открывает панель правки рядом со списком; активная вкладка остаётся «Семьи» (спека §2.1)", async () => {
     const user = userEvent.setup();
     renderWithProviders(<FamiliesPage />);
+    await showDrafts();
 
     await user.click(await screen.findByText("Семья работ №3"));
 

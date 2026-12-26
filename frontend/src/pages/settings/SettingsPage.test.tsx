@@ -35,7 +35,7 @@ describe("Настройки", () => {
     expect(input).toHaveAttribute("min", String(sampleAppSettings.passport_top_n_min));
     expect(input).toHaveAttribute("max", String(sampleAppSettings.passport_top_n_max));
     // Причина верхней границы подписана: без неё ограничение читается как произвол.
-    expect(screen.getByText(/раскладку экрана паспорта фазы 6/)).toBeInTheDocument();
+    expect(screen.getByText(/чтобы паспорт объекта оставался читаемым/)).toBeInTheDocument();
   });
 
   it("сохраняет новое значение", async () => {

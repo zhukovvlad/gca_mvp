@@ -13,6 +13,7 @@ import {
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { cn } from "@/lib/utils";
 import { useDebounce } from "@/lib/useDebounce";
+import { useUnitSymbol } from "@/hooks/useUnitSymbol";
 import { useMergeReview, useMergeTargets } from "@/services/queries";
 import type { ReviewQueueItem } from "@/types/domain";
 
@@ -61,6 +62,7 @@ function MergeTargetForm({
 
   const targetsQ = useMergeTargets(query, item.unit_id ?? undefined);
   const merge = useMergeReview();
+  const unitSymbol = useUnitSymbol();
 
   async function handleMerge() {
     if (selectedId === null) return;
@@ -78,7 +80,7 @@ function MergeTargetForm({
         <DialogTitle>Слить с каталожной работой</DialogTitle>
         <DialogDescription>
           «{item.standard_job_title}»
-          {item.unit_code ? ` · ${item.unit_code}` : " · без единицы"} · позиций:{" "}
+          {item.unit_code ? ` · ${unitSymbol(item.unit_code)}` : " · без единицы"} · позиций:{" "}
           {item.position_count}. Решение применится ко всем этим позициям.
         </DialogDescription>
       </DialogHeader>
@@ -121,7 +123,7 @@ function MergeTargetForm({
               >
                 <span className="truncate">{target.standard_job_title}</span>
                 <span className="shrink-0 text-xs text-fg-tertiary">
-                  {target.unit_code ?? "без единицы"}
+                  {target.unit_code ? unitSymbol(target.unit_code) : "без единицы"}
                 </span>
               </button>
             </li>

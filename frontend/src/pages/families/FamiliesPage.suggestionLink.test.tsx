@@ -7,6 +7,7 @@ import FamiliesPage from "@/pages/families/FamiliesPage";
 import { handlerState } from "@/test/handlers";
 import { holdRequests } from "@/test/hold";
 import { renderWithProviders } from "@/test/utils";
+import { showDrafts } from "@/test/showDrafts";
 
 /**
  * Вход по адресу `/families?tab=suggestions&unit=<id>&context=<id>` (ссылка с
@@ -270,6 +271,7 @@ describe("FamiliesPage: заметка «не найдено» и жизнь ц�
   it("переход «Показать контексты» из панели семьи снимает параметры адреса", async () => {
     const user = userEvent.setup();
     renderAt("/families?context=abc");
+    await showDrafts();
 
     await user.click(await screen.findByText("Семья работ №1"));
     await user.click(await screen.findByRole("button", { name: /Показать контексты/ }));
