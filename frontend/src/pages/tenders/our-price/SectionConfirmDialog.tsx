@@ -336,7 +336,9 @@ function UnpricedList({ unpriced }: { unpriced: SectionEstimateView["unpriced"] 
       <ul aria-label={ROWS.unpricedList} className="flex w-full flex-col gap-1 text-[12.5px] leading-[1.45]">
         {(all ? unpriced : unpriced.slice(0, UNPRICED_SHOWN)).map((row) => (
           <li key={row.position_item_id} className="[overflow-wrap:anywhere]">
-            {row.title}
+            <span className="line-clamp-2" title={row.title}>
+              {row.title}
+            </span>
             {row.comment !== null && <span className="block text-fg-secondary">{COPY.comment(row.comment)}</span>}
           </li>
         ))}

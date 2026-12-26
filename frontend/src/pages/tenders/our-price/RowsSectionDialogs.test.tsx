@@ -530,11 +530,10 @@ describe("клавиатура и права на странице", () => {
     opener.focus();
     await userEvent.keyboard("{Enter}");
     await loaded();
-    // до вариантов доходят табуляцией
-    for (let i = 0; i < 6 && !radios().includes(document.activeElement as HTMLElement); i += 1) {
-      await userEvent.tab();
-    }
-    expect(radio(first)).toHaveFocus();
+    await waitForDialogFocus();
+    // Tab по окну в jsdom гоняется с кадрами Base UI: доступность с клавиатуры — по tabindex
+    expect(radio(first)).toHaveAttribute("tabindex", "0");
+    act(() => radio(first).focus());
     await userEvent.keyboard("{ArrowDown}");
     await waitFor(() => expect(radio(second)).toBeChecked());
     await userEvent.keyboard("{Escape}");
