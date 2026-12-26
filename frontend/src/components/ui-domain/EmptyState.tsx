@@ -7,6 +7,8 @@ interface EmptyStateProps {
   description?: string;
   action?: ReactNode;
   className?: string;
+  /** Уровень заголовка: 2 — прямо под `h1` страницы, 3 — внутри раздела с `h2`. */
+  headingLevel?: 2 | 3;
 }
 
 export function EmptyState({
@@ -15,7 +17,9 @@ export function EmptyState({
   description,
   action,
   className,
+  headingLevel = 2,
 }: EmptyStateProps) {
+  const Heading = headingLevel === 3 ? "h3" : "h2";
   return (
     <div
       className={cn(
@@ -28,7 +32,7 @@ export function EmptyState({
           {icon}
         </div>
       )}
-      <h3 className="text-md font-medium text-fg">{title}</h3>
+      <Heading className="text-md font-medium text-fg">{title}</Heading>
       {description && (
         <p className="mt-1 max-w-md text-sm text-fg-secondary">{description}</p>
       )}

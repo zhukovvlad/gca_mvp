@@ -99,7 +99,7 @@ function GroupRow({ node, testKey, open, vat, colSpan, onToggle, partial }: Grou
               <span className="rounded border px-1 text-[0.6875rem] font-normal text-fg-secondary">{CHAPTER_MARK}</span>
             )}
             {node.kind === "category" && node.code !== null && (
-              <span className="font-mono text-xs font-normal text-fg-muted">{node.code}</span>
+              <span className="font-mono text-xs font-normal text-fg-tertiary">{node.code}</span>
             )}
             {node.title}
           </button>

@@ -70,7 +70,7 @@ import {
 } from "./workPricesCopy";
 
 const TAB_TRIGGER = cn(
-  "relative h-auto min-w-[220px] flex-none flex-col items-start gap-0.5 rounded-t-xl rounded-b-none border border-b-0 border-border-default px-5 py-3 text-left",
+  "relative h-auto min-w-0 flex-1 basis-0 whitespace-normal sm:min-w-[220px] sm:flex-none sm:basis-auto flex-col items-start gap-0.5 rounded-t-xl rounded-b-none border border-b-0 border-border-default px-5 py-3 text-left",
   "bg-[var(--tab-idle)] text-fg-secondary hover:bg-[var(--tab-hover)] hover:text-fg",
   "data-active:-mb-px data-active:bg-surface data-active:pt-[15px] data-active:pb-[13px] data-active:text-fg",
   "group-data-[variant=default]/tabs-list:data-active:shadow-[inset_0_3px_0_var(--work-type-1)] dark:data-active:border-border-default dark:data-active:bg-surface",
@@ -81,7 +81,7 @@ function TabLabel({ title, note }: { title: string; note: string }) {
   return (
     <>
       <span className="text-base font-semibold tracking-[-0.005em]">{title}</span>
-      <span className="text-xs font-normal text-fg-tertiary group-data-active/tabs-trigger:text-fg-secondary">{note}</span>
+      <span className="text-xs font-normal text-fg-secondary">{note}</span>
     </>
   );
 }
@@ -277,10 +277,10 @@ export default function WorkPricesFamilyPage() {
               }
               className="gap-0"
             >
-              <div className="relative z-[1] flex items-end gap-1.5">
+              <div className="relative z-[1] flex flex-wrap items-end gap-1.5">
                 <TabsList
                   aria-label={TABS_LABEL}
-                  className="h-auto items-end gap-1.5 rounded-none bg-transparent p-0 group-data-horizontal/tabs:h-auto"
+                  className="h-auto w-full items-end justify-start gap-1.5 sm:w-fit rounded-none bg-transparent p-0 group-data-horizontal/tabs:h-auto"
                 >
                   <TabsTrigger value={TAB_COMPOSITION_KEY} className={cn("group/tabs-trigger", TAB_TRIGGER)}>
                     <TabLabel title={TAB_COMPOSITION} note={variantsAndContexts(data.variants.length, contextCount)} />
@@ -295,7 +295,7 @@ export default function WorkPricesFamilyPage() {
                   </TabsTrigger>
                 </TabsList>
                 {tab === TAB_COMPOSITION_KEY && (
-                  <div role="group" aria-label={SORT_VARIANTS_LABEL} className={cn(SEG_GROUP, "mb-1.5 ml-auto self-center")}>
+                  <div role="group" aria-label={SORT_VARIANTS_LABEL} className={cn(SEG_GROUP, "mb-1.5 ml-auto self-center max-sm:order-first")}>
                     <Segment label={SORT_CONTRACTS} pressed={sort === "contracts"} onClick={() => setSort("contracts")} />
                     <Segment label={SORT_CHEAPER} pressed={sort === "cheaper"} onClick={() => setSort("cheaper")} />
                   </div>

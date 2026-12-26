@@ -27,12 +27,12 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--color-bg)] p-4">
-      <div className="w-full max-w-sm rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-8 shadow-sm">
-        <h1 className="mb-1 text-2xl font-semibold text-[var(--color-fg)]">
+    <div className="flex min-h-screen items-center justify-center bg-page p-4">
+      <div className="w-full max-w-sm rounded-xl border border-border-default bg-surface p-8 shadow-sm">
+        <h1 className="mb-1 text-2xl font-semibold text-fg">
           База расценок ГП
         </h1>
-        <p className="mb-6 text-sm text-[var(--color-muted)]">
+        <p className="mb-6 text-sm text-fg-secondary">
           Войдите в систему
         </p>
 
@@ -64,7 +64,10 @@ export default function LoginPage() {
           </div>
 
           {login.isError && (
-            <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+            <p
+              role="alert"
+              className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger-text"
+            >
               Неверный email или пароль
             </p>
           )}

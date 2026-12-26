@@ -104,10 +104,8 @@ const STATUS_OPTIONS: WorkFamilyStatus[] = ["draft", "active", "archived"];
  * «Архивировать», «Слить…».
  *
  * Пагинация — на фронтенде (спека §2.7): `GET /families` отдаёт весь список,
- * страницы режет клиент. Фильтр по статусу открывается на `draft`: после
- * seed это штатное первое состояние экрана — 42 черновика, путь «дописать
- * определение → активировать» проходит здесь (план фичи 1, задача 13,
- * «Утверждения»).
+ * страницы режет клиент. Фильтр по статусу открывается на `active`: это
+ * рабочий состав каталога; черновики и архив выбираются тем же фильтром.
  */
 interface FamiliesTabProps {
   /** Семья, открытая ссылкой «Открыть семью» с другой вкладки; после показа вкладка сообщает `onFocusShown`. */
@@ -118,7 +116,7 @@ interface FamiliesTabProps {
 }
 
 export function FamiliesTab({ focusFamilyId = null, onFocusShown, onShowContexts }: FamiliesTabProps = {}) {
-  const [statusFilter, setStatusFilter] = useState<string>("draft");
+  const [statusFilter, setStatusFilter] = useState<string>("active");
   const [unitFilter, setUnitFilter] = useState<string>(ANY);
   // Фильтр категории: `ANY`, `NO_CATEGORY` («без категории») или id категории строкой.
   const [categoryFilter, setCategoryFilter] = useState<string>(ANY);
@@ -310,7 +308,14 @@ export function FamiliesTab({ focusFamilyId = null, onFocusShown, onShowContexts
         )}
 
         {familiesQ.isSuccess && total === 0 && (
-          <EmptyState title="Семей нет" description="Семьи заводятся здесь либо загружаются seed-файлом." />
+          <EmptyState
+            title="Семей нет"
+            description={
+              allFamiliesQ.data && allFamiliesQ.data.length > 0
+                ? "Под выбранные фильтры не подошла ни одна семья. Смените статус, единицу или категорию."
+                : "Семьи заводятся здесь кнопкой «Новая семья» или загружаются из файла при настройке базы."
+            }
+          />
         )}
 
         {familiesQ.isSuccess && total > 0 && (
@@ -412,7 +417,14 @@ export function FamiliesTab({ focusFamilyId = null, onFocusShown, onShowContexts
       )}
       </div>
 
-      <CreateFamilyDialog open={createOpen} onOpenChange={setCreateOpen} />
+      <CreateFamilyDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        onCreated={() => {
+          // Новая семья — черновик: при фильтре по другому статусу она не была бы видна.
+          if (statusFilter !== ANY) setStatusFilter("draft");
+        }}
+      />
       <FamilyCategoriesDialog open={categoriesOpen} onOpenChange={setCategoriesOpen} />
       <MergeFamilyDialog family={merging} onOpenChange={(open) => !open && setMerging(null)} />
 
@@ -658,7 +670,15 @@ function FamilyPanel({
 
 const NO_UNIT_ID = 0;
 
-function CreateFamilyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+function CreateFamilyDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: () => void;
+}) {
   const [title, setTitle] = useState("");
   // Единица — из справочника; 0 — «Без единицы» (запись списка, чтобы к ней можно было вернуться).
   const [unitId, setUnitId] = useState<number>(NO_UNIT_ID);
@@ -689,6 +709,7 @@ function CreateFamilyDialog({ open, onOpenChange }: { open: boolean; onOpenChang
       setDefinition("");
       setCategoryId(null);
       onOpenChange(false);
+      onCreated();
     } catch {
       // Причина в тосте.
     }

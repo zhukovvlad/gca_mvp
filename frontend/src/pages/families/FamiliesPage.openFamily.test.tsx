@@ -6,12 +6,13 @@ import FamiliesPage from "@/pages/families/FamiliesPage";
 import { FamiliesTab } from "@/pages/families/FamiliesTab";
 import { handlerState } from "@/test/handlers";
 import { renderWithProviders } from "@/test/utils";
+import { showDrafts } from "@/test/showDrafts";
 
 /**
  * «Открыть семью» из вкладки «Предложения» (блок «Задержано проверкой», окно
  * «Завести семью…»): экран переходит на вкладку «Семьи» с этой семьёй в панели.
- * Семья 43 — активная «Кровельные работы»: фильтр «черновики» её не показывает,
- * поэтому переход обязан снять фильтр статуса.
+ * Семья 43 — активная «Кровельные работы»; целью перехода бывает и семья другого
+ * статуса, поэтому переход обязан снять фильтр статуса.
  */
 describe("FamiliesPage — переход к семье из «Предложений»", () => {
   it("открывает вкладку «Семьи» с выбранной активной семьёй", async () => {
@@ -34,6 +35,7 @@ describe("FamiliesPage — переход к семье из «Предложе�
     const user = userEvent.setup();
     const { rerender } = renderWithProviders(<FamiliesTab focusFamilyId={null} />);
     // Черновики м² — 42 семьи, больше одной страницы; семья 43 — м³, фильтр её скрыл бы.
+    await showDrafts();
     await user.click(await screen.findByRole("combobox", { name: "Единица (фильтр)" }));
     await user.click(await screen.findByRole("option", { name: "Кв. метр" }));
     await screen.findByText("Семья работ №1");
@@ -51,7 +53,7 @@ describe("FamiliesPage — переход к семье из «Предложе�
     expect(await screen.findByDisplayValue("Демонтажные работы (снята)")).toBeInTheDocument();
   });
 
-  it("повторный возврат на «Семьи» не открывает семью заново: фильтр «черновики», панели нет", async () => {
+  it("повторный возврат на «Семьи» не открывает семью заново: фильтр статуса по умолчанию, панели нет", async () => {
     const user = userEvent.setup();
     handlerState.unitHoldGroups[0].family_id = 43;
     renderWithProviders(<FamiliesPage />);
@@ -64,8 +66,8 @@ describe("FamiliesPage — переход к семье из «Предложе�
     await user.click(screen.getByRole("tab", { name: "Предложения" }));
     await user.click(screen.getByRole("tab", { name: "Семьи" }));
 
-    expect(await screen.findAllByText(/Семья работ №/)).not.toHaveLength(0);
+    expect(await screen.findByText("Кровельные работы")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("Кровельные работы")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Статус")).toHaveTextContent("черновик");
+    expect(screen.getByLabelText("Статус")).toHaveTextContent("активна");
   });
 });

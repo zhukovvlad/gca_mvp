@@ -39,6 +39,23 @@ function nodeProcess(): {
   return proc;
 }
 
+/** Перехватывает построчную разметку и копит, что ушло на сервер. */
+function captureKind() {
+  const sent: { id: unknown; body: unknown }[] = [];
+  server.use(
+    http.post("/api/v1/review/:id/kind", async ({ params, request }) => {
+      sent.push({ id: params.id, body: await request.json() });
+      return HttpResponse.json({});
+    })
+  );
+  return sent;
+}
+
+async function confirmMark(user: ReturnType<typeof userEvent.setup>, name: string) {
+  const dialog = await screen.findByRole("alertdialog");
+  await user.click(within(dialog).getByRole("button", { name }));
+}
+
 describe("Экран «Ручной матчинг» (§7.2)", () => {
   it("показывает очередь с весом работы и примерами наименований", async () => {
     renderWithProviders(<ReviewPage />);
@@ -85,15 +102,63 @@ describe("Экран «Ручной матчинг» (§7.2)", () => {
   });
 
   it("построчная разметка отправляет kind", async () => {
+    const sent = captureKind();
     const user = userEvent.setup();
     renderWithProviders(<ReviewPage />);
     await screen.findByText("Стяжка неведомая");
 
     const row = screen.getByText("Стяжка неведомая").closest("tr") as HTMLElement;
-    await user.click(within(row).getByRole("button", { name: "Мусор" }));
+    await user.click(within(row).getByRole("button", { name: "Это работа" }));
 
-    // Успех виден по инвалидации: очередь перезапрошена, экран не упал.
-    await waitFor(() => expect(screen.getByText("Стяжка неведомая")).toBeInTheDocument());
+    await waitFor(() => expect(sent).toEqual([{ id: "700", body: { kind: "POSITION" } }]));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Мусор", "Пометить мусором", "TRASH"],
+    ["Заголовок", "Пометить заголовком", "HEADER"],
+  ])("«%s» ничего не шлёт до подтверждения: названы строка и число позиций", async (button, confirm, kind) => {
+    const sent = captureKind();
+    const user = userEvent.setup();
+    renderWithProviders(<ReviewPage />);
+    await screen.findByText("Стяжка неведомая");
+    const row = () => screen.getByText("Стяжка неведомая").closest("tr") as HTMLElement;
+
+    await user.click(within(row()).getByRole("button", { name: button }));
+    let dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("«Стяжка неведомая»");
+    expect(dialog).toHaveTextContent("затронет 42 позиции");
+    await user.click(within(dialog).getByRole("button", { name: "Отмена" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(sent).toEqual([]);
+
+    await user.click(within(row()).getByRole("button", { name: button }));
+    dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: confirm }));
+    await waitFor(() => expect(sent).toEqual([{ id: "700", body: { kind } }]));
+  });
+
+  it("пакетное подтверждение называет число строк и сумму позиций; отмена ничего не шлёт", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ReviewPage />);
+    await screen.findByText("Стяжка неведомая");
+
+    await user.click(screen.getByLabelText("Выбрать все строки на странице"));
+    await user.click(screen.getByRole("button", { name: "В мусор" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Выбрано строк: 2");
+    expect(dialog).toHaveTextContent("затронет 45 позиций");
+    await user.click(within(dialog).getByRole("button", { name: "Отмена" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(handlerState.lastBatch).toBeNull();
+  });
+
+  it("единица печатается обозначением из справочника, а не кодом", async () => {
+    renderWithProviders(<ReviewPage />);
+    const row = (await screen.findByText("Стяжка неведомая")).closest("tr") as HTMLElement;
+    await waitFor(() => expect(within(row).queryByText("M2")).not.toBeInTheDocument());
+    expect(within(row).getByText("м²")).toBeInTheDocument();
   });
 });
 
@@ -142,6 +207,7 @@ describe("Пакетная разметка (решение §6.5)", () => {
     expect(screen.getByText("Выбрано строк: 2")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "В мусор" }));
+    await confirmMark(user, "Пометить мусором");
 
     await waitFor(() => {
       expect(handlerState.lastBatch).toEqual({ ids: [700, 701], kind: "TRASH" });
@@ -164,6 +230,7 @@ describe("Пакетная разметка (решение §6.5)", () => {
 
     await user.click(screen.getByLabelText("Выбрать все строки на странице"));
     await user.click(screen.getByRole("button", { name: "Пометить заголовками" }));
+    await confirmMark(user, "Пометить заголовками");
 
     // Разобранные строки уходят из очереди: оставить выделение значило бы
     // применить следующее действие к строкам, которых на экране уже нет.
@@ -180,6 +247,7 @@ describe("Пакетная разметка (решение §6.5)", () => {
 
     await user.click(screen.getByLabelText("Выбрать все строки на странице"));
     await user.click(screen.getByRole("button", { name: "В мусор" }));
+    await confirmMark(user, "Пометить мусором");
 
     expect(await screen.findByText("Размечено строк: 1")).toBeInTheDocument();
     expect(await screen.findByText(/Пропущено: 1/)).toBeInTheDocument();
@@ -317,6 +385,7 @@ describe("Отказ пакета: выделение сохраняется, о
     expect(screen.getByText("Выбрано строк: 2")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "В мусор" }));
+    await confirmMark(user, "Пометить мусором");
 
     expect(await screen.findByText("Пакет не применён: сбой сервера.")).toBeInTheDocument();
     expect(screen.getByText("Выбрано строк: 2")).toBeInTheDocument();
@@ -348,6 +417,7 @@ describe("Отказ пакета: выделение сохраняется, о
       await screen.findByText("Стяжка неведомая");
       await user.click(screen.getByLabelText("Выбрать все строки на странице"));
       await user.click(screen.getByRole("button", { name: "В мусор" }));
+      await confirmMark(user, "Пометить мусором");
       await screen.findByText("Сбой.");
 
       // Node сообщает об отклонении на следующем такте после того, как оно

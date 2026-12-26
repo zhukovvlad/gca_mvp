@@ -360,7 +360,7 @@ export function OfferLinesTable({
                     />
                   </span>
                 )}
-                <span className={cn("font-semibold tabular-nums", muted && "text-fg-muted")}>
+                <span className={cn("font-semibold tabular-nums", muted && "text-fg-tertiary")}>
                   {diff === null ? DASH : formatSigned(diff)}
                 </span>
               </div>

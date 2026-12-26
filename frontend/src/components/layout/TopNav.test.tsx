@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import { TopNav } from "./TopNav";
 import { renderWithProviders } from "@/test/utils";
@@ -154,5 +155,21 @@ describe("TopNav", () => {
     on.unmount();
     renderWithProviders(<TopNav />, { initialRoute: "/contracts" });
     expect(screen.getByRole("link", { name: "Цены работ" })).not.toHaveClass("bg-surface-hover");
+  });
+});
+
+describe("TopNav: меню разделов для узкого окна", () => {
+  it("несёт те же пункты, что строка, и помечает текущий", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<TopNav />, { initialRoute: "/work-prices/701" });
+    const inline = screen.getAllByRole("link").map((link) => link.textContent).filter(Boolean);
+
+    await user.click(screen.getByRole("button", { name: "Открыть меню разделов" }));
+
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual(inline.filter((label) => !label?.includes("расценок")));
+    expect(screen.getByRole("menuitem", { name: "Цены работ" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("menuitem", { name: "Главная" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("menuitem", { name: "Объекты" })).toHaveAttribute("href", "/objects");
   });
 });

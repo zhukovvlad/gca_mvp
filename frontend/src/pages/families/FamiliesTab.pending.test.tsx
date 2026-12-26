@@ -8,6 +8,7 @@ import { handlerState } from "@/test/handlers";
 import { holdRequests } from "@/test/hold";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
+import { showDrafts } from "@/test/showDrafts";
 
 /** Состояния ожидания вкладки «Семьи»: кнопки панели на время запроса, заглушки, полоса. */
 
@@ -19,6 +20,7 @@ describe("FamiliesTab — ожидание действий", () => {
   it("«Сохранить»: на время запроса кнопка занята, ответ пришёл — снова доступна", async () => {
     const user = userEvent.setup();
     renderWithProviders(<FamiliesTab />);
+    await showDrafts();
     await user.click(await screen.findByText("Семья работ №3"));
     const title = await screen.findByLabelText("Название");
     await user.type(title, " доп");
@@ -41,6 +43,7 @@ describe("FamiliesTab — ожидание действий", () => {
   it("«Активировать»: на время запроса кнопка занята; «Сохранить» рядом не крутится", async () => {
     const user = userEvent.setup();
     renderWithProviders(<FamiliesTab />);
+    await showDrafts();
     await user.click(await screen.findByText("Семья работ №1"));
     const name = "Активировать семью Семья работ №1";
     await screen.findByRole("button", { name });
@@ -69,6 +72,7 @@ describe("FamiliesTab — ожидание действий", () => {
   it("«В архив»: после подтверждения окно закрыто, а кнопка в панели занята на время запроса", async () => {
     const user = userEvent.setup();
     renderWithProviders(<FamiliesTab />);
+    await showDrafts();
     await user.click(await screen.findByText("Семья работ №3"));
     const hold = holdRequests("post", "/api/v1/semantic/families/:id/archive");
     await user.click(await screen.findByRole("button", { name: "В архив: семья Семья работ №3" }));
@@ -92,6 +96,7 @@ describe("FamiliesTab — ожидание в окнах", () => {
   it("«Создать» в окне новой семьи: на время запроса кнопка занята, ответ пришёл — окно закрыто", async () => {
     const user = userEvent.setup();
     renderWithProviders(<FamiliesTab />);
+    await showDrafts();
     await screen.findByText("Семья работ №3");
     await user.click(screen.getByRole("button", { name: /Новая семья/ }));
     await user.type(await screen.findByLabelText("Название (обязательно)"), "Новая семья работ");
@@ -111,6 +116,7 @@ describe("FamiliesTab — ожидание в окнах", () => {
     const base = handlerState.workFamilies.find((f) => f.id === 43)!;
     handlerState.workFamilies.push({ ...base, id: 990, title: "Другая активная семья" });
     renderWithProviders(<FamiliesTab />);
+    await showDrafts();
     await screen.findByText("Семья работ №3");
     await user.click(screen.getByRole("combobox", { name: "Статус" }));
     await user.click(await screen.findByRole("option", { name: "активна" }));
@@ -137,6 +143,7 @@ describe("FamiliesTab — первая загрузка и перечитыва�
     server.use(http.get("/api/v1/semantic/families", () => HttpResponse.json({ items: [] })));
     const hold = holdRequests("get", "/api/v1/semantic/families");
     renderWithProviders(<FamiliesTab />);
+    await showDrafts();
 
     expect(await screen.findByTestId("list-skeleton")).toBeInTheDocument();
     expect(screen.queryByText("Семей нет")).not.toBeInTheDocument();
@@ -149,6 +156,7 @@ describe("FamiliesTab — первая загрузка и перечитыва�
   it("непустой ответ: строки вместо заглушек", async () => {
     const hold = holdRequests("get", "/api/v1/semantic/families");
     renderWithProviders(<FamiliesTab />);
+    await showDrafts();
     expect(await screen.findByTestId("list-skeleton")).toBeInTheDocument();
 
     hold.release();
@@ -159,6 +167,7 @@ describe("FamiliesTab — первая загрузка и перечитыва�
   it("после действия список на месте, пока едут новые данные; полоса видна, затем пропадает", async () => {
     const user = userEvent.setup();
     renderWithProviders(<FamiliesTab />);
+    await showDrafts();
     await user.click(await screen.findByText("Семья работ №3"));
     await user.type(await screen.findByLabelText("Название"), " доп");
     const hold = holdRequests("get", "/api/v1/semantic/families");

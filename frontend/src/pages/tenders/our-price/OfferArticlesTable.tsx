@@ -496,7 +496,7 @@ export function OfferArticlesTable({
               onClick={() => toggle(key)}
             >
               {expanded ? <ChevronDown className="size-4" aria-hidden /> : <ChevronRight className="size-4" aria-hidden />}
-              {article.code !== null && <span className="font-mono text-xs text-fg-muted">{article.code}</span>}
+              {article.code !== null && <span className="font-mono text-xs text-fg-tertiary">{article.code}</span>}
               {article.title}
             </button>
           </TableCell>

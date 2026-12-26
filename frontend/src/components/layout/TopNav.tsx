@@ -1,6 +1,6 @@
-import { NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
 import {
-  Home, Users, LogOut, Search, Bell, FileText, Gavel, ListChecks, BookOpen, Layers, Building2, Coins,
+  Home, Users, LogOut, Search, Bell, FileText, Gavel, ListChecks, BookOpen, Layers, Building2, Coins, Menu,
   type LucideIcon,
 } from "lucide-react";
 import { Logo } from "./Logo";
@@ -59,7 +59,35 @@ export function TopNav() {
     <header className="sticky top-0 z-40 h-14 border-b border-border-subtle bg-surface/95 backdrop-blur">
       <div className={cn(isWidePagePath(pathname) ? "container-wide" : "container-page", "flex h-full items-center gap-3")}>
         <Logo />
-        <nav className="flex flex-1 flex-wrap items-center gap-0.5">
+        {/* Ниже порога девять пунктов admin в строку не помещаются — вместо них меню. */}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            type="button"
+            aria-label="Открыть меню разделов"
+            className="flex h-8 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-fg-secondary hover:bg-surface-hover hover:text-fg focus-ring min-[1280px]:hidden"
+          >
+            <Menu size={16} /> Меню
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="min-w-52">
+            {navItems.map(({ to, icon: Icon, label, end }) => {
+              const current = pathname === to || (!end && pathname.startsWith(`${to}/`));
+              return (
+                <DropdownMenuItem
+                  key={to}
+                  render={<Link to={to} aria-current={current ? "page" : undefined} />}
+                  className={cn(
+                    "gap-2 py-1.5",
+                    current ? "bg-surface-hover font-semibold text-fg" : "text-fg-secondary"
+                  )}
+                >
+                  <Icon size={14} />
+                  {label}
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <nav className="hidden flex-1 items-center gap-0.5 min-[1280px]:flex">
           {navItems.map(({ to, icon: Icon, label, end }) => (
             <NavLink
               key={to}
@@ -79,11 +107,11 @@ export function TopNav() {
             </NavLink>
           ))}
         </nav>
-        <div className="flex items-center gap-2">
-          <button type="button" aria-label="Поиск" disabled className="flex h-8 w-8 items-center justify-center rounded-md text-fg-tertiary opacity-40">
+        <div className="ml-auto flex items-center gap-2">
+          <button type="button" aria-label="Поиск" disabled className="hidden h-8 w-8 items-center justify-center rounded-md text-fg-tertiary opacity-40 min-[1280px]:flex">
             <Search size={16} />
           </button>
-          <button type="button" aria-label="Уведомления" disabled className="flex h-8 w-8 items-center justify-center rounded-md text-fg-tertiary opacity-40">
+          <button type="button" aria-label="Уведомления" disabled className="hidden h-8 w-8 items-center justify-center rounded-md text-fg-tertiary opacity-40 min-[1280px]:flex">
             <Bell size={16} />
           </button>
           <ThemeToggle />
@@ -93,7 +121,7 @@ export function TopNav() {
               aria-label="Открыть меню пользователя"
               className="flex items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-surface-hover"
             >
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-accent/20 text-xs font-semibold text-accent">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-accent/20 text-xs font-semibold text-accent-text">
                 {initials}
               </span>
             </DropdownMenuTrigger>
