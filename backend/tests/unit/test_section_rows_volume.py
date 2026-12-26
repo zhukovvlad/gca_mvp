@@ -413,6 +413,19 @@ def test_peer_lump_row_gives_no_expected_cubes_and_no_coverage(lump, expected):
     assert (covered.facts.peers_median is None) is lump
 
 
+@pytest.mark.parametrize(
+    ("family", "median", "missing", "state"),
+    [(CONCRETE, D(12000), D(3000), "check"), (FORMWORK, None, D(3000), "check"),
+     (None, None, D(3000), "check")],
+)
+def test_peer_row_of_another_family_gives_no_coverage(family, median, missing, state):
+    """Кубов такой строки нет в сумме участника: его сумма 9 000 обнулила бы недостачу."""
+    other = [row(1001, "9000", key="1"), row(1002, "3000", key="2", family=family)]
+    result = run([row(1, "9000"), blank(2, customer="3000")], [other])
+    assert result.facts.peers_median == median
+    assert (result.facts.missing, result.price.state) == (missing, state)
+
+
 def test_contract_has_no_limit():
     result = run([row(1), blank(2, "200"), blank(3, customer="3000")])
     assert (result.facts.missing, result.facts.peers_median) == (D(3200), None)
@@ -591,6 +604,20 @@ def test_foreign_rows_touch_price_only_through_missing():
     changed = _marks(rows, [peer(("1", "1000"), ("2", "500"))])
     assert changed["volume"] == bare["volume"]
     assert changed["price"] != bare["price"]
+
+
+def test_price_decision_survives_a_new_display_order():
+    """Кубы перешли между строками другого участника: порядок показа сменился, недостача нет."""
+    rows = [row(1, "9000"), blank(2), blank(3)]
+    before = [peer(("1", "9000"), ("2", "600"), ("3", "400"))]
+    after = [peer(("1", "9000"), ("2", "400"), ("3", "600"))]
+    decision = price_decision(rows, "inside", before)
+    first, second = run(rows, before, **decision), run(rows, after, **decision)
+    assert [u.position_item_id for u in first.price.unpriced] == [2, 3]
+    assert [u.position_item_id for u in second.price.unpriced] == [3, 2]
+    assert first.marks["price"] == second.marks["price"]
+    assert second.price.state == "inside"
+    assert second.facts.divisor == D(10000)
 
 
 def test_confirmations_keep_own_fingerprint():

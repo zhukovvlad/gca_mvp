@@ -194,11 +194,13 @@ def _suitable_sum(
         return None
     if any(row_class(row) == "lost" for row in rows):
         return None
-    # Построчно: лишние кубы одной строки пустую соседнюю не закрывают.
+    # Построчно: лишние кубы одной строки пустую соседнюю не закрывают. Строка чужой семьи
+    # не считается: её кубов нет и в сумме участника.
     covered = sum(
         (
-            min(_priced_volume(pair.get(row_id)) or _ZERO, volume)
-            for row_id, volume in expected.items()
+            min(_priced_volume(found) or _ZERO, expected[row_id])
+            for row_id, found in pair.items()
+            if row_id in expected and _is_concrete(kind, found)
         ),
         _ZERO,
     )
@@ -355,7 +357,11 @@ def _rows_section(
     price_mark = _mark(
         volume_mark[1]
         | {
-            "unpriced": [{"id": u.position_item_id, "reason": u.reason} for u in unpriced],
+            # порядок показа зависит от кубов других участников, в отпечаток он не входит
+            "unpriced": [
+                {"id": u.position_item_id, "reason": u.reason}
+                for u in sorted(unpriced, key=lambda u: u.position_item_id)
+            ],
             "base": _number(base),
             "missing": _number(missing),
         }
