@@ -4344,6 +4344,9 @@ class NotErrorMark(Base):
 CK_SECTION_KIND_MIN_OBJECTS = "min_objects >= 1"
 CK_SECTION_KIND_DIVISOR = "divisor IN ('none', 'thickness')"
 CK_SECTION_KIND_CHECK_MODE = "check_mode IN ('sum', 'max')"
+#: Два ограничения способа объёма — миграция 0043; паритет — `test_rows_kind.py`.
+CK_SECTION_KIND_VOLUME_METHOD = "volume_method IN ('model', 'rows')"
+CK_SECTION_KIND_ROWS_METHOD = "volume_method = 'model' OR (divisor = 'none' AND check_mode = 'sum')"
 CK_SECTION_FAMILY_ROLE = "role IN ('check', 'excluded')"
 CK_SECTION_REQUEST_STATUS = "status IN ('pending', 'running', 'done', 'failed', 'privacy_hold')"
 CK_SECTION_REQUEST_ANSWER = "(answer IS NOT NULL) = (status = 'done')"
@@ -4358,7 +4361,8 @@ CK_SECTION_CONFIRM_PRICE = "subject <> 'price' OR price_place IS NOT NULL"
 
 class SectionKind(Base):
     """Вид раздела: чем измеряется главный объём статьи для вида работ. `version` растёт
-    при любой правке вида или его семей."""
+    при любой правке вида или его семей. `volume_method`: `model` — объём по ответу
+    модели, `rows` — сумма объёмов строк семьи вида; `rows` у статьи один."""
     __tablename__ = "section_kinds"
 
     id = Column(BigInteger, primary_key=True)
@@ -4378,6 +4382,7 @@ class SectionKind(Base):
     check_mode = Column(Text, nullable=False)
     min_objects = Column(Integer, nullable=False)
     sort_order = Column(Integer, nullable=False)
+    volume_method = Column(Text, nullable=False, server_default=sa_text("'model'"))
     version = Column(Integer, nullable=False, server_default=sa_text("1"))
     updated_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     updated_at = _updated_at()
@@ -4386,9 +4391,15 @@ class SectionKind(Base):
         CheckConstraint(CK_SECTION_KIND_MIN_OBJECTS, name="ck_section_kinds_min_objects"),
         CheckConstraint(CK_SECTION_KIND_DIVISOR, name="ck_section_kinds_divisor"),
         CheckConstraint(CK_SECTION_KIND_CHECK_MODE, name="ck_section_kinds_check_mode"),
+        CheckConstraint(CK_SECTION_KIND_VOLUME_METHOD, name="ck_section_kinds_volume_method"),
+        CheckConstraint(CK_SECTION_KIND_ROWS_METHOD, name="ck_section_kinds_rows_method"),
         UniqueConstraint(
             "work_category_id", "work_type_id", "title",
             name="uq_section_kinds_category_type_title",
+        ),
+        Index(
+            "uq_section_kinds_rows_article", "work_category_id", "work_type_id",
+            unique=True, postgresql_where=sa_text("volume_method = 'rows'"),
         ),
     )
 

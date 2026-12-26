@@ -148,12 +148,19 @@ def _collect_requests(
             replaced if replaced is not None and kind.id == replaced.id else kind
             for kind in load_kinds(db, work_type_id)
         ]
+        # объём вида `rows` — сумма строк: модель о нём не спрашивают
+        summed = {kind.work_category_id for kind in kinds if kind.volume_method == "rows"}
+        if all(kind.work_category_id in summed for kind in kinds):
+            continue
+        # строки грузятся по всем видам: владелец вложенной статьи тот же, что в сцене
         rows_of = load_section_rows(db, _estimate_ids(db, work_type_id), kinds)
         for rows in rows_of.values():
             by_category: dict[int, list] = {}
             for row in rows:
                 by_category.setdefault(row.work_category_id, []).append(row)
             for category_id, category_rows in by_category.items():
+                if category_id in summed:
+                    continue
                 request = build_request(
                     category_rows,
                     [kind for kind in kinds if kind.work_category_id == category_id],
