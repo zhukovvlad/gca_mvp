@@ -45,5 +45,6 @@
 .big{font-weight:500}.main .ln td b,.main .art td b,.fl b,.n2,.n3,.main .art .t{font-weight:500}
 .top nav .on{background:color-mix(in srgb,var(--nav-fg) 18%,transparent);color:var(--nav-fg)}
 #mock{background:#6A5D7B}#mock button[aria-pressed=true]{background:#F3F0F7;color:#54476A}
+.mx th button{display:inline-flex;align-items:center;gap:5px;text-align:inherit}.keep .mini td{vertical-align:top}
 
 #mock a{color:#fff;text-decoration:none;padding:3px 10px;border-radius:5px;border:1px solid #ffffff55}#mock a[aria-current]{background:#F3F0F7;color:#54476A}
