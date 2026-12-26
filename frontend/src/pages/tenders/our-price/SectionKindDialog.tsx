@@ -45,6 +45,7 @@ import { formatQuantity } from "./money";
 import {
   SECTION_KIND_COPY as COPY,
   SECTION_REQUEST_BUTTON,
+  SECTION_ROWS_COPY as ROWS,
   SECTION_VOLUME_REASON_LABEL,
   sectionRequestLabel,
   sectionVolumeUnit,
@@ -165,6 +166,8 @@ function KindForm({
   const unitLabel = values.unit_label ?? kind.unit_label;
   const unitCode = units.data?.find((unit) => unit.id === unitId)?.code ?? kind.unit_code;
   const fresh = preview !== null && preview.key === key ? preview.result : null;
+  // У суммы строк меняются только описание и семьи, и модель не спрашивается.
+  const rows = kind.volume_method === "rows";
 
   function edit(patch: SectionKindChanges) {
     setSaved(false);
@@ -219,7 +222,7 @@ function KindForm({
 
   function submit() {
     setSaved(false);
-    if (fresh === null) {
+    if (!rows && fresh === null) {
       update.reset();
       previewing.mutate(changes, { onSuccess: (result) => setPreview({ key, result }) });
       return;
@@ -245,49 +248,56 @@ function KindForm({
   const failure = update.error ?? previewing.error;
   return (
     <>
-      <div className="flex flex-col gap-1.5">
-        <span className={FIELD_LABEL}>{COPY.unit}</span>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <ToggleGroup
-            variant="outline"
-            size="sm"
-            spacing={0}
-            aria-label={COPY.unit}
-            value={[String(unitId)]}
-            onValueChange={(value) => {
-              const next = shownUnits.find((unit) => String(unit.id) === value[0]);
-              // Нажатая кнопка не снимается; подпись единицы следует за выбором.
-              if (next === undefined) return;
-              edit({
-                unit_id: next.id,
-                unit_label: next.id === kind.unit_id ? kind.unit_label : divideLabel(next.code),
-              });
-            }}
-          >
-            {shownUnits.map((unit) => (
-              <ToggleGroupItem
-                key={unit.id}
-                value={String(unit.id)}
-                className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-              >
-                {divideLabel(unit.code)}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-          <span className="flex items-center gap-2">
-            <Label htmlFor="section-unit-label" className={FIELD_LABEL}>
-              {COPY.unitLabel}
-            </Label>
-            <Input
-              id="section-unit-label"
-              className="h-8 w-36"
-              value={unitLabel}
-              onChange={(event) => edit({ unit_label: event.target.value })}
-            />
-          </span>
+      {rows ? (
+        <div className="flex flex-col gap-1">
+          <span className={FIELD_LABEL}>{COPY.unit}</span>
+          <p className="text-[13px]">{kind.unit_label}</p>
         </div>
-        {kind.divisor === "thickness" && <p className="text-xs text-fg-tertiary">{COPY.thicknessNote}</p>}
-      </div>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          <span className={FIELD_LABEL}>{COPY.unit}</span>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              spacing={0}
+              aria-label={COPY.unit}
+              value={[String(unitId)]}
+              onValueChange={(value) => {
+                const next = shownUnits.find((unit) => String(unit.id) === value[0]);
+                // Нажатая кнопка не снимается; подпись единицы следует за выбором.
+                if (next === undefined) return;
+                edit({
+                  unit_id: next.id,
+                  unit_label: next.id === kind.unit_id ? kind.unit_label : divideLabel(next.code),
+                });
+              }}
+            >
+              {shownUnits.map((unit) => (
+                <ToggleGroupItem
+                  key={unit.id}
+                  value={String(unit.id)}
+                  className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                >
+                  {divideLabel(unit.code)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            <span className="flex items-center gap-2">
+              <Label htmlFor="section-unit-label" className={FIELD_LABEL}>
+                {COPY.unitLabel}
+              </Label>
+              <Input
+                id="section-unit-label"
+                className="h-8 w-36"
+                value={unitLabel}
+                onChange={(event) => edit({ unit_label: event.target.value })}
+              />
+            </span>
+          </div>
+          {kind.divisor === "thickness" && <p className="text-xs text-fg-tertiary">{COPY.thicknessNote}</p>}
+        </div>
+      )}
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="section-description" className={FIELD_LABEL}>
           {COPY.description}
@@ -300,19 +310,21 @@ function KindForm({
         />
       </div>
       <Chips
-        label={COPY.checkFamilies}
+        label={rows ? ROWS.families : COPY.checkFamilies}
         testId="section-check-families"
         families={check}
         onRemove={(id) => edit({ check_families: check.filter((f) => f.id !== id).map((f) => f.id) })}
         picker={picker("check_families", check)}
       />
-      <Chips
-        label={COPY.excludedFamilies}
-        testId="section-excluded-families"
-        families={excluded}
-        onRemove={(id) => edit({ excluded_families: excluded.filter((f) => f.id !== id).map((f) => f.id) })}
-        picker={picker("excluded_families", excluded)}
-      />
+      {!rows && (
+        <Chips
+          label={COPY.excludedFamilies}
+          testId="section-excluded-families"
+          families={excluded}
+          onRemove={(id) => edit({ excluded_families: excluded.filter((f) => f.id !== id).map((f) => f.id) })}
+          picker={picker("excluded_families", excluded)}
+        />
+      )}
       {children}
       <div className="flex flex-col items-end gap-2">
         {fresh !== null && dirty && (
@@ -348,7 +360,7 @@ function KindForm({
             }
             onClick={submit}
           >
-            {fresh === null ? COPY.save : COPY.saveConfirm}
+            {rows || fresh === null ? COPY.save : COPY.saveConfirm}
           </Button>
         </div>
       </div>
@@ -370,20 +382,29 @@ function KindReading({ kind }: { kind: SectionKindDef }) {
           {kind.description}
         </p>
       </div>
-      <Chips label={COPY.checkFamilies} testId="section-check-families" families={kind.check_families} />
-      <Chips label={COPY.excludedFamilies} testId="section-excluded-families" families={kind.excluded_families} />
+      <Chips
+        label={kind.volume_method === "rows" ? ROWS.families : COPY.checkFamilies}
+        testId="section-check-families"
+        families={kind.check_families}
+      />
+      {kind.volume_method !== "rows" && (
+        <Chips label={COPY.excludedFamilies} testId="section-excluded-families" families={kind.excluded_families} />
+      )}
     </>
   );
 }
 
-function confirmationText(record: SectionConfirmationView, unit: string): string {
+function confirmationText(record: SectionConfirmationView, unit: string, rows: boolean): string {
   if (record.subject === "price") {
     return record.price_place === null ? "" : COPY.confirmedPrice[record.price_place];
   }
   const volume = record.volume === null ? DASH : `${formatQuantity(record.volume)} ${unit}`;
   return record.volume_source === null
     ? volume
-    : COPY.confirmedVolume(volume, COPY.confirmedSource[record.volume_source]);
+    : COPY.confirmedVolume(
+        volume,
+        rows && record.volume_source === "check" ? ROWS.confirmedSum : COPY.confirmedSource[record.volume_source]
+      );
 }
 
 interface Panel {
@@ -396,6 +417,7 @@ function ConfirmPanel({
   estimate,
   subject,
   unit,
+  rows,
   busy,
   onVolume,
   onPrice,
@@ -404,6 +426,7 @@ function ConfirmPanel({
   estimate: SectionEstimateView;
   subject: SectionConfirmSubject;
   unit: string;
+  rows: boolean;
   busy: boolean;
   onVolume: (source: "model" | "check" | "manual", volume?: Decimal) => void;
   onPrice: (place: "inside" | "elsewhere") => void;
@@ -427,7 +450,10 @@ function ConfirmPanel({
     return (
       <div data-testid="confirm-price" className="flex flex-col gap-2">
         <p className="text-xs text-fg-secondary">
-          {COPY.unpriced(estimate.unpriced.map((row) => `„${row.title}“`).join(", "))}
+          {COPY.unpriced(
+            (rows ? estimate.unpriced.slice(0, 3) : estimate.unpriced).map((row) => `„${row.title}“`).join(", ")
+          )}
+          {rows && estimate.unpriced.length > 3 && ROWS.andMore(estimate.unpriced.length - 3)}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -460,7 +486,7 @@ function ConfirmPanel({
   }
 
   const sources = [
-    { key: "model" as const, value: estimate.model_volume },
+    ...(rows ? [] : [{ key: "model" as const, value: estimate.model_volume }]),
     { key: "check" as const, value: estimate.check_volume },
     { key: "manual" as const, value: null },
   ];
@@ -483,7 +509,7 @@ function ConfirmPanel({
             disabled={item.key !== "manual" && item.value === null}
             className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
           >
-            {COPY.volumeSource[item.key]}
+            {rows && item.key === "check" ? ROWS.sumColumn : COPY.volumeSource[item.key]}
             {item.value !== null && ` ${formatQuantity(item.value)} ${unit}`}
           </ToggleGroupItem>
         ))}
@@ -531,6 +557,7 @@ function Estimates({
 }) {
   const { kind } = data;
   const unit = sectionVolumeUnit(kind.unit_label);
+  const rows = kind.volume_method === "rows";
   const confirm = useConfirmSection(kind.id);
   const withdraw = useWithdrawSection(kind.id);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -555,10 +582,18 @@ function Estimates({
     }
     const price = estimate.price_state === null ? null : COPY.priceState[estimate.price_state];
     if (price !== null) parts.push(price);
+    if (rows) {
+      const bare = estimate.unpriced.filter((row) => row.reason === "no_rate").length;
+      parts.push(ROWS.unpricedCount(bare, estimate.rows_count ?? 0));
+    }
     return parts.length === 0 ? DASH : parts.join("; ");
   }
 
   const quantity = (value: Decimal | null) => (value === null ? DASH : `${formatQuantity(value)} ${unit}`);
+  // У суммы строк место цены спрашивается, когда его примет сервер: сумма не потеряна, недостача известна.
+  const priceable = (estimate: SectionEstimateView) =>
+    !rows ||
+    (estimate.missing_volume != null && !estimate.unpriced.some((row) => row.reason === "no_total"));
 
   return (
     <div className="min-w-0 border-t border-border-subtle pt-3">
@@ -566,8 +601,8 @@ function Estimates({
         <TableHeader>
           <TableRow className="bg-section-header hover:bg-section-header">
             <TableHead className={HEAD}>{COPY.head.estimate}</TableHead>
-            <TableHead className={`${HEAD} text-right`}>{COPY.head.model}</TableHead>
-            <TableHead className={`${HEAD} text-right`}>{COPY.head.check}</TableHead>
+            {!rows && <TableHead className={`${HEAD} text-right`}>{COPY.head.model}</TableHead>}
+            <TableHead className={`${HEAD} text-right`}>{rows ? ROWS.sumColumn : COPY.head.check}</TableHead>
             <TableHead className={HEAD}>{COPY.head.state}</TableHead>
           </TableRow>
         </TableHeader>
@@ -580,13 +615,13 @@ function Estimates({
                 <TableCell className={`${CELL} min-w-40`}>
                   {estimate.number === null ? estimate.title : COPY.contract(estimate.number, estimate.title)}
                 </TableCell>
-                <TableCell className={NUMBER_CELL}>{quantity(estimate.model_volume)}</TableCell>
+                {!rows && <TableCell className={NUMBER_CELL}>{quantity(estimate.model_volume)}</TableCell>}
                 <TableCell className={NUMBER_CELL}>{quantity(estimate.check_volume)}</TableCell>
                 <TableCell className={`${CELL} min-w-56`}>
                   <span data-testid="estimate-state">{stateText(estimate)}</span>
                   {estimate.confirmations.map((record) => (
                     <span key={record.subject} className="mt-1 block text-xs text-fg-secondary">
-                      {confirmationText(record, unit)}
+                      {confirmationText(record, unit, rows)}
                       {` · ${record.confirmed_by.email}, ${formatDate(record.confirmed_at)}`}
                       {!record.active && (
                         <span className="block text-warning-text dark:text-warning">
@@ -599,7 +634,7 @@ function Estimates({
                           variant="link"
                           size="sm"
                           className="ml-1 h-auto p-0 text-xs"
-                          aria-label={`${COPY.withdraw}: ${confirmationText(record, unit)}`}
+                          aria-label={`${COPY.withdraw}: ${confirmationText(record, unit, rows)}`}
                           disabled={busy}
                           onClick={() => {
                             confirm.reset();
@@ -624,7 +659,7 @@ function Estimates({
                           {estimate.volume_state === "confirmed" ? COPY.changeVolume : COPY.confirmVolume}
                         </Button>
                       )}
-                      {estimate.fingerprint !== null && estimate.unpriced.length > 0 && (
+                      {estimate.fingerprint !== null && estimate.unpriced.length > 0 && priceable(estimate) && (
                         <Button
                           type="button"
                           variant="link"
@@ -655,6 +690,7 @@ function Estimates({
                         estimate={estimate}
                         subject={panel.subject}
                         unit={unit}
+                        rows={rows}
                         busy={busy}
                         onCancel={() => setPanel(null)}
                         onVolume={(source, volume) =>
@@ -688,7 +724,9 @@ function Estimates({
         <p role="alert" className="mt-2 text-[13px] text-danger-text">
           {apiErrorCode(failure) === "coverage_changed"
             ? COPY.coverageChanged
-            : (apiErrorDetail(failure) ?? COPY.writeFailed)}
+            : apiErrorCode(failure) === "volume_first"
+              ? ROWS.volumeFirst
+              : (apiErrorDetail(failure) ?? COPY.writeFailed)}
         </p>
       )}
       {canEdit && <SectionRequestDialog requestId={requestId} onClose={() => setRequestId(null)} />}

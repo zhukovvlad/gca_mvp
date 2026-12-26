@@ -75,6 +75,9 @@ class SectionResult:
     over_freshest: Decimal | None
     #: Со знаком минус; `None` — ставка не ниже наименьшей.
     below: Decimal | None
+    #: Сравнённый раздел заменяет свои строки в суммах; нет — торг по строкам, и сумм
+    #: выше и ниже истории у раздела нет.
+    replaces_lines: bool = True
 
 
 def section_history(
@@ -130,7 +133,9 @@ def section_history(
     )
 
 
-def _reason(figures: SectionFigures, history: SectionHistory | None) -> str | None:
+def _reason(
+    kind: KindSpec, figures: SectionFigures, history: SectionHistory | None
+) -> str | None:
     """Первая причина несравнения в порядке перечисления."""
     volume, price = figures.volume, figures.price
     if figures.net_total is None:
@@ -140,7 +145,8 @@ def _reason(figures: SectionFigures, history: SectionHistory | None) -> str | No
     if "model_failed" in volume.reasons:
         return "volume_failed"
     if volume.state == "none":
-        return "volume_none"
+        # у суммы строк объёма нет только там, где не оценена ни одна строка
+        return "volume_none" if kind.volume_method == "model" else "price_none"
     if volume.state == "check" or not is_price(volume.volume):
         return "volume_check"
     if price.state == "none":
@@ -158,19 +164,21 @@ def compare_section(
 ) -> SectionResult:
     """Раздел КП сравнивается целиком, когда пригодны объём и цена и есть охват; иначе
     отклонения не считаются и строки раздела сравниваются построчно."""
-    reason = _reason(figures, history)
+    reason = _reason(kind, figures, history)
     if reason is not None:
-        return SectionResult(figures, False, reason, history, None, None, None, None)
+        return SectionResult(
+            figures, False, reason, history, None, None, None, None, kind.replaces_lines
+        )
     price = figures.unit_price
     quantity = figures.volume.volume
-    with localcontext(_CONTEXT):
-        over_lowest = max(_ZERO, (price - history.lowest) * quantity)
-        over_freshest = (
-            None
-            if history.freshest is None
-            else max(_ZERO, (price - history.freshest) * quantity)
-        )
-        below = (price - history.lowest) * quantity if price < history.lowest else None
+    over_lowest = over_freshest = below = None
+    if kind.replaces_lines:
+        with localcontext(_CONTEXT):
+            over_lowest = max(_ZERO, (price - history.lowest) * quantity)
+            if history.freshest is not None:
+                over_freshest = max(_ZERO, (price - history.freshest) * quantity)
+            if price < history.lowest:
+                below = (price - history.lowest) * quantity
     return SectionResult(
         figures=figures,
         compared=True,
@@ -180,6 +188,7 @@ def compare_section(
         over_lowest=over_lowest,
         over_freshest=over_freshest,
         below=below,
+        replaces_lines=kind.replaces_lines,
     )
 
 

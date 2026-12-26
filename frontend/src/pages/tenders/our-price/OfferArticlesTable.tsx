@@ -35,6 +35,7 @@ import {
   OFFER_TOTAL_LABEL,
   PER_SQM_BUILDING_UNIT,
   SECTION_COLUMN,
+  ROWS_HEAD_NOTE,
   SECTION_HEAD_NOTE,
   SECTION_KIND_COPY,
   SECTION_ONE_CONTRACT_CAPTION,
@@ -59,7 +60,7 @@ import {
   VolumeCells,
   VolumePerSqmCell,
 } from "./SectionKindRow";
-import { articleSectionRows, sectionMatchesFilter } from "./sectionModel";
+import { articleSectionRows, isRowsSection, sectionMatchesFilter } from "./sectionModel";
 import { pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
 
 export interface OfferArticlesTableProps {
@@ -189,6 +190,8 @@ export function OfferArticlesTable({
   const byVolume = offer.tender.price_basis === "volume";
   // Колонки «за единицу» и отступы разделов: при видах разделов и при оценке по объёмам.
   const sectionLayout = withSections || byVolume;
+  const kinds = (offer.section_rows ?? []).filter((row) => row.type === "kind");
+  const rowsOnly = kinds.length > 0 && kinds.every(isRowsSection);
   /** Разделы и остатки, где есть строки без цены: их раскрывает режим «только они». */
   const noPriceRows = useMemo(() => {
     const noPrice = new Set(
@@ -280,7 +283,8 @@ export function OfferArticlesTable({
   function sectionLines(row: SectionRowView, rootNode: OfferTreeNode | undefined, rootTitle: string) {
     const root = rootNode !== undefined && rootNode.kind === "category" ? rootNode.children : [];
     const own = findCategory(root, row.work_category_id);
-    const compared = row.type === "kind" && row.compared;
+    // Сравнённый раздел заменяет строки в итогах; у суммы строк торг идёт по ним и отбор действует.
+    const compared = row.type === "kind" && row.compared && !isRowsSection(row);
     return (
       <OfferTree
         nodes={own === null ? root : own.children}
@@ -344,7 +348,7 @@ export function OfferArticlesTable({
               }
               defaultLinesOpen={
                 forced ||
-                (filter !== "all" && !row.compared) ||
+                (filter !== "all" && (!row.compared || isRowsSection(row))) ||
                 (entryLine !== null && row.line_ids.includes(entryLine))
               }
             />
@@ -371,6 +375,7 @@ export function OfferArticlesTable({
         stageNo={offer.round.stage_no}
         vat={vat}
         singleRate={singleRate}
+        priceBasis={{ vatRate: offer.participants[0].vat_rate, targetMonth: offer.inflation?.target_month ?? null }}
         hints={{ peersMedianVolume: row.peers_median_volume, contractsMedian: row.history?.median ?? null }}
         shownRow={row}
         onClose={() => {
@@ -597,7 +602,7 @@ export function OfferArticlesTable({
       {sectionLayout ? (
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
           <h2 className="text-base font-semibold leading-[1.35]">{OFFER_ARTICLES_TITLE}</h2>
-          <span className="text-xs text-fg-secondary">{SECTION_HEAD_NOTE}</span>
+          <span className="text-xs text-fg-secondary">{rowsOnly ? ROWS_HEAD_NOTE : SECTION_HEAD_NOTE}</span>
         </div>
       ) : (
         <h2 className="text-base font-semibold leading-[1.35]">{OFFER_ARTICLES_TITLE}</h2>

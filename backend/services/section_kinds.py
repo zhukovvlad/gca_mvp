@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -31,6 +32,8 @@ from models import (
     WorkType,
 )
 
+logger = logging.getLogger(__name__)
+
 REFUSE_MERGE_SECTION_ROLE_CONFLICT: Final = "merge_section_role_conflict"
 #: Начальные виды не заводятся: вид работ, статья или семья не найдены либо неоднозначны.
 REFUSE_SEED_UNRESOLVED: Final = "section_seed_unresolved"
@@ -50,8 +53,13 @@ REFUSE_NO_SOURCE_VOLUME: Final = "source_has_no_volume"
 REFUSE_EXCLUDED_UNPRICED: Final = "excluded_unpriced"
 REFUSE_TOTAL_MISSING: Final = "total_missing"
 REFUSE_NOTHING_UNPRICED: Final = "nothing_unpriced"
+#: Место цены у суммы строк спрашивается после объёма: без него недостача неизвестна.
+REFUSE_VOLUME_FIRST: Final = "volume_first"
+#: У вида `rows` меняются только описание и семьи сверки.
+REFUSE_ROWS_KIND_FIELD: Final = "rows_kind_field"
 
 SEED_WORK_TYPE: Final = "Нулевой цикл"
+SEED_GENERAL_WORK_TYPE: Final = "Генеральный подряд"
 
 #: Пределы объёма, вписанного администратором: вне их деньги на единицу и проценты не
 #: округляются, и ответ разбора падает. Нижний предел — и наименьший шаг записи.
@@ -66,6 +74,9 @@ class SectionKindError(Exception):
         super().__init__(message)
         self.code = code
         self.status = status
+
+
+VolumeMethod = Literal["model", "rows"]
 
 
 @dataclass(frozen=True)
@@ -84,6 +95,13 @@ class KindSpec:
     version: int
     check_families: frozenset[int]
     excluded_families: frozenset[int]
+    #: `model` — объём по ответу модели, `rows` — сумма объёмов строк семьи вида.
+    volume_method: VolumeMethod = "model"
+
+    @property
+    def replaces_lines(self) -> bool:
+        """Сравнённый раздел заменяет свои строки в суммах; у `rows` торг идёт по строкам."""
+        return self.volume_method == "model"
 
 
 @dataclass(frozen=True)
@@ -122,6 +140,21 @@ class _SeedKind:
     excluded: tuple[tuple[str, str], ...] = ()
     divisor: str = "none"
     check_mode: str = "sum"
+    work_type: str = SEED_WORK_TYPE
+    volume_method: VolumeMethod = "model"
+    min_objects: int = 1
+
+
+def _concrete_seed(category_code: str, title: str) -> _SeedKind:
+    """Железобетон генподряда: части здания различаются только статьёй и названием."""
+    return _SeedKind(
+        category_code, title, "M3", "м³ бетона",
+        "сумма объёмов строк „Устройство жб конструкций“, м³. Арматура и опалубка — внутри цены.",
+        check=(("Устройство жб конструкций", "M3"),),
+        work_type=SEED_GENERAL_WORK_TYPE,
+        volume_method="rows",
+        min_objects=2,
+    )
 
 
 _SEED: Final[tuple[_SeedKind, ...]] = (
@@ -170,11 +203,32 @@ _SEED: Final[tuple[_SeedKind, ...]] = (
         "утилизация строительных отходов в этот вид не входят.",
         check=(("Вывоз и утилизация грунта", "M3"),),
     ),
+    _concrete_seed("4.1", "Подземная часть. Конструктивные решения"),
+    _concrete_seed("4.2", "Надземная часть. Конструктивные решения"),
 )
 
 
 def load_kinds(db: Session, work_type_id: int | None) -> list[KindSpec]:
-    """Виды разделов вида работ в порядке показа; без вида работ видов нет."""
+    """Действующие виды разделов вида работ в порядке показа; без вида работ видов нет.
+
+    Статьёй с видом `rows` владеет он: виды `model` той же статьи не отдаются. Штатно
+    оба способа у статьи не заводятся, поэтому это ошибка в журнале.
+    """
+    kinds = _all_kinds(db, work_type_id)
+    rows_articles = {k.work_category_id for k in kinds if k.volume_method == "rows"}
+    shadowed = [
+        k for k in kinds if k.volume_method == "model" and k.work_category_id in rows_articles
+    ]
+    if shadowed:
+        logger.error(
+            "У статьи оба способа объёма, виды по модели не считаются: %s",
+            ", ".join(f"«{k.title}» (id {k.id})" for k in shadowed),
+        )
+    return [k for k in kinds if k not in shadowed]
+
+
+def _all_kinds(db: Session, work_type_id: int | None) -> list[KindSpec]:
+    """Все виды вида работ, и отодвинутые видом `rows`."""
     if work_type_id is None:
         return []
     rows = db.execute(
@@ -208,27 +262,29 @@ def load_kinds(db: Session, work_type_id: int | None) -> list[KindSpec]:
             version=kind.version,
             check_families=frozenset(families.get((kind.id, "check"), ())),
             excluded_families=frozenset(families.get((kind.id, "excluded"), ())),
+            volume_method=kind.volume_method,
         )
         for kind, unit_code in rows
     ]
 
 
 def seed_section_kinds(db: Session) -> SeedReport:
-    """Заводит начальные виды нулевого цикла. Существующий вид (та же статья, вид работ и
-    название) не трогается, и его семьи не ищутся. Сначала разрешается всё нужное для всех
-    недостающих видов, и только потом идёт запись.
+    """Заводит начальные виды нулевого цикла и генподряда. Существующий вид (та же статья,
+    вид работ и название) не трогается, и его семьи не ищутся. Сначала разрешается всё
+    нужное для всех недостающих видов, и только потом идёт запись.
 
     Raises:
-        SectionKindError: вид работ, статья или семья не найдены либо семья неоднозначна
-            (`REFUSE_SEED_UNRESOLVED`; сообщение называет каждую). Ничего не записано.
+        SectionKindError: вид работ, статья или семья не найдены, семья неоднозначна либо
+            статья уже измеряется иначе (`REFUSE_SEED_UNRESOLVED`; сообщение называет
+            каждую причину). Ничего не записано.
     """
-    work_type_id = db.execute(
-        sa.select(WorkType.id).where(WorkType.title == SEED_WORK_TYPE)
-    ).scalar_one_or_none()
-    if work_type_id is None:
-        raise SectionKindError(
-            REFUSE_SEED_UNRESOLVED, f"вид работ «{SEED_WORK_TYPE}» не найден"
-        )
+    work_types = dict(
+        db.execute(
+            sa.select(WorkType.title, WorkType.id).where(
+                WorkType.title.in_({seed.work_type for seed in _SEED})
+            )
+        ).all()
+    )
     categories = dict(
         db.execute(
             sa.select(WorkCategory.code, WorkCategory.id).where(
@@ -238,23 +294,33 @@ def seed_section_kinds(db: Session) -> SeedReport:
     )
     units = dict(db.execute(sa.select(UnitOfMeasure.code, UnitOfMeasure.id)).all())
 
-    problems: list[str] = []
+    # словарь, а не список: общая причина нескольких видов называется один раз
+    problems: dict[str, None] = {}
     missing: list[tuple[int, _SeedKind, list[tuple[int, str]]]] = []
     skipped: list[str] = []
     for order, seed in enumerate(_SEED, start=1):
+        work_type_id = work_types.get(seed.work_type)
+        if work_type_id is None:
+            problems[f"вид работ «{seed.work_type}» не найден"] = None
+            continue
         category_id = categories.get(seed.category_code)
         if category_id is None:
-            problems.append(f"статья {seed.category_code} не найдена")
+            problems[f"статья {seed.category_code} не найдена"] = None
             continue
-        exists = db.execute(
-            sa.select(SectionKind.id).where(
+        present = db.execute(
+            sa.select(SectionKind.title, SectionKind.volume_method).where(
                 SectionKind.work_category_id == category_id,
                 SectionKind.work_type_id == work_type_id,
-                SectionKind.title == seed.title,
             )
-        ).scalar_one_or_none()
-        if exists is not None:
+        ).all()
+        if any(kind.volume_method != seed.volume_method for kind in present):
+            problems[f"у статьи {seed.category_code} уже есть вид другого способа объёма"] = None
+            continue
+        if any(kind.title == seed.title for kind in present):
             skipped.append(seed.title)
+            continue
+        if seed.volume_method == "rows" and present:
+            problems[f"у статьи {seed.category_code} уже есть вид суммы строк"] = None
             continue
         links: list[tuple[int, str]] = []
         for role, wanted in (("check", seed.check), ("excluded", seed.excluded)):
@@ -269,15 +335,16 @@ def seed_section_kinds(db: Session) -> SeedReport:
     for sort_order, seed, links in missing:
         kind = SectionKind(
             work_category_id=categories[seed.category_code],
-            work_type_id=work_type_id,
+            work_type_id=work_types[seed.work_type],
             title=seed.title,
             unit_id=units[seed.unit_code],
             unit_label=seed.unit_label,
             description=seed.description,
             divisor=seed.divisor,
             check_mode=seed.check_mode,
-            min_objects=1,
+            min_objects=seed.min_objects,
             sort_order=sort_order,
+            volume_method=seed.volume_method,
         )
         db.add(kind)
         db.flush()
@@ -292,7 +359,7 @@ def seed_section_kinds(db: Session) -> SeedReport:
 
 
 def _resolve_family(
-    db: Session, title: str, unit_code: str, unit_id: int, problems: list[str]
+    db: Session, title: str, unit_code: str, unit_id: int, problems: dict[str, None]
 ) -> int | None:
     """Действующая семья по точному наименованию и единице. Черновик с тем же именем и
     единицей делает выбор неоднозначным; архивные не в счёт."""
@@ -304,9 +371,9 @@ def _resolve_family(
         )
     ).all()
     if len(found) > 1:
-        problems.append(f"семей «{title}» ({unit_code}) несколько: нужна одна")
+        problems[f"семей «{title}» ({unit_code}) несколько: нужна одна"] = None
     elif not found or found[0].status != FamilyStatus.active.value:
-        problems.append(f"действующая семья «{title}» ({unit_code}) не найдена")
+        problems[f"действующая семья «{title}» ({unit_code}) не найдена"] = None
     else:
         return found[0].id
     return None
@@ -391,7 +458,8 @@ def move_family(db: Session, *, source_family_id: int, target_family_id: int) ->
 
 
 def kinds_view(db: Session, kind_id: int | None = None) -> list[dict]:
-    """Виды с семьями в порядке показа; с `kind_id` — только он."""
+    """Виды с семьями в порядке показа; с `kind_id` — только он. `volume_method` есть
+    только у вида `rows`."""
     query = (
         sa.select(SectionKind, UnitOfMeasure.code, WorkCategory, WorkType.title)
         .join(UnitOfMeasure, UnitOfMeasure.id == SectionKind.unit_id)
@@ -439,6 +507,7 @@ def kinds_view(db: Session, kind_id: int | None = None) -> list[dict]:
             "version": kind.version,
             "check_families": families.get((kind.id, "check"), []),
             "excluded_families": families.get((kind.id, "excluded"), []),
+            **({"volume_method": "rows"} if kind.volume_method == "rows" else {}),
         }
         for kind, unit_code, category, work_type_title in rows
     ]
@@ -454,7 +523,7 @@ def _spec_of(db: Session, kind_id: int) -> KindSpec:
     ).scalar_one_or_none()
     if work_type_id is None:
         raise _not_found(f"вид раздела {kind_id}")
-    return next(kind for kind in load_kinds(db, work_type_id) if kind.id == kind_id)
+    return next(kind for kind in _all_kinds(db, work_type_id) if kind.id == kind_id)
 
 
 def _changed_spec(db: Session, spec: KindSpec, changes: KindChanges) -> KindSpec:
@@ -478,6 +547,14 @@ def _changed_spec(db: Session, spec: KindSpec, changes: KindChanges) -> KindSpec
             values[name] = frozenset(getattr(changes, name))
     new = replace(spec, **values)
 
+    if new.volume_method == "rows" and (
+        new.excluded_families
+        or (new.unit_code, new.unit_label) != (spec.unit_code, spec.unit_label)
+    ):
+        raise SectionKindError(
+            REFUSE_ROWS_KIND_FIELD,
+            "объём вида — сумма строк: вынесенных семей у него нет, единица и её подпись не меняются",
+        )
     if new.divisor == "thickness" and new.unit_code != "M2":
         raise SectionKindError(
             REFUSE_KIND_UNIT, "объём делится на толщину: единица вида — только м²"
@@ -523,6 +600,8 @@ def preview_kind(
     from services.section_volume_runner import missing_requests, request_reserve
 
     new = _changed_spec(db, _spec_of(db, kind_id), changes)
+    if new.volume_method == "rows":
+        return KindPreview(requests=0, reserve_usd=Decimal(0))
     missing = missing_requests(db, settings=settings, replaced=new)
     return KindPreview(
         requests=len(missing),
@@ -756,6 +835,8 @@ def confirm_price(
         raise SectionKindError(
             REFUSE_EXCLUDED_UNPRICED, "без цены вынесенная работа: она не внутри раздела"
         )
+    if detail.facts is not None and detail.facts.missing is None:
+        raise SectionKindError(REFUSE_VOLUME_FIRST, "сначала подтвердите объём раздела")
     _store(
         db, estimate_id, kind_id, "price",
         price_place=place, fingerprint=fingerprint,

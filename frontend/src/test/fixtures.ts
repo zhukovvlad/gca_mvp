@@ -3773,6 +3773,135 @@ export function ourPriceSectionOfferFixture(
   };
 }
 
+/* Разделы «сумма строк» (железобетон генподряда): данные вымышленные. */
+
+/** Итоги по строкам раздела: у тендера только с такими видами счётчиков разделов нет. */
+function rowsTotals(overrides: Partial<OurPriceTotals> = {}): OurPriceTotals {
+  const totals = sectionTotalsFixture(overrides);
+  delete totals.compared_sections;
+  delete totals.compared_section_lines;
+  return totals;
+}
+
+/** Раздел «сумма строк»: по умолчанию сравнён, объём — сумма объёмов строк. */
+export function rowsSectionFixture(overrides: Partial<SectionKindView> = {}): SectionKindView {
+  return sectionKindFixture({
+    key: "kind:7",
+    root_id: 4,
+    work_category_id: 41,
+    code: "4.1",
+    title: "Подземная часть",
+    net_total: pair("799280000.00", "959136000.00"),
+    lines_totals: rowsTotals({
+      over_lowest: pair("9800000.00", "11760000.00"),
+      comparable_lines: 1,
+      comparable_amount: pair("150000000.00", "180000000.00"),
+      below: pair("-4200000.00", "-5040000.00"),
+      below_lines: 1,
+      not_comparable: { total: pair("640100000.00", "768120000.00"), by_state: { no_history: { lines: 1, amount: pair("640100000.00", "768120000.00") } } },
+    }),
+    line_ids: [1, 2],
+    kind_id: 7,
+    unit_label: "м³ бетона",
+    volume: "19400",
+    volume_state: "confirmed",
+    volume_reasons: [],
+    model_volume: null,
+    check_volume: "19400",
+    basis: [],
+    unit_price: pair("41200", "49440"),
+    history: sectionHistoryFixture(
+      { min: pair("36900", "44280"), max: pair("44100", "52920"), median: pair("39800", "47760"), objects: 3 },
+      3
+    ),
+    median_pct: "3.5",
+    over_lowest: null,
+    over_freshest: null,
+    below: null,
+    peers_median_volume: "19400",
+    parts: null,
+    volume_method: "rows",
+    volume_source: null,
+    missing_volume: "0",
+    volume_facts: { lump_share: "0.0", no_volume_share: "0.0", other_volume: "0" },
+    rows_count: 2,
+    ...overrides,
+  });
+}
+
+/**
+ * Разбор генподряда: статья 4 → подземная часть (строки 1, 2), надземная (строка 3) и «Остальное
+ * статьи» (строка 4); статья 5 без разделов (строка 5). Ключей разделов `model` в ответе нет.
+ */
+export function ourPriceRowsOfferFixture(
+  rows: SectionRowView[] = [
+    rowsSectionFixture(),
+    rowsSectionFixture({
+      key: "kind:8",
+      kind_id: 8,
+      work_category_id: 42,
+      code: "4.2",
+      title: "Надземная часть",
+      line_ids: [3],
+      unit_price: pair("57800", "69360"),
+    }),
+    sectionRestFixture({
+      key: "rest:4",
+      root_id: 4,
+      work_category_id: 4,
+      code: "4",
+      line_ids: [4],
+      lines_totals: rowsTotals({ over_lowest: pair("2300000.00", "2760000.00"), comparable_lines: 1 }),
+    }),
+  ]
+): OurPriceOffer {
+  const base = ourPriceOfferFixture();
+  const participant = base.participants[0];
+  const cell = ourPriceCell(participant.per_sqm);
+  const line = (id: number, category: number, article: number, title: string) =>
+    ourPriceLineFixture({ position_item_id: id, title, category_id: category, article_id: article });
+  const totals = (count: number) => nodeTotalsFixture(count, 0);
+  const article = (work_category_id: number, code: string, title: string) => ({
+    work_category_id,
+    code,
+    title,
+    sort_order: work_category_id,
+    ...cell,
+    ours_class_median: pair("18600", "22320"),
+    ours_class_contracts: 3,
+    ours_class_median_pct: "6.5",
+    lines_totals: rowsTotals({ over_lowest: pair("2300000.00", "2760000.00") }),
+  });
+  return {
+    ...base,
+    articles: [article(4, "4", "Конструктивные решения"), article(5, "5", "Отделка")],
+    categories: [
+      { id: 4, parent_id: null, code: "4", title: "Конструктивные решения", sort_order: 4 },
+      { id: 5, parent_id: null, code: "5", title: "Отделка", sort_order: 5 },
+      { id: 41, parent_id: 4, code: "4.1", title: "Подземная часть", sort_order: 1 },
+      { id: 42, parent_id: 4, code: "4.2", title: "Надземная часть", sort_order: 2 },
+      { id: 43, parent_id: 4, code: "4.3", title: "Металлоконструкции", sort_order: 3 },
+    ],
+    node_totals: {
+      categories: { "4": totals(4), "5": totals(1), "41": totals(2), "42": totals(1), "43": totals(1) },
+      chapters: {
+        "41": { "6000": totals(2) },
+        "42": { "6000": totals(1) },
+        "43": { "6000": totals(1) },
+        "5": { "6000": totals(1) },
+      },
+    },
+    lines: [
+      line(1, 41, 4, "Фундаментная плита"),
+      line(2, 41, 4, "Стены подземные"),
+      line(3, 42, 4, "Перекрытия надземные"),
+      line(4, 43, 4, "Косоуры лестниц"),
+      line(5, 5, 5, "Штукатурка стен"),
+    ],
+    section_rows: rows,
+  };
+}
+
 /** Панель строки: договоры выбранной ступени (без `rung` — автоматической). */
 export function ourPriceLineViewFixture(
   opts: {

@@ -68,6 +68,13 @@ SEED_TABLE = (
      ("Вывоз и утилизация грунта", "M3"), ()),
 )
 
+#: Начальные виды генподряда и их общая семья.
+ROWS_TITLES = (
+    "Подземная часть. Конструктивные решения",
+    "Надземная часть. Конструктивные решения",
+)
+RC_FAMILY = "Устройство жб конструкций"
+
 #: Описания дословно из замера.
 DESCRIPTIONS = {
     "Распорная система": (
@@ -139,9 +146,12 @@ def _seed_family(db, title: str, unit_code: str, *, status="active") -> WorkFami
 
 
 def _seed_world(db, *, skip: str | None = None) -> dict[str, WorkFamily]:
-    """Вид работ «Нулевой цикл» и все семьи таблицы спеки (кроме `skip`)."""
+    """Виды работ начальных видов и все их семьи (кроме `skip`)."""
     _work_type_id(db, "Нулевой цикл")
+    _work_type_id(db, "Генеральный подряд")
     families = {}
+    if skip != RC_FAMILY:
+        families[RC_FAMILY] = _seed_family(db, RC_FAMILY, "M3")
     for *_, check, excluded in SEED_TABLE:
         for title, unit_code in (check, *excluded):
             if title != skip:
@@ -280,7 +290,8 @@ def test_populated_database_goes_up_down_up_and_matches_the_models():
                 estimate_id = f.EstimateFactory.create().id
                 _seed_world(db)
                 db.commit()
-                command.upgrade(cfg, "0041")
+                # команда заведения пишет все столбцы модели: ей нужна голова схемы
+                command.upgrade(cfg, "head")
 
                 seed_section_kinds(db)
                 request = _request(db)
@@ -290,6 +301,8 @@ def test_populated_database_goes_up_down_up_and_matches_the_models():
                 db.commit()
 
                 families_before = db.execute(sa.select(sa.func.count(WorkFamily.id))).scalar_one()
+                # вид `rows` не даёт откатить столбец способа
+                db.execute(sa.text("DELETE FROM section_kinds WHERE volume_method = 'rows'"))
                 db.commit()
                 command.downgrade(cfg, "0040")
                 assert _revision(engine) == "0040"
@@ -461,12 +474,12 @@ def test_deleting_the_estimate_deletes_its_confirmations(db_session, factories):
 # ---------------------------------------------------------------------------
 
 
-def test_seed_creates_the_six_kinds_of_the_spec(db_session):
+def test_seed_creates_the_initial_kinds_of_the_spec(db_session):
     families = _seed_world(db_session)
     report = seed_section_kinds(db_session)
 
     titles = tuple(row[1] for row in SEED_TABLE)
-    assert report.created == titles
+    assert report.created == titles + ROWS_TITLES
     assert report.skipped_existing == ()
     type_id = _work_type(db_session, "Нулевой цикл").id
     kinds = load_kinds(db_session, type_id)
@@ -496,8 +509,8 @@ def test_second_seed_run_changes_nothing(db_session):
     report = seed_section_kinds(db_session)
 
     assert report.created == ()
-    assert len(report.skipped_existing) == 6
-    assert _kind_count(db_session) == 6
+    assert len(report.skipped_existing) == 8
+    assert _kind_count(db_session) == 8
     assert db_session.execute(
         sa.select(SectionKind.description).where(SectionKind.title == "Форшахта")
     ).scalar_one() == "Правка человека"
@@ -509,7 +522,7 @@ def test_second_seed_run_does_not_need_the_families_of_existing_kinds(db_session
     families["Устройство форшахты"].title = "Переименованная семья"
     db_session.flush()
 
-    assert len(seed_section_kinds(db_session).skipped_existing) == 6
+    assert len(seed_section_kinds(db_session).skipped_existing) == 8
 
 
 @pytest.mark.parametrize("case", ["absent", "other_unit", "archived", "draft", "two"])
@@ -568,10 +581,10 @@ def test_command_persists_the_kinds(committing_session_factory, monkeypatch):
     second = CliRunner().invoke(cli.cli, ["seed-section-kinds"])
 
     assert first.exit_code == 0, f"{first.output}\n{first.exception!r}"
-    assert "создано=6" in first.output and "пропущено (уже существуют)=0" in first.output
-    assert "создано=0" in second.output and "пропущено (уже существуют)=6" in second.output
+    assert "создано=8" in first.output and "пропущено (уже существуют)=0" in first.output
+    assert "создано=0" in second.output and "пропущено (уже существуют)=8" in second.output
     with committing_session_factory() as db:
-        assert _kind_count(db) == 6
+        assert _kind_count(db) == 8
 
 
 def test_command_names_the_missing_family_and_fails(committing_session_factory, monkeypatch):

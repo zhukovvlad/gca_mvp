@@ -1,8 +1,8 @@
 """Разделы участников этапа и договоров истории для экранов «КП против нашей цены».
 
 Только чтение. Связи «смета → ответ модели» в базе нет: отпечаток запроса считается по
-нынешним строкам сметы, ответ ищется по нему. Число запросов к базе не зависит от числа
-смет.
+нынешним строкам сметы, ответ ищется по нему. Разделы видов `rows` складываются из своих
+строк, и модели о них не спрашивают. Число запросов к базе не зависит от числа смет.
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, localcontext
 from functools import cached_property
+from itertools import groupby
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -48,6 +49,7 @@ from services.section_compare import (
 )
 from services.section_kinds import KindSpec, kinds_view, load_kinds
 from services.section_rows import SectionRow, row_volume, same_customer_row
+from services.section_rows_volume import RowsFacts, rows_section
 from services.section_volume import (
     Confirmation,
     Ownership,
@@ -86,6 +88,8 @@ class SectionDetail:
     marks: Mapping[str, tuple[str, dict]]
     #: Строки объёма сверки в той же форме; толщина — из параметров строки, без источника.
     check_basis: tuple[tuple[SectionRow, int | Decimal | None, str | None], ...] = ()
+    #: Расчёт суммы строк; `None` — вид `model`.
+    facts: RowsFacts | None = None
 
 
 @dataclass(frozen=True)
@@ -107,10 +111,12 @@ class EstimateSections:
 
     @cached_property
     def line_sections(self) -> dict[int, dict]:
-        """Строка -> `{kind_id, compared}` раздела, в котором она лежит."""
+        """Строка -> `{kind_id, compared}` раздела, заменяющего строки; строки разделов
+        `rows` не помечаются."""
         return {
             line_id: {"kind_id": result.figures.kind_id, "compared": result.compared}
             for result in self.results
+            if result.replaces_lines
             for line_id in result.figures.line_ids
         }
 
@@ -183,6 +189,7 @@ def build_section_scene(
     for estimate_id, contract_id in contract_of.items():
         factor = None if factors is None else factors[estimate_id]
         details = _details(articles[estimate_id], estimate_id, stored, {}, factor)
+        details |= _rows_details(kinds, estimate_id, rows_of[estimate_id], (), stored, factor)
         for kind_id, detail in details.items():
             contracts[kind_id][contract_id] = detail.figures
         past[contract_id] = _estimate_sections(articles[estimate_id], details, ())
@@ -198,6 +205,11 @@ def build_section_scene(
     for estimate_id in round_estimates:
         details = _details(
             articles[estimate_id], estimate_id, stored, peers.get(estimate_id, {}), None
+        )
+        details |= _rows_details(
+            kinds, estimate_id, rows_of[estimate_id],
+            [rows_of[other] for other in round_estimates if other != estimate_id],
+            stored, None,
         )
         results = tuple(
             compare_section(kind, details[kind.id].figures, histories[kind.id])
@@ -232,8 +244,8 @@ def _estimate_sections(
 
 
 def section_detail(db: Session, *, kind_id: int, estimate_id: int) -> SectionDetail | None:
-    """Раздел вида в одной смете тем же путём, что в сцене; `None` — ответа нет или строк
-    вида в смете нет.
+    """Раздел вида в одной смете тем же путём, что в сцене; `None` — строк вида в смете нет
+    или у вида `model` нет ответа.
 
     Raises:
         DomainError 404: сметы нет или она не КП и не договор вида работ этого вида.
@@ -270,35 +282,49 @@ def section_detail(db: Session, *, kind_id: int, estimate_id: int) -> SectionDet
     peers = _peers(rows_of) if owner.round_id is not None else {}
     stored = _confirmations(db, [estimate_id], kinds)
     details = _details(articles, estimate_id, stored, peers.get(estimate_id, {}), None)
+    details |= _rows_details(
+        kinds, estimate_id, rows_of[estimate_id],
+        [rows for other, rows in rows_of.items() if other != estimate_id],
+        stored, None,
+    )
     return details.get(kind_id)
 
 
 def _articles(
     db: Session, rows_of: Mapping[int, Sequence[SectionRow]], kinds: Sequence[KindSpec]
 ) -> dict[int, list[_Article]]:
-    """Смета -> её статьи видов. Запрос собирается так же, как при постановке в очередь,
-    иначе ответ по отпечатку не найдётся."""
+    """Смета -> её статьи видов `model`. Запрос собирается так же, как при постановке в
+    очередь, иначе ответ по отпечатку не найдётся."""
+    model_kinds = [k for k in kinds if k.volume_method == "model"]
     built: list[tuple[int, int, tuple[SectionRow, ...], tuple[KindSpec, ...], SectionRequest]] = []
     for estimate_id, rows in rows_of.items():
         by_category: dict[int, list[SectionRow]] = {}
         for row in rows:
             by_category.setdefault(row.work_category_id, []).append(row)
         for category_id, category_rows in by_category.items():
-            category_kinds = tuple(k for k in kinds if k.work_category_id == category_id)
+            category_kinds = tuple(k for k in model_kinds if k.work_category_id == category_id)
+            if not category_kinds:
+                continue
             request = build_request(category_rows, category_kinds, settings=settings)
             built.append((estimate_id, category_id, tuple(category_rows), category_kinds, request))
 
-    stored = {
-        row.request_hash: row
-        for row in db.execute(
-            sa.select(
-                SectionVolumeRequest.request_hash,
-                SectionVolumeRequest.id,
-                SectionVolumeRequest.status,
-                SectionVolumeRequest.answer,
-            ).where(SectionVolumeRequest.request_hash.in_([item[4].request_hash for item in built]))
-        )
-    }
+    stored = {}
+    if model_kinds:
+        stored = {
+            row.request_hash: row
+            for row in db.execute(
+                sa.select(
+                    SectionVolumeRequest.request_hash,
+                    SectionVolumeRequest.id,
+                    SectionVolumeRequest.status,
+                    SectionVolumeRequest.answer,
+                ).where(
+                    SectionVolumeRequest.request_hash.in_(
+                        [item[4].request_hash for item in built]
+                    )
+                )
+            )
+        }
     result: dict[int, list[_Article]] = {estimate_id: [] for estimate_id in rows_of}
     for estimate_id, category_id, rows, category_kinds, request in built:
         found = stored.get(request.request_hash)
@@ -479,6 +505,59 @@ def _details(
     return found
 
 
+def _rows_details(
+    kinds: Sequence[KindSpec],
+    estimate_id: int,
+    rows: Sequence[SectionRow],
+    others: Sequence[Sequence[SectionRow]],
+    stored: Mapping[tuple[int, int, str], StoredConfirmation],
+    factor: Decimal | None,
+) -> dict[int, SectionDetail]:
+    """Разделы видов `rows` одной сметы. `rows` — все строки видов сметы, `others` — то же у
+    других участников этапа; у договора пусто."""
+    found: dict[int, SectionDetail] = {}
+    for kind in kinds:
+        if kind.volume_method != "rows":
+            continue
+        own = tuple(r for r in rows if r.work_category_id == kind.work_category_id)
+        if not own:
+            continue
+        volume = stored.get((estimate_id, kind.id, "volume"))
+        price = stored.get((estimate_id, kind.id, "price"))
+        computed = rows_section(
+            kind,
+            own,
+            [[r for r in o if r.work_category_id == kind.work_category_id] for o in others],
+            volume_confirmation=None if volume is None else volume.confirmation,
+            volume_source=None if volume is None else volume.volume_source,
+            price_confirmation=None if price is None else price.confirmation,
+        )
+        net = _net_total(own, factor)
+        unit_price = None
+        if net is not None and is_price(computed.facts.divisor):
+            with localcontext(_CONTEXT):
+                unit_price = net / computed.facts.divisor
+        found[kind.id] = SectionDetail(
+            kind_id=kind.id,
+            rows=own,
+            excluded=(),
+            factor=factor,
+            figures=SectionFigures(
+                kind_id=kind.id,
+                line_ids=tuple(r.position_item_id for r in own),
+                excluded_ids=(),
+                net_total=net,
+                unit_price=unit_price,
+                volume=computed.volume,
+                price=computed.price,
+            ),
+            basis=(),
+            marks=computed.marks,
+            facts=computed.facts,
+        )
+    return found
+
+
 def _basis_row(row: SectionRow, group: AnswerGroup) -> tuple[SectionRow, int | None, str | None]:
     found = None if group.thickness_mm is None else thickness_source(group.thickness_from)
     return row, group.thickness_mm, None if found is None else found[0]
@@ -614,9 +693,33 @@ def _unpriced_view(detail: SectionDetail) -> list[dict]:
             "reason": u.reason,
             "excluded": u.excluded,
             "comment": u.comment,
+            **(
+                {}
+                if detail.facts is None
+                else {"missing_volume": detail.facts.missing_by_row.get(u.position_item_id)}
+            ),
         }
         for u in detail.figures.price.unpriced
     ]
+
+
+def _rows_fields(detail: SectionDetail | None) -> dict:
+    """Поля, которые есть только у раздела «сумма строк»; `None` — строк раздела в смете нет."""
+    facts = None if detail is None else detail.facts
+    return {
+        "volume_method": "rows",
+        "volume_source": None if facts is None else facts.volume_source,
+        "missing_volume": None if facts is None else facts.missing,
+        "peers_median_volume": None if facts is None else facts.peers_median,
+        "volume_facts": None
+        if facts is None
+        else {
+            "lump_share": _share(facts.lump_share),
+            "no_volume_share": _share(facts.no_volume_share),
+            "other_volume": facts.other_volume,
+        },
+        "rows_count": 0 if facts is None else facts.rows_count,
+    }
 
 
 def _history_view(
@@ -734,6 +837,8 @@ def _kind_fields(
         "with_excluded_unit_price": money_pair(with_excluded, rate, unit=True),
         "excluded": _excluded_view(detail, rate),
         "parts": None if parts is None else [_part_view(part, rate) for part in parts],
+        # у суммы строк медиана участников своя: только тех, кто ограничивает недостачу
+        **({} if detail.facts is None else _rows_fields(detail)),
     }
 
 
@@ -750,7 +855,8 @@ def section_rows_view(
     volume_of: Callable[[Sequence[int]], dict | None] | None = None,
 ) -> list[dict]:
     """Строки второго уровня под корнями, где есть статьи видов: разделы видов, остальное
-    статьи и прочие статьи. Каждая строка КП такого корня — ровно в одной из них.
+    статьи и прочие статьи. Каждая строка КП такого корня — ровно в одной из них. У корня,
+    где все виды `rows`, всё вне разделов — одна запись «Остальное статьи» после них.
 
     `base` — база НДС КП, `rate` — ставка показа, `rows` — все строки КП, `lines_totals` —
     итоги по подмножеству строк (`None` — участник не считается), `volume_of` — вывод по объёмам по
@@ -805,46 +911,68 @@ def section_rows_view(
         }
 
     rows_root = {category_id: found[0].article_root_id for category_id, found in groups.items()}
+    rows_root |= {root: root for root in rows_root.values()}
+    methods: dict[int, set[str]] = {}
+    for kind in scene.kinds:
+        root = order(kind.work_category_id)[0][1]
+        methods.setdefault(root, set()).add(kind.volume_method)
+
+    def net_of(remaining: Sequence[KpLineRow]) -> Decimal | None:
+        return None if base is None else _net_sum((r.line.total for r in remaining), base, None)
+
     result_views: list[dict] = []
-    for category_id in sorted(groups, key=order):
-        remaining = groups[category_id]
-        for result in sections.results:
-            kind = next(k for k in scene.kinds if k.id == result.figures.kind_id)
-            if kind.work_category_id != category_id:
+    for root, categories in groupby(sorted(groups, key=order), key=rows_root.__getitem__):
+        rows_only = methods.get(root) == {"rows"}
+        outside: list[KpLineRow] = []
+        for category_id in categories:
+            remaining = groups[category_id]
+            for result in sections.results:
+                kind = next(k for k in scene.kinds if k.id == result.figures.kind_id)
+                if kind.work_category_id != category_id:
+                    continue
+                taken = set(result.figures.line_ids)
+                remaining = [r for r in remaining if r.line.position_item_id not in taken]
+                result_views.append(
+                    {
+                        **view(
+                            "kind", f"kind:{kind.id}", category_id, kind.title,
+                            result.figures.line_ids, result.figures.net_total,
+                        ),
+                        "unit_label": kind.unit_label,
+                        **_kind_fields(scene, estimate_id, result, contracts, rate),
+                    }
+                )
+            if rows_only:
+                outside.extend(remaining)
                 continue
-            taken = set(result.figures.line_ids)
-            remaining = [r for r in remaining if r.line.position_item_id not in taken]
+            if not remaining:
+                continue
+            line_ids = [r.line.position_item_id for r in remaining]
+            net = net_of(remaining)
+            status, request_id = sections.requests.get(category_id, (None, None))
+            if category_id in sections.owned:
+                result_views.append(
+                    view("rest", f"rest:{category_id}", category_id, "Остальное статьи", line_ids, net)
+                )
+            else:
+                result_views.append(
+                    {
+                        **view(
+                            "article", f"article:{category_id}", category_id,
+                            tree[category_id].title, line_ids, net,
+                        ),
+                        "request_status": (
+                            _shown_status(status) if category_id in sections.requests else None
+                        ),
+                        "request_id": request_id,
+                    }
+                )
+        if outside:
             result_views.append(
-                {
-                    **view(
-                        "kind", f"kind:{kind.id}", category_id, kind.title,
-                        result.figures.line_ids, result.figures.net_total,
-                    ),
-                    "unit_label": kind.unit_label,
-                    **_kind_fields(scene, estimate_id, result, contracts, rate),
-                }
-            )
-        if not remaining:
-            continue
-        line_ids = [r.line.position_item_id for r in remaining]
-        net = None if base is None else _net_sum((r.line.total for r in remaining), base, None)
-        status, request_id = sections.requests.get(category_id, (None, None))
-        if category_id in sections.owned:
-            result_views.append(
-                view("rest", f"rest:{category_id}", category_id, "Остальное статьи", line_ids, net)
-            )
-        else:
-            result_views.append(
-                {
-                    **view(
-                        "article", f"article:{category_id}", category_id,
-                        tree[category_id].title, line_ids, net,
-                    ),
-                    "request_status": (
-                        _shown_status(status) if category_id in sections.requests else None
-                    ),
-                    "request_id": request_id,
-                }
+                view(
+                    "rest", f"rest:{root}", root, "Остальное статьи",
+                    [r.line.position_item_id for r in outside], net_of(outside),
+                )
             )
     return result_views
 
@@ -885,7 +1013,13 @@ def kind_estimates_view(
     ]
     for contract in scene.contracts:
         past = sections.history[contract.contract_id]
-        if kind.work_category_id not in past.requests:
+        # о статье вида `model` говорит запрос, у суммы строк запросов нет
+        listed = (
+            kind.id in past.details
+            if kind.volume_method == "rows"
+            else kind.work_category_id in past.requests
+        )
+        if not listed:
             continue
         estimates.append(
             {
@@ -941,9 +1075,10 @@ def _estimate_view(
     single_rate: Decimal | None,
 ) -> dict:
     category_id = kind.work_category_id
-    has_rows = category_id in sections.requests
-    status, request_id = sections.requests.get(category_id, (None, None))
     detail = sections.details.get(kind.id)
+    by_rows = kind.volume_method == "rows"
+    has_rows = detail is not None if by_rows else category_id in sections.requests
+    status, request_id = sections.requests.get(category_id, (None, None))
     volume = None if detail is None else detail.figures.volume
     state, reasons = (None, []) if volume is None else (volume.state, list(volume.reasons))
     if detail is None and has_rows and status != "done":
@@ -963,6 +1098,8 @@ def _estimate_view(
                 changed = sorted(
                     key for key in {*before, *after} if before.get(key) != after.get(key)
                 )
+            elif by_rows:
+                changed = ["rows"]
             elif record.coverage.get("request_hash") != sections.hashes.get(category_id):
                 changed = ["request_hash"]
             else:
@@ -982,7 +1119,7 @@ def _estimate_view(
     return {
         "estimate_id": estimate_id,
         "has_rows": has_rows,
-        "request_status": _shown_status(status) if has_rows else None,
+        "request_status": _shown_status(status) if has_rows and not by_rows else None,
         "request_id": request_id,
         "volume": None if volume is None else volume.volume,
         "volume_state": state,
@@ -998,4 +1135,5 @@ def _estimate_view(
             else {subject: mark for subject, (mark, _) in detail.marks.items()}
         ),
         "confirmations": confirmations,
+        **(_rows_fields(detail) if by_rows else {}),
     }

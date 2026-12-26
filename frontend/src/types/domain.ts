@@ -3756,6 +3756,8 @@ export interface OurPriceTotals {
   /** Разделов, сравнённых целиком, и строк в них; ключей нет без действующих видов разделов. */
   compared_sections?: number;
   compared_section_lines?: number;
+  /** Строки и деньги из «не с чем», лежащие в сравнённых разделах «сумма строк»; только в разборе. */
+  covered_by_sections?: { lines: number; amount: MoneyPair | null };
 }
 
 export interface OurPriceParticipant {
@@ -3818,7 +3820,7 @@ export interface OurPriceOfferArticle extends OurPriceArticleHead, OurPriceCell 
 
 /** Состояние главного объёма раздела. */
 export type SectionVolumeState = "confirmed_by_admin" | "pending" | "none" | "confirmed" | "check";
-export type SectionVolumeReason = "mismatch" | "no_check" | "not_assembled" | "unclear_section" | "no_volume" | "model_failed";
+export type SectionVolumeReason = "mismatch" | "no_check" | "not_assembled" | "unclear_section" | "no_volume" | "model_failed" | "lump" | "empty" | "other_rows";
 export type SectionPriceState = "none" | "check" | "ok" | "inside";
 /** Первая причина, по которой раздел не сравнён целиком. */
 export type SectionReason =
@@ -3837,6 +3839,20 @@ export interface SectionUnpriced {
   reason: "no_total" | "no_rate";
   excluded: boolean;
   comment: string | null;
+  /** Недостающие кубы строки; только у раздела «сумма строк», у потерянной суммы — `null`. */
+  missing_volume?: Decimal | null;
+}
+
+/** Поля, которые есть только у раздела «сумма строк». */
+export interface RowsVolumeFields {
+  volume_method?: "rows";
+  /** Что подтвердил администратор: сумму строк или своё число. */
+  volume_source?: "check" | "manual" | null;
+  missing_volume?: Decimal | null;
+  peers_median_volume?: Decimal | null;
+  /** Доли — проценты строкой; `null` — строк раздела в смете нет. */
+  volume_facts?: { lump_share: string; no_volume_share: string; other_volume: Decimal } | null;
+  rows_count?: number;
 }
 
 export interface SectionBasisRow {
@@ -3908,7 +3924,7 @@ export interface SectionRowBase {
   volume_verdict?: VolumeVerdict | null;
 }
 
-export interface SectionKindView extends SectionRowBase {
+export interface SectionKindView extends SectionRowBase, RowsVolumeFields {
   type: "kind";
   kind_id: number;
   unit_label: string;
@@ -5752,6 +5768,8 @@ export interface SectionKindDef {
   unit_label: string;
   description: string;
   divisor: "none" | "thickness";
+  /** Только у вида, объём которого складывается из строк. */
+  volume_method?: "rows";
   check_mode: "sum" | "max";
   min_objects: number;
   sort_order: number;
@@ -5789,7 +5807,7 @@ export interface SectionConfirmationView {
 }
 
 /** Смета в окне вида: участник этапа или договор истории. */
-export interface SectionEstimateView {
+export interface SectionEstimateView extends RowsVolumeFields {
   estimate_id: number;
   offer_id: number | null;
   contract_id: number | null;

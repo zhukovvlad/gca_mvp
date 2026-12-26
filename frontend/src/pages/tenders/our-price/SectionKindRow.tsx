@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { compareDecimalStrings } from "@/lib/decimal";
+import { roundDecimal } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type {
   Decimal,
@@ -17,6 +18,16 @@ import type {
 
 import { absDecimal, formatBelow, formatMoney, formatQuantity, formatSigned, pick, type VatView } from "./money";
 import {
+  ROWS_CONFIRMED_SUFFIX,
+  ROWS_NEED_HISTORY,
+  ROWS_NOT_COMPARED,
+  ROWS_OWN_NUMBER,
+  ROWS_SUM_BASIS,
+  rowsContractsCaption,
+  rowsParts,
+  rowsPeersVolume,
+  rowsPriceWarning,
+  rowsVolumeWarning,
   SECTION_ADMIN_CONFIRMS,
   SECTION_BY_LINES,
   SECTION_CHANGE,
@@ -32,6 +43,7 @@ import {
   SECTION_OTHER_CLASS,
   SECTION_PRICE_ELSEWHERE,
   SECTION_PRICE_INSIDE,
+  SECTION_REASON_LABEL,
   SECTION_REQUEST_BUTTON,
   SECTION_TOOLTIP_TITLE,
   SECTION_VOLUME_STATE_NOTE,
@@ -50,7 +62,7 @@ import {
   VOLUME_SAME_VOLUMES,
   volumeInKp,
 } from "./ourPriceCopy";
-import { formatShortSum, sectionPrice } from "./sectionModel";
+import { formatShortSum, isRowsSection, sectionPrice } from "./sectionModel";
 import { formatCompact, pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
 import { volumeDeviation } from "./volumeVerdictModel";
 
@@ -230,6 +242,61 @@ function volumeCaption(row: SectionKindView): string | null {
   return note === null ? volume : `${volume} — ${note}`;
 }
 
+/** Объём суммы строк под названием: из чего сложен делитель и кто его подтвердил. */
+function rowsVolumeCaption(row: SectionKindView, quantity: (value: Decimal) => string): string | null {
+  if (row.volume === null) return null;
+  const confirmed = row.volume_state === "confirmed_by_admin";
+  const missing = row.missing_volume ?? null;
+  const added =
+    row.price_state === "inside" &&
+    row.volume_source !== "manual" &&
+    row.check_volume !== null &&
+    missing !== null &&
+    compareDecimalStrings(missing, "0") === 1;
+  const source =
+    row.volume_source === "manual"
+      ? ROWS_OWN_NUMBER
+      : added
+        ? rowsParts(quantity(row.check_volume!), quantity(missing))
+        : ROWS_SUM_BASIS;
+  return `${formatQuantity(row.volume)} ${row.unit_label} — ${source}${confirmed ? ROWS_CONFIRMED_SUFFIX : ""}`;
+}
+
+/** «Проверьте объём» и «проверьте состав цены» раздела суммы строк — числами из ответа. */
+function rowsWarnings(row: SectionKindView, quantity: (value: Decimal) => string) {
+  const facts = row.volume_facts ?? null;
+  const percent = (share: string) => `${roundDecimal(share, 0)} %`;
+  const missing = row.missing_volume ?? null;
+  const short = missing !== null && compareDecimalStrings(missing, "0") === 1 ? quantity(missing) : null;
+  const peers = row.peers_median_volume === null ? null : quantity(row.peers_median_volume);
+  return {
+    volume: rowsVolumeWarning(
+      row.volume_reasons,
+      facts === null
+        ? null
+        : {
+            lumpShare: percent(facts.lump_share),
+            noVolumeShare: percent(facts.no_volume_share),
+            otherVolume: quantity(facts.other_volume),
+          }
+    ),
+    price: rowsPriceWarning(row.unpriced, short, peers),
+    peers,
+  };
+}
+
+/** Почему раздел не сравнён. У суммы строк причину называют предупреждения и колонка договоров рядом. */
+function notComparedCaption(row: SectionKindView, reason: NonNullable<SectionKindView["reason"]>): string {
+  if (isRowsSection(row)) {
+    return reason === "unknown_vat_base" || reason === "price_none"
+      ? `${SECTION_REASON_LABEL[reason]}, ${ROWS_NOT_COMPARED}`
+      : ROWS_NOT_COMPARED;
+  }
+  return reason === "no_history" && row.volume_state === "confirmed_by_admin"
+    ? `${SECTION_CONFIRMED_NO_HISTORY}, ${SECTION_IN_TOTALS_LINES}`
+    : sectionNotComparedCaption(reason);
+}
+
 /** Кнопка под предупреждением; не администратору на её месте — кто подтверждает. */
 function CheckAction({ label, onClick }: { label: string; onClick?: () => void }) {
   return (
@@ -265,7 +332,9 @@ function ChangeAction({ label, onClick }: { label: string; onClick: () => void }
 function KindNotes({ row, onConfirm }: { row: SectionKindView; onConfirm?: (subject: SectionConfirmSubject) => void }) {
   const unit = sectionVolumeUnit(row.unit_label);
   const quantity = (value: Decimal | null) => (value === null ? null : `${formatQuantity(value)} ${unit}`);
-  const caption = volumeCaption(row);
+  const amount = (value: Decimal) => `${formatQuantity(value)} ${unit}`;
+  const rows = isRowsSection(row) ? rowsWarnings(row, amount) : null;
+  const caption = rows === null ? volumeCaption(row) : rowsVolumeCaption(row, amount);
   if (isNotFilled(row)) return <span className={cn(SUB_TEXT, "text-fg-tertiary")}>{SECTION_NOT_FILLED}</span>;
   // Подтверждать можно, пока есть ответ модели и раздел участником оценён.
   const askVolume =
@@ -285,7 +354,8 @@ function KindNotes({ row, onConfirm }: { row: SectionKindView; onConfirm?: (subj
       )}
       {row.volume_state === "check" && (
         <span className={cn(SUB_TEXT, "text-warning-text dark:text-warning")}>
-          {sectionVolumeWarning(quantity(row.model_volume), quantity(row.check_volume), row.volume_reasons)}
+          {rows?.volume ??
+            sectionVolumeWarning(quantity(row.model_volume), quantity(row.check_volume), row.volume_reasons)}
         </span>
       )}
       {askVolume && (
@@ -294,9 +364,14 @@ function KindNotes({ row, onConfirm }: { row: SectionKindView; onConfirm?: (subj
           onClick={onConfirm === undefined ? undefined : () => onConfirm("volume")}
         />
       )}
+      {row.volume_state === "check" && rows !== null && rows.peers !== null && (
+        <span className={cn(SUB_TEXT, "text-fg-tertiary")}>{rowsPeersVolume(rows.peers)}</span>
+      )}
       {row.price_state === "check" && (
         <span className={cn(SUB_TEXT, "text-warning-text dark:text-warning")}>
-          {row.price_place === "elsewhere" ? SECTION_PRICE_ELSEWHERE : sectionPriceWarning(row.unpriced)}
+          {row.price_place === "elsewhere"
+            ? SECTION_PRICE_ELSEWHERE
+            : (rows?.price ?? sectionPriceWarning(row.unpriced))}
           {changePrice && <ChangeAction label={SECTION_CHANGE_PRICE_LABEL} onClick={price!} />}
         </span>
       )}
@@ -309,9 +384,7 @@ function KindNotes({ row, onConfirm }: { row: SectionKindView; onConfirm?: (subj
       )}
       {!row.compared && row.reason !== null && (
         <span className={cn(SUB_TEXT, "text-fg-tertiary")}>
-          {row.reason === "no_history" && row.volume_state === "confirmed_by_admin"
-            ? `${SECTION_CONFIRMED_NO_HISTORY}, ${SECTION_IN_TOTALS_LINES}`
-            : sectionNotComparedCaption(row.reason)}
+          {notComparedCaption(row, row.reason)}
         </span>
       )}
     </>
@@ -324,7 +397,17 @@ function HistoryCell({ row, vat }: { row: SectionKindView; vat: VatView }) {
   const median = history === null ? null : pick(history.median, vat);
   const min = history === null ? null : pick(history.min, vat);
   const max = history === null ? null : pick(history.max, vat);
-  if (history === null || median === null || min === null || max === null) return DASH;
+  const rows = isRowsSection(row);
+  if (history === null || median === null || min === null || max === null) {
+    return rows && history === null ? (
+      <>
+        {DASH}
+        <span className={SECTION_UNIT}>{ROWS_NEED_HISTORY}</span>
+      </>
+    ) : (
+      DASH
+    );
+  }
   const one = history.contracts.length === 1;
   return (
     <Tooltip>
@@ -334,8 +417,15 @@ function HistoryCell({ row, vat }: { row: SectionKindView; vat: VatView }) {
       >
         {one ? sectionPrice(median) : `${sectionPrice(min)} – ${sectionPrice(max)}`}
         {!one && <span className={SECTION_UNIT}>{sectionMedianCaption(sectionPrice(median))}</span>}
-        <span className={SECTION_UNIT}>{sectionContractsCaption(history.contracts.length)}</span>
-        {history.scope === "other_class" && <span className={SECTION_UNIT}>{SECTION_OTHER_CLASS}</span>}
+        <span className={SECTION_UNIT}>
+          {rows
+            ? rowsContractsCaption(
+                history.contracts.length,
+                history.scope === "class" ? history.contracts[0].rate_class.title : null
+              )
+            : sectionContractsCaption(history.contracts.length)}
+        </span>
+        {!rows && history.scope === "other_class" && <span className={SECTION_UNIT}>{SECTION_OTHER_CLASS}</span>}
       </TooltipTrigger>
       <TooltipContent className="flex-col items-start gap-0.5">
         <b className="font-semibold">{SECTION_TOOLTIP_TITLE}</b>
@@ -407,7 +497,8 @@ function PriceCells({ row, vat, byVolume }: { row: SectionRowView; vat: VatView;
     <>
       <TableCell data-testid={`art-persqm-${row.key}`} className={SECTION_NUMBER_CELL}>
         {unitPrice === null ? DASH : sectionPrice(unitPrice)}
-        {!notFilled && (
+        {/* Сумма строк без цены за куб — только прочерк: деньги раздела стоят в колонках по строкам. */}
+        {!notFilled && !(unitPrice === null && isRowsSection(row)) && (
           <span className={SECTION_UNIT}>
             {unitPrice === null && total !== null ? formatCompact(total) : sectionPriceUnit(row.unit_label)}
           </span>
@@ -469,7 +560,7 @@ export function SectionKindRow({ row, vat, byVolume = false, scale, workerOn, op
           >
             <Chevron className="mt-[3px] size-3.5 shrink-0 text-fg-tertiary" aria-hidden />
             <span>
-              {row.code !== null && <span className="mr-1 font-mono text-xs font-normal text-fg-tertiary">{row.code}</span>}
+              {row.code !== null && !(row.type === "rest" && row.work_category_id === row.root_id) && <span className="mr-1 font-mono text-xs font-normal text-fg-tertiary">{row.code}</span>}
               {row.title}
             </span>
           </button>

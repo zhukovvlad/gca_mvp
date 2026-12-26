@@ -1450,6 +1450,8 @@ function formatShareNumber(percent: number): string {
 
 /** Тексты блока «Что система сравнила и что нет» и групп причин; подписи состояний и причин — прежние. */
 export const BREAKDOWN_COPY = {
+  coveredBySections: (amount: string) =>
+    `Из них ${amount} — железобетон, который сравнён разделом целиком, за м³ бетона.`,
   stripTitle: "Что система сравнила и что нет",
   stripTotal: (kpTotal: string): string => `Сумма КП ${kpTotal}`,
   parts: {
@@ -1713,6 +1715,9 @@ export const SECTION_VOLUME_REASON_LABEL: Record<SectionVolumeReason, string> = 
   unclear_section: "часть работы — в разделе, вид которого не ясен",
   no_volume: "у части главных работ нет объёма",
   model_failed: "модель не ответила",
+  lump: "часть стоимости стоит комплектом, „1 м³“",
+  empty: "сложить нечего: у строк бетона нет объёма",
+  other_rows: "часть объёма — у строк без семьи каталога или из другой семьи",
 };
 
 export function sectionVolumeWarning(
@@ -1742,6 +1747,65 @@ export function sectionPriceWarning(unpriced: SectionUnpriced[]): string {
     noRate.length === 0 ? null : `нет цены у ${quoted(noRate)}`,
     noTotal.length === 0 ? null : `нет суммы у ${quoted(noTotal)}`,
   ].filter((part): part is string => part !== null);
+  return `⚠ проверьте состав цены${parts.length === 0 ? "" : `: ${parts.join("; ")}`}`;
+}
+
+/* Разделы «сумма строк»: объём складывается из строк, а торг идёт по строкам. */
+
+export const ROWS_HEAD_NOTE = "раздел сравнивается целиком за свой объём; торг идёт по строкам";
+export const ROWS_NOT_COMPARED = "раздел не сравнён, остаётся сравнение по строкам";
+export const ROWS_NEED_HISTORY = "нужны договоры двух объектов";
+export const ROWS_SUM_BASIS = "сумма объёмов строк";
+export const ROWS_CONFIRMED_SUFFIX = ", подтвердил администратор";
+export const ROWS_OWN_NUMBER = "своё число";
+export const ROWS_DETAILS_NOTE =
+  "Раздел отвечает, дорог ли бетон в целом. Торг идёт по строкам: их суммы стоят в «Дороже расценки» и «Ниже платили».";
+export const ROWS_DETAILS_NOT_COMPARED = "Раздел целиком не сравнён.";
+
+export function rowsParts(priced: string, missing: string): string {
+  return `${priced} у строк с ценой и ${missing} недостающих`;
+}
+
+export function rowsPeersVolume(value: string): string {
+  return `у других участников ${value}`;
+}
+
+export function rowsContractsCaption(n: number, className: string | null): string {
+  return `${sectionContractsCaption(n)}${className === null ? ", все классы" : ` класса «${className}»`}`;
+}
+
+/** Причина без своих чисел в ответе берёт общую подпись. */
+export function rowsVolumeWarning(
+  reasons: SectionVolumeReason[],
+  facts: { lumpShare: string; noVolumeShare: string; otherVolume: string } | null
+): string {
+  const why = reasons.map((reason) => {
+    if (facts !== null && reason === "lump") return `${facts.lumpShare} стоимости стоит комплектом, „1 м³“`;
+    if (facts !== null && reason === "no_volume") return `у работ на ${facts.noVolumeShare} стоимости нет объёма`;
+    if (facts !== null && reason === "other_rows")
+      return `${facts.otherVolume} — у строк без семьи каталога или из другой семьи`;
+    return SECTION_VOLUME_REASON_LABEL[reason];
+  });
+  return ["⚠ проверьте объём", why.join("; ")].filter((part) => part !== "").join(": ");
+}
+
+/**
+ * Строки без цены считаются числом, с недостающими кубами; потерянная сумма называется по строкам.
+ * При потерянной сумме и нулевой недостаче строки без цены раздел не останавливают и не названы.
+ */
+export function rowsPriceWarning(unpriced: SectionUnpriced[], missing: string | null, peers: string | null): string {
+  const noRate = unpriced.filter((row) => row.reason === "no_rate").length;
+  const lost = unpriced.filter((row) => row.reason === "no_total").map((row) => row.title);
+  const short =
+    noRate === 0 || (lost.length > 0 && missing === null)
+      ? null
+      : [
+          `${formatNumber(noRate)} ${pluralForm(noRate, "строка", "строки", "строк")} без цены`,
+          missing === null ? null : `не хватает ${missing}${peers === null ? "" : `: у других участников в разделе ${peers}`}`,
+        ]
+          .filter((part) => part !== null)
+          .join(", ");
+  const parts = [short, lost.length === 0 ? null : `нет суммы у ${quoted(lost)}`].filter((part) => part !== null);
   return `⚠ проверьте состав цены${parts.length === 0 ? "" : `: ${parts.join("; ")}`}`;
 }
 
@@ -1922,6 +1986,93 @@ export const SECTION_CONFIRM_COPY = {
   footer: "Описание раздела и другие сметы — в раскрытом разделе",
 } as const;
 
+/** «из 1 строки», «из 5 строк»: родительный падеж после «из». */
+function rowsGenitive(n: number): string {
+  return `${formatNumber(n)} ${n % 10 === 1 && n % 100 !== 11 ? "строки" : "строк"}`;
+}
+
+/** Причины суммы строк в окне объёма — предложениями; `null` у чисел — ответ их не дал. */
+function rowsVolumeSentences(
+  reasons: SectionVolumeReason[],
+  facts: { lumpShare: string; noVolumeShare: string; otherVolume: string } | null,
+  hasSum: boolean
+): string[] {
+  const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+  return reasons.flatMap((reason) => {
+    if (reason === "lump" && !hasSum) return ["Сложить нечего: стоимость раздела стоит комплектом, «1 м³»."];
+    if (reason === "empty")
+      return reasons.includes("lump") && !hasSum ? [] : ["Сложить нечего: у строк бетона нет объёма."];
+    if (facts !== null && reason === "lump") return [`${facts.lumpShare} стоимости стоит комплектом, «1 м³».`];
+    if (facts !== null && reason === "no_volume")
+      return [`У работ на ${facts.noVolumeShare} стоимости нет объёма.`];
+    if (facts !== null && reason === "other_rows")
+      return [`В сумму строк не вошли ${facts.otherVolume}: у строк нет семьи каталога или они из другой семьи.`];
+    return [sentence(SECTION_VOLUME_REASON_LABEL[reason])];
+  });
+}
+
+/** Окна раздела «сумма строк»: объём, место цены и свои подписи окна вида. */
+export const SECTION_ROWS_COPY = {
+  volumeIntro: (
+    reasons: SectionVolumeReason[],
+    facts: Parameters<typeof rowsVolumeSentences>[1],
+    hasSum: boolean,
+    total: string | null
+  ) => {
+    const divided = total === null ? "на него делится сумма раздела." : `на него делится сумма раздела, ${total}.`;
+    return [...rowsVolumeSentences(reasons, facts, hasSum), `Выберите объём: ${divided}`].join(" ");
+  },
+  sum: (value: string) => `${value} — сумма объёмов строк`,
+  sumRows: (families: string[]) =>
+    families.length === 0
+      ? "Строки бетона с ценой."
+      : `Строки ${families.map((title) => `«${title}»`).join(", ")} с ценой.`,
+  sumWillAdd: (missing: string) => `Если цена окажется внутри раздела, к ним добавятся недостающие ${missing}.`,
+  priceLater: "Объём сохранится, но раздел останется построчным, пока не решено, где цена строк без цены.",
+  priceIntro: (unpriced: SectionUnpriced[], missing: string | null) => {
+    const noRate = unpriced.filter((row) => row.reason === "no_rate");
+    const lost = unpriced.filter((row) => row.reason === "no_total");
+    const who = (rows: SectionUnpriced[]) =>
+      rows.length === 1
+        ? `У строки ${quoted([rows[0].title])}`
+        : `У ${rowsGenitive(rows.length)}, в том числе ${quoted([rows[0].title])},`;
+    return [
+      noRate.length === 0 ? null : `${who(noRate)} в КП нет цены.`,
+      lost.length === 0 ? null : `${who(lost)} в КП нет суммы.`,
+      missing === null ? null : `Не хватает ${missing}.`,
+      // при потерянной сумме место цены не выбирается, спрашивать нечего
+      lost.length > 0 ? null : `Где подрядчик ${noRate.length === 1 ? "её" : "их"} учёл?`,
+    ]
+      .filter((part) => part !== null)
+      .join(" ");
+  },
+  unpricedList: "Строки без цены",
+  more: (n: number) => `ещё ${formatNumber(n)}`,
+  less: "свернуть",
+  andMore: (n: number) => ` и ещё ${formatNumber(n)}`,
+  insideLead: "Стоимость этих работ сидит в ценах других строк раздела. Раздел сравнивается целиком",
+  insideAdded: (priced: string, missing: string) =>
+    `: к ${priced} строк с ценой добавятся недостающие ${missing}.`,
+  insideOwn: (value: string) => `: делитель — ваше число, ${value}.`,
+  volumeFirst: "Сначала подтвердите объём раздела: без него не посчитать, сколько кубов не хватает.",
+  noRows: "Подтверждать нечего: строк раздела в этой смете нет.",
+  prices: (vatRate: Decimal | null, net: boolean) => {
+    if (net) return `Цены ${VAT_NET_LABEL}`;
+    return vatRate === null ? "Цены с НДС по ставке КП" : `Цены ${vatShownLabel(vatRate)}`;
+  },
+  /** `targetMonth` «2026-09» → договоры приведены; `null` — приведения нет. */
+  inflation: (targetMonth: string | null) => {
+    const parsed = /^(\d{4})-(0[1-9]|1[0-2])/.exec(targetMonth ?? "");
+    return parsed === null
+      ? "договоры без приведения"
+      : `договоры приведены к ${MONTH_DATIVE[Number(parsed[2]) - 1]} ${parsed[1]}`;
+  },
+  families: "Объём складывается по семьям",
+  sumColumn: "Сумма строк",
+  unpricedCount: (n: number, total: number) => `без цены ${formatNumber(n)} из ${rowsGenitive(total)}`,
+  confirmedSum: "сумма строк",
+} as const;
+
 /** Окно вида раздела. */
 export const SECTION_KIND_COPY = {
   edit: "Изменить описание",
@@ -1987,6 +2138,11 @@ export const SECTION_KIND_COPY = {
     check_volume: "объём сверки",
     unpriced: "строки без цены",
     answer: "ответ модели",
+    method: "способ объёма",
+    families: "семьи",
+    sum: "сумма объёмов строк",
+    base: "объём раздела",
+    missing: "недостающие кубы",
   } as Record<string, string>,
   save: "Сохранить",
   saveConfirm: "Подтвердить и сохранить",

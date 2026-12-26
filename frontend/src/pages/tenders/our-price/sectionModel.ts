@@ -3,7 +3,7 @@
  * состояния и суммы приходят из ответа; здесь только выбор и знак.
  */
 import { compareDecimalStrings } from "@/lib/decimal";
-import type { Decimal, MoneyPair, OurPriceOffer, SectionRowView } from "@/types/domain";
+import type { Decimal, MoneyPair, OurPriceOffer, SectionKindView, SectionRowView } from "@/types/domain";
 
 import { absDecimal, formatMoney } from "./money";
 import type { OfferFilter } from "./offerFilter";
@@ -36,6 +36,11 @@ export function sectionMatchesFilter(row: SectionRowView, filter: OfferFilter): 
     case "not_comparable":
       return Object.values(totals.not_comparable.by_state).some((bucket) => bucket !== undefined && bucket.lines > 0);
   }
+}
+
+/** Раздел, объём которого складывается из строк: строки он не заменяет и в торге участвуют они. */
+export function isRowsSection(row: SectionKindView): boolean {
+  return row.volume_method === "rows";
 }
 
 /** Строки второго уровня под корневой статьёй, в порядке ответа; у «Нераспределённого» их нет. */
