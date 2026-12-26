@@ -62,7 +62,7 @@ import {
   VOLUME_SAME_VOLUMES,
   volumeInKp,
 } from "./ourPriceCopy";
-import { formatShortSum, isRowsSection, sectionPrice } from "./sectionModel";
+import { formatShortSum, isRowsSection, sectionPrice, wholeQuantity } from "./sectionModel";
 import { formatCompact, pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
 import { volumeDeviation } from "./volumeVerdictModel";
 
@@ -259,7 +259,7 @@ function rowsVolumeCaption(row: SectionKindView, quantity: (value: Decimal) => s
       : added
         ? rowsParts(quantity(row.check_volume!), quantity(missing))
         : ROWS_SUM_BASIS;
-  return `${formatQuantity(row.volume)} ${row.unit_label} — ${source}${confirmed ? ROWS_CONFIRMED_SUFFIX : ""}`;
+  return `${wholeQuantity(row.volume)} ${row.unit_label} — ${source}${confirmed ? ROWS_CONFIRMED_SUFFIX : ""}`;
 }
 
 /** «Проверьте объём» и «проверьте состав цены» раздела суммы строк — числами из ответа. */
@@ -332,7 +332,7 @@ function ChangeAction({ label, onClick }: { label: string; onClick: () => void }
 function KindNotes({ row, onConfirm }: { row: SectionKindView; onConfirm?: (subject: SectionConfirmSubject) => void }) {
   const unit = sectionVolumeUnit(row.unit_label);
   const quantity = (value: Decimal | null) => (value === null ? null : `${formatQuantity(value)} ${unit}`);
-  const amount = (value: Decimal) => `${formatQuantity(value)} ${unit}`;
+  const amount = (value: Decimal) => `${wholeQuantity(value)} ${unit}`;
   const rows = isRowsSection(row) ? rowsWarnings(row, amount) : null;
   const caption = rows === null ? volumeCaption(row) : rowsVolumeCaption(row, amount);
   if (isNotFilled(row)) return <span className={cn(SUB_TEXT, "text-fg-tertiary")}>{SECTION_NOT_FILLED}</span>;

@@ -11,6 +11,8 @@ import {
   ROWS_DETAILS_NOT_COMPARED,
   ROWS_DETAILS_NOTE,
   ROWS_SUM_BASIS,
+  rowsAllLinesToggle,
+  rowsUnpricedToggle,
   SECTION_EXCLUDED_NOTE,
   SECTION_MAIN_VOLUME,
   SECTION_MISSING_TITLE,
@@ -34,6 +36,7 @@ import {
   sectionWithExcluded,
   unitCodeLabel,
 } from "./ourPriceCopy";
+import { RowsStructures, RowsUnpriced } from "./RowsStructures";
 import { isRowsSection, sectionPrice } from "./sectionModel";
 import { formatCompact } from "./verdictModel";
 
@@ -243,6 +246,22 @@ function PartsTable({ parts, vat }: { parts: SectionPartView[]; vat: VatView }) 
   );
 }
 
+function Toggle(props: { testId: string; open: boolean; onToggle: () => void; children: ReactNode }) {
+  const Chevron = props.open ? ChevronUp : ChevronDown;
+  return (
+    <button
+      type="button"
+      data-testid={props.testId}
+      aria-expanded={props.open}
+      onClick={props.onToggle}
+      className="inline-flex cursor-pointer items-center gap-1 self-start rounded-sm border-0 bg-transparent p-0 text-[13px] font-medium text-accent-text hover:underline dark:text-accent"
+    >
+      {props.children}
+      <Chevron className="size-3" aria-hidden />
+    </button>
+  );
+}
+
 export interface SectionDetailsProps {
   row: SectionKindView;
   vat: VatView;
@@ -258,15 +277,15 @@ export interface SectionDetailsProps {
 /** Раскрытие раздела: главный объём и основание, состав по семьям, вынесенное и строки. */
 export function SectionDetails({ row, vat, description, actions, lines, defaultLinesOpen = false }: SectionDetailsProps) {
   const [linesOpen, setLinesOpen] = useState(defaultLinesOpen);
-  const Chevron = linesOpen ? ChevronUp : ChevronDown;
+  const [unpricedOpen, setUnpricedOpen] = useState(false);
   const rows = isRowsSection(row);
   // У суммы строк объём уже стоит под названием раздела: здесь — только чем он считается.
   const basis = rows
-    ? (description ?? ROWS_SUM_BASIS)
+    ? (description ?? ROWS_SUM_BASIS).replace(/„([^“]*)“/g, "«$1»")
     : description === undefined
       ? basisText(row)
       : `${description.replace(/\.\s*$/, "")}. ${basisText(row)}`;
-  const comments = row.unpriced.flatMap((item) =>
+  const comments = (rows ? [] : row.unpriced).flatMap((item) =>
     item.comment === null ? [] : [{ id: item.position_item_id, text: sectionUnpricedComment(item.title, item.comment) }]
   );
   return (
@@ -279,24 +298,28 @@ export function SectionDetails({ row, vat, description, actions, lines, defaultL
         {actions}
       </div>
       {rows && <p className="text-xs text-fg-secondary">{row.compared ? ROWS_DETAILS_NOTE : ROWS_DETAILS_NOT_COMPARED}</p>}
-      {row.parts !== null && <ShareBars row={row} parts={row.parts} />}
+      {rows && row.structures !== undefined && row.structures.length > 0 && (
+        <RowsStructures structures={row.structures} vat={vat} />
+      )}
+      {!rows && row.parts !== null && <ShareBars row={row} parts={row.parts} />}
       <Callouts row={row} vat={vat} />
       {comments.map((comment) => (
         <p key={comment.id} className="text-xs text-fg-secondary">
           {comment.text}
         </p>
       ))}
-      {row.parts !== null && <PartsTable parts={row.parts} vat={vat} />}
-      <button
-        type="button"
-        data-testid="section-lines-toggle"
-        aria-expanded={linesOpen}
-        onClick={() => setLinesOpen((open) => !open)}
-        className="inline-flex cursor-pointer items-center gap-1 self-start rounded-sm border-0 bg-transparent p-0 text-[13px] font-medium text-accent-text hover:underline dark:text-accent"
-      >
-        {sectionLinesToggle(row.line_ids.length)}
-        <Chevron className="size-3" aria-hidden />
-      </button>
+      {!rows && row.parts !== null && <PartsTable parts={row.parts} vat={vat} />}
+      <div className="flex flex-wrap gap-x-7 gap-y-2">
+        <Toggle testId="section-lines-toggle" open={linesOpen} onToggle={() => setLinesOpen((open) => !open)}>
+          {rows ? rowsAllLinesToggle(row.line_ids.length) : sectionLinesToggle(row.line_ids.length)}
+        </Toggle>
+        {rows && row.unpriced.length > 0 && (
+          <Toggle testId="section-unpriced-toggle" open={unpricedOpen} onToggle={() => setUnpricedOpen((open) => !open)}>
+            {rowsUnpricedToggle(row.unpriced.length)}
+          </Toggle>
+        )}
+      </div>
+      {unpricedOpen && rows && row.unpriced.length > 0 && <RowsUnpriced unpriced={row.unpriced} />}
       {linesOpen && (
         <>
           {row.compared && !rows && <p className="text-xs text-fg-secondary">{SECTION_REFERENCE_NOTE}</p>}

@@ -1762,6 +1762,44 @@ export const ROWS_DETAILS_NOTE =
   "Раздел отвечает, дорог ли бетон в целом. Торг идёт по строкам: их суммы стоят в «Дороже расценки» и «Ниже платили».";
 export const ROWS_DETAILS_NOT_COMPARED = "Раздел целиком не сравнён.";
 
+export const ROWS_STRUCTURES_HEAD = {
+  title: "Вид конструкции",
+  volume: "Объём, м³",
+  share: "Доля стоимости",
+  unitPrice: "КП, ₽/м³",
+  contracts: "Наши договоры, ₽/м³",
+  pct: "Отклонение",
+};
+export const ROWS_STRUCTURES_NONE = "не с чем сравнить";
+export const ROWS_UNPRICED_HEAD = { comment: "Примечание участника", rows: "Строки без цены" };
+export const ROWS_NO_COMMENT = "без примечания";
+
+/** «Остальное» сводки — с тем, что в него свёрнуто. */
+export function rowsRestTitle(titles: string[]): string {
+  return `Остальное: ${titles.join(", ").toLowerCase()}`;
+}
+
+export function rowsStructureContracts(n: number): string {
+  return `медиана ${sectionContractsCaption(n)}`;
+}
+
+export function rowsAllLinesToggle(n: number): string {
+  return `Все строки раздела (${formatNumber(n)})`;
+}
+
+export function rowsUnpricedToggle(n: number): string {
+  return `Строки без цены (${formatNumber(n)})`;
+}
+
+/** Строки сводки, которые вида конструкции не называют. */
+const MIXED_STRUCTURES = ["Несколько видов одной строкой", "Вид не указан", "Другие работы"];
+
+/** Наименование строки часто называет только корпус и бетон: вид конструкции дописывается. */
+export function rowsUnpricedTitle(title: string, structure: string | null): string {
+  if (structure === null || MIXED_STRUCTURES.includes(structure)) return title;
+  return title.toLowerCase().includes(structure.toLowerCase().slice(0, 4)) ? title : `${structure}: ${title}`;
+}
+
 export function rowsParts(priced: string, missing: string): string {
   return `${priced} у строк с ценой и ${missing} недостающих`;
 }

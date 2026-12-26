@@ -13,7 +13,7 @@ import pytest
 import sqlalchemy as sa
 from openpyxl import load_workbook
 
-from models import CatalogContext
+from models import CatalogContext, ContextParameterValue
 from tests.comparison_fixtures import series_with_years
 from tests.integration.test_our_price_load import World
 from tests.integration.test_our_price_offer_api import FULL_YEARS, SERIES_NAME
@@ -384,6 +384,119 @@ def test_missing_volume_of_each_unpriced_row(member_client, gp):
     assert [
         (u["position_item_id"], u["reason"], _num(u["missing_volume"])) for u in entry["unpriced"]
     ] == [(part.rows[1].id, "no_rate", D(30)), (part.rows[2].id, "no_total", None)]
+
+
+def _name_structures(gp_, items, off_list=()) -> None:
+    """Параметр «Тип конструкции» строкам: `items` — строка и значение списка."""
+    schema_id = gp_.db.execute(
+        sa.text("SELECT id FROM family_parameter_schemas WHERE family_id = :f"),
+        {"f": gp_.concrete.id},
+    ).scalar_one()
+
+    class _Schema:
+        id = schema_id
+
+    param = gp_.world.param(_Schema, 2, "Тип конструкции", role="secondary")
+    for item, text in items:
+        gp_.db.add(
+            ContextParameterValue(
+                context_id=item.context_id, schema_id=schema_id, parameter_id=param.id,
+                source="off_list" if item in off_list else "manual",
+                **(
+                    {"off_list_text": text}
+                    if item in off_list
+                    else {"value_id": gp_.world.value(param, text)}
+                ),
+            )
+        )
+    gp_.db.flush()
+
+
+def test_structures_of_the_section_against_the_same_kinds_of_contracts(member_client, gp):
+    past = [gp.past({"price": "8000"}, {"price": "20000"}) for _ in range(2)]
+    part = gp.bid(
+        "Подрядчик А", {"price": "12000"}, {"price": "24000"}, {"price": "24000"}, _UNPRICED
+    )
+    plain, columns, pylons, bare = part.rows
+    _name_structures(
+        gp,
+        [
+            *((c.rows[0], "перекрытия") for c in past), *((c.rows[1], "колонны") for c in past),
+            (plain, "плиты покрытий"), (columns, "колонны"), (pylons, "пилоны"), (bare, "стены"),
+        ],
+        off_list=(pylons,),
+    )
+
+    offer = _offer(member_client, gp, part)
+    entry = _kind_row(offer, gp.under)
+
+    assert [
+        (
+            s["title"], _num(s["volume"]), s["share"], _money(s["unit_price"]),
+            _money(s["contracts_median"]), s["contracts"], s["median_pct"], s["titles"],
+        )
+        for s in entry["structures"]
+    ] == [
+        ("Колонны и пилоны", D(200), "80.0", D(20000), D(20000), 2, "0.0", []),
+        ("Перекрытия и покрытие", D(100), "20.0", D(10000), D(8000), 2, "25.0", []),
+    ]
+    assert [(u["position_item_id"], u["structure"]) for u in entry["unpriced"]] == [
+        (bare.id, "Стены")
+    ]
+
+
+def test_structures_have_no_prices_while_the_section_is_not_divided_by_the_sum(admin_client, gp):
+    gp.past()
+    gp.past()
+    part = gp.bid("Подрядчик А", {}, _UNPRICED)
+
+    def prices():
+        (found,) = _kind_row(_offer(admin_client, gp, part), gp.under)["structures"]
+        return found["title"], _num(found["volume"]), found["unit_price"]
+
+    assert prices() == ("Вид не указан", D(100), None)
+    # недостающие кубы добавлены к делителю: по видам их не разложить
+    _ok_put(admin_client, gp, part, "price", place="inside")
+    assert prices() == ("Вид не указан", D(100), None)
+
+
+def _walls(client, gp_, part):
+    (found,) = _kind_row(_offer(client, gp_, part), gp_.under)["structures"]
+    price, median = _money(found["unit_price"]), _money(found["contracts_median"])
+    return price, median, found["contracts"], found["median_pct"]
+
+
+def test_own_volume_equal_to_the_sum_gives_no_price_of_a_structure(admin_client, gp):
+    past = [gp.past({"price": "8000"}) for _ in range(2)]
+    part = gp.bid("Подрядчик А", {"price": "12000"})
+    _name_structures(gp, [(c.rows[0], "стены") for c in (*past, part)])
+
+    _ok_put(admin_client, gp, part, "volume", source="check")
+    assert _walls(admin_client, gp, part) == (D(10000), D(8000), 2, "25.0")
+    _ok_put(admin_client, gp, part, "volume", source="manual", volume="100")
+
+    assert _kind_row(_offer(admin_client, gp, part), gp.under)["compared"] is True
+    assert _walls(admin_client, gp, part) == (None, D(8000), 2, None)
+
+
+def test_contract_with_own_volume_equal_to_the_sum_is_not_in_the_median(admin_client, gp):
+    past = [gp.past({"price": "8000"}) for _ in range(2)]
+    part = gp.bid("Подрядчик А", {"price": "12000"})
+    _name_structures(gp, [(c.rows[0], "стены") for c in (*past, part)])
+
+    _ok_put(admin_client, gp, past[0], "volume", source="manual", volume="100")
+
+    # раздел сравнён с обоими договорами, вид — ни с одним: объект остался один
+    assert _kind_row(_offer(admin_client, gp, part), gp.under)["compared"] is True
+    assert _walls(admin_client, gp, part) == (D(10000), None, 0, None)
+
+
+def test_section_without_history_gives_no_price_of_a_structure(member_client, gp):
+    part = gp.bid("Подрядчик А", {"price": "12000"})
+    _name_structures(gp, [(part.rows[0], "стены")])
+
+    assert _kind_row(_offer(member_client, gp, part), gp.under)["reason"] == "no_history"
+    assert _walls(member_client, gp, part) == (None, None, 0, None)
 
 
 def test_own_volume_with_the_price_elsewhere_is_shown_without_a_rate(admin_client, gp):

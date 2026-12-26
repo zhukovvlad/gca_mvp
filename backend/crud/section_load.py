@@ -35,6 +35,7 @@ from services.work_variants import normalize_value
 
 #: Параметр толщины опознаётся по имени: номер параметра меняется с версией схемы.
 _THICKNESS_NAME = normalize_value("Толщина стены, мм")
+_STRUCTURE_NAME = normalize_value("Тип конструкции")
 
 
 def load_section_rows(
@@ -120,10 +121,14 @@ def load_section_rows(
     thickness = _thickness(db, [row.context_id for row in rows if row.context_id is not None])
     vat_bases = kp_vat_bases(db, ids)
     summed = {kind.work_category_id for kind in kinds if kind.volume_method == "rows"}
-    lumps = _lumps(
-        db,
-        [row for row in rows if owner_of(row.work_category_id) in summed] if summed else [],
-        vat_bases,
+    summed_rows = [row for row in rows if summed and owner_of(row.work_category_id) in summed]
+    lumps = _lumps(db, summed_rows, vat_bases)
+    structures = (
+        _parameter_texts(
+            db, [row.context_id for row in summed_rows if row.context_id is not None], _STRUCTURE_NAME
+        )
+        if summed
+        else {}
     )
 
     for row in rows:
@@ -159,6 +164,7 @@ def load_section_rows(
                 comment=row.comment_contractor,
                 work_category_id=category_id,
                 is_lump=row.item_id in lumps,
+                structure=structures.get(row.context_id),
             )
         )
     return result
@@ -195,10 +201,11 @@ def _lumps(db: Session, rows: Sequence, vat_bases: dict[int, Decimal | None]) ->
     return found
 
 
-def _thickness(db: Session, context_ids: Sequence[int]) -> dict[int, Decimal]:
-    """Контекст → толщина стены, мм; значение не числом больше нуля пропускается."""
-    found: dict[int, Decimal] = {}
-    for context_id, text in db.execute(
+def _parameter_texts(
+    db: Session, context_ids: Sequence[int], name_norm: str
+) -> dict[int, str | None]:
+    """Контекст → значение параметра: из списка или вписанное вне списка."""
+    rows = db.execute(
         sa.select(
             ContextParameterValue.context_id,
             sa.func.coalesce(FamilyParameterValue.value, ContextParameterValue.off_list_text),
@@ -207,10 +214,17 @@ def _thickness(db: Session, context_ids: Sequence[int]) -> dict[int, Decimal]:
         .outerjoin(FamilyParameterValue, FamilyParameterValue.id == ContextParameterValue.value_id)
         .where(
             ContextParameterValue.context_id.in_(sorted(set(context_ids))),
-            FamilyParameter.name_norm == _THICKNESS_NAME,
+            FamilyParameter.name_norm == name_norm,
             FamilyParameter.archived_at.is_(None),
         )
-    ):
+    )
+    return {context_id: text for context_id, text in rows}
+
+
+def _thickness(db: Session, context_ids: Sequence[int]) -> dict[int, Decimal]:
+    """Контекст → толщина стены, мм; значение не числом больше нуля пропускается."""
+    found: dict[int, Decimal] = {}
+    for context_id, text in _parameter_texts(db, context_ids, _THICKNESS_NAME).items():
         try:
             value = Decimal("".join((text or "").split()).replace(",", "."))
         except InvalidOperation:
