@@ -781,17 +781,24 @@ a.b-tag .go { margin-left: 1px; opacity: .8; }
   .btn-primary { background: var(--action-primary); color: var(--action-primary-text); border-color: var(--action-primary); }
   .btn:focus-visible, .arttog:focus-visible, .linkbtn:focus-visible { outline: none; box-shadow: var(--shadow-focus); border-radius: 6px; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  .opt { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 10px; padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-md); cursor: pointer; }
+  .opt:hover { background: var(--bg-surface-hover); } .opt.on { border-color: var(--accent-primary); background: var(--accent-primary-soft); }
+  .opt input[type=radio] { margin: 3px 0 0; accent-color: var(--accent-primary); } .opt b { font-weight: 600; font-size: 14px; } .opt .s { grid-column: 2; font-size: 12.5px; color: var(--text-secondary); line-height: 1.45; }
+  .opt .s span { display: flex; justify-content: space-between; gap: 12px; } .opt input[type=text] { width: 130px; font: inherit; padding: 5px 8px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: inherit; }
+  .dlg .hint { margin: 0; font-size: 12.5px; color: var(--text-secondary); } .dlg footer { align-items: center; } .dlg footer .sp { flex: 1; } .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .prices { flex-wrap: wrap; } .caption { white-space: normal; height: auto; flex: 1 1 280px; }
 </style>
 </head>
 <body>
 <div class="svc" role="region" aria-label="Служебная полоса макета"><div class="svc-in"><b>Макет, служебная полоса</b>
 <span class="svc-group"><span class="svc-note">Вид:</span><button type="button" data-set="mode:now">Сейчас</button><button type="button" data-set="mode:new">Предлагается</button></span>
-<span class="svc-group"><span class="svc-note">Случай:</span><button type="button" data-set="st:ok">Обычный</button><button type="button" data-set="st:lump">Объём комплектом</button><button type="button" data-set="st:miss">Не хватает кубов</button><button type="button" data-set="st:conf">Подтверждено</button><button type="button" data-set="st:hist">Мало договоров</button></span>
+<span class="svc-group"><span class="svc-note">Случай:</span><button type="button" data-set="st:ok">Обычный</button><button type="button" data-set="st:lump">Объём комплектом</button><button type="button" data-set="st:nofam">Строки без семьи</button><button type="button" data-set="st:miss">Не хватает кубов</button><button type="button" data-set="st:both">Объём и цена сразу</button><button type="button" data-set="st:lost">Потеряна сумма</button><button type="button" data-set="st:hist">Мало договоров</button></span>
+<span class="svc-group"><span class="svc-note">Договоры:</span><button type="button" data-set="scope:cls">своего класса</button><button type="button" data-set="scope:all">все классы</button></span>
 <span class="svc-group"><span class="svc-note">Роль:</span><button type="button" data-set="role:admin">админ</button><button type="button" data-set="role:user">не админ</button></span>
 <span class="svc-group"><span class="svc-note">Тема:</span><button type="button" data-set="theme:light">Светлая</button><button type="button" data-set="theme:dark">Тёмная</button></span>
-<span class="svc-note">Все числа и названия вымышлены.</span></div></div>
+<span class="svc-note">Все числа и названия вымышлены. Кнопки у разделов открывают окна, решение меняет раздел.</span></div></div>
 <nav class="appnav" aria-label="Разделы приложения"><div class="appnav-in"><span class="brand">База расценок ГП</span><span>Главная</span><span>Объекты</span><span>Договоры</span><span class="on">Тендеры</span></div></nav>
-<main class="page" id="page"></main>
+<main class="page" id="page"></main><div id="dlg"></div>
 <script>
 const NB = " ";
 function grp(s) { return s.replace(/\B(?=(\d{3})+(?!\d))/g, NB); }
@@ -810,47 +817,96 @@ const fork = (mn, mx) => mn === null ? "—" : num(mn) + " – " + num(mx);
 const tone = (x) => x === null ? "" : x > 0.05 ? "up" : x < -0.05 ? "down" : "";
 
 
-const S={mode:"new",st:"ok",role:"admin",theme:"light",open:new Set(["4"]),sub:new Set()};
+const S={mode:"new",st:"ok",role:"admin",theme:"light",scope:"cls",rest:"0",dlg:null,pick:null,man:"",dec:{},open:new Set(["4"]),sub:new Set()};
 const ROOTS=[["3","Подготовка и гидроизоляция подземной части",2140,[1890,2310,2020],12.4,-3.1,8.7],["4","Конструктивные решения",19800,[17200,21900,18600],96.2,-41.5,1310.4],["5","Общестроительные работы без отделки",3480,[3010,3920,3300],21.8,-9.2,64.0]];
-const K={"4.1":{t:"Подземная часть. Конструктивные решения",vol:19400,kp:41200,h:[33600,36900,39800,42700,44100],a:9.8,b:-4.2,n:640.1,lines:58,
-  rows:[["Фундаментная плита B40 W12",9100,38600,37900],["Стены, пилоны и колонны B40, одной строкой",5200,45900,null],["Перекрытия B40 W12",5100,41050,39700]]},
- "4.2":{t:"Надземная часть. Конструктивные решения",vol:43100,kp:57800,h:[47400,49900,52600,52900,55100,57100],a:84.1,b:-36.8,n:612.7,lines:214,
+const K={"4.1":{t:"Подземная часть. Конструктивные решения",vol:19400,kp:41200,h:[33600,36900,39800,42700,44100],c:[36900,39800,44100],a:9.8,b:-4.2,n:640.1,lines:58,
+  rows:[["Фундаментная плита B40 W12",9100,38600,37900],["Стены, пилоны и колонны B40, одной строкой",5200,45900,null],["Перекрытия B40 W12",4200,41050,39700]]},
+ "4.2":{t:"Надземная часть. Конструктивные решения",vol:43100,kp:57800,h:[47400,49900,52600,52900,55100,57100],c:[49900,52600,57100],a:84.1,b:-36.8,n:612.7,lines:214,
   rows:[["Перекрытия B40",24300,55200,53100],["Стены и пилоны B50",14900,61900,null],["Лестничные марши B40",3900,58300,60400]]}};
 const cell=(v,cls,f)=>'<td class="r num '+cls+'">'+(v?f(v):"—")+'</td>';
-const act=(t)=>S.role==="admin"?'<span class="bytag"><button type="button" class="btn btn-sm">'+t+'</button></span>':'<span class="bytag">подтверждает администратор</span>';
+const REST=[["Металлоконструкции каркаса, т",410,248000,231000],["Косоуры лестниц, т",38,263000,null],["Закладные детали, т",21,301000,296000]];
+/* Раздел после решений: sum — кубы строк с ценой, miss — недостающие, cost — стоимость раздела, ₽. */
+function model(code){
+  const x=K[code], one=code==="4.1", st=S.st==="lump"||S.st==="hist"||one?S.st:"ok", D=S.dec[S.st+code]||{};
+  const m={x,st,sum:x.vol,miss:0,cost:x.kp*x.vol,volAsk:null,priceAsk:null,D};
+  if(st==="lump"){m.sum=null;m.volAsk="100 % стоимости стоит комплектом, «1 м³»";}
+  if(st==="nofam"||st==="both"){m.sum=st==="both"?13000:16200;m.volAsk="3 200 м³ — у строк без семьи каталога";}
+  if(st==="miss"||st==="both"){m.sum=st==="both"?13000:16200;m.miss=3200;m.cost=680e6;m.priceAsk="4 строки без цены, не хватает 3 200 м³: у других участников в разделе 19 400 м³";}
+  if(st==="lost")m.priceAsk="у строки «Перекрытия B40 W12» есть расценка, но потеряна сумма";
+  m.vol=D.vol?D.vol.v:m.volAsk?null:m.sum+(D.price==="inside"?m.miss:0);
+  m.volOk=!!D.vol||!m.volAsk; m.priceOk=!m.priceAsk||D.price==="inside";
+  m.h=S.scope==="cls"?x.c:x.h; m.kp=m.vol&&m.priceOk?m.cost/m.vol:null;
+  m.dev=m.volOk&&m.priceOk&&st!=="hist"?m.kp/med(m.h)*100-100:null; return m;
+}
+const act=(t,d)=>S.role==="admin"?'<span class="bytag"><button type="button" class="btn btn-sm" data-ask="'+d+'">'+t+'</button></span>':'<span class="bytag">подтверждает администратор</span>';
+const undo=(d)=>S.role==="admin"?' <button type="button" class="linkbtn" data-ask="'+d+'">Изменить</button>':"";
+const table=(rows,unit)=>'<div style="overflow-x:auto"><table class="parts"><thead><tr><th>Строка сметы</th><th class="r">Объём'+unit+'</th><th class="r">Цена КП</th><th class="r">Наш договор</th><th class="r">Отклонение</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+r[0]+'</td><td class="r num">'+(r[1]?num(r[1],0):"—")+'</td><td class="r num">'+(r[2]?num(r[2],0):"без цены")+'</td><td class="r num muted">'+(r[3]?num(r[3],0):r[2]?"не с чем сравнить":"—")+'</td><td class="r num '+(r[3]?tone(r[2]-r[3]):"")+'">'+(r[3]?spct(r[2]/r[3]*100-100):"—")+'</td></tr>').join("")+'</tbody></table></div>';
 function kind(code){
-  const x=K[code], first=code==="4.1", open=S.sub.has(code), m=med(x.h);
-  const st=S.st==="miss"&&!first?"ok":S.st;
+  const q=model(code),{x,st,D,h:hh,dev}=q, open=S.sub.has(code);
   const btn='<button type="button" class="arttog" data-sub="'+code+'" aria-expanded="'+open+'">'+ICON_R+'<span><span class="code">'+code+'</span> '+x.t+'</span></button>';
-  let note='<span class="vol">'+num(x.vol,0)+' м³ бетона — сумма объёмов строк</span>', kp=x.kp, dev=x.kp/m*100-100;
-  if(st==="lump"){note='<span class="vol warn">⚠ проверьте объём: 100 % стоимости стоит комплектом, «1 м³»</span>'+act("Проверить объём")+'<span class="bytag">у других участников 43 100 м³</span>'.replace("43 100",num(x.vol,0));kp=null;dev=null;}
-  if(st==="miss"){note='<span class="vol">11 200 м³ бетона — сумма объёмов строк</span><span class="vol warn">⚠ проверьте состав цены: 4 строки без цены, у других участников в разделе 19 400 м³</span>'+act("Указать, где цена");dev=null;}
-  if(st==="conf")note='<span class="vol">'+num(x.vol,0)+' м³ бетона — подтвердил администратор'+(S.role==="admin"?' <button type="button" class="linkbtn">Изменить</button>':"")+'</span>';
-  if(st==="hist"){dev=null;}
-  const hist=st==="hist"?'—<span class="unit">нужны договоры двух объектов</span>':num(Math.min(...x.h),0)+' – '+num(Math.max(...x.h),0)+'<span class="unit">медиана '+num(m,0)+'</span><span class="unit">по '+x.h.length+' договорам, все классы</span>';
-  let h='<tr class="sub'+(open?" open":"")+'"><td>'+btn+note+(dev===null?'<span class="bytag">раздел не сравнён, остаётся сравнение по строкам</span>':"")+'</td><td class="r num c-unit">'+(kp?num(kp,0)+'<span class="unit">₽/м³ бетона</span>':"—")+'</td><td class="r num muted c-hist">'+hist+'</td><td class="r num pctc '+tone(dev)+'">'+(dev===null?"—":spct(dev))+'</td><td>'+bars(x.a,x.b,100)+'</td>'+cell(x.a,"up",smln)+cell(x.b,"down",smln)+cell(x.n,"",mln)+'</tr>';
-  const rows=st==="lump"?[["Железобетонные конструкции, комплект",1,x.kp*x.vol,null]]:st==="miss"?[x.rows[0],[x.rows[1][0],2100,x.rows[1][2],null],[x.rows[2][0],null,null,null]]:x.rows;
-  if(open)h+='<tr class="nest"><td colspan="8"><div class="nest-in"><div class="compo-in"><div class="rule"><span class="k">Главный объём:</span><span>сумма объёмов строк «Устройство жб конструкций», м³. Арматура и опалубка — внутри цены.</span></div><p class="refnote">'+(dev===null?"Раздел целиком не сравнён.":"Раздел отвечает, дорог ли бетон в целом. Торг идёт по строкам: их суммы стоят в «Дороже расценки» и «Ниже платили».")+'</p><div style="overflow-x:auto"><table class="parts"><thead><tr><th>Строка сметы</th><th class="r">Объём, м³</th><th class="r">Цена КП</th><th class="r">Наш договор</th><th class="r">Отклонение</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+r[0]+'</td><td class="r num">'+(r[1]?num(r[1],0):"—")+'</td><td class="r num">'+(r[2]?num(r[2],0):"без цены")+'</td><td class="r num muted">'+(r[3]?num(r[3],0):r[2]?"не с чем сравнить":"—")+'</td><td class="r num '+(r[3]?tone(r[2]-r[3]):"")+'">'+(r[3]?spct(r[2]/r[3]*100-100):"—")+'</td></tr>').join("")+'</tbody></table></div>'+(st==="lump"?"":'<p class="refnote">Показаны 3 строки из '+x.lines+'.</p>')+'</div></div></td></tr>';
+  let note="";
+  if(D.vol)note+='<span class="vol">'+num(D.vol.v,0)+' м³ бетона — подтвердил администратор'+undo("vol:"+code)+'</span>';
+  else if(q.volAsk)note+='<span class="vol warn">⚠ проверьте объём: '+q.volAsk+'</span>'+act("Проверить объём","vol:"+code)+'<span class="bytag">у других участников '+num(x.vol,0)+' м³</span>';
+  else note+='<span class="vol">'+num(q.vol,0)+' м³ бетона — '+(D.price==="inside"?num(q.sum,0)+' м³ у строк с ценой и '+num(q.miss,0)+' м³ недостающих':"сумма объёмов строк")+'</span>';
+  if(q.priceAsk)note+=D.price?'<span class="vol">'+(D.price==="inside"?"цена внутри раздела":"цена не в разделе")+' — подтвердил администратор'+undo("price:"+code)+'</span>':'<span class="vol warn">⚠ проверьте состав цены: '+q.priceAsk+'</span>'+act("Указать, где цена","price:"+code);
+  const hist=st==="hist"?'—<span class="unit">нужны договоры двух объектов</span>':num(Math.min(...hh),0)+' – '+num(Math.max(...hh),0)+'<span class="unit">медиана '+num(med(hh),0)+'</span><span class="unit">по '+hh.length+' договорам'+(S.scope==="cls"?" класса «Бизнес»":", все классы")+'</span>';
+  let h='<tr class="sub'+(open?" open":"")+'"><td>'+btn+note+(dev===null?'<span class="bytag">раздел не сравнён, остаётся сравнение по строкам</span>':"")+'</td><td class="r num c-unit">'+(q.kp?num(q.kp,0)+'<span class="unit">₽/м³ бетона</span>':"—")+'</td><td class="r num muted c-hist">'+hist+'</td><td class="r num pctc '+tone(dev)+'">'+(dev===null?"—":spct(dev))+'</td><td>'+bars(x.a,x.b,100)+'</td>'+cell(x.a,"up",smln)+cell(x.b,"down",smln)+cell(x.n,"",mln)+'</tr>';
+  const rows=st==="lump"?[["Железобетонные конструкции, комплект",1,q.cost,null]]:st==="miss"||st==="both"?[x.rows[0],st==="both"?[x.rows[1][0]+" (без семьи)",3200,x.rows[1][2],null]:x.rows[1],[x.rows[2][0],null,null,null]]:st==="nofam"?[x.rows[0],[x.rows[1][0]+" (без семьи)",3200,x.rows[1][2],null],x.rows[2]]:x.rows;
+  if(open)h+='<tr class="nest"><td colspan="8"><div class="nest-in"><div class="compo-in"><div class="rule"><span class="k">Главный объём:</span><span>сумма объёмов строк «Устройство жб конструкций», м³. Арматура и опалубка — внутри цены.</span></div><p class="refnote">'+(dev===null?"Раздел целиком не сравнён.":"Раздел отвечает, дорог ли бетон в целом. Торг идёт по строкам: их суммы стоят в «Дороже расценки» и «Ниже платили».")+'</p>'+table(rows,", м³")+(st==="lump"?"":'<p class="refnote">Показаны 3 строки из '+x.lines+'.</p>')+'</div></div></td></tr>';
   return h;
 }
+function rest(){
+  const o=S.rest==="1";
+  return '<tr class="sub'+(o?" open":"")+'"><td><button type="button" class="arttog" data-rest aria-expanded="'+o+'">'+ICON_R+'<span>Остальное статьи</span></button><span class="bytag">по строкам: металлоконструкции и прочее</span></td><td class="r muted">—</td><td class="r muted">—</td><td class="r muted">—</td><td>'+bars(2.3,-0.5,100)+'</td>'+cell(2.3,"up",smln)+cell(-0.5,"down",smln)+cell(57.6,"",mln)+'</tr>'+
+    (o?'<tr class="nest"><td colspan="8"><div class="nest-in"><div class="compo-in"><p class="refnote">Действующая таблица строк статьи: те же расценки, цели, отметки и панель строки. Здесь показаны 3 строки из 40.</p>'+table(REST,"")+'</div></div></td></tr>':"");
+}
+const manual=()=>+S.man.replace(",",".").replace(/\s/g,"");
+function dialog(){
+  const [what,code]=S.dlg.split(":"),q=model(code),x=q.x,V=what==="vol",lost=q.st==="lost";
+  const opt=(v,t,s,off)=>'<label class="opt'+(S.pick===v?" on":"")+'"'+(off?' style="opacity:.6;cursor:not-allowed"':"")+'><input type="radio" name="o" value="'+v+'"'+(S.pick===v?" checked":"")+(off?" disabled":"")+'><b>'+t+'</b><span class="s">'+s+'</span></label>';
+  const ok=!lost&&S.pick&&(S.pick!=="man"||manual()>0);
+  const later=q.priceAsk&&!q.priceOk?'<p class="hint">Объём сохранится, но раздел останется построчным, пока не решено, где цена строк без цены.</p>':"";
+  const body=V?'<p class="hint">'+(q.sum?"В сумму строк не вошли 3 200 м³: у строк нет семьи каталога.":"Сложить нечего: стоимость раздела стоит комплектом, «1 м³».")+' Выберите объём: на него делится сумма раздела, '+mln(q.cost/1e6)+' ₽.</p>'+
+      (q.sum?opt("sum",num(q.sum,0)+" м³ — сумма объёмов строк","Строки «Устройство жб конструкций» с ценой."+(q.priceAsk?"":" Цена раздела — "+num(q.cost/q.sum,0)+" ₽/м³.")):"")+
+      opt("man","Своё число",'<input type="text" inputmode="decimal" id="man" value="'+S.man+'" placeholder="Объём" aria-label="Свой объём, м³"> м³')+
+      '<p class="hint">У других участников, медиана — '+num(x.vol,0)+' м³. Наши договоры, медиана — '+num(med(q.h),0)+' ₽/м³.</p>'+later
+    :'<p class="hint">'+(lost?"У строки „Перекрытия B40 W12“ в КП нет суммы.":"У 4 строк, в том числе „Перекрытия B40 W12“, в КП нет цены. Не хватает 3 200 м³. Где подрядчик их учёл?")+'</p>'+
+      opt("inside","Внутри раздела","Стоимость этих работ сидит в ценах других строк раздела. Раздел сравнивается целиком"+(lost?".":q.D.vol?", на подтверждённый объём.":", к кубам добавятся недостающие 3 200 м³."),lost)+
+      opt("elsewhere","Не в разделе","Эти работы в цену раздела не входят. Раздел целиком не сравнивается, остаётся сравнение по строкам.",lost)+
+      (lost?'<p class="hint" style="color:var(--warning-text)">Место цены не подтверждается: у строки потеряна сумма, нужна верная смета.</p>':'<p class="hint">Примечание участника: „включено в надземную часть“.</p>');
+  return '<div class="dlg-back"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt"><header><h3 id="dt">'+(V?"Объём раздела: ":"Где цена: ")+(code==="4.1"?"подземная часть":"надземная часть")+'</h3><p class="dsub">КП ООО «Северстрой», этап 3. Смета участника не меняется.</p></header><div class="body">'+body+'<p class="hint">Цены с НДС 20 %, договоры приведены к сентябрю 2026.</p></div><footer><span class="sp"></span><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn btn-primary" data-ok'+(ok?"":" disabled")+'>Подтвердить</button></footer></div></div>';
+}
+function ask(d){const [w,c]=d.split(":"),D=S.dec[S.st+c]||{};S.dlg=d;S.pick=w==="vol"?(D.vol?D.vol.by:null):D.price||null;S.man=D.vol&&D.vol.by==="man"?String(D.vol.v):"";}
+function save(){const [w,c]=S.dlg.split(":"),k=S.st+c,D=S.dec[k]=S.dec[k]||{};if(w==="vol")D.vol={by:S.pick,v:S.pick==="man"?manual():model(c).sum};else D.price=S.pick;S.dlg=null;}
 function render(){
   document.documentElement.setAttribute("data-theme",S.theme); const isNew=S.mode==="new";
-  const inside=!isNew||S.st==="lump"||S.st==="hist"?0:S.st==="miss"?612.7:1252.8, total=1383.1;
+  const inside=isNew?["4.1","4.2"].reduce((t,c)=>t+(model(c).dev===null?0:K[c].n),0):0, total=1383.1;
   let h='<table class="arts"><thead><tr><th style="width:30%">Статья</th><th class="r">КП за единицу</th><th class="r">Наши договоры, за единицу</th><th class="r">К медиане договоров</th><th>← ниже · дороже →</th><th class="r">Дороже расценки</th><th class="r">Ниже платили</th><th class="r">Не с чем / разные ед.</th></tr></thead><tbody>';
   ROOTS.forEach(a=>{const o=S.open.has(a[0]),m=med(a[3]),d=a[2]/m*100-100;
     h+='<tr class="art'+(o?" open":"")+'"><td><button type="button" class="arttog" data-root="'+a[0]+'" aria-expanded="'+o+'">'+ICON_R+'<span><span class="code">'+a[0]+'</span> '+a[1]+'</span></button></td><td class="r num c-unit">'+num(a[2],0)+'<span class="unit">₽/м² здания</span></td><td class="r num muted c-hist">'+num(Math.min(...a[3]),0)+' – '+num(Math.max(...a[3]),0)+'<span class="unit">медиана '+num(m,0)+'</span></td><td class="r num pctc '+tone(d)+'">'+spct(d)+'</td><td>'+bars(a[4],a[5],100)+'</td>'+cell(a[4],"up",smln)+cell(a[5],"down",smln)+cell(a[6],"",mln)+'</tr>';
-    if(o&&a[0]==="4"){ if(isNew)h+=kind("4.1")+kind("4.2")+'<tr class="sub"><td><span class="arttog">Остальное статьи</span><span class="bytag">по строкам: металлоконструкции и прочее</span></td><td class="r muted">—</td><td class="r muted">—</td><td class="r muted">—</td><td>'+bars(2.3,-0.5,100)+'</td>'+cell(2.3,"up",smln)+cell(-0.5,"down",smln)+cell(57.6,"",mln)+'</tr>';
+    if(o&&a[0]==="4"){ if(isNew)h+=kind("4.1")+kind("4.2")+rest();
       else h+='<tr class="nest"><td colspan="8"><div class="nest-in"><p class="svc-empty">Нынешняя таблица строк: 312 строк, у 1 310,40 млн аналога в договорах нет.</p></div></td></tr>'; }
   });
   if(!isNew){h=h.replace('КП за единицу','КП, ₽/м²').replace('Наши договоры, за единицу','Наши договоры класса, ₽/м²').replace('К медиане договоров','Статья целиком').replace(/<span class="unit">₽\/м² здания<\/span>|<span class="unit">медиана [^<]*<\/span>/g,"");let i=0;h=h.replace(/(<td class="r num pctc [^>]*>)[^<]*/g,(q,b)=>{const a=ROOTS[i++];return b+smln((a[2]-Math.min(...a[3]))*98500/1e6);});}
   document.getElementById("page").innerHTML='<header class="head"><div><h1>КП ООО «Северстрой» против нашей цены</h1><p class="sub">Генеральный подряд · этап 3 · объект Ясный, корп. 5 · 98'+NB+'500 м²</p></div></header>'+
+   '<div class="prices" role="region" aria-label="Параметры цен"><button type="button" class="pill" tabindex="-1">НДС: своя ставка</button><button type="button" class="pill adjusted" tabindex="-1">Приведено к сентябрю 2026</button><p class="caption"><b>Цены с НДС 20 % — ставка КП</b> · Цены приведены к сентябрю 2026 по ряду «Росстат, ИПЦ, дек. к дек.»; КП не приводится — он уже в ценах этапа</p></div>'+
    '<div class="placeholder">Карточка вывода, «Из чего состоит КП» и шкала договоров не меняются, в макете свёрнуты.</div>'+
    '<section class="surface" style="padding:16px 20px" aria-label="Почему не с чем сравнить"><h2 style="margin:0 0 6px">Почему не с чем сравнить</h2><p style="margin:0">Построчно не с чем сравнить <b class="num">'+mln(total)+'</b>.</p>'+(inside?'<p style="margin:4px 0 0;color:var(--text-secondary)">Из них <span class="num">'+mln(inside)+'</span> — железобетон, который сравнён разделом целиком, за м³ бетона.</p>':"")+'</section>'+
    '<section style="display:flex;flex-direction:column;gap:12px" aria-label="Статьи"><div class="arts-head"><h2>Статьи: где дороже и где ниже</h2></div><div class="surface tablebox">'+h+'</tbody></table></div></section>';
   document.querySelectorAll("[data-set]").forEach(b=>{const [k,v]=b.dataset.set.split(":");b.setAttribute("aria-pressed",String(S[k]===v));b.onclick=()=>{S[k]=v;render();};});
   document.querySelectorAll("[data-root]").forEach(b=>b.onclick=()=>{const k=b.dataset.root;S.open.has(k)?S.open.delete(k):S.open.add(k);render();});
   document.querySelectorAll("[data-sub]").forEach(b=>b.onclick=()=>{const k=b.dataset.sub;S.sub.has(k)?S.sub.delete(k):S.sub.add(k);render();});
+  document.querySelectorAll("[data-rest]").forEach(b=>b.onclick=()=>{S.rest=S.rest==="1"?"0":"1";render();});
+  document.querySelectorAll("[data-ask]").forEach(b=>b.onclick=()=>{ask(b.dataset.ask);render();const f=document.querySelector(".dlg input:not([disabled]),.dlg button");if(f)f.focus();});
+  drawDialog();
 }
+function drawDialog(){
+  const box=document.getElementById("dlg");box.innerHTML=S.dlg?dialog():"";if(!S.dlg)return;
+  box.querySelector("[data-close]").onclick=()=>{S.dlg=null;render();};box.querySelector("[data-ok]").onclick=()=>{save();render();};
+  box.querySelectorAll("input[type=radio]").forEach(i=>i.onchange=()=>{S.pick=i.value;drawDialog();const f=S.pick==="man"?document.getElementById("man"):box.querySelector("input:checked");if(f)f.focus();});
+  const t=document.getElementById("man");if(t){t.onfocus=()=>{if(S.pick!=="man"){S.pick="man";drawDialog();document.getElementById("man").focus();}};t.oninput=()=>{S.man=t.value;box.querySelector("[data-ok]").disabled=!(manual()>0);};}
+}
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&S.dlg){S.dlg=null;render();}});
 new URLSearchParams(location.search).forEach((v,k)=>{if(k==="sub")S.sub.add(v);else if(k in S)S[k]=v;});
 render();
 </script></body></html>
