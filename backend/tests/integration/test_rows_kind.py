@@ -500,7 +500,7 @@ def test_article_with_both_methods_belongs_to_the_rows_kind(world, caplog):
 
     assert {(k.id, k.volume_method) for k in loaded} == {(other.id, "model"), (rows.id, "rows")}
     # в общем прогоне сюда попадают и записи других журналов
-    (record,) = [r for r in caplog.records if r.name == "services.section_kinds"]
+    (record,) = (r for r in caplog.records if r.name == "services.section_kinds")
     assert record.levelno == logging.ERROR
     assert EARTH in record.getMessage()
     assert _hashes(world) == {by_article[_category_id(world.db, "2.3")]}
