@@ -833,7 +833,9 @@ function model(code){
   if(st==="nofam"||st==="both"){m.sum=st==="both"?13000:16200;m.volAsk="3 200 м³ — у строк без семьи каталога";}
   if(st==="miss"||st==="both"){m.sum=st==="both"?13000:16200;m.miss=3200;m.cost=680e6;m.priceAsk="4 строки без цены, не хватает 3 200 м³: у других участников в разделе 19 400 м³";}
   if(st==="lost")m.priceAsk="у строки «Перекрытия B40 W12» есть расценка, но потеряна сумма";
-  m.vol=D.vol?D.vol.v:m.volAsk?null:m.sum+(D.price==="inside"?m.miss:0);
+  /* недостающие кубы прибавляются к сумме строк, в том числе подтверждённой; к своему числу — нет */
+  m.own=!!D.vol&&D.vol.by==="man"; m.add=D.price==="inside"&&!m.own?m.miss:0;
+  m.vol=m.own?D.vol.v:m.volAsk&&!D.vol?null:m.sum+m.add;
   m.volOk=!!D.vol||!m.volAsk; m.priceOk=!m.priceAsk||D.price==="inside";
   m.h=S.scope==="cls"?x.c:x.h; m.kp=m.vol&&m.priceOk?m.cost/m.vol:null;
   m.dev=m.volOk&&m.priceOk&&st!=="hist"?m.kp/med(m.h)*100-100:null; return m;
@@ -845,9 +847,9 @@ function kind(code){
   const q=model(code),{x,st,D,h:hh,dev}=q, open=S.sub.has(code);
   const btn='<button type="button" class="arttog" data-sub="'+code+'" aria-expanded="'+open+'">'+ICON_R+'<span><span class="code">'+code+'</span> '+x.t+'</span></button>';
   let note="";
-  if(D.vol)note+='<span class="vol">'+num(D.vol.v,0)+' м³ бетона — подтвердил администратор'+undo("vol:"+code)+'</span>';
+  if(D.vol)note+='<span class="vol">'+num(q.vol,0)+' м³ бетона — '+(q.own?"своё число":q.add?num(q.sum,0)+' м³ у строк с ценой и '+num(q.add,0)+' м³ недостающих':"сумма объёмов строк")+', подтвердил администратор'+undo("vol:"+code)+'</span>';
   else if(q.volAsk)note+='<span class="vol warn">⚠ проверьте объём: '+q.volAsk+'</span>'+act("Проверить объём","vol:"+code)+'<span class="bytag">у других участников '+num(x.vol,0)+' м³</span>';
-  else note+='<span class="vol">'+num(q.vol,0)+' м³ бетона — '+(D.price==="inside"?num(q.sum,0)+' м³ у строк с ценой и '+num(q.miss,0)+' м³ недостающих':"сумма объёмов строк")+'</span>';
+  else note+='<span class="vol">'+num(q.vol,0)+' м³ бетона — '+(q.add?num(q.sum,0)+' м³ у строк с ценой и '+num(q.add,0)+' м³ недостающих':"сумма объёмов строк")+'</span>';
   if(q.priceAsk)note+=D.price?'<span class="vol">'+(D.price==="inside"?"цена внутри раздела":"цена не в разделе")+' — подтвердил администратор'+undo("price:"+code)+'</span>':'<span class="vol warn">⚠ проверьте состав цены: '+q.priceAsk+'</span>'+act("Указать, где цена","price:"+code);
   const hist=st==="hist"?'—<span class="unit">нужны договоры двух объектов</span>':num(Math.min(...hh),0)+' – '+num(Math.max(...hh),0)+'<span class="unit">медиана '+num(med(hh),0)+'</span><span class="unit">по '+hh.length+' договорам'+(S.scope==="cls"?" класса «Бизнес»":", все классы")+'</span>';
   let h='<tr class="sub'+(open?" open":"")+'"><td>'+btn+note+(dev===null?'<span class="bytag">раздел не сравнён, остаётся сравнение по строкам</span>':"")+'</td><td class="r num c-unit">'+(q.kp?num(q.kp,0)+'<span class="unit">₽/м³ бетона</span>':"—")+'</td><td class="r num muted c-hist">'+hist+'</td><td class="r num pctc '+tone(dev)+'">'+(dev===null?"—":spct(dev))+'</td><td>'+bars(x.a,x.b,100)+'</td>'+cell(x.a,"up",smln)+cell(x.b,"down",smln)+cell(x.n,"",mln)+'</tr>';
@@ -867,11 +869,11 @@ function dialog(){
   const ok=!lost&&S.pick&&(S.pick!=="man"||manual()>0);
   const later=q.priceAsk&&!q.priceOk?'<p class="hint">Объём сохранится, но раздел останется построчным, пока не решено, где цена строк без цены.</p>':"";
   const body=V?'<p class="hint">'+(q.sum?"В сумму строк не вошли 3 200 м³: у строк нет семьи каталога.":"Сложить нечего: стоимость раздела стоит комплектом, «1 м³».")+' Выберите объём: на него делится сумма раздела, '+mln(q.cost/1e6)+' ₽.</p>'+
-      (q.sum?opt("sum",num(q.sum,0)+" м³ — сумма объёмов строк","Строки «Устройство жб конструкций» с ценой."+(q.priceAsk?"":" Цена раздела — "+num(q.cost/q.sum,0)+" ₽/м³.")):"")+
+      (q.sum?opt("sum",num(q.sum,0)+" м³ — сумма объёмов строк","Строки «Устройство жб конструкций» с ценой."+(q.priceAsk?" Если цена окажется внутри раздела, к ним добавятся недостающие "+num(q.miss,0)+" м³.":" Цена раздела — "+num(q.cost/q.sum,0)+" ₽/м³.")):"")+
       opt("man","Своё число",'<input type="text" inputmode="decimal" id="man" value="'+S.man+'" placeholder="Объём" aria-label="Свой объём, м³"> м³')+
       '<p class="hint">У других участников, медиана — '+num(x.vol,0)+' м³. Наши договоры, медиана — '+num(med(q.h),0)+' ₽/м³.</p>'+later
     :'<p class="hint">'+(lost?"У строки „Перекрытия B40 W12“ в КП нет суммы.":"У 4 строк, в том числе „Перекрытия B40 W12“, в КП нет цены. Не хватает 3 200 м³. Где подрядчик их учёл?")+'</p>'+
-      opt("inside","Внутри раздела","Стоимость этих работ сидит в ценах других строк раздела. Раздел сравнивается целиком"+(lost?".":q.D.vol?", на подтверждённый объём.":", к кубам добавятся недостающие 3 200 м³."),lost)+
+      opt("inside","Внутри раздела","Стоимость этих работ сидит в ценах других строк раздела. Раздел сравнивается целиком"+(lost?".":q.own?": делитель — ваше число, "+num(q.vol,0)+" м³.":": к "+num(q.sum,0)+" м³ строк с ценой добавятся недостающие "+num(q.miss,0)+" м³."),lost)+
       opt("elsewhere","Не в разделе","Эти работы в цену раздела не входят. Раздел целиком не сравнивается, остаётся сравнение по строкам.",lost)+
       (lost?'<p class="hint" style="color:var(--warning-text)">Место цены не подтверждается: у строки потеряна сумма, нужна верная смета.</p>':'<p class="hint">Примечание участника: „включено в надземную часть“.</p>');
   return '<div class="dlg-back"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt"><header><h3 id="dt">'+(V?"Объём раздела: ":"Где цена: ")+(code==="4.1"?"подземная часть":"надземная часть")+'</h3><p class="dsub">КП ООО «Северстрой», этап 3. Смета участника не меняется.</p></header><div class="body">'+body+'<p class="hint">Цены с НДС 20 %, договоры приведены к сентябрю 2026.</p></div><footer><span class="sp"></span><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn btn-primary" data-ok'+(ok?"":" disabled")+'>Подтвердить</button></footer></div></div>';
