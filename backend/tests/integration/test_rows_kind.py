@@ -499,8 +499,10 @@ def test_article_with_both_methods_belongs_to_the_rows_kind(world, caplog):
         loaded = load_kinds(world.db, world.work_type.id)
 
     assert {(k.id, k.volume_method) for k in loaded} == {(other.id, "model"), (rows.id, "rows")}
-    assert [r.levelno for r in caplog.records] == [logging.ERROR]
-    assert EARTH in caplog.records[0].getMessage()
+    # в общем прогоне сюда попадают и записи других журналов
+    (record,) = [r for r in caplog.records if r.name == "services.section_kinds"]
+    assert record.levelno == logging.ERROR
+    assert EARTH in record.getMessage()
     assert _hashes(world) == {by_article[_category_id(world.db, "2.3")]}
 
     assert {v["id"] for v in kinds_view(world.db)} == {world.kind.id, other.id, rows.id}
