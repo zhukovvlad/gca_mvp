@@ -2,7 +2,6 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { OurPriceLine } from "@/types/domain";
 
-import { KeepRowInPlace } from "./KeepRowInPlace";
 import { widthSample } from "./longListSample";
 import type { VatView } from "./money";
 import { LineRow } from "./OfferLinesTable";
@@ -37,8 +36,6 @@ export interface LongLinesTableProps extends RowsProps {
   oursLabel?: string;
   /** Колонки `.opt` спрятаны: рядом стоит панель. */
   narrow: boolean;
-  /** Строка открытой панели. */
-  openLine: number | null;
 }
 
 function renderRow(line: OurPriceLine, props: RowsProps, sizer = false) {
@@ -97,7 +94,6 @@ export const LongLinesTable = memo(function LongLinesTable({
   onSort,
   oursLabel,
   narrow,
-  openLine,
   ...props
 }: LongLinesTableProps) {
   const headRef = useRef<HTMLTableElement>(null);
@@ -132,7 +128,6 @@ export const LongLinesTable = memo(function LongLinesTable({
   }, [narrow, sample]);
 
   return (
-    <KeepRowInPlace narrow={narrow} openLine={openLine}>
       <div role="table" data-slot="table-container" className="relative w-full overflow-x-auto">
         <table ref={headRef} role="none" className="w-full text-sm">
           <OfferTableHead sort={sort} onSort={onSort} oursLabel={oursLabel} narrow={narrow} />
@@ -144,6 +139,5 @@ export const LongLinesTable = memo(function LongLinesTable({
           <Batch key={index} lines={batch} columns={columns} last={index === batches.length - 1} {...props} />
         ))}
       </div>
-    </KeepRowInPlace>
   );
 });

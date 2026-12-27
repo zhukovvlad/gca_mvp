@@ -484,8 +484,8 @@ describe("разбор генподряда с разделами «сумма �
     offer.lines[0] = { ...offer.lines[0], state: "comparable", over_lowest: pair("100.00"), to_lowest: pair("100.00") };
     renderPage(offer);
     await loaded();
+    // Раздел «сумма строк» отбор раскрывает сам: торг в нём идёт по строкам.
     fireEvent.click(screen.getByTestId("tile-above_lowest"));
-    await openSection("kind:7");
     expect(screen.getByTestId("line-1")).toBeInTheDocument();
     expect(screen.queryByTestId("line-2")).toBeNull();
   });
