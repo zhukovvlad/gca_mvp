@@ -32,6 +32,7 @@ export function UnsavedLineDialog({ drafts }: { drafts: LineDrafts }) {
   const waitingRef = useRef(false);
   const doneRef = useRef<Blocker | null>(null);
   const refusedRef = useRef(false);
+  const focusAfterCloseRef = useRef<DraftField | null>(null);
   const mountedRef = useRef(true);
   const [waiting, setWaiting] = useState(false);
 
@@ -42,7 +43,9 @@ export function UnsavedLineDialog({ drafts }: { drafts: LineDrafts }) {
   const blockerRef = useRef(blocker);
   useLayoutEffect(() => {
     blockerRef.current = blocker;
-    if (blocker.state === "blocked") refusedRef.current = false;
+    if (blocker.state !== "blocked") return;
+    refusedRef.current = false;
+    focusAfterCloseRef.current = null;
   }, [blocker]);
 
   useEffect(() => {
@@ -83,8 +86,8 @@ export function UnsavedLineDialog({ drafts }: { drafts: LineDrafts }) {
     if (blockerRef.current.state !== "blocked") return;
     if (refused !== null) {
       refusedRef.current = true;
+      focusAfterCloseRef.current = refused;
       target.reset();
-      drafts.requestFocus(refused);
     } else if (!drafts.isDirty()) {
       doneRef.current = target;
       target.proceed();
@@ -109,6 +112,14 @@ export function UnsavedLineDialog({ drafts }: { drafts: LineDrafts }) {
       onOpenChange={(next) => {
         if (!next) stay();
       }}
+      // Фокус на поле — только когда окна уже нет: снятие вопроса роутер проводит переходом React, позже
+      // обычных обновлений, и открытое окно своим отложенным фокусом уводило бы фокус с поля на кнопку.
+      onOpenChangeComplete={(next) => {
+        const field = focusAfterCloseRef.current;
+        if (next || field === null) return;
+        focusAfterCloseRef.current = null;
+        drafts.requestFocus(field);
+      }}
     >
       <AlertDialogContent
         data-testid="unsaved-line-dialog"
@@ -117,7 +128,7 @@ export function UnsavedLineDialog({ drafts }: { drafts: LineDrafts }) {
         finalFocus={() => !refusedRef.current}
         className="block gap-0 overflow-hidden rounded-lg border border-border-default bg-surface p-0 text-fg ring-0 shadow-(--shadow-modal) data-[size=default]:max-w-[min(620px,calc(100vw-32px))] data-[size=default]:sm:max-w-[min(620px,calc(100vw-32px))]"
       >
-        <AlertDialogTitle className="px-[22px] pt-[18px] pb-1 text-[19px] leading-[1.25] font-semibold">
+        <AlertDialogTitle className="px-[22px] pt-[18px] pb-1 text-lg leading-[1.25] font-semibold">
           {UNSAVED_TITLE}
         </AlertDialogTitle>
         <AlertDialogDescription className="px-[22px] pt-1 pb-4 text-base text-fg-secondary">

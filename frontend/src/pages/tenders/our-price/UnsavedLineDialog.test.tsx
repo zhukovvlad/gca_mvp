@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { useLayoutEffect } from "react";
 import { useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ourPriceLineFixture,
@@ -105,6 +105,11 @@ beforeEach(() => {
   );
 });
 
+const defaultMedia = vi.mocked(window.matchMedia).getMockImplementation()!;
+afterEach(() => {
+  vi.mocked(window.matchMedia).mockImplementation(defaultMedia);
+});
+
 let navigate: NavigateFunction;
 let visited: string[];
 
@@ -137,6 +142,21 @@ async function open(options: { member?: boolean; address?: string } = {}) {
   await act(async () => void navigate(options.address ?? OPEN));
   await screen.findByTestId("export-block", undefined, { timeout: 5000 });
   visited = [];
+}
+
+/** Широкий экран: панель стоит колонкой, а не листом. */
+function useColumn() {
+  vi.mocked(window.matchMedia).mockImplementation(
+    (query: string) =>
+      ({
+        matches: query.includes("min-width"),
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+      }) as unknown as MediaQueryList
+  );
 }
 
 const address = () => screen.getByTestId("loc").textContent ?? "";
@@ -269,6 +289,36 @@ describe("вопрос о несохранённом при уходе от ст
     fireEvent.click(saveAndGo());
     await waitFor(() => expect(address()).toContain("line=5002"));
     expect(sent()).toEqual(["PUT agreed 5001", "PUT comment 5001", "PUT comment 5001"]);
+  });
+
+  it.each([
+    ["лист", "«Договорились»", "agreed", false],
+    ["лист", "комментарий", "comment", false],
+    ["колонка", "«Договорились»", "agreed", true],
+    ["колонка", "комментарий", "comment", true],
+  ] as const)("%s, %s: кадр фокуса окна, запоздавший до ответа, не уводит фокус", async (_, __, name, wide) => {
+    if (wide) useColumn();
+    await open();
+    expect(screen.queryByTestId("line-panel") !== null).toBe(wide);
+    const field = name === "agreed" ? agreed() : comment();
+    server_.outcome[name] = "field";
+    type(field, "700");
+    // Начальный фокус окна Base UI ставит кадром: придерживаем его, как на загруженной машине.
+    const held: FrameRequestCallback[] = [];
+    const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => held.push(callback));
+    await leave();
+    await act(async () => {});
+    frames.mockRestore();
+    expect(held.length).toBeGreaterThan(0);
+    // Кадр приходит сразу после того, как поле получило фокус.
+    const focus = field.focus.bind(field);
+    vi.spyOn(field, "focus").mockImplementation((options) => {
+      focus(options);
+      held.splice(0).forEach((callback) => callback(performance.now()));
+    });
+    fireEvent.click(saveAndGo());
+    await gone();
+    await waitFor(() => expect(field).toHaveFocus());
   });
 
   it("отказ «Договорились»: комментарий не отправляется, фокус на поле", async () => {
@@ -435,7 +485,11 @@ describe("вопрос о несохранённом при уходе от ст
     expect(screen.queryByTestId("agreed-error")).not.toBeInTheDocument();
   });
 
-  it("отказ при включённом просмотре правила возвращает обычный вид с полем и ошибкой", async () => {
+  it.each([
+    ["лист", false],
+    ["колонка", true],
+  ])("%s: отказ при включённом просмотре правила возвращает обычный вид с полем и ошибкой", async (_, wide) => {
+    if (wide) useColumn();
     server.use(
       http.get(LINE_PATH, ({ request }) => {
         const view = ourPriceLineViewFixture();
@@ -470,7 +524,7 @@ describe("вопрос о несохранённом при уходе от ст
     type(agreed(), "700");
     fireEvent.click(screen.getByTestId("agreed-save"));
     await waitFor(() => expect(server_.sent).toHaveLength(1));
-    fireEvent.click(within(screen.getByTestId("line-sheet")).getByRole("checkbox"));
+    fireEvent.click(within(screen.getByTestId(wide ? "line-panel" : "line-sheet")).getByRole("checkbox"));
     await screen.findByTestId("rule-preview-banner");
     expect(screen.queryByTestId("export-block")).not.toBeInTheDocument();
     await leave();
