@@ -1,21 +1,14 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, type KeyboardEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  apiErrorDetail,
-  isFieldRefusal,
-  useDeleteAgreed,
-  useDeleteComment,
-  usePutAgreed,
-  usePutComment,
-} from "@/services/queries";
-import type { AgreedBasis, Decimal, OurPriceLine, OurPriceLineView } from "@/types/domain";
+import type { Decimal, OurPriceLine, OurPriceLineView } from "@/types/domain";
 
-import { formatMoney, formatUnitPrice, pick, priceUnitLabel, type VatView } from "./money";
+import { dirtyFields, inputText } from "./lineDrafts";
+import { formatUnitPrice, pick, priceUnitLabel, type VatView } from "./money";
 import {
   AGREED_HINT,
   AGREED_PLACEHOLDER,
@@ -37,6 +30,7 @@ import {
   VAT_NET_LABEL,
   vatShownLabel,
 } from "./ourPriceCopy";
+import type { LineDrafts } from "./useLineDrafts";
 
 export interface ExportBlockProps {
   tenderId: number;
@@ -50,15 +44,11 @@ export interface ExportBlockProps {
   vatView: VatView;
   /** Ставка КП; `null` — база НДС неизвестна, ввод только нетто. */
   vatRate: Decimal | null;
+  /** Черновики и запись открытой строки: живут у владельца панели, переживают смену её вида. */
+  drafts: LineDrafts;
 }
 
 const DASH = "—";
-
-/** Ввод как есть, но без пробелов и с точкой: проверку числа делает сервер. */
-const normalizeInput = (text: string) => text.replace(/\s/g, "").replace(/,/g, ".");
-
-/** Число для поля ввода: два знака, без разделителей разрядов. */
-const inputText = (value: Decimal) => normalizeInput(formatMoney(value, ""));
 
 function commentTag(comment: OurPriceLineView["comment"]): string | null {
   if (comment.kind === null) return null;
@@ -81,27 +71,15 @@ function targetLabel(line: OurPriceLine): string {
  *
  * Блок всегда в ставке КП (спека tender-controls §3.4): файл подрядчику ставки показа не знает, поэтому
  * источники цифр — `file_ours`, `export_agreed`, `export_nominal`, `export_kp_unit_nominal`, а не поля
- * экрана в единой ставке. Состояние (черновики) живёт под ключом строки: открыта другая строка — поле пустое.
+ * экрана в единой ставке. Черновик виден только своей строке: открыта другая — поле пустое.
  */
-export function ExportBlock(props: ExportBlockProps) {
-  return <ExportBlockBody key={props.line.position_item_id} {...props} />;
-}
-
-/** Черновик «Договорились»: текст и база, в которой он набран (фиксируется при первом изменении поля). */
-interface AgreedDraft {
-  text: string;
-  basis: AgreedBasis;
-}
-
-function ExportBlockBody({
-  tenderId,
-  roundId,
-  offerId,
+export function ExportBlock({
   line,
   comment,
   canEdit,
   vatView,
   vatRate,
+  drafts,
 }: ExportBlockProps) {
   const positionItemId = line.position_item_id;
   const shownRate = vatView === "shown" ? vatRate : null;
@@ -111,64 +89,46 @@ function ExportBlockBody({
   const ours = pick(line.file_ours, basis);
   const unit = priceUnitLabel(line.unit);
 
-  const putAgreed = usePutAgreed(tenderId, roundId, offerId);
-  const deleteAgreed = useDeleteAgreed(tenderId, roundId, offerId);
-  const putComment = usePutComment(tenderId, roundId, offerId);
-  const deleteComment = useDeleteComment(tenderId, roundId, offerId);
-
-  const [agreedDraft, setAgreedDraft] = useState<AgreedDraft | null>(null);
-  const [agreedError, setAgreedError] = useState<string | null>(null);
-  const [commentDraft, setCommentDraft] = useState<string | null>(null);
-  const [commentError, setCommentError] = useState<string | null>(null);
+  const draft = drafts.draft?.positionItemId === positionItemId ? drafts.draft : null;
+  const agreedError = drafts.errors.agreed ?? null;
+  const commentError = drafts.errors.comment ?? null;
 
   // Решение в ставке КП (`export_agreed`): `agreed` идёт в ставке показа и в блок не попадает.
   const agreedPrice = line.export_agreed === null ? null : pick(line.export_agreed, basis);
   const agreedSaved = agreedPrice === null ? "" : inputText(agreedPrice);
-  const agreedText = agreedDraft?.text ?? agreedSaved;
-  const agreedValue = normalizeInput(agreedText);
-  const agreedBusy = putAgreed.isPending || deleteAgreed.isPending;
-  // «Есть правка» — в базе черновика, а не текущего режима: переключение режима черновик не трогает.
-  const savedPriceInDraftBasis = agreedDraft === null ? null : pick(line.export_agreed, agreedDraft.basis);
-  const savedInDraftBasis = savedPriceInDraftBasis === null ? "" : inputText(savedPriceInDraftBasis);
-  // Пустое поле у строки без решения — не правка: удалять нечего.
-  const agreedDirty =
-    agreedDraft !== null &&
-    agreedDraft.text !== savedInDraftBasis &&
-    !(agreedValue === "" && line.export_agreed === null);
-
+  const agreedText = draft?.agreed?.text ?? agreedSaved;
   const commentSaved = comment.text ?? "";
-  const commentText = commentDraft ?? commentSaved;
-  const commentDirty = commentDraft !== null && commentDraft !== commentSaved;
-  const commentBusy = putComment.isPending || deleteComment.isPending;
+  const commentText = draft?.comment ?? commentSaved;
+  const saved = { agreed: line.export_agreed, comment: commentSaved };
+  const dirty = dirtyFields(draft === null ? null : { ...draft, saved });
+  const agreedDirty = dirty.includes("agreed");
+  const commentDirty = dirty.includes("comment");
+  const agreedBusy = drafts.busy.agreed === true;
+  const commentBusy = drafts.busy.comment === true;
   const tag = commentTag(comment);
 
-  const fieldError = (set: (message: string | null) => void) => (error: unknown) => {
-    if (isFieldRefusal(error)) set(apiErrorDetail(error) ?? "");
-  };
+  const { sync, focusField, focusDone } = drafts;
+  useEffect(() => {
+    sync(positionItemId, { agreed: line.export_agreed, comment: commentSaved });
+  }, [sync, positionItemId, line.export_agreed, commentSaved]);
+
+  const agreedRef = useRef<HTMLInputElement>(null);
+  const commentRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const field = focusField === "agreed" ? agreedRef.current : focusField === "comment" ? commentRef.current : null;
+    if (field === null) return;
+    field.focus();
+    focusDone();
+  }, [focusField, focusDone]);
 
   const saveAgreed = () => {
     if (!agreedDirty || agreedBusy) return;
-    const done = {
-      onSuccess: () => setAgreedDraft(null),
-      onError: fieldError(setAgreedError),
-    };
-    if (agreedValue === "" || agreedDraft === null) deleteAgreed.mutate({ positionItemId }, done);
-    else putAgreed.mutate({ positionItemId, value: agreedValue, basis: agreedDraft.basis }, done);
+    void drafts.save(["agreed"]);
   };
 
   const saveComment = () => {
     if (!commentDirty || commentBusy) return;
-    putComment.mutate(
-      { positionItemId, text: commentText },
-      { onSuccess: () => setCommentDraft(null), onError: fieldError(setCommentError) }
-    );
-  };
-
-  const toTemplate = () => {
-    deleteComment.mutate(
-      { positionItemId },
-      { onSuccess: () => setCommentDraft(null), onError: fieldError(setCommentError) }
-    );
+    void drafts.save(["comment"]);
   };
 
   const onAgreedKey = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -178,7 +138,7 @@ function ExportBlockBody({
   };
 
   // Подпись поля называет базу черновика, пока он есть; иначе — базу блока.
-  const captionBasis = agreedDraft?.basis ?? basis;
+  const captionBasis = draft?.agreed?.basis ?? basis;
   const agreedCaption = agreedLabel(
     line.unit,
     captionBasis === "shown" && vatRate !== null ? vatShownLabel(vatRate) : VAT_NET_LABEL
@@ -258,18 +218,15 @@ function ExportBlockBody({
             <Label htmlFor="agreed-input">{agreedCaption}</Label>
             <div className="flex items-start gap-2">
               <Input
+                ref={agreedRef}
                 id="agreed-input"
                 inputMode="decimal"
                 autoComplete="off"
                 value={agreedText}
                 placeholder={AGREED_PLACEHOLDER}
                 aria-invalid={agreedError !== null || undefined}
-                onChange={(event) => {
-                  // База черновика — база блока в момент первого изменения поля; дальше она не меняется.
-                  const text = event.target.value;
-                  setAgreedDraft((draft) => ({ text, basis: draft?.basis ?? basis }));
-                  setAgreedError(null);
-                }}
+                // База черновика — база блока в момент первого изменения поля; дальше она не меняется.
+                onChange={(event) => drafts.setAgreed(positionItemId, saved, event.target.value, basis)}
                 onKeyDown={onAgreedKey}
               />
               <Button type="button" data-testid="agreed-save" disabled={!agreedDirty || agreedBusy} onClick={saveAgreed}>
@@ -311,7 +268,7 @@ function ExportBlockBody({
               className="h-auto p-0 text-xs"
               title={comment.template_text ?? COMMENT_NO_TEMPLATE_HINT}
               disabled={commentBusy}
-              onClick={toTemplate}
+              onClick={() => drafts.toTemplate(positionItemId)}
             >
               {COMMENT_TO_TEMPLATE}
             </Button>
@@ -320,14 +277,12 @@ function ExportBlockBody({
         {canEdit ? (
           <>
             <Textarea
+              ref={commentRef}
               id="comment-input"
               value={commentText}
               placeholder={COMMENT_PLACEHOLDER}
               aria-invalid={commentError !== null || undefined}
-              onChange={(event) => {
-                setCommentDraft(event.target.value);
-                setCommentError(null);
-              }}
+              onChange={(event) => drafts.setComment(positionItemId, saved, event.target.value)}
             />
             {commentError !== null && (
               <p role="alert" data-testid="comment-error" className="text-xs text-danger-text">

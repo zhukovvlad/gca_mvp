@@ -2,7 +2,6 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import type { ReactNode } from "react";
-import { Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import { Table, TableBody } from "@/components/ui/table";
@@ -306,10 +305,9 @@ describe("раздел «сумма строк»: решения админис�
 function renderPage(offer: OurPriceOffer, search = "?article=4", role: "admin" | "member" = "admin") {
   server.use(http.get(OFFER_PATH, () => HttpResponse.json(offer)));
   return renderWithProviders(
-    <Routes>
-      <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
-    </Routes>,
-    { initialRoute: ROUTE + search, initialUser: { id: 1, email: "u@example.com", role } }
+    <></>,
+    {
+      routes: [{ path: "/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId", element: <OurPriceOfferPage /> }], initialRoute: ROUTE + search, initialUser: { id: 1, email: "u@example.com", role } }
   );
 }
 

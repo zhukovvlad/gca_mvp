@@ -2430,3 +2430,17 @@ export function contractsRange(count: number, fork: string | null): string {
 }
 export const FLAT_LIST_NOTE = "Все работы одним списком, по столбцу.";
 
+
+// Несохранённый текст панели строки: вопрос при уходе.
+export const UNSAVED_TITLE = "Сохранить изменения в строке?";
+export const UNSAVED_SAVE_LABEL = "Сохранить и перейти";
+export const UNSAVED_DISCARD_LABEL = "Не сохранять";
+export const UNSAVED_STAY_LABEL = "Остаться";
+const UNSAVED_FIELD_NAME = { agreed: "«Договорились»", comment: "комментарий" } as const;
+export const unsavedFields = (fields: readonly (keyof typeof UNSAVED_FIELD_NAME)[]) =>
+  `Не сохранены: ${fields.map((field) => UNSAVED_FIELD_NAME[field]).join(", ")}.`;
+
+// Ошибка отрисовки любого экрана.
+export const ROUTE_ERROR_TITLE = "Экран не построен";
+export const ROUTE_ERROR_TEXT = "При показе экрана произошла ошибка. Обновите страницу.";
+export const ROUTE_ERROR_RELOAD = "Обновить";

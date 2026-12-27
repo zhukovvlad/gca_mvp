@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -26,6 +26,8 @@ import { OfferArticlesTable } from "./OfferArticlesTable";
 import { OfferComposition } from "./OfferComposition";
 import { type OfferFilter } from "./offerFilter";
 import { PriceControls } from "./PriceControls";
+import { UnsavedLineDialog } from "./UnsavedLineDialog";
+import { useLineDrafts } from "./useLineDrafts";
 import { VatBaseDialog } from "./VatBaseDialog";
 import {
   BACK_LABEL,
@@ -119,6 +121,15 @@ export default function OurPriceOfferPage() {
     setEntryLine(lineParam);
   }
 
+  const drafts = useLineDrafts(tenderId, roundId, offerId, lineParam);
+  // Вопрос о несохранённом стоит на одном месте дерева при любом виде экрана: иначе он пересоздавался бы.
+  const guarded = (content: ReactNode) => (
+    <>
+      {content}
+      <UnsavedLineDialog drafts={drafts} />
+    </>
+  );
+
   // Возврат фокуса при закрытии панели (решение плана 10): элемент, с которого панель открыта; строка, которая
   // была открыта последней (закрытие снимает `line` из адреса раньше, чем попап спрашивает, куда вернуть фокус);
   // заголовок страницы — запасная точка, когда кнопки этой строки на экране нет.
@@ -153,7 +164,7 @@ export default function OurPriceOfferPage() {
 
   if (failure !== null) {
     const status = isAxiosError(failure) ? failure.response?.status : undefined;
-    return (
+    return guarded(
       <div className="container-wide py-8">
         <EmptyState
           title={ERROR_TITLE}
@@ -165,7 +176,7 @@ export default function OurPriceOfferPage() {
   }
 
   if (frame === undefined) {
-    return (
+    return guarded(
       <div className="container-wide py-8">
         <Skeleton className="h-96" />
       </div>
@@ -205,7 +216,7 @@ export default function OurPriceOfferPage() {
   });
   const byVolume = tender.price_basis === "volume";
 
-  return (
+  return guarded(
     <div
       data-testid="offer-page"
       data-open-line={openLine ?? undefined}
@@ -405,6 +416,7 @@ export default function OurPriceOfferPage() {
         canResolve={currentUser?.role === "admin"}
         onClose={() => setOpenLine(null)}
         returnFocus={returnFocus}
+        drafts={drafts}
       />
     </div>
   );

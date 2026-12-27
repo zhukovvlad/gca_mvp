@@ -2,7 +2,6 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { focusManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { qk } from "@/services/queryKeys";
@@ -633,10 +632,9 @@ describe("окно на странице разбора", () => {
       http.get("/api/v1/tenders/:id", () => new HttpResponse(null, { status: 404 }))
     );
     renderWithProviders(
-      <Routes>
-        <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
-      </Routes>,
-      { initialRoute: `${ROUTE}?article=11`, initialUser: { id: 1, email: "u@example.test", role } }
+      <></>,
+      {
+        routes: [{ path: "/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId", element: <OurPriceOfferPage /> }], initialRoute: `${ROUTE}?article=11`, initialUser: { id: 1, email: "u@example.test", role } }
     );
     return { requests: () => requests };
   }

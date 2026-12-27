@@ -2,7 +2,6 @@ import { useState } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { handlerState } from "@/test/handlers";
@@ -804,10 +803,9 @@ describe("панель как окно", () => {
 describe("в составе страницы разбора", () => {
   function renderPage(search = "?article=11") {
     return renderWithProviders(
-      <Routes>
-        <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
-      </Routes>,
-      { initialRoute: ROUTE + search, initialUser: { id: 1, email: "u@example.com", role: "admin" } }
+      <></>,
+      {
+        routes: [{ path: "/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId", element: <OurPriceOfferPage /> }], initialRoute: ROUTE + search, initialUser: { id: 1, email: "u@example.com", role: "admin" } }
     );
   }
   const requestsOf = (kind: string) => handlerState.ourPriceRequests.filter((r) => r.kind === kind);
@@ -1199,10 +1197,9 @@ describe("LineSheet: подпись «ждёт решения администр
   ] as const)("на странице разбора: %s — ссылка в подписи панели: %s", async (role, linked) => {
     serveView(waitingView);
     renderWithProviders(
-      <Routes>
-        <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
-      </Routes>,
-      { initialRoute: `${ROUTE}?article=11`, initialUser: { id: 1, email: "u@example.com", role } }
+      <></>,
+      {
+        routes: [{ path: "/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId", element: <OurPriceOfferPage /> }], initialRoute: `${ROUTE}?article=11`, initialUser: { id: 1, email: "u@example.com", role } }
     );
     await screen.findByTestId("verdict-card");
     fireEvent.click(screen.getByTestId(`line-${OUR_PRICE_LINE_ID}`));

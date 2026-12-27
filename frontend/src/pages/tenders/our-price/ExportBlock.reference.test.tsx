@@ -15,11 +15,11 @@ import {
 import { renderWithProviders } from "@/test/utils";
 import type { OurPriceLine, TargetChoice } from "@/types/domain";
 
-import { ExportBlock } from "./ExportBlock";
+import { ExportBlockWithDrafts } from "./exportBlockHarness";
 
 function renderBlock(choice: TargetChoice, opts: { line?: Partial<OurPriceLine>; vatView?: "net" | "shown" } = {}) {
   return renderWithProviders(
-    <ExportBlock
+    <ExportBlockWithDrafts
       tenderId={OUR_PRICE_TENDER_ID}
       roundId={OUR_PRICE_ROUND_ID}
       offerId={OUR_PRICE_OFFER_ID}
@@ -120,7 +120,7 @@ describe("блок «В файл подрядчику»: справочная ц
 
   it("обычная цель источника справочной цели не имеет", () => {
     renderWithProviders(
-      <ExportBlock
+      <ExportBlockWithDrafts
         tenderId={OUR_PRICE_TENDER_ID}
         roundId={OUR_PRICE_ROUND_ID}
         offerId={OUR_PRICE_OFFER_ID}

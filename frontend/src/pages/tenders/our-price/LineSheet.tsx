@@ -148,6 +148,7 @@ import { LumpBlock } from "./LumpBlock";
 import { LineZoneBlock, type PanelAnswer } from "./LineZoneBlock";
 import { RecalcOverlay } from "./RecalcOverlay";
 import { RungSaveBar } from "./RungSaveBar";
+import { useLineDrafts, type LineDrafts } from "./useLineDrafts";
 
 export interface LineSheetProps {
   tenderId: number;
@@ -174,6 +175,8 @@ export interface LineSheetProps {
    * запасная точка страницы. Уходит в `finalFocus` попапа; без него фокус возвращает сам Base UI.
    */
   returnFocus?: () => HTMLElement | null;
+  /** Черновики строки, если их держит владелец (он же спрашивает о несохранённом); без него — сама панель. */
+  drafts?: LineDrafts;
 }
 
 type Rung = { level: RungLevel; scope: RungScope };
@@ -205,12 +208,25 @@ const sameRung = (a: Rung | null, b: Rung | null) =>
  * комментарий может только `admin`, остальные видят те же значения без полей. Сохранение идёт
  * под серым слоем: старые цифры видны, пока не придут новые.
  */
-export function LineSheet({
+export function LineSheet({ drafts, ...props }: LineSheetProps) {
+  return drafts === undefined ? (
+    <LineSheetWithOwnDrafts {...props} />
+  ) : (
+    <LineSheetView {...props} drafts={drafts} />
+  );
+}
+
+function LineSheetWithOwnDrafts(props: Omit<LineSheetProps, "drafts">) {
+  const drafts = useLineDrafts(props.tenderId, props.roundId, props.offerId, props.positionItemId);
+  return <LineSheetView {...props} drafts={drafts} />;
+}
+
+function LineSheetView({
   positionItemId,
   onClose,
   returnFocus,
   ...rest
-}: LineSheetProps) {
+}: LineSheetProps & { drafts: LineDrafts }) {
   return (
     <Sheet
       open={positionItemId !== null}
@@ -240,8 +256,9 @@ export function LineSheet({
   );
 }
 
-type BodyProps = Omit<LineSheetProps, "positionItemId" | "onClose"> & {
+type BodyProps = Omit<LineSheetProps, "positionItemId" | "onClose" | "drafts"> & {
   positionItemId: number;
+  drafts: LineDrafts;
 };
 
 /** Живёт, пока открыта одна строка: выбор ступени пропадает вместе с телом при смене строки. */
@@ -255,11 +272,18 @@ function LineSheetBody({
   vatRate,
   canResolve = false,
   sectionRows,
+  drafts,
 }: BodyProps) {
   const [rung, setRung] = useState<Rung | null>(null);
   // Правило пользователя (спека А12 §5 п. 3): id снятых главных параметров; `null` - правило каталога.
   // Живёт с телом панели (смена строки и закрытие сбрасывают его), в адрес не пишется.
   const [ignore, setIgnore] = useState<number[] | null>(null);
+  // Отказ записи: поле и ошибка должны быть видны, а в просмотре правила блока выгрузки нет.
+  const [seenRefusals, setSeenRefusals] = useState(drafts.refusals);
+  if (drafts.refusals !== seenRefusals) {
+    setSeenRefusals(drafts.refusals);
+    if (drafts.refusals > seenRefusals) setIgnore(null);
+  }
   // Подключённые виды договоров (спека «Цены работ» §8.5): уходят в `extra_work_types` запроса панели.
   const [extraTypes, setExtraTypes] = useState<WorkTypeKey[]>([]);
   const { data: currentUser } = useCurrentUser();
@@ -488,6 +512,7 @@ function LineSheetBody({
             extraTypes={extraTypes}
             onExtraTypes={setExtraTypes}
             slotRef={slotRef}
+            drafts={drafts}
           />
         </RecalcOverlay>
       )}
@@ -557,6 +582,7 @@ interface PanelContentProps {
   onExtraTypes: (types: WorkTypeKey[]) => void;
   /** Блок вывода: за ним следит наблюдатель закреплённой шапки. */
   slotRef: RefObject<HTMLDivElement | null>;
+  drafts: LineDrafts;
 }
 
 function PanelContent({
@@ -580,6 +606,7 @@ function PanelContent({
   extraTypes,
   onExtraTypes,
   slotRef,
+  drafts,
 }: PanelContentProps) {
   const { line } = data;
   const display = usePriceDisplayUrl();
@@ -975,6 +1002,7 @@ function PanelContent({
             canEdit={canEdit}
             vatView={vat}
             vatRate={vatRate}
+            drafts={drafts}
           />
         </Section>
       )}

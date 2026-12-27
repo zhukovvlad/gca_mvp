@@ -1,7 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -464,10 +463,9 @@ function renderPage(offer: () => OurPriceOffer, role: "admin" | "member" = "admi
     http.get("/api/v1/tenders/:id", () => new HttpResponse(null, { status: 404 }))
   );
   renderWithProviders(
-    <Routes>
-      <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
-    </Routes>,
+    <></>,
     {
+      routes: [{ path: "/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId", element: <OurPriceOfferPage /> }],
       initialRoute: `/tenders/${OUR_PRICE_TENDER_ID}/rounds/${OUR_PRICE_ROUND_ID}/our-price/offers/${OUR_PRICE_OFFER_ID}?article=4${query}`,
       initialUser: { id: 1, email: "u@example.test", role },
     }

@@ -118,10 +118,9 @@ describe("разбор участника: числа с длинной дроб
       )
     );
     renderWithProviders(
-      <Routes>
-        <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
-      </Routes>,
+      <></>,
       {
+        routes: [{ path: "/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId", element: <OurPriceOfferPage /> }],
         initialRoute: `${STAGE}/offers/${OUR_PRICE_OFFER_ID}${search}`,
         initialUser: { id: 1, email: "u@example.com", role: "admin" },
       }

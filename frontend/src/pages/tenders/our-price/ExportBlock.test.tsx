@@ -18,7 +18,7 @@ import { handlerState } from "@/test/handlers";
 import { renderWithProviders } from "@/test/utils";
 import type { OurPriceLine, OurPriceLineView } from "@/types/domain";
 
-import { ExportBlock } from "./ExportBlock";
+import { ExportBlockWithDrafts } from "./exportBlockHarness";
 import {
   AGREED_HINT,
   AGREED_PLACEHOLDER,
@@ -49,7 +49,7 @@ interface BlockOpts {
 function blockElement(opts: BlockOpts = {}) {
   const rate = opts.vatRate === undefined ? "22.00" : opts.vatRate;
   return (
-    <ExportBlock
+    <ExportBlockWithDrafts
       tenderId={OUR_PRICE_TENDER_ID}
       roundId={OUR_PRICE_ROUND_ID}
       offerId={OUR_PRICE_OFFER_ID}

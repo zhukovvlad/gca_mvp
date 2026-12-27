@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import userEvent from "@testing-library/user-event";
-import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import App from "@/App";
@@ -109,16 +109,17 @@ function withRoundOffers(base: OurPriceOffer = ourPriceOfferFixture()): OurPrice
   };
 }
 
+const PAGE_ROUTES = [
+  { path: "/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId", element: <OurPriceOfferPage /> },
+  // Прочие адреса — уходы со страницы: пробник адреса остаётся виден.
+  { path: "*", element: null },
+];
+
 function renderPage(search = "", options: { card?: boolean; role?: "admin" | "member" } = {}) {
   if (options.card !== false) server.use(http.get(TENDER_PATH, () => HttpResponse.json(tenderCard())));
   return renderWithProviders(
-    <>
-      <Routes>
-        <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
-      </Routes>
-      <LocationProbe />
-    </>,
-    { initialRoute: ROUTE + search, initialUser: { id: 1, email: "u@example.com", role: options.role ?? "admin" } }
+    <LocationProbe />,
+    { routes: PAGE_ROUTES, initialRoute: ROUTE + search, initialUser: { id: 1, email: "u@example.com", role: options.role ?? "admin" } }
   );
 }
 
@@ -1015,13 +1016,8 @@ describe("таблица статей", () => {
     serve(threeArticles());
     server.use(http.get(TENDER_PATH, () => HttpResponse.json(tenderCard())));
     renderWithProviders(
-      <>
-        <Routes>
-          <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
-        </Routes>
-        <GoTo to={`${ROUTE}?article=12`} />
-      </>,
-      { initialRoute: `${ROUTE}?article=11` }
+      <GoTo to={`${ROUTE}?article=12`} />,
+      { routes: PAGE_ROUTES, initialRoute: `${ROUTE}?article=11` }
     );
     await loaded();
     expect(lineIds()).toEqual([1, 2]);
@@ -1343,13 +1339,8 @@ describe("прежние цифры под слоем — только свое�
       );
     }
     const { container } = renderWithProviders(
-      <>
-        <Routes>
-          <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
-        </Routes>
-        <GoTo to={`${STAGE}/offers/7003`} />
-      </>,
-      { initialRoute: ROUTE }
+      <GoTo to={`${STAGE}/offers/7003`} />,
+      { routes: PAGE_ROUTES, initialRoute: ROUTE }
     );
     await loaded();
     const hold = holdRequests("get", OFFER_PATH);
