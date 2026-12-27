@@ -6,11 +6,13 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Breadcrumbs } from "@/components/ui-domain/Breadcrumbs";
 import { EmptyState } from "@/components/ui-domain/EmptyState";
 import { Skeleton } from "@/components/ui-domain/Skeleton";
+import { ParticipantBadge } from "@/components/ui-domain/ParticipantBadge";
+import { participantBorderClass } from "@/components/ui-domain/participantColors";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useCurrentUser } from "@/hooks/useAuth";
 import { parseId } from "@/lib/urlParams";
-import { apiErrorDetail, useOurPriceOffer, useSectionKinds, useTender } from "@/services/queries";
+import { apiErrorDetail, useOurPriceOffer, useSectionKinds } from "@/services/queries";
 import type { OurPriceOffer } from "@/types/domain";
 import { qk } from "@/services/queryKeys";
 
@@ -36,12 +38,14 @@ import {
   KP_FILE_BLOCKED_NOTE,
   KP_FILE_EXPORT_LABEL,
   NO_INFLATION_CAPTION,
-  OFFER_SWITCHER_LABEL,
+  OFFER_NO_SUM,
+  OFFER_SWITCHER_GROUP,
   offerCrumbStage,
   offerTitle,
   RECALC_LABEL,
   offerSubtitle,
 } from "./ourPriceCopy";
+import { formatMoney, formatShort, pick } from "./money";
 import {
   articleKey,
   pricesCaption,
@@ -56,19 +60,17 @@ import { SectionRequestDialog } from "./SectionRequestDialog";
 import { VerdictCard } from "./VerdictCard";
 import { VolumeVerdictCard } from "./VolumeVerdictCard";
 
-/** Кнопка выгрузки по макету: рамка, фон поверхности; запертая — приглушённая, без полупрозрачности. */
-const EXPORT_CLASS = "bg-surface hover:bg-surface-hover dark:bg-surface dark:hover:bg-surface-hover";
+/** Запертая кнопка выгрузки — приглушённая, без полупрозрачности. */
 const EXPORT_LOCKED_CLASS =
   "disabled:border-border-subtle disabled:bg-surface-sunken disabled:text-fg-tertiary disabled:opacity-100 dark:disabled:bg-surface-sunken";
 
 /**
  * Разбор участника «Против нашей цены» (спека 4а §2.14): путь и переключатель
- * участников, карточка вывода с шкалой ₽/м², плитки-фильтры, статьи с раскрытием по строкам. Состояние —
+ * участников, вывод с линией договоров, состав КП с плитками-отборами, статьи с раскрытием по строкам. Состояние —
  * в адресе: `vat_mode`, `single_rate`, `series`, `inflation=adjust` (как на экране этапа,
  * спека tender-controls §3.1), `?article=` — статья,
  * раскрытая при входе, и `?line=` — открытая панель строки (без `?article=` при входе
- * раскрывается корень статьи этой строки). Кнопки других участников берутся из карточки тендера: эндпоинт
- * этапа тяжёлый, и звать его ради имён значило бы удвоить нагрузку.
+ * раскрывается корень статьи этой строки). Участники этапа для переключателя приходят тем же ответом.
  */
 export default function OurPriceOfferPage() {
   const params = useParams();
@@ -79,7 +81,6 @@ export default function OurPriceOfferPage() {
   const { searchParams } = url;
   const qc = useQueryClient();
   const { data: currentUser } = useCurrentUser();
-  const cardQ = useTender(tenderId);
 
   const screen = useTenderPriceScreen<OurPriceOffer>({
     scopeKey: `${tenderId}:${roundId}`,
@@ -193,16 +194,8 @@ export default function OurPriceOfferPage() {
   const fileHref = `${stagePath}/offers/${offerId}/file${query}`;
   const baseUnknown = participant.state === "unknown_vat_base";
 
-  const card = cardQ.data;
-  const switcher =
-    card === undefined
-      ? []
-      : card.participants.flatMap((p) => {
-          const cell = card.cells.find((c) => c.round_id === roundId && c.package_id === p.package_id);
-          return cell !== undefined && cell.offer_id !== null && cell.estimate_id !== null
-            ? [{ offerId: cell.offer_id, title: p.title }]
-            : [];
-        });
+  // Номера — из ответа: участник без сметы не показан, и номера остальных не сдвигаются.
+  const switcher = data.round_offers.filter((item) => item.state !== "no_estimate");
 
   const subtitle = offerSubtitle(round.stage_no, {
     heldOn: round.held_on,
@@ -216,103 +209,108 @@ export default function OurPriceOfferPage() {
     <div
       data-testid="offer-page"
       data-open-line={openLine ?? undefined}
-      className="kp-screen container-wide space-y-4 py-8"
+      className="kp-screen container-wide space-y-3 py-5"
     >
-      <div className="flex min-h-[34px] flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
-        <Breadcrumbs
-          items={[
-            { label: BREADCRUMB_TENDERS, to: "/tenders" },
-            { label: tender.title, to: `/tenders/${tender.id}` },
-            { label: offerCrumbStage(round.stage_no), to: stageHref },
-            { label: participant.contractor.title },
-          ]}
-        />
-        {switcher.length > 1 && (
-          <div
-            data-testid="participant-switcher"
-            className="flex max-w-full min-w-0 items-center gap-x-3 gap-y-2 overflow-x-auto text-xs text-fg-secondary"
-          >
-            <span className="shrink-0">{OFFER_SWITCHER_LABEL}</span>
-            <div className="inline-flex shrink-0 gap-0.5 rounded-md border border-border-subtle bg-surface-sunken p-[3px]">
-              {switcher.map((item) => {
-                const seg = "rounded-[6px] px-2.5 py-1 text-xs leading-[18px] font-medium whitespace-nowrap";
-                return item.offerId === offerId ? (
-                  <button
-                    key={item.offerId}
-                    type="button"
-                    aria-current="true"
-                    className={`${seg} bg-surface text-fg shadow-[0_0_0_1px_var(--border-default)]`}
-                  >
-                    {item.title}
-                  </button>
-                ) : (
-                  <Link
-                    key={item.offerId}
-                    to={offerHref(item.offerId)}
-                    className={`${seg} text-fg-secondary hover:bg-surface-hover hover:text-fg`}
-                  >
-                    {item.title}
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
-      <div data-testid="round-header" className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0">
-            <h1
-              ref={h1Ref}
-              tabIndex={-1}
-              className="text-3xl font-semibold text-fg outline-none"
-            >
-              {offerTitle(participant.contractor.title)}
-            </h1>
-            <p className="mt-1 text-sm text-fg-secondary">{subtitle}</p>
-          </div>
+      <Breadcrumbs
+        items={[
+          { label: BREADCRUMB_TENDERS, to: "/tenders" },
+          { label: tender.title, to: `/tenders/${tender.id}` },
+          { label: offerCrumbStage(round.stage_no), to: stageHref },
+          { label: participant.contractor.title },
+        ]}
+      />
+      <div data-testid="round-header" className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 pt-1">
+        <div className="min-w-0">
+          <h1 ref={h1Ref} tabIndex={-1} className="text-3xl font-semibold text-fg outline-none [overflow-wrap:anywhere]">
+            {offerTitle(participant.contractor.title)}
+          </h1>
+          <p className="mt-[3px] text-base text-fg-secondary">{subtitle}</p>
+        </div>
+        <div className="flex flex-wrap items-start justify-end gap-2">
+          <PriceControls
+            variant="menus"
+            align="end"
+            // «Без НДС» в номинале уже названо на пилюлях.
+            captionHidden={shown.view === "net" && shown.seriesId === null && !shown.refused}
+            inflationRefused={shown.refused}
+            adjustedMonth={shown.inflation?.target_month ?? null}
+            shown={{ vatMode: shown.view, singleRate: shown.rate, adjusted: shown.seriesId !== null }}
+            position={screen.position}
+            rateOptions={data.vat_options.rates}
+            unavailable={frame.unavailable}
+            targetMonth={round.target_month}
+            series={screen.series.list}
+            seriesListFailed={screen.series.failed}
+            selectedSeriesName={shown.inflation?.series_name}
+            caption={{
+              vat: pricesCaption(shown, {
+                historyRate: data.history.shown_rate,
+                participantRate: participant.vat_rate,
+                scope: "offer",
+              }),
+              inflation: inflationCaption,
+            }}
+            onVatMode={url.setVatMode}
+            onSingleRate={url.setSingleRate}
+            onSeries={url.setSeries}
+            onAdjust={url.setAdjust}
+          />
           {baseUnknown ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" size="sm" disabled className={EXPORT_LOCKED_CLASS}>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button type="button" disabled className={EXPORT_LOCKED_CLASS}>
                 {KP_FILE_EXPORT_LABEL}
               </Button>
-              <span className="text-xs text-fg-secondary">{KP_FILE_BLOCKED_NOTE}</span>
+              <span className="text-sm text-fg-secondary">{KP_FILE_BLOCKED_NOTE}</span>
               {participant.estimate_id !== null && (
                 <VatBaseDialog estimateId={participant.estimate_id} tenderId={tenderId} roundId={roundId} />
               )}
             </div>
           ) : (
-            <Link to={fileHref} className={cn(buttonVariants({ variant: "outline", size: "sm" }), EXPORT_CLASS)}>
+            <Link to={fileHref} className={buttonVariants()}>
               {KP_FILE_EXPORT_LABEL}
             </Link>
           )}
         </div>
-        <PriceControls
-          variant="menus"
-          inflationRefused={shown.refused}
-          adjustedMonth={shown.inflation?.target_month ?? null}
-          shown={{ vatMode: shown.view, singleRate: shown.rate, adjusted: shown.seriesId !== null }}
-          position={screen.position}
-          rateOptions={data.vat_options.rates}
-          unavailable={frame.unavailable}
-          targetMonth={round.target_month}
-          series={screen.series.list}
-          seriesListFailed={screen.series.failed}
-          selectedSeriesName={shown.inflation?.series_name}
-          caption={{
-            vat: pricesCaption(shown, {
-              historyRate: data.history.shown_rate,
-              participantRate: participant.vat_rate,
-              scope: "offer",
-            }),
-            inflation: inflationCaption,
-          }}
-          onVatMode={url.setVatMode}
-          onSingleRate={url.setSingleRate}
-          onSeries={url.setSeries}
-          onAdjust={url.setAdjust}
-        />
       </div>
+
+      {switcher.length > 1 && (
+        <div
+          data-testid="participant-switcher"
+          role="group"
+          aria-label={OFFER_SWITCHER_GROUP}
+          className="flex flex-wrap gap-2"
+        >
+          {switcher.map((item) => {
+            const current = item.offer_id === offerId;
+            const total = pick(item.kp_total, view);
+            const content = (
+              <>
+                <ParticipantBadge no={item.no} />
+                <span className="min-w-0 truncate">{item.contractor.title}</span>
+                <b
+                  className={cn("flex-none whitespace-nowrap", current ? "font-semibold text-fg" : "font-medium text-fg-secondary")}
+                  title={total === null ? undefined : formatMoney(total)}
+                >
+                  {total === null ? OFFER_NO_SUM : formatShort(total, { sum: true })}
+                </b>
+              </>
+            );
+            const pill = cn(
+              "flex max-w-full items-center gap-2 rounded-full border-2 bg-surface py-[3px] pr-3.5 pl-1.5",
+              current ? cn("cursor-default font-semibold", participantBorderClass(item.no)) : "border-border-default hover:bg-surface-hover"
+            );
+            return current ? (
+              <button key={item.offer_id} type="button" aria-current="true" className={pill}>
+                {content}
+              </button>
+            ) : (
+              <Link key={item.offer_id} to={offerHref(item.offer_id)} className={pill}>
+                {content}
+              </Link>
+            );
+          })}
+        </div>
+      )}
 
       <InflationRefusalSection
         refusalCode={refusalCode}
@@ -328,25 +326,24 @@ export default function OurPriceOfferPage() {
       <CatalogProgressAlert progress={data.progress} />
 
       <RecalcOverlay active={screen.recalculating || writingSections} label={RECALC_LABEL}>
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 min-[1101px]:grid-cols-2">
-            {byVolume ? (
-              <VolumeVerdictCard offer={data} vat={view} />
-            ) : (
-              <VerdictCard offer={data} vat={view} allOpen={allOpen} onToggleAll={() => setAllOpen((open) => !open)} />
-            )}
-            <OfferComposition
-              offer={data}
-              vat={view}
-              filter={filter}
-              onFilter={why.setFilter}
-              onOpenWhy={() => why.setFilter(filter === "not_comparable" ? "all" : "not_comparable")}
-              whyOpen={filter === "not_comparable" && participant.totals !== null}
-              highlight={why.why.highlight}
-              onHighlight={why.toggleHighlight}
-              onAsk={why.pickAsk}
-            />
-          </div>
+        <div className="space-y-3">
+          {byVolume ? (
+            <VolumeVerdictCard offer={data} vat={view} />
+          ) : (
+            <VerdictCard offer={data} vat={view} allOpen={allOpen} onToggleAll={() => setAllOpen((open) => !open)} />
+          )}
+          {allOpen && !byVolume && <AllContractsTable offer={data} vat={view} />}
+          <OfferComposition
+            offer={data}
+            vat={view}
+            filter={filter}
+            onFilter={why.setFilter}
+            onOpenWhy={() => why.setFilter(filter === "not_comparable" ? "all" : "not_comparable")}
+            whyOpen={filter === "not_comparable" && participant.totals !== null}
+            highlight={why.why.highlight}
+            onHighlight={why.toggleHighlight}
+            onAsk={why.pickAsk}
+          />
           {filter === "not_comparable" && participant.totals !== null && (
             <NotComparableBreakdown
               key={`${offerId}:${filter}`}
@@ -360,7 +357,6 @@ export default function OurPriceOfferPage() {
               onClose={() => why.setFilter("all")}
             />
           )}
-          {allOpen && !byVolume && <AllContractsTable offer={data} vat={view} />}
           <OfferArticlesTable
             key={`${offerId}:${searchParams.get("article") ?? ""}`}
             offer={data}
@@ -371,7 +367,6 @@ export default function OurPriceOfferPage() {
             singleRate={shown.rate}
             canResolve={currentUser?.role === "admin"}
             onOpenLine={openLineFrom}
-            onFilter={why.setFilter}
             entryLine={entryLine}
             kindDescriptions={kindDescriptions}
             onOpenKind={setOpenKind}

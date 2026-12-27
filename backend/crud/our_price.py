@@ -1126,6 +1126,18 @@ def _history_view(scene: _Scene, rate: Decimal | None) -> dict:
     }
 
 
+def _offer_history_view(scene: _Scene, rate: Decimal | None, kp_value: Decimal | None) -> dict:
+    """История одного КП: у каждой точки ещё цена договора на площадь объекта и процент КП (нетто ₽/м²)
+    к цене этого договора. Нет площади или цена не положительна — `None`."""
+    view = _history_view(scene, rate)
+    for point in view["per_sqm"]:
+        value = scene.history.total[point["contract_id"]]
+        priced = is_price(value)
+        point["whole"] = money_pair(_on_area(value, scene.head.area), rate, unit=False) if priced else None
+        point["kp_pct"] = pct_str(pct_to_median(kp_value, [value])) if priced and is_price(kp_value) else None
+    return view
+
+
 def _vat_options_view(db: Session, round_id: int, single_rate: Decimal | None) -> dict:
     """Поле `vat_options` ответов этапа и разбора (спека экранов тендера §2.3): известные базы КП всех
     участников этапа по возрастанию, предвыбор (самая частая, при равенстве бо́льшая) и ставка, по которой
@@ -2218,7 +2230,7 @@ def build_offer_view(
         "tender": _tender_view(head),
         "round": _round_view(head, scene.target_month),
         "progress": _progress({participant.estimate_id: rows}, evaluation.lines),
-        "history": _history_view(scene, rate),
+        "history": _offer_history_view(scene, rate, kp_value),
         "participants": [view],
         "round_offers": [_round_offer_view(entry, single_rate) for entry in scene.round_offers],
         "articles": articles,

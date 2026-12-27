@@ -37,6 +37,7 @@ import {
   unitCodeLabel,
 } from "./ourPriceCopy";
 import { RowsStructures, RowsUnpriced } from "./RowsStructures";
+import { WideRow } from "./offerTableUi";
 import { isRowsSection, sectionPrice } from "./sectionModel";
 import { formatCompact } from "./verdictModel";
 
@@ -271,12 +272,20 @@ export interface SectionDetailsProps {
   actions?: ReactNode;
   /** Строки раздела — дерево строк; монтируется только раскрытым. */
   lines: ReactNode;
-  defaultLinesOpen?: boolean;
+  /** Внутри таблицы статей: содержимое — строкой на всю ширину, строки раздела — в тех же колонках. */
+  embedded?: boolean;
 }
 
 /** Раскрытие раздела: главный объём и основание, состав по семьям, вынесенное и строки. */
-export function SectionDetails({ row, vat, description, actions, lines, defaultLinesOpen = false }: SectionDetailsProps) {
-  const [linesOpen, setLinesOpen] = useState(defaultLinesOpen);
+export function SectionDetails({
+  row,
+  vat,
+  description,
+  actions,
+  lines,
+  embedded = false,
+}: SectionDetailsProps) {
+  const [linesOpen, setLinesOpen] = useState(true);
   const [unpricedOpen, setUnpricedOpen] = useState(false);
   const rows = isRowsSection(row);
   // У суммы строк объём уже стоит под названием раздела: здесь — только чем он считается.
@@ -288,7 +297,7 @@ export function SectionDetails({ row, vat, description, actions, lines, defaultL
   const comments = (rows ? [] : row.unpriced).flatMap((item) =>
     item.comment === null ? [] : [{ id: item.position_item_id, text: sectionUnpricedComment(item.title, item.comment) }]
   );
-  return (
+  const body = (
     <div data-testid={`section-details-${row.key}`} className="flex flex-col gap-3.5 px-[18px] pt-3.5 pb-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 text-[13px]">
         <span className="text-fg-secondary">{SECTION_MAIN_VOLUME}</span>
@@ -323,9 +332,18 @@ export function SectionDetails({ row, vat, description, actions, lines, defaultL
       {linesOpen && (
         <>
           {row.compared && !rows && <p className="text-xs text-fg-secondary">{SECTION_REFERENCE_NOTE}</p>}
-          {lines}
+          {!embedded && lines}
         </>
       )}
     </div>
+  );
+  if (!embedded) return body;
+  return (
+    <>
+      <WideRow className="bg-surface-sunken">
+        <div className="ml-[22px] bg-surface">{body}</div>
+      </WideRow>
+      {linesOpen && lines}
+    </>
   );
 }

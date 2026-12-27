@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import type { LineParam, ParamsBasis } from "@/types/domain";
 
 import { FamilyLabel, ParamsList } from "./OfferMarks";
@@ -13,6 +14,8 @@ export interface LineParamsCellProps {
   family: string | null;
   params: LineParam[];
   basis: ParamsBasis | null;
+  /** Параметры одной строкой через «;» — в таблице статей. */
+  inline?: boolean;
 }
 
 /**
@@ -20,7 +23,7 @@ export interface LineParamsCellProps {
  * в порядке схемы (спека параметров варианта §2.7). Первые три видны сразу, остальные - под
  * «подробнее»; раскрытие у каждой строки своё.
  */
-export function LineParamsCell({ family, params, basis }: LineParamsCellProps) {
+export function LineParamsCell({ family, params, basis, inline = false }: LineParamsCellProps) {
   const [expanded, setExpanded] = useState(false);
   if (family === null && params.length === 0) return null;
 
@@ -28,7 +31,7 @@ export function LineParamsCell({ family, params, basis }: LineParamsCellProps) {
   const shown = expanded ? params : params.slice(0, VISIBLE_PARAMS);
 
   return (
-    <div className="mt-1 text-[11.5px] leading-[1.45] text-fg-secondary">
+    <div className={inline ? "text-sm leading-[1.35] text-fg-secondary" : "mt-1 text-[11.5px] leading-[1.45] text-fg-secondary"}>
       {family !== null && (
         <span data-testid="params-family" className="block">
           <FamilyLabel name={family} />
@@ -36,6 +39,7 @@ export function LineParamsCell({ family, params, basis }: LineParamsCellProps) {
       )}
       {shown.length > 0 && (
         <ParamsList
+          inline={inline}
           params={shown.map((param) => ({
             name: param.name,
             value: paramText(param),
@@ -49,7 +53,10 @@ export function LineParamsCell({ family, params, basis }: LineParamsCellProps) {
           type="button"
           variant="link"
           size="xs"
-          className="mt-[3px] h-auto px-0 text-[11.5px] text-accent-text dark:text-accent"
+          className={cn(
+            "h-auto px-0 text-accent-text dark:text-accent",
+            inline ? "ml-1 align-baseline text-sm" : "mt-[3px] text-[11.5px]"
+          )}
           onClick={(event) => {
             event.stopPropagation();
             setExpanded((value) => !value);

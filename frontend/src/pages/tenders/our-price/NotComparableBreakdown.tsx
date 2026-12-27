@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -22,9 +22,8 @@ import {
 } from "./breakdownModel";
 import { ASK_REASONS, GROUP_BG, widthPct } from "./breakdownUi";
 import { LineParamsCell } from "./LineParamsCell";
-import { formatMoney, formatQuantity, pick, type VatView } from "./money";
-import { BREAKDOWN_COPY, linesCount, WHY_CLOSE_LABEL, whySummary } from "./ourPriceCopy";
-import { formatCompact, formatWholeSigned } from "./verdictModel";
+import { formatMoney, formatQuantity, formatShort, pick, type VatView } from "./money";
+import { BREAKDOWN_COPY, rowsLabel, WHY_CLOSE_LABEL, WHY_PICK_HINT, whyLead } from "./ourPriceCopy";
 
 /** Порог «Показать ещё» (спека А13 §4.4): семей и строк варианта или плоского списка. */
 const FAMILY_PAGE = 30;
@@ -34,6 +33,8 @@ const LINE_PAGE = 50;
 function isZero(pair: MoneyPair | null): boolean {
   return pair !== null && compareDecimalStrings(pair.net, "0") === 0;
 }
+
+const QUEUE_LINK = "font-medium text-fg underline underline-offset-2";
 
 function queueHref(zones: boolean): string {
   return zones ? "/families?tab=suggestions&queue=zones" : "/families?tab=suggestions";
@@ -86,13 +87,14 @@ export function NotComparableBreakdown({
   const groupMode = groupShareMode(tile, groups);
   const tileLines = groups.reduce((sum, g) => sum + g.lines, 0);
 
+  // Суммы — короткие, как в плитках; полная величина — в подсказке строки.
   const money = (pair: MoneyPair | null): string => {
     const value = pick(pair, vat);
-    return value === null ? "—" : formatCompact(value);
+    return value === null ? "—" : `${formatShort(value)} ₽`;
   };
   const signed = (pair: MoneyPair | null): string => {
     const value = pick(pair, vat);
-    return value === null ? "—" : formatWholeSigned(value);
+    return value === null ? "—" : `${formatShort(value, { plus: true })} ₽`;
   };
 
   const full = (pair: MoneyPair | null): string => {
@@ -108,20 +110,29 @@ export function NotComparableBreakdown({
       id="why-block"
       data-testid="breakdown"
       aria-label={BREAKDOWN_COPY.groupsTitle}
-      className="space-y-4 rounded-2xl border border-info-border bg-surface px-[22px] py-5 max-sm:min-w-0 max-sm:overflow-x-auto max-sm:p-4"
+      className="scroll-mt-3 space-y-3 rounded-md border border-border-subtle bg-surface px-5 py-[18px] max-sm:min-w-0 max-sm:overflow-x-auto max-sm:p-4"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-        <h2 className="text-base font-semibold">{BREAKDOWN_COPY.groupsTitle}</h2>
-        <span data-testid="why-summary" className="text-xs text-fg-secondary tabular-nums">
-          {whySummary(money(tile), tileLines)}
-        </span>
-        <Button type="button" variant="outline" size="sm" data-testid="why-close" onClick={onClose}>
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold">{BREAKDOWN_COPY.groupsTitle}</h2>
+          <p data-testid="why-summary" className="text-fg-secondary">
+            {whyLead(money(tile), tileLines)}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="why-close"
+          onClick={onClose}
+          className="bg-surface hover:bg-surface-hover dark:bg-surface dark:hover:bg-surface-hover"
+        >
           {WHY_CLOSE_LABEL}
         </Button>
       </div>
       {covered !== null && coveredValue !== null && compareDecimalStrings(covered.net, "0") === 1 && (
-        <p data-testid="why-covered" className="text-sm text-fg-secondary tabular-nums">
-          {BREAKDOWN_COPY.coveredBySections(formatCompact(coveredValue))}
+        <p data-testid="why-covered" className="text-fg-secondary">
+          {BREAKDOWN_COPY.coveredBySections(`${formatShort(coveredValue)} ₽`)}
         </p>
       )}
       {groupMode.kind === "list" && (
@@ -133,40 +144,40 @@ export function NotComparableBreakdown({
           {groupMode.why === "zero_total" ? BREAKDOWN_COPY.plaque.tile : BREAKDOWN_COPY.plaque.negative}
         </p>
       )}
-      <div
-        data-testid="breakdown-groups"
-        style={{ "--n": groups.length } as CSSProperties}
-        className="grid grid-cols-1 border-t border-border-subtle min-[640px]:grid-cols-2 min-[1100px]:grid-cols-[repeat(var(--n),minmax(0,1fr))]"
-      >
-        {groups.map((group) => (
-          <GroupCard
-            key={group.key}
-            group={group}
-            tile={tile}
-            shares={groupMode.kind === "shares"}
-            highlighted={highlight && group.key !== "contractor"}
-            selected={activeKey}
+      <div className="grid grid-cols-1 items-start gap-8 pt-1.5 min-[1001px]:grid-cols-[minmax(330px,2fr)_minmax(0,3fr)]">
+        <div data-testid="breakdown-groups" className="grid gap-5">
+          {groups.map((group) => (
+            <GroupCard
+              key={group.key}
+              group={group}
+              tile={tile}
+              shares={groupMode.kind === "shares"}
+              highlighted={highlight && group.key !== "contractor"}
+              selected={activeKey}
+              canOpenCatalog={canOpenCatalog}
+              money={money}
+              signed={signed}
+              onReason={pickReason}
+            />
+          ))}
+        </div>
+        {activeKey !== null && activeGroup !== null && activeReason !== null ? (
+          <ReasonList
+            key={activeKey}
+            reasonKey={activeKey}
+            reason={activeReason}
+            inCatalogGroup={activeGroup.key === "catalog"}
+            lines={offer.lines}
             canOpenCatalog={canOpenCatalog}
             money={money}
-            signed={signed}
-            onReason={pickReason}
+            full={full}
+            amountText={groupMode.kind === "shares" ? money(activeReason.amount) : signed(activeReason.amount)}
+            onOpenLine={onOpenLine}
           />
-        ))}
+        ) : (
+          <p className="text-fg-secondary">{WHY_PICK_HINT}</p>
+        )}
       </div>
-      {activeKey !== null && activeGroup !== null && activeReason !== null && (
-        <ReasonList
-          key={activeKey}
-          reasonKey={activeKey}
-          reason={activeReason}
-          inCatalogGroup={activeGroup.key === "catalog"}
-          lines={offer.lines}
-          canOpenCatalog={canOpenCatalog}
-          money={money}
-          full={full}
-          amountText={groupMode.kind === "shares" ? money(activeReason.amount) : signed(activeReason.amount)}
-          onOpenLine={onOpenLine}
-        />
-      )}
     </section>
   );
 }
@@ -204,18 +215,17 @@ function GroupCard({
       data-testid={`group-${group.key}`}
       data-highlighted={highlighted}
       className={cn(
-        "flex min-w-0 flex-col gap-1.5 px-3.5 pt-3.5 pb-1 first:pl-0 last:pr-0 min-[1100px]:border-r min-[1100px]:border-border-subtle min-[1100px]:last:border-r-0",
-        highlighted && "bg-surface-sunken shadow-[inset_0_2px_0_var(--text-primary)]"
+        "flex min-w-0 flex-col gap-1.5",
+        highlighted && "rounded-sm bg-surface-sunken outline-2 outline-offset-4 outline-fg"
       )}
     >
-      <div className="flex items-center gap-2 text-sm font-semibold">
+      <div className="flex items-baseline gap-2 font-semibold">
         <Dot className={GROUP_BG[group.key]} />
-        {BREAKDOWN_COPY.groups[group.key]}
+        <span className="min-w-0 flex-1">{BREAKDOWN_COPY.groups[group.key]}</span>
+        <span className="flex-none whitespace-nowrap">{amount}</span>
       </div>
-      <div className="min-h-[2.8em] text-xs text-fg-secondary">{BREAKDOWN_COPY.mover[group.key]}</div>
-      <div className="text-xl font-semibold tracking-[-0.01em] tabular-nums">{amount}</div>
       {shares && (
-        <div className="h-[5px] overflow-hidden rounded-[3px] bg-track">
+        <div className="h-1 overflow-hidden rounded-sm bg-track">
           <i
             data-testid={`group-bar-${group.key}`}
             style={{ width: widthPct(shareOf(group.amount, tile)) }}
@@ -223,66 +233,62 @@ function GroupCard({
           />
         </div>
       )}
-      <div className="flex justify-between gap-2 text-xs text-fg-secondary">
-        <span>
-          {shares
-            ? isZero(group.amount)
-              ? BREAKDOWN_COPY.noShare
-              : BREAKDOWN_COPY.shareOfTile(shareOf(group.amount, tile))
-            : ""}
-        </span>
-        <span>{linesCount(group.lines)}</span>
+      <div className="flex flex-wrap items-baseline gap-x-2 text-sm text-fg-secondary">
+        <span>{BREAKDOWN_COPY.mover[group.key]}</span>
+        {shares && (
+          <span>
+            {isZero(group.amount) ? BREAKDOWN_COPY.noShare : BREAKDOWN_COPY.shareOfTile(shareOf(group.amount, tile))}
+          </span>
+        )}
+        <span>{rowsLabel(group.lines)}</span>
+        {group.key === "waiting" && canOpenCatalog && (
+          <Link data-testid="link-queue-waiting" to={queueHref(false)} className={QUEUE_LINK}>
+            {BREAKDOWN_COPY.actions.openQueue}
+          </Link>
+        )}
+        {group.key === "contractor" && <span>{BREAKDOWN_COPY.actions.contractorComment}</span>}
+        {group.key === "object" && <span>{BREAKDOWN_COPY.actions.fillArea}</span>}
       </div>
-      {group.key === "waiting" && canOpenCatalog && (
-        <Link
-          data-testid="link-queue-waiting"
-          to={queueHref(false)}
-          className={cn(buttonVariants({ variant: "outline", size: "xs" }), "self-start")}
-        >
-          {BREAKDOWN_COPY.actions.openQueue}
-        </Link>
-      )}
-      {group.key === "contractor" && (
-        <span className="text-xs text-fg-tertiary">{BREAKDOWN_COPY.actions.contractorComment}</span>
-      )}
-      {group.key === "object" && <span className="text-xs text-fg-tertiary">{BREAKDOWN_COPY.actions.fillArea}</span>}
-      <div className="mt-1 flex flex-col gap-1 border-t border-border-subtle pt-2">
-        {group.reasons.map((reason) => (
+      {group.reasons.map((reason) => {
+        const share =
+          shares && reason.amount !== null
+            ? isZero(reason.amount)
+              ? BREAKDOWN_COPY.noShare
+              : BREAKDOWN_COPY.shareOfTile(shareOf(reason.amount, tile))
+            : null;
+        return (
           <div key={reason.key} className="space-y-1">
-            <button
+            <Button
               type="button"
+              variant="outline"
               data-testid={`reason-${reason.key}`}
               aria-pressed={selected === reason.key}
+              title={[share, BREAKDOWN_COPY.todo[reason.key]].filter((part) => part !== null).join(" · ")}
               onClick={() => onReason(reason.key)}
-              className={cn(
-                "block w-full rounded-md border border-border-subtle bg-surface px-[9px] py-1.5 text-left transition-colors hover:bg-surface-hover",
-                selected === reason.key && "border-fg bg-surface-sunken ring-1 ring-inset ring-fg"
-              )}
+              className="flex h-auto w-full cursor-pointer justify-between gap-3 px-2.5 py-1.5 text-left text-base font-normal whitespace-normal aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:font-medium dark:aria-pressed:bg-accent-soft"
             >
-              <span className="block text-sm">{breakdownReasonLabel(reason.key)}</span>
-              <span className="mt-0.5 flex justify-between gap-2 text-xs text-fg-secondary">
-                <span className="tabular-nums text-fg">{shares ? money(reason.amount) : signed(reason.amount)}</span>
-                <span>
-                  {shares && reason.amount !== null
-                    ? `${isZero(reason.amount) ? BREAKDOWN_COPY.noShare : BREAKDOWN_COPY.shareOfTile(shareOf(reason.amount, tile))} · `
-                    : ""}
-                  {linesCount(reason.lines)}
-                </span>
+              <span className="min-w-0">{breakdownReasonLabel(reason.key)}</span>
+              <span className="flex-none whitespace-nowrap">
+                {/* У причины без денег («в КП нет цены») — только число строк. */}
+                {!isZero(reason.amount) && (
+                  <>
+                    <span>{shares ? money(reason.amount) : signed(reason.amount)}</span> ·{" "}
+                  </>
+                )}
+                {rowsLabel(reason.lines)}
               </span>
-              <span className="mt-0.5 block text-xs text-fg-secondary">{BREAKDOWN_COPY.todo[reason.key]}</span>
-            </button>
+              <span className="sr-only">
+                {share} {BREAKDOWN_COPY.todo[reason.key]}
+              </span>
+            </Button>
             {reason.key === "no_zone" && canOpenCatalog && (
-              <Link
-                data-testid="link-queue-no_zone"
-                to={queueHref(true)}
-                className={cn(buttonVariants({ variant: "outline", size: "xs" }))}
-              >
+              <Link data-testid="link-queue-no_zone" to={queueHref(true)} className={cn(QUEUE_LINK, "text-sm")}>
                 {BREAKDOWN_COPY.actions.openQueue}
               </Link>
             )}
           </div>
-        ))}
-      </div>
+        );
+      })}
     </div>
   );
 }
@@ -291,9 +297,10 @@ function GroupCard({
 function LineRow({
   line,
   variant,
+  money,
   full,
   onOpenLine,
-}: Pick<MoneyProps, "full"> & { line: OurPriceLine; variant: VariantNode | null; onOpenLine: (id: number) => void }) {
+}: MoneyProps & { line: OurPriceLine; variant: VariantNode | null; onOpenLine: (id: number) => void }) {
   return (
     <div
       data-testid={`bline-${line.position_item_id}`}
@@ -320,7 +327,9 @@ function LineRow({
       <span className="text-right tabular-nums">
         {line.quantity === null ? "—" : formatQuantity(line.quantity)}
       </span>
-      <span className="text-right tabular-nums">{line.kp.total === null ? "—" : full(line.kp.total)}</span>
+      <span className="text-right tabular-nums" title={line.kp.total === null ? undefined : full(line.kp.total)}>
+        {line.kp.total === null ? "—" : money(line.kp.total)}
+      </span>
     </div>
   );
 }
@@ -398,7 +407,7 @@ function ReasonList({
         {breakdownReasonLabel(reasonKey)} · {flat ? BREAKDOWN_COPY.listSuffix.flat : BREAKDOWN_COPY.listSuffix.tree}
       </h3>
       <p className="text-xs text-fg-secondary">
-        {amountText} · {linesCount(reason.lines)} · {BREAKDOWN_COPY.todo[reasonKey]}
+        {isZero(reason.amount) ? "" : `${amountText} · `}{rowsLabel(reason.lines)} · {BREAKDOWN_COPY.todo[reasonKey]}
       </p>
       <p className="mt-2 text-xs text-fg-secondary">{BREAKDOWN_COPY.listHint}</p>
     </div>
@@ -408,11 +417,11 @@ function ReasonList({
     const rows = flatLines(lines, reasonKey);
     const limit = limitOf("flat");
     return (
-      <div data-testid="reason-list" className="space-y-1 rounded-lg border border-border-subtle p-3">
+      <div data-testid="reason-list" className="min-w-0 space-y-1">
         {header}
         <LineHeader />
         {rows.slice(0, limit).map((line) => (
-          <LineRow key={line.position_item_id} line={line} variant={null} full={full} onOpenLine={onOpenLine} />
+          <LineRow key={line.position_item_id} line={line} variant={null} money={money} full={full} onOpenLine={onOpenLine} />
         ))}
         {rows.length > limit && <MoreButton testId="more-lines" onClick={() => more("flat")} />}
       </div>
@@ -421,7 +430,7 @@ function ReasonList({
 
   const tree = familyTree(lines, reasonKey);
   return (
-    <div data-testid="reason-list" className="space-y-1.5 rounded-lg border border-border-subtle p-3">
+    <div data-testid="reason-list" className="min-w-0 space-y-1.5">
       {header}
       {tree.slice(0, familyLimit).map((family) => (
         <FamilyRow
@@ -480,7 +489,7 @@ function FamilyRow({
         <span className="text-2xs text-fg-tertiary">{expanded ? "▼" : "▶"}</span>
         <span>{family.title ?? BREAKDOWN_COPY.nodes.noFamily}</span>
         <span className="text-right tabular-nums">{money(family.amount)}</span>
-        <span className="text-right text-xs text-fg-secondary">{linesCount(family.lines)}</span>
+        <span className="text-right text-xs text-fg-secondary">{rowsLabel(family.lines)}</span>
       </button>
       {expanded && (
         <div className="pb-1.5 pl-6">
@@ -501,7 +510,7 @@ function FamilyRow({
                     <span className="text-2xs text-fg-tertiary">{variantOpen ? "▼" : "▶"}</span>
                     <span>{variantLabel(variant)}</span>
                     <span className="text-right tabular-nums">{money(variant.amount)}</span>
-                    <span className="text-right text-xs text-fg-secondary">{linesCount(variant.rows.length)}</span>
+                    <span className="text-right text-xs text-fg-secondary">{rowsLabel(variant.rows.length)}</span>
                   </button>
                   {catalogLinks && variant.contextId !== null && (
                     <Link
@@ -521,6 +530,7 @@ function FamilyRow({
                         key={line.position_item_id}
                         line={line}
                         variant={variant}
+                        money={money}
                         full={full}
                         onOpenLine={onOpenLine}
                       />

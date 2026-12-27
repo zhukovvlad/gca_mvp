@@ -16,7 +16,17 @@ import type {
   VolumeVerdict,
 } from "@/types/domain";
 
-import { absDecimal, formatBelow, formatMoney, formatQuantity, formatSigned, pick, type VatView } from "./money";
+import {
+  absDecimal,
+  formatBelow,
+  formatCellPrice,
+  formatMoney,
+  formatQuantity,
+  formatShort,
+  formatSigned,
+  pick,
+  type VatView,
+} from "./money";
 import {
   ROWS_CONFIRMED_SUFFIX,
   ROWS_NEED_HISTORY,
@@ -47,9 +57,10 @@ import {
   SECTION_REQUEST_BUTTON,
   SECTION_TOOLTIP_TITLE,
   SECTION_VOLUME_STATE_NOTE,
+  TABLE_PRICE_MEDIAN,
   sectionContractLine,
   sectionContractsCaption,
-  sectionMedianCaption,
+  forkRange,
   sectionNotComparedCaption,
   sectionPct,
   sectionPriceUnit,
@@ -62,18 +73,16 @@ import {
   VOLUME_SAME_VOLUMES,
   volumeInKp,
 } from "./ourPriceCopy";
-import { formatShortSum, isRowsSection, sectionPrice, wholeQuantity } from "./sectionModel";
+import { isRowsSection, sectionPrice, wholeQuantity } from "./sectionModel";
+import { Missing, OtherUnits, ShortSum, Track } from "./offerTableUi";
 import { formatCompact, pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
 import { volumeDeviation } from "./volumeVerdictModel";
+import { GROUP_EDGE, NUM_CELL, OPT_CELL, TITLE_CELL, TRACK_CELL } from "./offerTableModel";
 
 const DASH = "—";
-const COLUMNS = 8;
 
-/** Ячейка таблицы статей с разделами: отступы и выравнивание по макету. */
-export const SECTION_CELL = "px-3 py-[11px] align-top text-[13px]";
-export const SECTION_NUMBER_CELL = `${SECTION_CELL} text-right tabular-nums`;
 /** Вторая строка под числом: единица, медиана, число договоров. */
-export const SECTION_UNIT = "mt-px block text-[11.5px] leading-[1.35] font-normal whitespace-nowrap text-fg-tertiary";
+export const SECTION_UNIT = "block text-sm leading-[1.35] font-normal whitespace-nowrap text-fg-secondary";
 const SUB_TEXT = "mt-[3px] ml-5 block text-xs leading-[1.4] font-normal whitespace-normal";
 
 /**
@@ -115,12 +124,12 @@ export function TwoBar({
 const DIFF = {
   above: { tone: "text-delta-up", full: formatSigned },
   below: { tone: "text-delta-down", full: formatBelow },
-  none: { tone: "", full: (v: Decimal) => formatMoney(v) },
+  none: { tone: "text-fg-secondary", full: (v: Decimal) => formatMoney(v) },
 };
 
 /**
- * Ячейка «Дороже», «Ниже» или «Не с чем» таблицы с разделами: коротко, полная сумма — во всплывающей
- * подписи; прочерк нейтрального цвета. `value = null` — такой разницы нет.
+ * Ячейка «Дороже», «Ниже» или «Не сравнено»: коротко, полная сумма — во всплывающей подписи.
+ * `value = null` — такой разницы нет, ячейка пустая.
  */
 export function DiffCell({
   testId,
@@ -133,19 +142,52 @@ export function DiffCell({
   value: Decimal | null;
   mismatch?: number;
 }) {
+  const magnitude = value === null ? null : absDecimal(value);
+  const zero = magnitude !== null && compareDecimalStrings(magnitude, "0") === 0;
+  // Ноль «дороже» и «ниже» — это «строки есть, разницы нет»: печатается. «Не сравнено» ноль не печатает.
+  const empty = magnitude === null || (zero && side === "none");
   return (
     <TableCell
       data-testid={testId}
-      title={value === null ? undefined : DIFF[side].full(value)}
-      className={cn(SECTION_NUMBER_CELL, value === null ? "text-fg-tertiary" : DIFF[side].tone)}
+      title={value === null || zero ? undefined : DIFF[side].full(value)}
+      className={cn(side === "above" ? cn(NUM_CELL, GROUP_EDGE) : OPT_CELL, DIFF[side].tone)}
     >
-      {value === null ? DASH : formatShortSum(value, side)}
-      {mismatch > 0 && <span className="block text-warning-text">⚠ {mismatch}</span>}
+      {value === null || magnitude === null || empty
+        ? null
+        : zero
+          ? "0"
+        : side === "none"
+          ? formatShort(value)
+          : side === "above"
+            ? formatShort(magnitude, { plus: true })
+            : formatShort(`-${magnitude}`)}
+      <OtherUnits count={mismatch} />
     </TableCell>
   );
 }
 
-/** «По нашим ценам» и «К медиане договоров» при оценке по объёмам: суммы сравнимых работ и отклонение. */
+/** Сумма КП строки таблицы; без суммы — «нет». */
+export function SumCell({
+  testId,
+  pair,
+  vat,
+  sum = false,
+}: {
+  testId: string;
+  pair: MoneyPair | null;
+  vat: VatView;
+  /** Сумма самой КП: миллиарды с двумя знаками. */
+  sum?: boolean;
+}) {
+  const value = pick(pair, vat);
+  return (
+    <TableCell data-testid={testId} className={cn(NUM_CELL, "font-medium")}>
+      {value === null ? <Missing /> : <ShortSum value={value} sum={sum} />}
+    </TableCell>
+  );
+}
+
+/** «По нашим ценам», отрезок и отклонение при оценке по объёмам: суммы сравнимых работ. */
 export function VolumeCells({
   rowKey,
   verdict,
@@ -161,36 +203,39 @@ export function VolumeCells({
   const sign = deviation?.sign ?? 0;
   return (
     <>
-      <TableCell data-testid={`art-fork-${rowKey}`} className={cn(SECTION_NUMBER_CELL, "text-fg-secondary")}>
-        {ours === null ? DASH : formatCompact(ours)}
+      <TableCell data-testid={`art-fork-${rowKey}`} className={cn(NUM_CELL, "text-fg-secondary")}>
+        {ours === null ? <Missing /> : formatCompact(ours)}
         {ours !== null && <span className={SECTION_UNIT}>{VOLUME_SAME_VOLUMES}</span>}
         {ours !== null && amount !== null && <span className={SECTION_UNIT}>{volumeInKp(formatCompact(amount))}</span>}
+      </TableCell>
+      <TableCell className={TRACK_CELL}>
+        <Track pct={sign === 0 ? null : (verdict?.pct ?? null)} />
       </TableCell>
       <TableCell
         data-testid={`art-pct-${rowKey}`}
         data-sign={sign}
-        className={cn(SECTION_NUMBER_CELL, sign === 0 ? "text-fg-secondary" : SIGN_TEXT_CLASS[sign])}
+        className={cn(NUM_CELL, sign === 0 ? "text-fg-secondary" : SIGN_TEXT_CLASS[sign])}
       >
-        {deviation === null ? DASH : deviation.text}
+        {deviation === null ? null : deviation.text}
         {deviation?.compared != null && <span className={SECTION_UNIT}>{deviation.compared}</span>}
       </TableCell>
     </>
   );
 }
 
-/** «КП за единицу» статьи при оценке по объёмам: ₽/м² здания справочно; неположительная сумма — прочерк. */
+/** «КП за единицу» статьи при оценке по объёмам: ₽/м² здания справочно; неположительная сумма — «нет». */
 export function VolumePerSqmCell({ rowKey, perSqm, vat }: { rowKey: string; perSqm: MoneyPair | null; vat: VatView }) {
   const value = perSqm !== null && pctSign(perSqm.net) > 0 ? pick(perSqm, vat) : null;
   return (
-    <TableCell data-testid={`art-persqm-${rowKey}`} className={SECTION_NUMBER_CELL}>
-      {value === null ? DASH : formatMoney(value, "")}
+    <TableCell data-testid={`art-persqm-${rowKey}`} className={NUM_CELL}>
+      {value === null ? <Missing /> : <span title={formatMoney(value)}>{formatCellPrice(value)}</span>}
       <span className={SECTION_UNIT}>{VOLUME_PER_SQM_REFERENCE}</span>
     </TableCell>
   );
 }
 
-/** Ячейки «← ниже · дороже →», «Дороже», «Ниже» и «Не с чем» из итогов по строкам узла. */
-function DifferenceCells({ row, vat, scale }: { row: SectionRowView; vat: VatView; scale: Decimal | null }) {
+/** Ячейки «Дороже», «Ниже» и «Не сравнено» из итогов по строкам узла. */
+function DifferenceCells({ row, vat }: { row: SectionRowView; vat: VatView }) {
   const totals = row.lines_totals;
   const above = totals?.over_lowest ?? null;
   const below = totals?.below ?? null;
@@ -200,9 +245,6 @@ function DifferenceCells({ row, vat, scale }: { row: SectionRowView; vat: VatVie
   const mismatch = totals?.unit_mismatch_lines ?? 0;
   return (
     <>
-      <TableCell className={SECTION_CELL}>
-        <TwoBar testKey={row.key} above={above?.net ?? null} below={below?.net ?? null} scale={scale} />
-      </TableCell>
       <DiffCell testId={`art-above-${row.key}`} side="above" value={hasAbove ? pick(above, vat) : null} />
       <DiffCell testId={`art-below-${row.key}`} side="below" value={hasBelow ? pick(below, vat) : null} />
       <DiffCell
@@ -391,21 +433,19 @@ function KindNotes({ row, onConfirm }: { row: SectionKindView; onConfirm?: (subj
   );
 }
 
-/** «Наши договоры, за единицу»: одна расценка или вилка с медианой; договоры — во всплывающей подсказке. */
+/** «Наша цена» раздела: медиана (или единственная расценка); договоры — во всплывающей подсказке. */
 function HistoryCell({ row, vat }: { row: SectionKindView; vat: VatView }) {
   const { history } = row;
   const median = history === null ? null : pick(history.median, vat);
-  const min = history === null ? null : pick(history.min, vat);
-  const max = history === null ? null : pick(history.max, vat);
   const rows = isRowsSection(row);
-  if (history === null || median === null || min === null || max === null) {
+  if (history === null || median === null) {
     return rows && history === null ? (
       <>
-        {DASH}
-        <span className={SECTION_UNIT}>{ROWS_NEED_HISTORY}</span>
+        <Missing />
+        <span className={cn(SECTION_UNIT, "whitespace-normal")}>{ROWS_NEED_HISTORY}</span>
       </>
     ) : (
-      DASH
+      <Missing />
     );
   }
   const one = history.contracts.length === 1;
@@ -413,19 +453,10 @@ function HistoryCell({ row, vat }: { row: SectionKindView; vat: VatView }) {
     <Tooltip>
       <TooltipTrigger
         data-testid={`section-history-${row.key}`}
-        className="cursor-pointer rounded-sm border-0 bg-transparent p-0 text-right font-[inherit] text-inherit hover:bg-surface-sunken"
+        className="cursor-pointer rounded-sm border-0 bg-transparent p-0 text-right font-[inherit] text-inherit hover:bg-surface-hover"
       >
-        {one ? sectionPrice(median) : `${sectionPrice(min)} – ${sectionPrice(max)}`}
-        {!one && <span className={SECTION_UNIT}>{sectionMedianCaption(sectionPrice(median))}</span>}
-        <span className={SECTION_UNIT}>
-          {rows
-            ? rowsContractsCaption(
-                history.contracts.length,
-                history.scope === "class" ? history.contracts[0].rate_class.title : null
-              )
-            : sectionContractsCaption(history.contracts.length)}
-        </span>
-        {!rows && history.scope === "other_class" && <span className={SECTION_UNIT}>{SECTION_OTHER_CLASS}</span>}
+        {sectionPrice(median)}
+        {!one && <span className={SECTION_UNIT}>{TABLE_PRICE_MEDIAN}</span>}
       </TooltipTrigger>
       <TooltipContent className="flex-col items-start gap-0.5">
         <b className="font-semibold">{SECTION_TOOLTIP_TITLE}</b>
@@ -447,41 +478,52 @@ function HistoryCell({ row, vat }: { row: SectionKindView; vat: VatView }) {
   );
 }
 
-/** Колонки «КП за единицу», «Наши договоры» и «К медиане»: у остатка и статьи без вида — только сумма. */
+/** Под отрезком раздела: по скольким договорам и в какой вилке. */
+function HistoryCaption({ row, vat }: { row: SectionKindView; vat: VatView }) {
+  const { history } = row;
+  const min = history === null ? null : pick(history.min, vat);
+  const max = history === null ? null : pick(history.max, vat);
+  if (history === null || min === null || max === null) return null;
+  const count = history.contracts.length;
+  const rows = isRowsSection(row);
+  return (
+    <span data-testid={`section-contracts-${row.key}`} className={cn(SECTION_UNIT, "whitespace-normal")}>
+      {rows
+        ? rowsContractsCaption(count, history.scope === "class" ? history.contracts[0].rate_class.title : null)
+        : sectionContractsCaption(count)}
+      {count > 1 && `, ${forkRange(sectionPrice(min), sectionPrice(max))}`}
+      {!rows && history.scope === "other_class" && ` · ${SECTION_OTHER_CLASS}`}
+    </span>
+  );
+}
+
+/** Колонки «КП», «Наша цена», отрезок и разница: у остатка и статьи без вида их нет. */
 function PriceCells({ row, vat, byVolume }: { row: SectionRowView; vat: VatView; byVolume: boolean }) {
   // При оценке по объёмам у всего, что не сравнено целиком, — суммы вместо цены за единицу.
   if (byVolume && (row.type !== "kind" || !row.compared)) {
-    const total = row.type === "kind" && isNotFilled(row) ? null : pick(row.net_total, vat);
     return (
       <>
-        <TableCell data-testid={`art-persqm-${row.key}`} className={SECTION_NUMBER_CELL}>
-          {DASH}
-          {total !== null && <span className={SECTION_UNIT}>{formatCompact(total)}</span>}
+        <TableCell data-testid={`art-persqm-${row.key}`} className={NUM_CELL}>
+          <Missing />
         </TableCell>
         <VolumeCells rowKey={row.key} verdict={row.volume_verdict ?? null} vat={vat} />
       </>
     );
   }
   if (row.type !== "kind") {
-    const total = pick(row.net_total, vat);
     return (
       <>
-        <TableCell data-testid={`art-persqm-${row.key}`} className={SECTION_NUMBER_CELL}>
-          {DASH}
-          {total !== null && <span className={SECTION_UNIT}>{formatCompact(total)}</span>}
+        <TableCell data-testid={`art-persqm-${row.key}`} className={NUM_CELL} />
+        <TableCell data-testid={`art-fork-${row.key}`} className={NUM_CELL} />
+        <TableCell className={TRACK_CELL}>
+          <Track pct={null} />
         </TableCell>
-        <TableCell data-testid={`art-fork-${row.key}`} className={cn(SECTION_NUMBER_CELL, "text-fg-secondary")}>
-          {DASH}
-        </TableCell>
-        <TableCell data-testid={`art-pct-${row.key}`} className={cn(SECTION_NUMBER_CELL, "text-fg-secondary")}>
-          {DASH}
-        </TableCell>
+        <TableCell data-testid={`art-pct-${row.key}`} className={NUM_CELL} />
       </>
     );
   }
   const notFilled = isNotFilled(row);
   const unitPrice = pick(row.unit_price, vat);
-  const total = pick(row.net_total, vat);
   const { history, median_pct: pct } = row;
   const oneObject = history !== null && history.objects === 1;
   const sign = pct === null || oneObject ? 0 : pctSign(pct);
@@ -495,24 +537,25 @@ function PriceCells({ row, vat, byVolume }: { row: SectionRowView; vat: VatView;
           : null;
   return (
     <>
-      <TableCell data-testid={`art-persqm-${row.key}`} className={SECTION_NUMBER_CELL}>
-        {unitPrice === null ? DASH : sectionPrice(unitPrice)}
-        {/* Сумма строк без цены за куб — только прочерк: деньги раздела стоят в колонках по строкам. */}
-        {!notFilled && !(unitPrice === null && isRowsSection(row)) && (
-          <span className={SECTION_UNIT}>
-            {unitPrice === null && total !== null ? formatCompact(total) : sectionPriceUnit(row.unit_label)}
-          </span>
-        )}
+      <TableCell data-testid={`art-persqm-${row.key}`} className={NUM_CELL}>
+        {unitPrice === null ? <Missing /> : sectionPrice(unitPrice)}
+        {/* Сумма строк без цены за куб — только «нет»: деньги раздела стоят в колонках по строкам. */}
+        {!notFilled && unitPrice !== null && <span className={SECTION_UNIT}>{sectionPriceUnit(row.unit_label)}</span>}
       </TableCell>
-      <TableCell data-testid={`art-fork-${row.key}`} className={cn(SECTION_NUMBER_CELL, "text-fg-secondary")}>
+      <TableCell data-testid={`art-fork-${row.key}`} className={cn(NUM_CELL, "text-fg-secondary")}>
         <HistoryCell row={row} vat={vat} />
+      </TableCell>
+      <TableCell className={TRACK_CELL}>
+        <Track pct={unitPrice === null ? null : pct}>
+          <HistoryCaption row={row} vat={vat} />
+        </Track>
       </TableCell>
       <TableCell
         data-testid={`art-pct-${row.key}`}
         data-sign={sign}
-        className={cn(SECTION_NUMBER_CELL, sign === 0 ? "text-fg-secondary" : SIGN_TEXT_CLASS[sign])}
+        className={cn(NUM_CELL, "font-medium", sign === 0 ? "text-fg-secondary" : SIGN_TEXT_CLASS[sign])}
       >
-        {pct === null ? DASH : sectionPct(pct)}
+        {pct === null ? null : sectionPct(pct)}
         {pctCaption !== null && <span className={SECTION_UNIT}>{pctCaption}</span>}
       </TableCell>
     </>
@@ -524,8 +567,6 @@ export interface SectionKindRowProps {
   vat: VatView;
   /** Тендер с оценкой по объёмам работ. */
   byVolume?: boolean;
-  /** Наибольшая сумма «дороже»/«ниже» по корневым статьям — масштаб полос. */
-  scale: Decimal | null;
   /** Включён ли поток запросов главного объёма. */
   workerOn: boolean;
   open: boolean;
@@ -534,7 +575,7 @@ export interface SectionKindRowProps {
   onConfirm?: (subject: SectionConfirmSubject) => void;
   /** «Что с запросом» у статьи с задержанным или неудавшимся запросом; задаётся администратору. */
   onOpenRequest?: (requestId: number) => void;
-  /** Раскрытие: у раздела — его состав, у остатка и статьи — строки. */
+  /** Раскрытие строками той же таблицы: у раздела — его состав и строки, у остатка и статьи — строки. */
   children: ReactNode;
 }
 
@@ -542,7 +583,7 @@ export interface SectionKindRowProps {
  * Строка второго уровня под корневой статьёй: раздел своего вида, остаток статьи или статья без вида.
  * Деньги, проценты и состояния — только из ответа.
  */
-export function SectionKindRow({ row, vat, byVolume = false, scale, workerOn, open, onToggle, onConfirm, onOpenRequest, children }: SectionKindRowProps) {
+export function SectionKindRow({ row, vat, byVolume = false, workerOn, open, onToggle, onConfirm, onOpenRequest, children }: SectionKindRowProps) {
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <>
@@ -550,7 +591,7 @@ export function SectionKindRow({ row, vat, byVolume = false, scale, workerOn, op
         data-testid={`section-row-${row.key}`}
         className={cn("hover:bg-surface-hover", open && "border-transparent bg-surface-hover")}
       >
-        <TableCell className={cn(SECTION_CELL, "min-w-48 pl-[34px] whitespace-normal")}>
+        <TableCell className={cn(TITLE_CELL, "pl-[26px] max-[1340px]:pl-[26px]")}>
           <button
             type="button"
             data-testid={`section-toggle-${row.key}`}
@@ -560,7 +601,7 @@ export function SectionKindRow({ row, vat, byVolume = false, scale, workerOn, op
           >
             <Chevron className="mt-[3px] size-3.5 shrink-0 text-fg-tertiary" aria-hidden />
             <span>
-              {row.code !== null && !(row.type === "rest" && row.work_category_id === row.root_id) && <span className="mr-1 font-mono text-xs font-normal text-fg-tertiary">{row.code}</span>}
+              {row.code !== null && !(row.type === "rest" && row.work_category_id === row.root_id) && <span className="mr-1 font-normal text-fg-tertiary">{row.code}</span>}
               {row.title}
             </span>
           </button>
@@ -589,16 +630,11 @@ export function SectionKindRow({ row, vat, byVolume = false, scale, workerOn, op
               </Button>
             )}
         </TableCell>
+        <SumCell testId={`art-sum-${row.key}`} pair={row.net_total} vat={vat} />
         <PriceCells row={row} vat={vat} byVolume={byVolume} />
-        <DifferenceCells row={row} vat={vat} scale={scale} />
+        <DifferenceCells row={row} vat={vat} />
       </TableRow>
-      {open && (
-        <TableRow className="hover:bg-transparent">
-          <TableCell colSpan={COLUMNS} className="bg-surface-sunken p-0 whitespace-normal">
-            <div className="ml-[22px] border-l-2 border-accent-border bg-surface">{children}</div>
-          </TableCell>
-        </TableRow>
-      )}
+      {open && children}
     </>
   );
 }

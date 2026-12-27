@@ -3713,7 +3713,14 @@ export interface OurPriceHistory {
   contracts: OurPriceHistoryContract[];
   /** Одна ставка всех участников с известной базой, иначе `null` (спека §2.9). */
   shown_rate: Decimal | null;
-  per_sqm: Array<{ contract_id: number } & MoneyPair>;
+  per_sqm: Array<
+    { contract_id: number } & MoneyPair & {
+        /** Только в ответе одного КП: цена договора на площадь объекта; `null` — площади или цены нет. */
+        whole?: MoneyPair | null;
+        /** Только в ответе одного КП: процент КП к цене договора; `null` — сравнить нечего. */
+        kp_pct?: string | null;
+      }
+  >;
 }
 
 /** Метаданные приведения плюс подпись ряда и месяца; ключа нет без ряда в запросе. */

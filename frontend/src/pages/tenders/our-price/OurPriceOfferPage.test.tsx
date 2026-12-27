@@ -36,11 +36,13 @@ import OurPriceOfferPage from "./OurPriceOfferPage";
 import {
   ERROR_TITLE,
   errorLabel,
-  FILTER_LABEL,
+  TILE_LABEL,
   KP_FILE_BLOCKED_NOTE,
   KP_FILE_EXPORT_LABEL,
   KP_NOT_ADJUSTED_NOTE,
   LINE_STATE_LABEL,
+  otherUnitsCaption,
+  TABLE_WHOLE_KP,
   NO_INFLATION_CAPTION,
   PER_SQM_REASON_LABEL,
   PER_SQM_UNIT,
@@ -88,6 +90,21 @@ function tenderCard(): TenderCard {
       { round_id: OUR_PRICE_ROUND_ID, package_id: 502, offer_id: 7002, estimate_id: null, total_including_vat: null },
       { round_id: OUR_PRICE_ROUND_ID, package_id: 503, offer_id: 7003, estimate_id: 9003, total_including_vat: "2.00" },
       { round_id: OUR_PRICE_ROUND_ID, package_id: 504, offer_id: null, estimate_id: null, total_including_vat: null },
+    ],
+  };
+}
+
+/** Три участника этапа: А (КП), Б (без сметы), В (КП). */
+function withRoundOffers(base: OurPriceOffer = ourPriceOfferFixture()): OurPriceOffer {
+  const [head] = base.round_offers;
+  const current = { ...head, offer_id: OUR_PRICE_OFFER_ID, no: 1, contractor: { ...head.contractor, title: "Подрядчик А" } };
+  const named = (title: string) => ({ ...current.contractor, title });
+  return {
+    ...base,
+    round_offers: [
+      current,
+      { ...current, offer_id: 7002, no: 2, contractor: named("Подрядчик Б"), state: "no_estimate", kp_total: null },
+      { ...current, offer_id: 7003, no: 3, contractor: named("Подрядчик В"), kp_total: pair("210000000.00", "256200000.00") },
     ],
   };
 }
@@ -247,6 +264,11 @@ describe("состояния экрана", () => {
   });
 });
 
+const stations = () => Array.from(screen.getByTestId("per-sqm-strip").querySelectorAll<HTMLElement>('[data-part="station"]'));
+const stationTitles = () => stations().map((s) => s.title.replace(/\s/g, " ")).join("|");
+const kpRing = () => within(screen.getByTestId("per-sqm-strip")).getByTestId("participant-badge");
+const left = (el: HTMLElement) => parseFloat(el.style.left);
+
 describe("путь и переключатель участников", () => {
   it("путь: тендер, этап со ссылкой назад с переключателями адреса, участник без ссылки", async () => {
     renderPage("?vat_mode=own&series=3&inflation=adjust&article=11");
@@ -269,40 +291,71 @@ describe("путь и переключатель участников", () => {
     expect(within(nav).getByRole("link", { name: "этап 3: все участники" })).toHaveAttribute("href", STAGE);
   });
 
-  it("кнопки других участников этапа — из карточки тендера, только с КП; текущий отмечен", async () => {
-    renderPage("?vat_mode=single&single_rate=22&series=3&inflation=adjust&article=11");
-    await loaded();
-    const switcher = await screen.findByTestId("participant-switcher");
-    expect(within(switcher).getByRole("link", { name: "Подрядчик В" })).toHaveAttribute(
-      "href",
-      `${STAGE}/offers/7003?vat_mode=single&single_rate=22&series=3&inflation=adjust`
+  it("участники — из round_offers ответа: номер и сумма этапа, текущий отмечен; карточка тендера не запрашивается", async () => {
+    let cardRequests = 0;
+    server.use(
+      http.get(TENDER_PATH, () => {
+        cardRequests += 1;
+        return HttpResponse.json(tenderCard());
+      })
     );
-    expect(within(switcher).queryByRole("link", { name: "Подрядчик Б" })).not.toBeInTheDocument();
-    expect(within(switcher).queryByText("Подрядчик Б")).not.toBeInTheDocument();
-    expect(within(switcher).queryByText("Подрядчик Г")).not.toBeInTheDocument();
-    expect(within(switcher).queryByText("Подрядчик Д")).not.toBeInTheDocument();
-    expect(within(switcher).queryByRole("link", { name: "Подрядчик А" })).not.toBeInTheDocument();
+    serve(withRoundOffers());
+    renderPage("?vat_mode=single&single_rate=22&series=3&inflation=adjust&article=11&line=5", { card: false });
+    await loaded();
+    const switcher = screen.getByTestId("participant-switcher");
+    // Номера не сдвигаются: участник без сметы (номер 2) не показан, третий остаётся третьим.
+    expect(within(switcher).getAllByTestId("participant-badge").map((badge) => badge.textContent)).toEqual(["1", "3"]);
+    const other = within(switcher).getByRole("link", { name: /Подрядчик В/ });
+    expect(other).toHaveAttribute("href", `${STAGE}/offers/7003?vat_mode=single&single_rate=22&series=3&inflation=adjust`);
+    expect(other).toHaveTextContent("256 млн");
+    expect(within(switcher).queryByText(/Подрядчик Б/)).not.toBeInTheDocument();
+    expect(within(switcher).queryByRole("link", { name: /Подрядчик А/ })).not.toBeInTheDocument();
     expect(within(switcher).getByText("Подрядчик А").closest("[aria-current]")).not.toBeNull();
-    expect(within(switcher).getByRole("link", { name: "Подрядчик В" })).not.toHaveAttribute("aria-current");
-    // Имена участников — из карточки тендера: тяжёлый эндпоинт этапа ради них не зовётся.
+    expect(other).not.toHaveAttribute("aria-current");
+    expect(cardRequests).toBe(0);
     expect(handlerState.ourPriceRequests.filter((r) => r.kind === "round")).toHaveLength(0);
   });
 
-  it("в этапе единственное КП — переключателя нет: других участников нет", async () => {
-    const card = tenderCard();
-    server.use(
-      http.get(TENDER_PATH, () =>
-        HttpResponse.json({ ...card, cells: card.cells.filter((c) => c.round_id !== OUR_PRICE_ROUND_ID || c.package_id === 501) })
-      )
-    );
-    renderPage("", { card: false });
+  it("смена участника сбрасывает отбор строк", async () => {
+    serve(withRoundOffers(filterOffer()));
+    renderPage("?article=11", { card: false });
     await loaded();
-    await waitFor(() => expect(screen.getByRole("navigation", { name: "Хлебные крошки" })).toBeInTheDocument());
-    expect(screen.queryByTestId("participant-switcher")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("tile-below_lowest"));
+    expect(screen.getByTestId("tile-below_lowest")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(screen.getByTestId("participant-switcher")).getByRole("link", { name: /Подрядчик В/ }));
+    await waitFor(() => expect(screen.getByTestId("tile-all")).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.getByTestId("tile-below_lowest")).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("карточка тендера недоступна — экран открыт, переключателя нет", async () => {
+  it("суммы в переключателе — в показанном виде цен", async () => {
+    serve(withRoundOffers());
+    renderPage("?vat=net", { card: false });
+    await loaded();
+    const link = within(screen.getByTestId("participant-switcher")).getByRole("link", { name: /Подрядчик В/ });
+    expect(link).toHaveTextContent("210 млн");
+    expect(link).not.toHaveTextContent("256 млн");
+  });
+
+  it("у участника без суммы в переключателе — «нет суммы»", async () => {
+    const offer = withRoundOffers();
+    serve({ ...offer, round_offers: offer.round_offers.map((item) => ({ ...item, kp_total: null })) });
+    renderPage("", { card: false });
+    await loaded();
+    expect(screen.getByTestId("participant-switcher")).toHaveTextContent("нет суммы");
+  });
+
+  it("карточка тендера недоступна — экран и переключатель участников на месте", async () => {
     server.use(http.get(TENDER_PATH, () => HttpResponse.json({ detail: "x" }, { status: 500 })));
+    serve(withRoundOffers());
+    renderPage("", { card: false });
+    await loaded();
+    expect(screen.getByTestId("participant-switcher")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
+  });
+
+  it("в этапе единственное КП — переключателя нет: других участников нет", async () => {
+    const offer = withRoundOffers();
+    serve({ ...offer, round_offers: offer.round_offers.slice(0, 1) });
     renderPage("", { card: false });
     await loaded();
     expect(screen.queryByTestId("participant-switcher")).not.toBeInTheDocument();
@@ -394,27 +447,31 @@ describe("плитки-фильтры", () => {
     serve(filterOffer());
     renderPage("?vat_mode=own");
     await loaded();
-    expect(screen.getByTestId("tile-above_lowest")).toHaveTextContent(FILTER_LABEL.above_lowest);
-    expect(screen.getByTestId("tile-above_lowest")).toHaveTextContent("+146 400,00");
-    expect(screen.getByTestId("tile-below_lowest")).toHaveTextContent("−36 600,00");
-    expect(screen.getByTestId("tile-below_lowest")).not.toHaveTextContent("+36 600,00");
-    expect(screen.getByTestId("tile-unit_mismatch")).toHaveTextContent("6 100,00");
-    expect(screen.getByTestId("tile-not_comparable")).toHaveTextContent("9 760,00");
+    const tile = (name: string) => screen.getByTestId(`tile-${name}`);
+    const full = (name: string) => tile(name).querySelector("b")!.title.replace(/\s/g, " ");
+    expect(tile("above_lowest")).toHaveTextContent(TILE_LABEL.above_lowest);
+    expect(tile("above_lowest")).toHaveTextContent("+146 тыс ₽");
+    expect(full("above_lowest")).toBe("+146 400,00 ₽");
+    expect(tile("below_lowest")).toHaveTextContent("−36,6 тыс ₽");
+    expect(tile("below_lowest")).not.toHaveTextContent("+36,6");
+    expect(full("unit_mismatch")).toBe("6 100,00 ₽");
+    expect(full("not_comparable")).toBe("9 760,00 ₽");
     const menu = await openMenu("vat");
     fireEvent.click(within(menu).getByRole("button", { name: "Без НДС" }));
-    await waitFor(() => expect(screen.getByTestId("tile-above_lowest")).toHaveTextContent("120 000,00"));
+    await waitFor(() => expect(full("above_lowest")).toBe("+120 000,00 ₽"));
   });
 
-  it("карточка «КП на м²»: цена, процент к медиане с базой; в виде «с НДС» — показанные цена и медиана", async () => {
+  it("цена за м², процент к медиане и сумма «дороже на»; в виде «с НДС» — показанные цена и медиана", async () => {
     renderPage();
     await loaded();
-    expect(screen.getByTestId("verdict-kp")).toHaveTextContent("110 000,00");
-    expect(screen.getByTestId("verdict-pct")).toHaveTextContent("+10,0%");
-    expect(screen.getByTestId("verdict-base")).toHaveTextContent("к медиане наших договоров класса · 100 000,00 ₽/м²");
+    expect(screen.getByTestId("strip-me-flag")).toHaveTextContent("110 000 ₽/м²");
+    expect(screen.getByTestId("verdict-pct")).toHaveTextContent("+10,0 %");
+    expect(screen.getByTestId("verdict-base")).toHaveTextContent("к нашему договору класса");
+    expect(screen.getByTestId("strip-median-flag")).toHaveTextContent("100 000");
     const menu = await openMenu("vat");
     fireEvent.click(within(menu).getByRole("button", { name: "Своя ставка" }));
-    await waitFor(() => expect(screen.getByTestId("verdict-kp")).toHaveTextContent("134 200,00"));
-    expect(screen.getByTestId("verdict-median")).toHaveTextContent("122 000,00");
+    await waitFor(() => expect(screen.getByTestId("strip-me-flag")).toHaveTextContent("134 200 ₽/м²"));
+    expect(screen.getByTestId("strip-median-flag")).toHaveTextContent("122 000");
   });
 
   it("процент к медиане: плюс — «delta-up», минус — «delta-down»; нет медианы — процента нет вовсе", async () => {
@@ -426,13 +483,13 @@ describe("плитки-фильтры", () => {
     serve(withMedian("-5.0"));
     const first = renderPage();
     await loaded();
-    expect(screen.getByTestId("verdict-pct")).toHaveTextContent("−5,0%");
+    expect(screen.getByTestId("verdict-pct")).toHaveTextContent("−5,0 %");
     expect(screen.getByTestId("verdict-pct")).toHaveClass("text-delta-down");
     first.unmount();
     serve(withMedian("5.0"));
     const second = renderPage();
     await loaded();
-    expect(screen.getByTestId("verdict-pct")).toHaveTextContent("+5,0%");
+    expect(screen.getByTestId("verdict-pct")).toHaveTextContent("+5,0 %");
     expect(screen.getByTestId("verdict-pct")).toHaveClass("text-delta-up");
     second.unmount();
     serve(withMedian(null, null));
@@ -461,14 +518,14 @@ describe("плитки-фильтры", () => {
     };
   };
 
-  it("нет ₽/м² (база неизвестна): заголовок карточки — причина полем участника; шкала по точкам истории без черты КП (A4.10)", async () => {
+  it("нет ₽/м² (база неизвестна): заголовок карточки — причина полем участника; линия по договорам истории без кольца КП", async () => {
     serve(withoutPrice("points"));
     renderPage();
     await loaded();
     expect(screen.getByTestId("verdict-reason")).toHaveTextContent(capitalized(PER_SQM_REASON_LABEL.unknown_vat_base));
     expect(screen.getByTestId("per-sqm-strip")).toBeInTheDocument();
-    expect(screen.getByTestId("strip-dot-101")).toBeInTheDocument();
-    expect(screen.queryByTestId("strip-me")).not.toBeInTheDocument();
+    expect(stations()).toHaveLength(1);
+    expect(screen.queryByTestId("strip-me-flag")).not.toBeInTheDocument();
     expect(screen.getByTestId("verdict-note")).toHaveTextContent("На весь объект — не посчитать");
   });
 
@@ -500,35 +557,34 @@ describe("плитки-фильтры", () => {
       })
     );
     renderPage("?vat_mode=single&single_rate=20");
-    await waitFor(() => expect(screen.getByTestId("strip-dot-101")).toHaveAttribute("data-value", "141687.08"));
-    // Единая 20 %: запрос несёт single_rate, одно число — в карточке, на шкале (до рубля), в таблице и в вилке.
+    await waitFor(() => expect(stationTitles()).toContain("141 687"));
+    // Единая 20 %: запрос несёт single_rate, одно число — в карточке, на линии, в таблице и в вилке.
     expect(new URL(offerRequests().at(-1)!.url).searchParams.get("single_rate")).toBe("20");
-    expect(screen.getByTestId("verdict-median")).toHaveTextContent("141 687,08");
     expect(screen.getByTestId("strip-median-flag")).toHaveTextContent("141 687");
-    expect(screen.queryByTestId("strip-me")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("strip-me-flag")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("verdict-all-toggle"));
-    expect(within(screen.getByTestId("all-row-101")).getByText("141 687,08")).toBeInTheDocument();
-    expect(screen.getByTestId("art-fork-total")).toHaveTextContent("141 687,08 – 141 687,08");
-    // «Без НДС»: запрос без single_rate, прочерк у вилки (shown пуст), нетто — в карточке, на шкале и в таблице.
+    expect(screen.getByTestId("all-row-101")).toHaveTextContent("141 687");
+    expect(screen.getByTestId("art-fork-total")).toHaveTextContent("141 687");
+    // «Без НДС»: запрос без single_rate, «нет» у вилки (shown пуст), нетто — на линии и в таблице.
     const menu = await openMenu("vat");
     fireEvent.click(within(menu).getByRole("button", { name: "Без НДС" }));
-    await waitFor(() => expect(screen.getByTestId("strip-dot-101")).toHaveAttribute("data-value", "118072.57"));
+    await waitFor(() => expect(stationTitles()).toContain("118 073"));
     expect(new URL(offerRequests().at(-1)!.url).searchParams.has("single_rate")).toBe(false);
-    expect(screen.getByTestId("verdict-median")).toHaveTextContent("118 072,57");
     expect(screen.getByTestId("strip-median-flag")).toHaveTextContent("118 073");
-    expect(within(screen.getByTestId("all-row-101")).getByText("118 072,57")).toBeInTheDocument();
-    expect(screen.getByTestId("art-fork-total")).toHaveTextContent(/^—$/);
-    expect(screen.queryByTestId("strip-me")).not.toBeInTheDocument();
+    expect(screen.getByTestId("all-row-101")).toHaveTextContent("118 073");
+    expect(screen.getByTestId("art-fork-total")).toHaveTextContent(/^нет$/);
+    expect(screen.queryByTestId("strip-me-flag")).not.toBeInTheDocument();
   });
 
-  it("пустая история и известная цена КП — черта КП по центру оси, причины нет (Review Focus 3)", async () => {
+  it("пустая история и известная цена КП — кольцо КП по центру линии, причины нет", async () => {
     const base = ourPriceOfferFixture();
     serve({ ...base, history: { ...base.history, contracts: [], per_sqm: [] } });
     renderPage();
     await loaded();
-    expect(screen.getByTestId("strip-me")).toHaveAttribute("data-x", "0.5");
+    expect(left(kpRing())).toBeCloseTo(50);
+    expect(stations()).toHaveLength(0);
     expect(screen.queryByTestId("verdict-reason")).not.toBeInTheDocument();
-    expect(screen.getByTestId("verdict-kp")).toHaveTextContent("110 000,00");
+    expect(screen.getByTestId("strip-me-flag")).toHaveTextContent("110 000");
   });
 
   it("totals нет: плитки показывают прочерки в суммах, счётчики считаются по строкам, фильтр работает", async () => {
@@ -566,7 +622,7 @@ describe("блок «Почему не с чем сравнить»", () => {
     const tile = screen.getByTestId("tile-not_comparable");
     fireEvent.click(tile);
     fireEvent.click(screen.getByTestId("reason-no_variant"));
-    fireEvent.click(screen.getByTestId("seg-cannot"));
+    fireEvent.click(screen.getByTestId("seg-waiting"));
     expect(screen.getByTestId("reason-list")).toBeInTheDocument();
 
     fireEvent.click(tile);
@@ -608,119 +664,96 @@ describe("блок «Почему не с чем сравнить»", () => {
   });
 });
 
-describe("шкала ₽/м² карточки вывода", () => {
-  it("точки договоров с ₽/м²: класс объекта цветом, другие классы — серым, договор без ₽/м² — без точки; черта КП с флажком", async () => {
+describe("линия договоров в выводе", () => {
+  const withHistory = (history: Partial<OurPriceOffer["history"]>): OurPriceOffer => {
     const base = ourPriceOfferFixture();
-    serve({
-      ...base,
-      history: {
-        ...base.history,
+    return { ...base, history: { ...base.history, ...history } };
+  };
+
+  it("станция — у договора с ₽/м²: класс объекта крупнее; договор без ₽/м² не стоит; цена КП подписана", async () => {
+    const base = ourPriceOfferFixture();
+    serve(
+      withHistory({
         contracts: [
           { ...base.history.contracts[0], id: 101 },
           { ...base.history.contracts[0], id: 102, rate_class: { id: 3, title: "Класс 3" }, object_title: "Объект З" },
           { ...base.history.contracts[0], id: 103 },
         ],
         per_sqm: [
-          { contract_id: 101, net: "100000", shown: null },
-          { contract_id: 102, net: "80000", shown: null },
+          { contract_id: 101, net: "100000", shown: null, whole: { net: "5000000000", shown: null }, kp_pct: "10.0" },
+          { contract_id: 102, net: "80000", shown: null, whole: null, kp_pct: null },
         ],
-      },
-    });
+      })
+    );
     renderPage();
     await loaded();
-    const strip = screen.getByTestId("per-sqm-strip");
-    expect(within(strip).getByTestId("strip-dot-101")).toHaveAttribute("data-same-class", "true");
-    expect(within(strip).getByTestId("strip-dot-102")).toHaveAttribute("data-same-class", "false");
-    expect(within(strip).queryByTestId("strip-dot-103")).not.toBeInTheDocument();
-    expect(within(strip).getByTestId("strip-me-flag")).toHaveTextContent("Это КП 110 000");
+    expect(stations()).toHaveLength(2);
+    expect(stations().filter((s) => s.dataset.same === "true")).toHaveLength(1);
+    expect(screen.getByTestId("strip-me-flag")).toHaveTextContent("КП 110 000 ₽/м²");
     // Договоры — в таблице «Все договоры», каждый со своей ценой; договор без ₽/м² в ней не стоит.
     fireEvent.click(screen.getByTestId("verdict-all-toggle"));
-    expect(within(screen.getByTestId("all-row-101")).getByText("100 000,00")).toBeInTheDocument();
+    expect(screen.getByTestId("all-row-101")).toHaveTextContent("100 000");
     expect(screen.getByTestId("all-row-102")).toHaveTextContent("Объект З");
     expect(screen.queryByTestId("all-row-103")).not.toBeInTheDocument();
+    // «На эту площадь» и «КП к договору» — из ответа; без площади ячейки пусты.
+    expect(screen.getByTestId("all-row-101-whole")).toHaveTextContent("5,00 млрд");
+    expect(screen.getByTestId("all-row-101-pct")).toHaveTextContent("+10,0 %");
+    expect(screen.getByTestId("all-row-101-pct")).toHaveClass("text-delta-up");
+    expect(screen.getByTestId("all-row-102-whole")).toBeEmptyDOMElement();
+    expect(screen.getByTestId("all-row-102-pct")).toBeEmptyDOMElement();
+    // Станция «Это КП» — цветом участника.
+    expect(screen.getByTestId("all-row-me").querySelector("i")).toHaveClass("border-kp-1");
   });
 
-  it("положение точек — доли оси, не NaN: границы — min и max значений с полями, КП правее более дешёвого договора", async () => {
-    const base = ourPriceOfferFixture();
-    serve({
-      ...base,
-      history: { ...base.history, per_sqm: [{ contract_id: 101, net: "100000", shown: null }] },
-    });
+  it("положение — доли оси, не NaN: КП правее более дешёвого договора и внутри линии", async () => {
+    serve(withHistory({ per_sqm: [{ contract_id: 101, net: "100000", shown: null }] }));
     renderPage();
     await loaded();
-    const dot = Number(screen.getByTestId("strip-dot-101").getAttribute("data-x"));
-    const me = Number(screen.getByTestId("strip-me").getAttribute("data-x"));
-    expect(dot).toBeGreaterThan(0);
-    expect(me).toBeGreaterThan(dot);
-    expect(me).toBeLessThan(1);
-    expect(screen.getByTestId("strip-dot-101")).toHaveAttribute("data-value", "100000");
-    expect(screen.getByTestId("strip-me")).toHaveAttribute("data-value", "110000");
+    expect(left(stations()[0])).toBeGreaterThan(0);
+    expect(left(kpRing())).toBeGreaterThan(left(stations()[0]));
+    expect(left(kpRing())).toBeLessThan(100);
   });
 
-  it("КП дешевле всех договоров: черта КП левее точки договора", async () => {
-    const base = ourPriceOfferFixture();
-    serve({
-      ...base,
-      history: { ...base.history, per_sqm: [{ contract_id: 101, net: "120000", shown: null }] },
-    });
+  it("КП дешевле всех договоров: кольцо КП левее станции договора", async () => {
+    serve(withHistory({ per_sqm: [{ contract_id: 101, net: "120000", shown: null }] }));
     renderPage();
     await loaded();
-    const dot = Number(screen.getByTestId("strip-dot-101").getAttribute("data-x"));
-    const me = Number(screen.getByTestId("strip-me").getAttribute("data-x"));
-    expect(me).toBeLessThan(dot);
-    expect(me).toBeGreaterThan(0);
+    expect(left(kpRing())).toBeLessThan(left(stations()[0]));
+    expect(left(kpRing())).toBeGreaterThan(0);
   });
 
-  it("общая ставка известна, но показ в нетто: шкала в нетто", async () => {
-    const base = ourPriceOfferFixture();
-    serve({
-      ...base,
-      history: { ...base.history, shown_rate: "22.00", per_sqm: [{ contract_id: 101, net: "100000", shown: "122000" }] },
-    });
+  it("общая ставка известна, но показ в нетто: подписи в нетто", async () => {
+    serve(withHistory({ shown_rate: "22.00", per_sqm: [{ contract_id: 101, net: "100000", shown: "122000" }] }));
     renderPage();
     await loaded();
-    expect(screen.getByTestId("strip-dot-101")).toHaveAttribute("data-value", "100000");
-    expect(screen.getByTestId("strip-me")).toHaveAttribute("data-value", "110000");
+    expect(stationTitles()).toContain("100 000");
+    expect(screen.getByTestId("strip-me-flag")).toHaveTextContent("110 000");
   });
 
-  it("все значения равны — одна отметка по центру, без деления на ноль; ранг «вровень», а не «ниже всех»", async () => {
-    const base = ourPriceOfferFixture();
-    serve({
-      ...base,
-      history: { ...base.history, per_sqm: [{ contract_id: 101, net: "110000", shown: null }] },
-    });
+  it("все значения равны — всё по центру, без деления на ноль; ранг «вровень», а не «ниже всех»", async () => {
+    serve(withHistory({ per_sqm: [{ contract_id: 101, net: "110000", shown: null }] }));
     renderPage();
     await loaded();
-    expect(screen.getByTestId("strip-dot-101")).toHaveAttribute("data-x", "0.5");
-    expect(screen.getByTestId("strip-dot-101")).toHaveAttribute("data-coincides", "true");
-    expect(screen.getByTestId("strip-me")).toHaveAttribute("data-x", "0.5");
-    expect(screen.getByTestId("strip-me-flag")).toHaveTextContent("вровень с 1 договором");
+    expect(left(stations()[0])).toBeCloseTo(50);
+    expect(left(kpRing())).toBeCloseTo(50);
     expect(screen.getByTestId("verdict-rank")).toHaveTextContent("КП вровень с 1 из 1");
     expect(screen.getByTestId("verdict-rank")).not.toHaveTextContent("ниже всех");
   });
 
-  it("shown_rate пуст при ?vat=shown: у договоров нет значения «с НДС» — точек нет, КП на шкале в показанном виде", async () => {
-    const base = ourPriceOfferFixture();
-    serve({
-      ...base,
-      history: { ...base.history, shown_rate: null, per_sqm: [{ contract_id: 101, net: "100000", shown: null }] },
-    });
+  it("shown_rate пуст при ?vat=shown: у договоров нет значения «с НДС» — станций нет, КП в показанном виде", async () => {
+    serve(withHistory({ shown_rate: null, per_sqm: [{ contract_id: 101, net: "100000", shown: null }] }));
     renderPage("?vat=shown");
     await loaded();
-    expect(screen.queryByTestId("strip-dot-101")).not.toBeInTheDocument();
-    expect(screen.getByTestId("strip-me")).toHaveAttribute("data-value", "134200");
+    expect(stations()).toHaveLength(0);
+    expect(screen.getByTestId("strip-me-flag")).toHaveTextContent("134 200");
   });
 
-  it("общая ставка известна: при ?vat=shown шкала — в показанном виде", async () => {
-    const base = ourPriceOfferFixture();
-    serve({
-      ...base,
-      history: { ...base.history, shown_rate: "22.00", per_sqm: [{ contract_id: 101, net: "100000", shown: "122000" }] },
-    });
+  it("общая ставка известна: при ?vat=shown подписи в показанном виде", async () => {
+    serve(withHistory({ shown_rate: "22.00", per_sqm: [{ contract_id: 101, net: "100000", shown: "122000" }] }));
     renderPage("?vat=shown");
     await loaded();
-    expect(screen.getByTestId("strip-dot-101")).toHaveAttribute("data-value", "122000");
-    expect(screen.getByTestId("strip-me")).toHaveAttribute("data-value", "134200");
+    expect(stationTitles()).toContain("122 000");
+    expect(screen.getByTestId("strip-me-flag")).toHaveTextContent("134 200");
   });
 });
 
@@ -834,13 +867,13 @@ describe("таблица статей", () => {
     expect(lineRows()).toHaveLength(631);
   }, 30000);
 
-  it("число строк на плитке «Все строки» — с разрядами", async () => {
+  it("число строк на плитке — с разрядами", async () => {
     const lines: OurPriceLine[] = [];
-    for (let i = 1; i <= 1234; i++) lines.push(line(i, 11));
+    for (let i = 1; i <= 1234; i++) lines.push(line(i, 11, { position: "below", below: pair("-1.00", "-1.22") }));
     serve({ ...threeArticles(), lines });
     renderPage();
     await loaded();
-    expect(screen.getByTestId("tile-all")).toHaveTextContent("1 234");
+    expect(screen.getByTestId("tile-below_lowest")).toHaveTextContent("1 234");
     expect(screen.getByTestId("tile-all")).toHaveAttribute("data-count", "1234");
   }, 30000);
 
@@ -853,21 +886,21 @@ describe("таблица статей", () => {
     expect(screen.getByTestId("lines-empty")).toBeInTheDocument();
   });
 
-  it("значения строки статьи: ₽/м², вилка, «целиком», суммы по строкам, пустое — прочерк", async () => {
+  it("значения строки статьи: ₽/м², вилка, «целиком», суммы по строкам, пустое — «нет»", async () => {
     serve(threeArticles());
     renderPage();
     await loaded();
-    expect(screen.getByTestId("art-persqm-11")).toHaveTextContent("110 000,00");
-    expect(screen.getByTestId("art-fork-11")).toHaveTextContent("90 000,00 – 130 000,00");
-    expect(screen.getByTestId("art-whole-11")).toHaveTextContent("+500 000,00");
-    expect(screen.getByTestId("art-above-11")).toHaveTextContent("+120 000,00");
-    expect(screen.getByTestId("art-below-11")).toHaveTextContent("−30 000,00");
-    expect(screen.getByTestId("art-below-11")).not.toHaveTextContent("+30 000,00");
-    expect(screen.getByTestId("art-persqm-12")).toHaveTextContent("—");
-    expect(screen.getByTestId("art-fork-12")).toHaveTextContent("—");
-    expect(screen.getByTestId("art-whole-12")).toHaveTextContent("—");
-    expect(screen.getByTestId("art-above-unallocated")).toHaveTextContent("—");
-    expect(screen.getByTestId("art-below-unallocated")).toHaveTextContent("—");
+    expect(screen.getByTestId("art-persqm-11")).toHaveTextContent("110 000");
+    expect(screen.getByTestId("art-fork-11")).toHaveTextContent("90 000 – 130 000");
+    expect(screen.getByTestId("art-whole-11")).toHaveTextContent("+500 000,00 ₽");
+    expect(screen.getByTestId("art-above-11")).toHaveTextContent("+120 тыс");
+    expect(screen.getByTestId("art-below-11")).toHaveTextContent("−30,0 тыс");
+    expect(screen.getByTestId("art-below-11")).not.toHaveTextContent("+30,0");
+    expect(screen.getByTestId("art-persqm-12")).toHaveTextContent("нет");
+    expect(screen.getByTestId("art-fork-12")).toHaveTextContent("нет");
+    expect(screen.getByTestId("art-whole-12")).toHaveTextContent(/^$/);
+    expect(screen.getByTestId("art-above-unallocated")).toHaveTextContent(/^$/);
+    expect(screen.getByTestId("art-below-unallocated")).toHaveTextContent(/^$/);
   });
 
   it("«статья целиком»: тон и data-sign — по знаку собственной суммы ячейки; ноль и прочерк — без тона", async () => {
@@ -904,7 +937,12 @@ describe("таблица статей", () => {
 
   it("процент к медиане отрицательный, сумма на весь объект положительная: у суммы и итоговой ячейки свой знак, у процента свой", async () => {
     const base = ourPriceOfferFixture();
-    serve({ ...base, participants: [{ ...base.participants[0], class_median_pct: "-5.0" }] });
+    const contracts = [base.history.contracts[0], { ...base.history.contracts[0], id: 103 }];
+    serve({
+      ...base,
+      history: { ...base.history, contracts, per_sqm: [...base.history.per_sqm, { contract_id: 103, net: "105000", shown: null }] },
+      participants: [{ ...base.participants[0], class_median_pct: "-5.0" }],
+    });
     renderPage();
     await loaded();
     expect(screen.getByTestId("verdict-pct")).toHaveAttribute("data-sign", "-1");
@@ -916,7 +954,7 @@ describe("таблица статей", () => {
     }
   });
 
-  it("нет строк в категории — прочерк, а не «0,00 ₽»; есть строки с нулевой суммой — ноль", async () => {
+  it("нет строк в категории — пусто, а не «0»; есть строки с нулевой суммой — ноль", async () => {
     const base = ourPriceOfferFixture();
     const head = base.articles[0];
     const zero = pair("0.00", "0.00");
@@ -932,12 +970,10 @@ describe("таблица статей", () => {
     );
     renderPage();
     await loaded();
-    expect(screen.getByTestId("art-above-11")).toHaveTextContent("—");
-    expect(screen.getByTestId("art-above-11")).not.toHaveTextContent("0,00");
-    expect(screen.getByTestId("art-below-11")).toHaveTextContent("—");
-    expect(screen.getByTestId("art-below-11")).not.toHaveTextContent("0,00");
-    expect(screen.getByTestId("art-above-12")).toHaveTextContent("0,00");
-    expect(screen.getByTestId("art-below-12")).toHaveTextContent("0,00");
+    expect(screen.getByTestId("art-above-11")).toHaveTextContent(/^$/);
+    expect(screen.getByTestId("art-below-11")).toHaveTextContent(/^$/);
+    expect(screen.getByTestId("art-above-12")).toHaveTextContent(/^0$/);
+    expect(screen.getByTestId("art-below-12")).toHaveTextContent(/^0$/);
   });
 
   it("не с чем сравнить и разные единицы — в одной ячейке: сумма и ⚠ с числом строк", async () => {
@@ -945,35 +981,20 @@ describe("таблица статей", () => {
     renderPage();
     await loaded();
     const none = screen.getByTestId("art-none-11");
-    expect(none).toHaveTextContent("8 000,00");
-    expect(none).toHaveTextContent("⚠ 1");
+    expect(none).toHaveTextContent("8,00 тыс");
+    expect(none).toHaveTextContent(otherUnitsCaption(1));
   });
 
-  it("полосы «ниже ← → дороже»: доля от наибольшей суммы по статьям, модуль отрицательной", async () => {
-    serve(threeArticles());
-    renderPage();
-    await loaded();
-    const above11 = screen.getByTestId("art-bar-above-11");
-    expect(above11.style.getPropertyValue("--v")).toBe("120000.00");
-    expect(above11.style.getPropertyValue("--max")).toBe("120000.00");
-    const below12 = screen.getByTestId("art-bar-below-12");
-    expect(below12.style.getPropertyValue("--v")).toBe("90000.00");
-    expect(below12.style.getPropertyValue("--max")).toBe("120000.00");
-    expect(screen.queryByTestId("art-bar-above-unallocated")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("art-bar-below-unallocated")).not.toBeInTheDocument();
-  });
-
-  it("масштаб полос — наибольший модуль: «ниже» по модулю больше любой «дороже»", async () => {
+  it("отрезок «наша цена → КП» статьи — по проценту статьи целиком; без сравнения — пунктир", async () => {
     const offer = threeArticles();
-    offer.articles[1] = {
-      ...offer.articles[1],
-      lines_totals: { ...offer.articles[1].lines_totals!, below: pair("-200000.00", "-244000.00") },
-    };
+    offer.articles[1] = { ...offer.articles[1], whole_pct: null };
     serve(offer);
     renderPage();
     await loaded();
-    expect(screen.getByTestId("art-bar-above-11").style.getPropertyValue("--max")).toBe("200000.00");
-    expect(screen.getByTestId("art-bar-below-12").style.getPropertyValue("--v")).toBe("200000.00");
+    const track = (key: string) => screen.getByTestId(`article-${key}`).querySelector('[data-part="no-track"]');
+    expect(screen.getByTestId("art-pct-11")).toHaveTextContent("+22,2 %");
+    expect(track("11")).toBeNull();
+    expect(track("12")).not.toBeNull();
   });
 
   it("строка ступени получает класс объекта тендера", async () => {
@@ -1013,53 +1034,61 @@ describe("таблица статей", () => {
     renderPage();
     await loaded();
     const total = screen.getByTestId("article-total");
-    expect(total).toHaveTextContent("Итого на м² объекта");
+    expect(total).toHaveTextContent(TABLE_WHOLE_KP);
     expect(within(total).queryByRole("button")).not.toBeInTheDocument();
     const rows = screen.getAllByTestId(/^article-(total|\d+|unallocated)$/);
     expect(rows[0]).toBe(total);
   });
 
-  it("разные единицы: ⚠ только при ненулевом числе строк", async () => {
+  it("разные единицы: подпись только при ненулевом числе строк", async () => {
     const offer = threeArticles();
     offer.articles[1] = { ...offer.articles[1], lines_totals: { ...offer.articles[1].lines_totals!, unit_mismatch_lines: 0 } };
     serve(offer);
     renderPage();
     await loaded();
-    expect(screen.getByTestId("art-none-11")).toHaveTextContent("⚠");
-    expect(screen.getByTestId("art-none-12")).not.toHaveTextContent("⚠");
-    expect(screen.getByTestId("art-none-12")).toHaveTextContent("8 000,00");
+    expect(screen.getByTestId("art-none-11")).toHaveTextContent(otherUnitsCaption(1));
+    expect(screen.getByTestId("art-none-12")).not.toHaveTextContent("в других единицах");
+    expect(screen.getByTestId("art-none-12")).toHaveTextContent("8,00 тыс");
   });
 
-  it("у статьи нет сумм по строкам (lines_totals = null): во всех колонках сумм прочерк, полос нет", async () => {
+  it("у статьи нет сумм по строкам (lines_totals = null): колонки сумм пусты", async () => {
     const offer = threeArticles();
     offer.articles[2] = { ...offer.articles[2], lines_totals: null };
     serve(offer);
     renderPage();
     await loaded();
     for (const col of ["above", "below", "none"]) {
-      expect(screen.getByTestId(`art-${col}-unallocated`)).toHaveTextContent("—");
+      expect(screen.getByTestId(`art-${col}-unallocated`)).toHaveTextContent(/^$/);
     }
-    expect(screen.queryByTestId("art-bar-above-unallocated")).not.toBeInTheDocument();
   });
 
-  it("ни у одной статьи нет сумм по строкам — полос нет вовсе", async () => {
+  it("ни у одной статьи нет сумм по строкам — колонки разницы пусты у всех", async () => {
     const offer = threeArticles();
     serve({ ...offer, articles: offer.articles.map((a) => ({ ...a, lines_totals: null })) });
     renderPage();
     await loaded();
-    expect(document.querySelectorAll('[data-testid^="art-bar-"]')).toHaveLength(0);
+    for (const id of ["11", "12", "unallocated"]) {
+      for (const col of ["above", "below", "none"]) expect(screen.getByTestId(`art-${col}-${id}`)).toHaveTextContent(/^$/);
+    }
   });
 
-  it("все суммы по строкам нулевые — полос нет: делить на нулевой максимум нечем", async () => {
+  it("суммы по строкам нулевые: «не сравнено» не печатает нуль, «дороже» без строк пусто", async () => {
     const offer = threeArticles();
     const zero = (a: OurPriceOffer["articles"][number]) => ({
       ...a,
-      lines_totals: { ...a.lines_totals!, over_lowest: pair("0.00", "0.00"), below: pair("0.00", "0.00") },
+      lines_totals: {
+        ...a.lines_totals!,
+        over_lowest: pair("0.00", "0.00"),
+        below: pair("0.00", "0.00"),
+        below_lines: 0,
+        unit_mismatch_lines: 0,
+        not_comparable: { total: pair("0.00", "0.00"), by_state: {} },
+      },
     });
-    serve({ ...offer, articles: offer.articles.map(zero) });
+    serve({ ...offer, lines: offer.lines.map((l) => ({ ...l, position: null, over_lowest: null })), articles: offer.articles.map(zero) });
     renderPage();
     await loaded();
-    expect(document.querySelectorAll('[data-testid^="art-bar-"]')).toHaveLength(0);
+    for (const col of ["above", "below", "none"]) expect(screen.getByTestId(`art-${col}-11`)).toHaveTextContent(/^$/);
   });
 
   it("раскрытая статья без единой строки в ответе: подпись, а не ошибка", async () => {
@@ -1089,10 +1118,10 @@ describe("НДС и ИПЦ", () => {
     renderPage("?article=11");
     await loaded();
     expect(offerRequests()).toHaveLength(1);
-    expect(screen.getByTestId("to-ours-5001")).toHaveTextContent("+20 000,00");
+    expect(screen.getByTestId("to-ours-5001").title.replace(/\s/g, " ")).toBe("+20 000,00 ₽");
     const menu = await openMenu("vat");
     fireEvent.click(within(menu).getByRole("button", { name: "Своя ставка" }));
-    await waitFor(() => expect(screen.getByTestId("to-ours-5001")).toHaveTextContent("+24 400,00"));
+    await waitFor(() => expect(screen.getByTestId("to-ours-5001").title.replace(/\s/g, " ")).toBe("+24 400,00 ₽"));
     expect(screen.getByTestId("loc")).toHaveTextContent("vat_mode=own");
     expect(screen.getByTestId("loc")).toHaveTextContent("article=11");
     expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument();
@@ -1109,7 +1138,7 @@ describe("НДС и ИПЦ", () => {
     expect(screen.getByTestId("inflation-refusal")).toHaveTextContent("У допсоглашения договора 1 нет даты подготовки сметы.");
     expect(screen.getByTestId("round-header")).toHaveTextContent(NO_INFLATION_CAPTION);
     expect(screen.getByTestId("loc")).toHaveTextContent("series=3&inflation=adjust");
-    expect(screen.getByTestId("to-ours-5001")).toHaveTextContent("+20 000,00");
+    expect(screen.getByTestId("to-ours-5001").title.replace(/\s/g, " ")).toBe("+20 000,00 ₽");
     // Критерий 9а: после отказа ИПЦ «В ценах» — всё тот же round.target_month номинального ответа.
     const menu = await openMenu("inflation");
     expect((within(menu).getByLabelText("В ценах") as HTMLInputElement).value).toBe("2026-03");
@@ -1146,7 +1175,7 @@ describe("НДС и ИПЦ", () => {
     expect(own).toHaveAttribute("title", "База НДС КП неизвестна");
     expect(within(menu).getByRole("button", { name: "Единая" })).not.toBeDisabled();
     expect(within(menu).getByRole("button", { name: "Без НДС" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("to-ours-5001")).toHaveTextContent("+20 000,00");
+    expect(screen.getByTestId("to-ours-5001").title.replace(/\s/g, " ")).toBe("+20 000,00 ₽");
     expect(screen.getByTestId("round-header")).toHaveTextContent(PRICES_CAPTION_NET);
   });
 
@@ -1169,7 +1198,7 @@ describe("НДС и ИПЦ", () => {
 
   it("«Единая 20 %»: запрос single_rate=20, цифры и подпись цен в 20 %, у участника с базой — подпись «единая ставка»", async () => {
     renderPage("?vat_mode=single&single_rate=20&article=11");
-    await waitFor(() => expect(screen.getByTestId("verdict-kp")).toHaveTextContent("132 000,00"));
+    await waitFor(() => expect(screen.getByTestId("strip-me-flag")).toHaveTextContent("132 000"));
     expect(offerRequests().map((r) => new URL(r.url).searchParams.get("single_rate"))).toEqual([null, "20"]);
     expect(screen.getByTestId("round-header")).toHaveTextContent("Цены с НДС 20 % — единая ставка");
   });
@@ -1216,13 +1245,14 @@ describe("НДС и ИПЦ", () => {
   it("смена ряда: серый слой поверх прежних цифр, пока идёт запрос", async () => {
     renderPage();
     await loaded();
+    const shownSum = screen.getByTestId("verdict-kp").textContent;
     const menu = await openMenu("inflation");
     const toggle = within(menu).getByRole("button", { name: "Привести" });
     await waitFor(() => expect(toggle).not.toBeDisabled());
     const hold = holdRequests("get", OFFER_PATH);
     fireEvent.click(toggle);
     expect(await screen.findByTestId("recalc-overlay")).toBeInTheDocument();
-    expect(screen.getByTestId("verdict-kp")).toHaveTextContent("110 000,00");
+    expect(screen.getByTestId("verdict-kp")).toHaveTextContent(shownSum!);
     hold.release();
     await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
   });
@@ -1353,12 +1383,12 @@ describe("плашка каталога и опрос", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     renderPage("?article=11");
     await vi.waitFor(() => expect(screen.getByTestId("catalog-progress")).toBeInTheDocument());
-    expect(screen.getByTestId("to-ours-5001")).toHaveTextContent(LINE_STATE_LABEL.in_progress);
+    expect(screen.getByTestId("track-5001")).toHaveTextContent(LINE_STATE_LABEL.in_progress);
 
     await act(() => vi.advanceTimersByTimeAsync(OUR_PRICE_POLL_MS));
     await vi.waitFor(() => expect(screen.queryByTestId("catalog-progress")).not.toBeInTheDocument());
-    expect(screen.getByTestId("to-ours-5001")).toHaveTextContent("+20 000,00");
-    expect(screen.getByTestId("to-ours-5001")).not.toHaveTextContent(LINE_STATE_LABEL.in_progress);
+    expect(screen.getByTestId("to-ours-5001").title.replace(/\s/g, " ")).toBe("+20 000,00 ₽");
+    expect(screen.getByTestId("track-5001")).not.toHaveTextContent(LINE_STATE_LABEL.in_progress);
     expect(calls).toBe(2);
   });
 
@@ -1404,12 +1434,11 @@ describe("открытие строки и маршрут", () => {
     expect(screen.getByTestId("tile-above_lowest")).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("единица ₽/м² — одна, из ourPriceCopy: карточка вывода печатает её у КП и у медианы", async () => {
+  it("единица ₽/м² — одна, из ourPriceCopy: вывод печатает её у цены КП", async () => {
     expect(PER_SQM_UNIT).toBe("₽/м²");
     renderPage();
     await loaded();
-    expect(screen.getByTestId("verdict-kp")).toHaveTextContent(PER_SQM_UNIT);
-    expect(screen.getByTestId("verdict-median")).toHaveTextContent(PER_SQM_UNIT);
+    expect(screen.getByTestId("strip-me-flag")).toHaveTextContent(PER_SQM_UNIT);
   });
 
   it("вне RequireAdmin: member открывает разбор по адресу", async () => {
@@ -1427,7 +1456,7 @@ describe("ссылка с подписи «ждёт решения админи�
     renderPage("?article=11");
     await loaded();
 
-    const link = within(screen.getByTestId("to-ours-7")).getByRole("link", { name: WAITING_ADMIN_LABEL });
+    const link = within(screen.getByTestId("track-7")).getByRole("link", { name: WAITING_ADMIN_LABEL });
 
     expect(link).toHaveAttribute("href", "/families?context=501");
   });
@@ -1437,8 +1466,8 @@ describe("ссылка с подписи «ждёт решения админи�
     renderPage("?article=11", { role: "member" });
     await loaded();
 
-    expect(screen.getByTestId("to-ours-7")).toHaveTextContent(WAITING_ADMIN_LABEL);
-    expect(within(screen.getByTestId("to-ours-7")).queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.getByTestId("track-7")).toHaveTextContent(WAITING_ADMIN_LABEL);
+    expect(within(screen.getByTestId("track-7")).queryByRole("link")).not.toBeInTheDocument();
   });
 });
 
@@ -1526,6 +1555,53 @@ describe("выгрузка файла подрядчику и база НДС", 
   });
 });
 
+describe("неизвестная база НДС и сортировка общей таблицы", () => {
+  it("база неизвестна: сумм в выводе нет, есть причина и «Назначить базу НДС», файл заперт", async () => {
+    const base = ourPriceOfferFixture();
+    serve({
+      ...base,
+      total: { ...base.total, amount: null },
+      participants: [
+        { ...base.participants[0], state: "unknown_vat_base", vat_rate: null, per_sqm: null, per_sqm_reason: "unknown_vat_base", class_median_pct: null, class_median_whole: null, to_class_median: null, totals: null },
+      ],
+    });
+    renderPage();
+    await loaded();
+    expect(screen.getByTestId("verdict-card")).toHaveTextContent("нет суммы");
+    expect(screen.queryByTestId("verdict-kp")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("verdict-difference")).not.toBeInTheDocument();
+    expect(screen.getByTestId("verdict-reason")).toHaveTextContent(capitalized(PER_SQM_REASON_LABEL.unknown_vat_base));
+    expect(screen.getByRole("button", { name: VAT_BASE_ASSIGN_LABEL })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: KP_FILE_EXPORT_LABEL })).toBeDisabled();
+  });
+
+  it("нажатие на заголовок столбца — один плоский список с пометкой; «вернуть дерево» возвращает статьи", async () => {
+    serve(ourPriceTreeOfferFixture());
+    renderPage();
+    await loaded();
+    expect(screen.queryByTestId("tree-restore")).not.toBeInTheDocument();
+    const table = screen.getByTestId("article-total").closest("table")!;
+    fireEvent.click(within(table).getByRole("button", { name: /Разница/ }));
+    expect(screen.getByTestId("tree-restore")).toBeInTheDocument();
+    expect(screen.queryByTestId(/^article-(\d+|unallocated)$/)).not.toBeInTheDocument();
+    // Строки без цены в списке скрыты, как и в дереве.
+    expect(lineRows()).toHaveLength(ourPriceTreeOfferFixture().lines.filter((l) => l.state !== "no_price").length);
+    fireEvent.click(screen.getByTestId("tree-restore"));
+    expect(screen.queryByTestId("tree-restore")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId(/^article-(\d+|unallocated)$/)).toHaveLength(3);
+  });
+
+  it("в плоском списке отбор плиткой действует", async () => {
+    serve(filterOffer());
+    renderPage();
+    await loaded();
+    const table = screen.getByTestId("article-total").closest("table")!;
+    fireEvent.click(within(table).getByRole("button", { name: /Дороже/ }));
+    fireEvent.click(screen.getByTestId("tile-below_lowest"));
+    expect(lineRows()).toHaveLength(2);
+  });
+});
+
 describe("дерево статей и разделов", () => {
   const modeButton = (name: string) => screen.getByRole("button", { name });
   const rootToggle = (key: string) => screen.getByTestId(`article-toggle-${key}`);
@@ -1535,28 +1611,30 @@ describe("дерево статей и разделов", () => {
     renderPage();
     await loaded();
     expect(screen.getAllByTestId(/^article-(\d+|unallocated)$/)).toHaveLength(3);
-    expect(screen.getByTestId("art-persqm-11")).toHaveTextContent("110 000,00");
-    expect(screen.getByTestId("art-fork-11")).toHaveTextContent("90 000,00 – 130 000,00");
+    expect(screen.getByTestId("art-persqm-11")).toHaveTextContent("110 000");
+    expect(screen.getByTestId("art-fork-11")).toHaveTextContent("90 000 – 130 000");
     expect(screen.getByTestId("art-whole-11")).toHaveTextContent("+500 000,00");
     expect(screen.queryByTestId(/^node-/)).toBeNull();
     expect(lineRows()).toHaveLength(0);
   });
 
-  it("раскрыть корень — виден первый уровень под ним, строки ещё скрыты", async () => {
+  it("раскрытая статья сразу показывает строки: группы внутри неё раскрыты и сворачиваются", async () => {
     serve(ourPriceTreeOfferFixture());
     renderPage();
     await loaded();
     fireEvent.click(rootToggle("11"));
-    expect(screen.getByTestId("node-cat-21")).toBeInTheDocument();
+    expect(screen.getByTestId("node-cat-31")).toBeInTheDocument();
+    expect(lineIds()).toEqual([1, 3, 4, 8]);
+    fireEvent.click(screen.getByTestId("node-toggle-cat-21"));
     expect(screen.queryByTestId("node-cat-31")).toBeNull();
     expect(lineRows()).toHaveLength(0);
   });
 
-  it("?article=11 раскрывает свою ветку целиком: строки видны; чужие корни свёрнуты", async () => {
+  it("?article=11 раскрывает свою ветку; чужие корни свёрнуты", async () => {
     serve(ourPriceTreeOfferFixture());
     renderPage("?article=11");
     await loaded();
-    expect(lineIds()).toEqual([1, 2, 3, 4, 5, 8, 9]);
+    expect(lineIds()).toEqual([1, 3, 4, 8]);
     expect(rootToggle("12")).toHaveAttribute("aria-expanded", "false");
   });
 
@@ -1568,13 +1646,33 @@ describe("дерево статей и разделов", () => {
     expect(screen.getByTestId("node-chap-6050")).toBeInTheDocument();
   });
 
-  it("переключатель «показывать / скрыть / только они»: по умолчанию «показывать», счётчик строк без цены", async () => {
+  it("режим строк без цены: «скрыть / показывать / только они», по умолчанию «скрыть», счётчик строк", async () => {
     serve(ourPriceTreeOfferFixture());
     renderPage();
     await loaded();
-    expect(modeButton("показывать")).toHaveAttribute("aria-pressed", "true");
-    expect(modeButton("скрыть")).toHaveAttribute("aria-pressed", "false");
+    const group = screen.getByRole("group", { name: "Строки без цены в КП" });
+    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["скрыть", "показывать", "только они"]);
+    expect(modeButton("скрыть")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("no-price-count")).toHaveTextContent("3");
+  });
+
+  it("«Показать N строк без цены» под раскрытой статьёй раскрывает их только там", async () => {
+    serve(ourPriceTreeOfferFixture());
+    renderPage("?article=11");
+    await loaded();
+    fireEvent.click(screen.getByTestId("show-no-price"));
+    expect(lineIds()).toEqual([1, 2, 3, 4, 5, 8, 9]);
+    expect(modeButton("скрыть")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("вход по ?line= на строку без цены её не теряет", async () => {
+    serve(ourPriceTreeOfferFixture());
+    server.use(
+      http.get(`${OFFER_PATH}/lines/:positionItemId`, () => HttpResponse.json(ourPriceLineViewFixture()))
+    );
+    renderPage("?line=2");
+    await screen.findByTestId("line-sheet");
+    expect(screen.getByTestId("line-2")).toBeInTheDocument();
   });
 
   it("«только они» раскрывает все статьи; видны только строки без цены; итоги прежние", async () => {
@@ -1589,29 +1687,27 @@ describe("дерево статей и разделов", () => {
     expect(screen.getByTestId("node-no-price-cat-21")).toHaveTextContent("3 без цены");
   });
 
-  it("«скрыть»: строк без цены нет, корни на месте, итоги прежние", async () => {
+  it("«показывать»: строки без цены на месте, кнопки под статьёй нет; итоги прежние", async () => {
     serve(ourPriceTreeOfferFixture());
     renderPage("?article=11");
     await loaded();
-    fireEvent.click(modeButton("скрыть"));
-    expect(lineIds()).toEqual([1, 3, 4, 8]);
     expect(screen.getAllByTestId(/^article-(\d+|unallocated)$/)).toHaveLength(3);
+    expect(screen.getByTestId("node-lines-cat-21")).toHaveTextContent("7 строк");
+    fireEvent.click(modeButton("показывать"));
+    expect(lineIds()).toEqual([1, 2, 3, 4, 5, 8, 9]);
+    expect(screen.queryByTestId("show-no-price")).toBeNull();
     expect(screen.getByTestId("node-lines-cat-21")).toHaveTextContent("7 строк");
   });
 
-  it("возврат на «показывать» после «только они» не оставляет всё раскрытым", async () => {
+  it("возврат на «скрыть» после «только они» не оставляет всё раскрытым", async () => {
     serve(ourPriceTreeOfferFixture());
     renderPage();
     await loaded();
     fireEvent.click(modeButton("только они"));
-    fireEvent.click(modeButton("показывать"));
+    fireEvent.click(modeButton("скрыть"));
     expect(lineRows()).toHaveLength(0);
     expect(rootToggle("11")).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTestId(/^node-/)).toBeNull();
-    // Раскрытый вручную корень после «показывать» открывается на один уровень, а не целиком.
-    fireEvent.click(rootToggle("11"));
-    expect(screen.getByTestId("node-cat-21")).toBeInTheDocument();
-    expect(screen.queryByTestId("node-cat-31")).toBeNull();
   });
 
   it("корень без строк в режиме «только они» остаётся, раскрыт и честно пуст", async () => {
@@ -1834,7 +1930,7 @@ describe("КП без базы НДС: строки и итоговая вилк
     };
   };
 
-  it("строка в разборе каталога — статус «каталог ещё разбирает» и прочерк цены КП; остальные — «база НДС КП неизвестна» и тоже прочерк", async () => {
+  it("строка в разборе каталога — статус «каталог ещё разбирает» и «нет» у цены КП; остальные — «база НДС КП неизвестна» и тоже «нет»", async () => {
     const offer = noBaseOffer();
     serve(offer);
     renderPage("?article=11");
@@ -1842,11 +1938,11 @@ describe("КП без базы НДС: строки и итоговая вилк
     const [inProgress, unknown] = offer.lines;
     const idA = inProgress.position_item_id;
     const idB = unknown.position_item_id;
-    expect(screen.getByTestId(`to-ours-${idA}`)).toHaveTextContent(LINE_STATE_LABEL.in_progress);
-    expect(screen.getByTestId(`to-ours-${idA}`)).not.toHaveTextContent(LINE_STATE_LABEL.unknown_vat_base);
-    expect(screen.getByTestId(`kp-${idA}`)).toHaveTextContent(/^—$/);
-    expect(screen.getByTestId(`to-ours-${idB}`)).toHaveTextContent(LINE_STATE_LABEL.unknown_vat_base);
-    expect(screen.getByTestId(`kp-${idB}`)).toHaveTextContent(/^—$/);
+    expect(screen.getByTestId(`track-${idA}`)).toHaveTextContent(LINE_STATE_LABEL.in_progress);
+    expect(screen.getByTestId(`track-${idA}`)).not.toHaveTextContent(LINE_STATE_LABEL.unknown_vat_base);
+    expect(screen.getByTestId(`kp-${idA}`)).toHaveTextContent(/^нет$/);
+    expect(screen.getByTestId(`track-${idB}`)).toHaveTextContent(LINE_STATE_LABEL.unknown_vat_base);
+    expect(screen.getByTestId(`kp-${idB}`)).toHaveTextContent(/^нет$/);
     // Строки такого КП — все «не с чем сравнить»: фильтр работает, разбора нет (итогов нет).
     fireEvent.click(screen.getByTestId("tile-not_comparable"));
     expect(lineRows()).toHaveLength(offer.lines.length);
@@ -1868,30 +1964,29 @@ describe("КП без базы НДС: строки и итоговая вилк
       })
     );
     renderPage("?vat_mode=single&single_rate=20");
-    await waitFor(() => expect(screen.getByTestId("art-fork-total")).toHaveTextContent("141 687,08 – 141 687,08"));
-    for (const id of ["art-persqm-total", "art-whole-total", "art-above-total", "art-below-total", "art-none-total"]) {
-      expect(screen.getByTestId(id)).toHaveTextContent(/^—/);
+    await waitFor(() => expect(screen.getByTestId("art-fork-total")).toHaveTextContent("141 687"));
+    expect(screen.getByTestId("art-persqm-total")).toHaveTextContent(/^нет$/);
+    for (const id of ["art-whole-total", "art-above-total", "art-below-total", "art-none-total"]) {
+      expect(screen.getByTestId(id)).toHaveTextContent(/^$/);
     }
     const menu = await openMenu("vat");
     fireEvent.click(within(menu).getByRole("button", { name: "Без НДС" }));
-    await waitFor(() => expect(screen.getByTestId("art-fork-total")).toHaveTextContent(/^—$/));
+    await waitFor(() => expect(screen.getByTestId("art-fork-total")).toHaveTextContent(/^нет$/));
   });
 });
 
 describe("Новый облик: «КП на м²» и состав КП вместе", () => {
-  it("цена за м² в карточке вывода и фильтры состава — одна страница: карточка есть, у состава пять фильтров со счётчиками", async () => {
+  it("цена за м² в выводе и фильтры состава — одна страница: вывод есть, у состава пять фильтров со счётчиками", async () => {
     serve(filterOffer());
     renderPage("?article=11");
     await loaded();
     expect(screen.getByTestId("verdict-card")).toBeInTheDocument();
-    expect(screen.getByTestId("verdict-kp")).toHaveTextContent("110 000,00");
+    expect(screen.getByTestId("strip-me-flag")).toHaveTextContent("110 000");
     for (const key of ["above_lowest", "above_freshest", "below_lowest", "unit_mismatch", "not_comparable"] as const) {
-      expect(screen.getByTestId(`tile-${key}`)).toHaveTextContent(FILTER_LABEL[key]);
+      expect(screen.getByTestId(`tile-${key}`)).toHaveTextContent(TILE_LABEL[key]);
     }
-    expect(screen.getByTestId("tile-above_lowest")).toHaveTextContent("+120 000,00");
-    expect(screen.getByTestId("tile-above_freshest")).toHaveTextContent("+90 000,00");
-    expect(screen.getByTestId("tile-below_lowest")).toHaveTextContent("Ниже самой низкой расценки");
-    expect(screen.getByTestId("tile-unit_mismatch")).toHaveTextContent("Разные единицы");
+    expect(screen.getByTestId("tile-above_lowest")).toHaveTextContent("+120 тыс ₽");
+    expect(screen.getByTestId("tile-above_freshest")).toHaveTextContent("+90,0 тыс ₽");
   });
 });
 
@@ -1902,11 +1997,11 @@ describe("разделы нулевого цикла", () => {
     server.use(http.get(OFFER_PATH, () => HttpResponse.json(offer())));
   }
 
-  const headers = () =>
-    within(screen.getByTestId("article-total").closest("table")!)
-      .getAllByRole("columnheader")
-      .slice(0, 8)
-      .map((th) => th.textContent);
+  /** Подписи столбцов — вторая строка шапки: над ней подписи групп. */
+  const headers = () => {
+    const [, columns] = within(screen.getByTestId("article-total").closest("table")!).getAllByRole("row");
+    return within(columns).getAllByRole("columnheader").map((th) => th.textContent);
+  };
 
   /** Разница статьи 11 только от сравнённого раздела: строк с ней нет. */
   function onlySection(side: "below" | "above"): OurPriceOffer {
@@ -1925,37 +2020,41 @@ describe("разделы нулевого цикла", () => {
   it("без section_rows — прежние колонки и ни одной строки раздела", async () => {
     renderPage("?article=11");
     await loaded();
-    expect(headers()).toEqual([
-      "Статья",
-      "КП, ₽/м²",
-      "Наши договоры класса, ₽/м²",
-      "Статья целиком",
-      "По строкам: ← ниже · дороже →",
-      "Дороже расценки",
-      "Ниже платили",
-      "Не с чем / разные ед.",
-    ]);
+    expect(headers()).toEqual(["Статья и работа", "Сумма КП", "КП", "Наша цена", "наша цена → КП", "Разница", "Дороже", "Ниже", "Не сравнено"]);
     expect(screen.queryByTestId(/^section-row-/)).not.toBeInTheDocument();
-    expect(screen.queryByTestId("art-pct-11")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("art-contracts-11")).not.toBeInTheDocument();
   });
 
   it("колонки макета; корень раскрывается в разделы, остаток и статьи, корень без них — в строки", async () => {
     serve();
     renderPage("?article=11");
     await loaded();
-    expect(headers().slice(1, 4)).toEqual(["КП за единицу", "Наши договоры, за единицу", "К медиане договоров"]);
+    expect(headers()).toEqual(["Статья и работа", "Сумма КП", "КП", "Наша цена", "наша цена → КП", "Разница", "Дороже", "Ниже", "Не сравнено"]);
     expect(screen.getAllByTestId(/^section-row-/).map((row) => row.dataset.testid)).toEqual([
       "section-row-kind:1",
       "section-row-rest:21",
       "section-row-article:22",
     ]);
     expect(screen.queryByTestId("line-1")).not.toBeInTheDocument();
-    expect(spaced("art-persqm-11")).toBe("110 000,00₽/м² здания");
-    expect(spaced("art-fork-11")).toBe("90 000,00 – 130 000,00медиана 100 000,00по 3 договорам");
+    expect(spaced("art-persqm-11")).toBe("110 000");
+    expect(spaced("art-fork-11")).toBe("100 000медиана");
+    expect(spaced("art-contracts-11")).toBe("3 договора, от 90 000 до 130 000");
     expect(spaced("art-pct-11")).toBe("+10,0 %");
     expect(screen.getByTestId("art-pct-11")).toHaveAttribute("data-sign", "1");
     await userEvent.click(screen.getByTestId("article-toggle-12"));
     expect(screen.getByTestId("line-5")).toBeInTheDocument();
+  });
+
+  it("один договор класса — «медиана» не подписывается, процент в цвете; без выбранной колонки порядок задаёт дерево", async () => {
+    const offer = ourPriceSectionOfferFixture();
+    offer.articles[0].ours_class_contracts = 1;
+    serve(() => offer);
+    renderPage();
+    await loaded();
+    expect(spaced("art-fork-11")).toBe("100 000");
+    expect(screen.getByTestId("art-pct-11")).toHaveAttribute("data-sign", "1");
+    expect(screen.getByTestId("art-pct-11")).toHaveClass("text-delta-up");
+    expect(screen.getByRole("columnheader", { name: "Разница" })).toHaveAttribute("aria-sort", "none");
   });
 
   it("корень и раздел раскрываются с клавиатуры, aria-expanded верен", async () => {
@@ -1980,21 +2079,20 @@ describe("разделы нулевого цикла", () => {
     renderPage("?article=11");
     await loaded();
     await userEvent.click(screen.getByTestId("section-toggle-kind:1"));
-    await userEvent.click(screen.getByTestId("section-lines-toggle"));
     const details = screen.getByTestId("section-details-kind:1");
-    expect(within(details).getAllByTestId(/^line-\d+$/).map((row) => row.dataset.testid).sort()).toEqual([
+    expect(screen.getAllByTestId(/^line-\d+$/).map((row) => row.dataset.testid).sort()).toEqual([
       "line-1",
       "line-2",
     ]);
-    expect(within(details).getByTestId("to-ours-1")).toHaveAttribute("data-reference", "true");
-    expect(within(details).getByTestId("to-ours-1").className).toContain("text-fg-tertiary");
-    expect(within(details).getByTestId("to-ours-1").className).not.toContain("grayscale");
+    expect(screen.getByTestId("to-ours-1")).toHaveAttribute("data-reference", "true");
+    expect(screen.getByTestId("to-ours-1").className).toContain("text-fg-tertiary");
+    expect(screen.getByTestId("to-ours-1").className).not.toContain("grayscale");
     expect(within(details).getByText(/для справки: раздел сравнён целиком/)).toBeInTheDocument();
-    expect(within(details).getByText("Отклонение, для справки")).toBeInTheDocument();
+    expect(screen.getByTestId("to-ours-1")).toHaveAttribute("title", "Отклонение, для справки");
     // Раздел сметы «Траншея» весь в разделе вида — его число пишется; «Стена 600 мм» — частично, числа нет.
-    expect(within(details).getByTestId("node-lines-chap-6101")).toBeInTheDocument();
-    expect(within(details).getByTestId("node-toggle-chap-6100")).toBeInTheDocument();
-    expect(within(details).queryByTestId("node-lines-chap-6100")).not.toBeInTheDocument();
+    expect(screen.getByTestId("node-lines-chap-6101")).toBeInTheDocument();
+    expect(screen.getByTestId("node-toggle-chap-6100")).toBeInTheDocument();
+    expect(screen.queryByTestId("node-lines-chap-6100")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("section-toggle-rest:21"));
     expect(screen.getByTestId("to-ours-3")).not.toHaveAttribute("data-reference");
@@ -2004,22 +2102,25 @@ describe("разделы нулевого цикла", () => {
   });
 
   it.each([
-    ["below", "below_lowest", "art-below-11", "−100 000,00", "art-above-11"],
-    ["above", "above_lowest", "art-above-11", "+100 000,00", "art-below-11"],
+    ["below", "below_lowest", "art-below-11", "−100 тыс", "art-above-11"],
+    ["above", "above_lowest", "art-above-11", "+100 тыс", "art-below-11"],
   ] as const)("разницу статьи дают только разделы (%s)", async (side, filter, cell, sum, other) => {
     serve(() => onlySection(side));
     renderPage("?article=11");
     await loaded();
     expect(spaced(cell)).toBe(sum);
-    expect(spaced(other)).toBe("—");
-    expect(screen.getByTestId(`tab-${filter}`)).toHaveAttribute("data-count", "0");
-    await userEvent.click(screen.getByTestId(`tab-${filter}`));
+    expect(spaced(other)).toBe("");
+    expect(screen.getByTestId(`tile-${filter}`)).toHaveAttribute("data-count", "0");
+    // Сумму плитки дали разделы: «0 строк» рядом с ней не пишется.
+    expect(screen.getByTestId(`tile-${filter}`)).toHaveTextContent("по разделам");
+    expect(screen.getByTestId(`tile-${filter}`)).not.toHaveTextContent("0 строк");
+    await userEvent.click(screen.getByTestId(`tile-${filter}`));
     expect(screen.getByTestId("section-row-kind:1")).toBeInTheDocument();
     expect(screen.queryByTestId("section-row-rest:21")).not.toBeInTheDocument();
     expect(screen.queryByTestId("section-row-article:22")).not.toBeInTheDocument();
   });
 
-  it("разницы нет ни у строк, ни у разделов — «—» и пустой отбор под корнем", async () => {
+  it("разницы нет ни у строк, ни у разделов — пустая ячейка и пустой отбор под корнем", async () => {
     serve(() => {
       const offer = onlySection("below");
       offer.articles[0].lines_totals = sectionTotalsFixture();
@@ -2028,19 +2129,18 @@ describe("разделы нулевого цикла", () => {
     });
     renderPage("?article=11");
     await loaded();
-    expect(spaced("art-below-11")).toBe("—");
-    expect(spaced("art-above-11")).toBe("—");
-    await userEvent.click(screen.getByTestId("tab-below_lowest"));
+    expect(spaced("art-below-11")).toBe("");
+    expect(spaced("art-above-11")).toBe("");
+    await userEvent.click(screen.getByTestId("tile-below_lowest"));
     expect(screen.queryByTestId("section-row-kind:1")).not.toBeInTheDocument();
     expect(screen.getByTestId("lines-empty")).toBeInTheDocument();
   });
 
-  it("строки сравнённого раздела не входят в счётчики вкладок и «Из чего состоит КП»", async () => {
+  it("строки сравнённого раздела не входят в счётчики плиток", async () => {
     serve();
     renderPage("?article=11");
     await loaded();
     // Из пяти строк с разницей «дороже» две лежат в сравнённом разделе.
-    expect(screen.getByTestId("tab-above_lowest")).toHaveAttribute("data-count", "3");
     expect(screen.getByTestId("tile-above_lowest")).toHaveAttribute("data-count", "3");
     expect(screen.getByTestId("tile-all")).toHaveAttribute("data-count", "5");
   });
@@ -2050,13 +2150,12 @@ describe("разделы нулевого цикла", () => {
     renderPage("?article=11&vat_mode=net");
     await loaded();
     await userEvent.click(screen.getByTestId("section-toggle-kind:1"));
-    await userEvent.click(screen.getByTestId("section-lines-toggle"));
     expect(spaced("art-persqm-kind:1")).toContain("31 200");
-    expect(spaced("kp-1")).toContain("1 200,00");
+    expect(spaced("kp-1")).toContain("1 200");
     const menu = await openMenu("vat");
     fireEvent.click(within(menu).getByRole("button", { name: "Своя ставка" }));
     await waitFor(() => expect(spaced("art-persqm-kind:1")).toContain("38 064"));
-    expect(spaced("kp-1")).toContain("1 464,00");
+    expect(spaced("kp-1")).toContain("1 464");
   });
 
   it("объём статьи не посчитан при выключенном потоке — сказано под названием", async () => {
@@ -2306,9 +2405,9 @@ describe("разделы: деньги «Итого»", () => {
     await loaded();
     const cell = (side: string) => screen.getByTestId(`art-${side}-total`);
     expect(["above", "below", "none"].map((s) => cell(s).textContent!.replace(/\s+/g, " ").split("⚠")[0])).toEqual([
-      "+30,24 млн",
+      "+30,2 млн",
       "−2,70 млн",
-      "118,40 млн",
+      "118 млн",
     ]);
     expect(cell("above").title.replace(/\s/g, " ")).toBe("+30 240 000,00 ₽");
   });
@@ -2343,7 +2442,7 @@ describe("оценка по объёмам", () => {
     expect(screen.getByRole("heading", { level: 1 }).parentElement).not.toHaveTextContent("Класс 2");
     const total = screen.getByTestId("article-total");
     expect(flat(total)).toContain("Итого");
-    expect(flat(screen.getByTestId("art-persqm-total"))).toBe("110 000,00₽/м² здания, справочно");
+    expect(flat(screen.getByTestId("art-persqm-total"))).toBe("110 000₽/м² здания, справочно");
     expect(flat(screen.getByTestId("art-fork-total"))).toBe("125,00 млн ₽за те же объёмыв КП 150,00 млн ₽");
     expect(flat(screen.getByTestId("art-pct-11"))).toBe("+20,0 %сравнено 80 %");
     expect(screen.getByRole("columnheader", { name: "По нашим ценам" })).toBeInTheDocument();
@@ -2357,7 +2456,8 @@ describe("оценка по объёмам", () => {
     expect(screen.getByTestId("section-row-kind:1")).not.toHaveTextContent("другой класс");
     expect(screen.getByTestId("section-bar-contracts").getAttribute("aria-label")).toMatch(/^Наши договоры, медиана:/);
     expect(flat(screen.getByTestId("art-persqm-kind:1"))).toContain("₽/м² стены");
-    expect(flat(screen.getByTestId("art-persqm-rest:21"))).toBe("—3,00 млн ₽");
+    expect(flat(screen.getByTestId("art-persqm-rest:21"))).toBe("нет");
+    expect(flat(screen.getByTestId("art-sum-rest:21"))).toBe("3,00 млн");
     expect(flat(screen.getByTestId("art-pct-rest:21"))).toBe("мало данныхсравнено 33,3 %");
     expect(flat(screen.getByTestId("art-fork-rest:21"))).toContain("за те же объёмы");
   });

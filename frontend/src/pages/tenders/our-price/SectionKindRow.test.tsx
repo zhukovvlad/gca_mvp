@@ -39,7 +39,7 @@ function renderRow(
       <SectionKindRow
         row={row}
         vat={props.vat ?? "net"}
-        scale="20000000"
+       
         workerOn={props.workerOn ?? true}
         open={props.open ?? false}
         onToggle={onToggle}
@@ -57,19 +57,22 @@ describe("строка раздела: объём и цена", () => {
     const { row } = renderRow(sectionKindFixture());
     expect(text(row)).toContain("4 850 м² — 2 910 м³ ÷ 600 мм, сверено");
     expect(text(screen.getByTestId("art-persqm-kind:1"))).toBe("31 200₽/м² стены");
-    expect(text(screen.getByTestId("art-fork-kind:1"))).toBe("28 000 – 30 000медиана 29 000по 2 договорам");
+    expect(text(screen.getByTestId("art-sum-kind:1"))).toBe("151 млн");
+    expect(text(screen.getByTestId("art-fork-kind:1"))).toBe("29 000медиана");
+    expect(text(screen.getByTestId("section-contracts-kind:1"))).toBe("по 2 договорам, от 28 000 до 30 000");
     expect(text(screen.getByTestId("art-pct-kind:1"))).toBe("+7,6 %");
     expect(screen.getByTestId("art-pct-kind:1")).toHaveAttribute("data-sign", "1");
-    expect(text(screen.getByTestId("art-above-kind:1"))).toBe("+15,52 млн");
-    expect(text(screen.getByTestId("art-below-kind:1"))).toBe("—");
+    expect(text(screen.getByTestId("art-above-kind:1"))).toBe("+15,5 млн");
+    expect(text(screen.getByTestId("art-below-kind:1"))).toBe("");
     expect(row).not.toHaveTextContent("в итогах — строки");
   });
 
   it("режим «с НДС» читает shown у всех денег строки", () => {
     renderRow(sectionKindFixture(), { vat: "shown" });
     expect(text(screen.getByTestId("art-persqm-kind:1"))).toContain("38 064");
-    expect(text(screen.getByTestId("art-fork-kind:1"))).toContain("34 160 – 36 600");
-    expect(text(screen.getByTestId("art-above-kind:1"))).toBe("+18,93 млн");
+    expect(text(screen.getByTestId("art-fork-kind:1"))).toContain("35 380");
+    expect(text(screen.getByTestId("section-contracts-kind:1"))).toContain("от 34 160 до 36 600");
+    expect(text(screen.getByTestId("art-above-kind:1"))).toBe("+18,9 млн");
   });
 
   it.each([
@@ -103,7 +106,7 @@ describe("строка раздела: объём и цена", () => {
     );
     expect(text(row)).toContain("⚠ проверьте объём: модель 620 м³, сверка 1 240 м³");
     expect(text(row)).toContain("объём пока не подтверждён, в итогах — строки");
-    expect(text(screen.getByTestId("art-pct-kind:1"))).toBe("—");
+    expect(screen.getByTestId("art-pct-kind:1")).toBeEmptyDOMElement();
   });
 
   it.each([
@@ -146,19 +149,21 @@ describe("строка раздела: объём и цена", () => {
   ] satisfies Array<[SectionReason, string]>)("не сравнён (%s): причина и «в итогах — строки»", (reason, label) => {
     const { row } = renderRow(sectionKindFixture({ compared: false, reason, median_pct: null }));
     expect(row).toHaveTextContent(`${label}, в итогах — строки`);
-    expect(screen.getByTestId("art-pct-kind:1")).toHaveTextContent("—");
+    expect(screen.getByTestId("art-pct-kind:1")).toBeEmptyDOMElement();
   });
 
-  it("без цены за единицу — прочерк и сумма раздела", () => {
+  it("без цены за единицу — «нет», сумма раздела в своей колонке", () => {
     renderRow(sectionKindFixture({ unit_price: null, volume: null, compared: false, reason: "volume_none" }));
-    expect(text(screen.getByTestId("art-persqm-kind:1"))).toBe("—151,32 млн ₽");
+    expect(text(screen.getByTestId("art-persqm-kind:1"))).toBe("нет");
+    expect(text(screen.getByTestId("art-sum-kind:1"))).toBe("151 млн");
   });
 });
 
 describe("строка раздела: история", () => {
   it("один договор — «по 1 договору», отклонение без цвета и подписано", () => {
     renderRow(sectionKindFixture({ history: sectionHistoryFixture({}, 1) }));
-    expect(text(screen.getByTestId("art-fork-kind:1"))).toBe("29 000по 1 договору");
+    expect(text(screen.getByTestId("art-fork-kind:1"))).toBe("29 000");
+    expect(screen.getByTestId("section-contracts-kind:1")).toHaveTextContent("по 1 договору");
     expect(screen.getByTestId("art-pct-kind:1")).toHaveAttribute("data-sign", "0");
     expect(screen.getByTestId("art-pct-kind:1")).toHaveTextContent("к одному договору");
     expect(screen.getByTestId("art-pct-kind:1").className).not.toContain("text-delta");
@@ -166,14 +171,14 @@ describe("строка раздела: история", () => {
 
   it("два договора одного объекта — договоров два, цвета нет", () => {
     renderRow(sectionKindFixture({ history: sectionHistoryFixture({ objects: 1 }, 2) }));
-    expect(screen.getByTestId("art-fork-kind:1")).toHaveTextContent("по 2 договорам");
+    expect(screen.getByTestId("section-contracts-kind:1")).toHaveTextContent("по 2 договорам");
     expect(screen.getByTestId("art-pct-kind:1")).toHaveAttribute("data-sign", "0");
     expect(screen.getByTestId("art-pct-kind:1")).toHaveTextContent("к одному объекту");
   });
 
   it("договоры другого класса подписаны; отрицательное отклонение — своим цветом", () => {
     renderRow(sectionKindFixture({ history: sectionHistoryFixture({ scope: "other_class" }), median_pct: "-3.3" }));
-    expect(screen.getByTestId("art-fork-kind:1")).toHaveTextContent("другой класс");
+    expect(screen.getByTestId("section-contracts-kind:1")).toHaveTextContent("другой класс");
     expect(screen.getByTestId("art-pct-kind:1")).toHaveTextContent("−3,3 %");
     expect(screen.getByTestId("art-pct-kind:1")).toHaveAttribute("data-sign", "-1");
   });
@@ -184,24 +189,26 @@ describe("строка раздела: история", () => {
     expect(await screen.findByText(/Договор 2 · Объект 2 · 2025/)).toBeInTheDocument();
   });
 
-  it("истории нет — прочерк", () => {
+  it("истории нет — «нет», без подписи договоров", () => {
     renderRow(sectionKindFixture({ history: null, compared: false, reason: "no_history", median_pct: null }));
-    expect(text(screen.getByTestId("art-fork-kind:1"))).toBe("—");
+    expect(text(screen.getByTestId("art-fork-kind:1"))).toBe("нет");
+    expect(screen.queryByTestId("section-contracts-kind:1")).not.toBeInTheDocument();
   });
 });
 
 describe("строка раздела: разница, остаток и статья без вида", () => {
   it("разница только разделом: «ниже» показана при нуле строк; нулей не пишем", () => {
     renderRow(sectionKindFixture({ lines_totals: sectionTotalsFixture({ below: pair("-100000.00"), below_lines: 0 }) }));
-    expect(text(screen.getByTestId("art-below-kind:1"))).toBe("−100 000,00");
-    expect(text(screen.getByTestId("art-above-kind:1"))).toBe("—");
+    expect(text(screen.getByTestId("art-below-kind:1"))).toBe("−100 тыс");
+    expect(text(screen.getByTestId("art-above-kind:1"))).toBe("");
   });
 
-  it("остаток статьи: сумма под прочерком и «по строкам»", () => {
+  it("остаток статьи: сумма в своей колонке и «по строкам»", () => {
     const { row } = renderRow(sectionRestFixture());
     expect(row).toHaveTextContent("по строкам");
-    expect(text(screen.getByTestId("art-persqm-rest:21"))).toBe("—3,00 млн ₽");
-    expect(text(screen.getByTestId("art-above-rest:21"))).toBe("+20 000,00");
+    expect(text(screen.getByTestId("art-persqm-rest:21"))).toBe("");
+    expect(text(screen.getByTestId("art-sum-rest:21"))).toBe("3,00 млн");
+    expect(text(screen.getByTestId("art-above-rest:21"))).toBe("+20,0 тыс");
   });
 
   it.each([
@@ -253,9 +260,9 @@ describe("деньги колонок разницы", () => {
   it("коротко без валюты, полная сумма — в title", () => {
     renderRow(rest({ above: "30240000.00", below: "-2700000.00", none: "118400000.00" }));
     expect([text(cell("above")), text(cell("below")), text(cell("none"))]).toEqual([
-      "+30,24 млн",
+      "+30,2 млн",
       "−2,70 млн",
-      "118,40 млн",
+      "118 млн",
     ]);
     expect(cell("above").title.replace(/\s/g, " ")).toBe("+30 240 000,00 ₽");
     expect(cell("below").title.replace(/\s/g, " ")).toBe("−2 700 000,00 ₽");
@@ -267,18 +274,16 @@ describe("деньги колонок разницы", () => {
   it("меньше миллиона — рублями, а не «0,00 млн»; миллиард — «млрд»", () => {
     renderRow(rest({ above: "4000.00", below: "-999999.00", none: "1250000000.00" }));
     expect([text(cell("above")), text(cell("below")), text(cell("none"))]).toEqual([
-      "+4 000,00",
-      "−999 999,00",
+      "+4,00 тыс",
+      "−1 000 тыс",
       "1,25 млрд",
     ]);
   });
 
-  it("«—» — нейтральным серым, не цветом разницы, и без title", () => {
+  it("нулевая разница — пустая ячейка без подсказки", () => {
     renderRow(rest({ none: "0.00" }));
-    for (const side of ["above", "below"]) {
-      expect(text(cell(side))).toBe("—");
-      expect(cell(side)).toHaveClass("text-fg-tertiary");
-      expect(cell(side)).not.toHaveClass("text-delta-up", "text-delta-down");
+    for (const side of ["above", "below", "none"]) {
+      expect(text(cell(side))).toBe("");
       expect(cell(side)).not.toHaveAttribute("title");
     }
   });
@@ -301,20 +306,21 @@ describe("раздел, который подрядчик не заполнил"
       median_pct: null,
     });
 
-  it("сумма ровно ноль: одна подпись и «—» без «0 ₽»", () => {
+  it("сумма ровно ноль: одна подпись и «нет» без «0 ₽»", () => {
     const { row } = renderRow(empty("0.00"));
     expect(row).toHaveTextContent("в этом КП раздел не заполнен");
     expect(row).not.toHaveTextContent("объём определить нельзя");
     expect(row).not.toHaveTextContent("в итогах — строки");
     expect(row).not.toHaveTextContent("⚠");
-    expect(text(screen.getByTestId("art-persqm-kind:1"))).toBe("—");
+    expect(text(screen.getByTestId("art-persqm-kind:1"))).toBe("нет");
   });
 
   it("сумма не ноль — прежние подписи и сумма", () => {
     const { row } = renderRow(empty("500.00"));
     expect(row).not.toHaveTextContent("не заполнен");
     expect(row).toHaveTextContent("объём определить нельзя, в итогах — строки");
-    expect(text(screen.getByTestId("art-persqm-kind:1"))).toBe("—500,00 ₽");
+    expect(text(screen.getByTestId("art-persqm-kind:1"))).toBe("нет");
+    expect(text(screen.getByTestId("art-sum-kind:1"))).toBe("500");
   });
 });
 
@@ -326,7 +332,7 @@ describe("«Что с запросом» у статьи", () => {
           <SectionKindRow
             row={row}
             vat="net"
-            scale={null}
+           
             workerOn
             open={false}
             onToggle={() => {}}

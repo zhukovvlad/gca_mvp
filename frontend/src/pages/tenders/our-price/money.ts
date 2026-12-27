@@ -83,6 +83,11 @@ export function formatUnitPrice(value: Decimal): string {
   return positive && underKopeck ? SUB_KOPECK_LABEL : formatMoney(value, "");
 }
 
+/** Цена за единицу в таблице: от тысячи — целыми рублями, меньше — с копейками и «< 0,01». */
+export function formatCellPrice(value: Decimal): string {
+  return compareDecimalStrings(absDecimal(value), "1000") === -1 ? formatUnitPrice(value) : formatPrice(value);
+}
+
 /** Подпись цены за единицу измерения строки: «₽/м3»; без единицы — просто «₽». */
 export function priceUnitLabel(unit: string | null): string {
   return unit === null ? "₽" : `₽/${unit}`;

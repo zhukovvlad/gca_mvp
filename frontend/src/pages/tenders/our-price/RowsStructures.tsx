@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { roundDecimal } from "@/lib/format";
@@ -13,9 +13,12 @@ import {
   ROWS_UNPRICED_HEAD,
   rowsRestTitle,
   rowsStructureContracts,
+  contractsCount,
   rowsUnpricedTitle,
   sectionPct,
+  TABLE_COLUMN,
 } from "./ourPriceCopy";
+import { Track } from "./offerTableUi";
 import { sectionPrice, wholeQuantity } from "./sectionModel";
 import { pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
 
@@ -42,9 +45,10 @@ export function RowsStructures({ structures, vat }: { structures: SectionStructu
     <Frame
       testId="section-structures"
       heads={Object.entries(ROWS_STRUCTURES_HEAD).map(([key, label]) => (
-        <TableHead key={key} className={cn(HEAD, key !== "title" && "text-right")}>
-          {label}
-        </TableHead>
+        <Fragment key={key}>
+          {key === "pct" && <TableHead className={HEAD}>{TABLE_COLUMN.track}</TableHead>}
+          <TableHead className={cn(HEAD, key !== "title" && "text-right")}>{label}</TableHead>
+        </Fragment>
       ))}
     >
       {structures.map((item) => {
@@ -67,11 +71,17 @@ export function RowsStructures({ structures, vat }: { structures: SectionStructu
               title={median === null ? undefined : rowsStructureContracts(item.contracts)}
             >
               {median === null ? ROWS_STRUCTURES_NONE : sectionPrice(median)}
+              {median !== null && item.contracts > 0 && (
+                <span className="block text-sm">{contractsCount(item.contracts)}</span>
+              )}
+            </TableCell>
+            <TableCell className={cn(CELL, "min-w-[120px]")}>
+              <Track pct={item.median_pct} />
             </TableCell>
             <TableCell
               className={cn(CELL, "text-right", item.median_pct !== null && SIGN_TEXT_CLASS[pctSign(item.median_pct)])}
             >
-              {item.median_pct === null ? DASH : sectionPct(item.median_pct)}
+              {item.median_pct === null ? null : sectionPct(item.median_pct)}
             </TableCell>
           </TableRow>
         );

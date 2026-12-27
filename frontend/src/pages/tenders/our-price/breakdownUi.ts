@@ -6,15 +6,11 @@ import type { GroupKey, ReasonKey } from "./breakdownModel";
 /** Цвета групп и частей полосы — токены проекта, как в макете. */
 export const GROUP_BG: Record<GroupKey, string> = {
   waiting: "bg-catalog-wait",
-  catalog: "bg-warning",
-  contractor: "bg-mark-contractor",
+  catalog: "bg-group-catalog",
+  contractor: "bg-group-contractor",
   object: "bg-object-data",
   no_analog: "bg-neutral-dot",
 };
-export const HATCH_UNITS =
-  "bg-[repeating-linear-gradient(45deg,var(--neutral-border),var(--neutral-border)_4px,var(--neutral-soft)_4px,var(--neutral-soft)_8px)]";
-export const HATCH_OUTSIDE =
-  "bg-[repeating-linear-gradient(-45deg,var(--neutral-dot),var(--neutral-dot)_1px,var(--neutral-soft)_1px,var(--neutral-soft)_5px)]";
 
 export const ASK_REASONS: ReadonlySet<ReasonKey> = new Set<ReasonKey>(["lump_sum", "no_price", "unknown_vat_base"]);
 

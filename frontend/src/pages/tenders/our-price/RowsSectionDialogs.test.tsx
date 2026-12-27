@@ -714,6 +714,6 @@ describe("окно вида раздела «сумма строк»", () => {
       await userEvent.click(within(smeta(9002)).getByRole("button", { name: "Не в разделе" }));
     });
     await waitFor(() => expect(page.requests.count).toBeGreaterThan(before));
-    await waitFor(() => expect(screen.getByTestId("art-fork-kind:7")).toHaveTextContent("по 2 договорам"));
+    await waitFor(() => expect(text(screen.getByTestId("section-row-kind:7"))).toContain("по 2 договорам"));
   });
 });

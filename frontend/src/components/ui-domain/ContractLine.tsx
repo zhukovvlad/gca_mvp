@@ -14,13 +14,15 @@ export interface ContractLineProps {
   domain: { min: Decimal; max: Decimal };
   median: Decimal | null;
   text: string;
+  /** Крупная линия вывода одного КП: ось наших договоров и отрезок до КП цветом разницы. */
+  verdict?: { tone: "up" | "down" | null };
 }
 
 const STATION_CLASS = "absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border-our bg-surface";
 const SMALL_STATION = "size-3 border-[3px]";
 const BIG_STATION = "size-[18px] border-[5px]";
 
-export function ContractLine({ stations, rings, domain, median, text }: ContractLineProps) {
+export function ContractLine({ stations, rings, domain, median, text, verdict }: ContractLineProps) {
   const range = scaleRange([Number(domain.min), Number(domain.max)]);
   const at = (net: Decimal): number => {
     const x = placePoints([{ id: "p", value: Number(net) }], range)[0].x * 100;
@@ -31,8 +33,10 @@ export function ContractLine({ stations, rings, domain, median, text }: Contract
 
   return (
     <div role="img" aria-label={text} className="relative h-7 min-w-[190px] max-[1340px]:min-w-[130px]">
-      {own && <span data-part="axis" className="absolute inset-x-0 top-1/2 -mt-[3px] h-1.5 rounded-[3px] bg-our" />}
-      {!own && medianAt !== null && (
+      {(own || verdict !== undefined) && (
+        <span data-part="axis" className="absolute inset-x-0 top-1/2 -mt-[3px] h-1.5 rounded-[3px] bg-our" />
+      )}
+      {!own && verdict === undefined && medianAt !== null && (
         <span
           data-part="guide"
           className="absolute -top-3.5 -bottom-3.5 -ml-px w-0 border-l-2 border-dotted border-our opacity-55"
@@ -46,7 +50,16 @@ export function ContractLine({ stations, rings, domain, median, text }: Contract
             <span
               key={ring.no}
               data-part="segment"
-              className={cn("absolute top-1/2 -mt-[3px] h-1.5 rounded-[3px]", participantBgClass(ring.no))}
+              className={cn(
+                "absolute top-1/2 -mt-[3px] h-1.5 rounded-[3px]",
+                verdict === undefined
+                  ? participantBgClass(ring.no)
+                  : verdict.tone === "up"
+                    ? "bg-delta-up-bar"
+                    : verdict.tone === "down"
+                      ? "bg-delta-down-bar"
+                      : "bg-our"
+              )}
               style={{ left: `${Math.min(x, medianAt)}%`, width: `${Math.abs(x - medianAt)}%` }}
             />
           );
@@ -70,7 +83,7 @@ export function ContractLine({ stations, rings, domain, median, text }: Contract
           no={ring.no}
           as="ring"
           title={ring.label}
-          className="absolute top-1/2 z-[2] -translate-x-1/2 -translate-y-1/2"
+          className={cn("absolute top-1/2 z-[2] -translate-x-1/2 -translate-y-1/2", verdict !== undefined && "size-8 border-[7px]")}
           style={{ left: `${at(ring.net)}%` }}
         />
       ))}

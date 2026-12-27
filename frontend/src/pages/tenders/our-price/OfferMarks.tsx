@@ -18,7 +18,7 @@ export type TargetKind = "lowest" | "freshest" | "contractor" | "target" | "pinn
 const TONE_CLASS: Record<ReasonTone, string> = {
   wait: "[--t-soft:var(--info-soft)] [--t-text:var(--info-text)] [--t-border:var(--info-border)]",
   cat: "[--t-soft:var(--warning-soft)] [--t-text:var(--warning-text)] [--t-border:var(--warning-border)]",
-  con: "[--t-soft:var(--mark-contractor-soft)] [--t-text:var(--mark-contractor)] [--t-border:color-mix(in_srgb,var(--mark-contractor)_40%,transparent)]",
+  con: "[--t-soft:color-mix(in_srgb,var(--group-contractor)_18%,transparent)] [--t-text:var(--text-secondary)] [--t-border:color-mix(in_srgb,var(--group-contractor)_55%,transparent)]",
   obj: "[--t-soft:var(--object-data-soft)] [--t-text:var(--object-data)] [--t-border:color-mix(in_srgb,var(--object-data)_40%,transparent)]",
   none: "[--t-soft:var(--neutral-soft)] [--t-text:var(--neutral-text)] [--t-border:var(--neutral-border)]",
   ref: "[--t-soft:var(--bg-surface-sunken)] [--t-text:var(--text-secondary)] [--t-border:var(--border-subtle)]",
@@ -146,18 +146,28 @@ export function FamilyLabel({ name }: { name: string }) {
 export function ParamsList({
   params,
   more,
+  inline = false,
 }: {
   params: Array<{ name: string; value: string; released: boolean; note?: string }>;
   more?: number;
+  inline?: boolean;
 }) {
+  const Item = inline ? "span" : "div";
   return (
-    <div className="mt-1 grid gap-px border-l-2 border-border-default pl-[9px] text-[11.5px] leading-[1.45] text-fg-secondary">
-      {params.map((param) => (
-        <div key={`${param.name}:${param.value}`} data-testid="params-row">
+    <div
+      className={
+        inline
+          ? "inline"
+          : "mt-1 grid gap-px border-l-2 border-border-default pl-[9px] text-[11.5px] leading-[1.45] text-fg-secondary"
+      }
+    >
+      {params.map((param, index) => (
+        <Item key={`${param.name}:${param.value}`} data-testid="params-row">
+          {inline && index > 0 && "; "}
           <span className="text-fg-tertiary">{param.name}: </span>
           <span
             data-testid="params-value"
-            className={param.released ? "text-warning" : "text-fg"}
+            className={cn(inline && "font-medium", param.released ? "text-warning" : "text-fg")}
             data-released={param.released || undefined}
           >
             {param.value}
@@ -173,7 +183,7 @@ export function ParamsList({
               <title>{PARAM_RELEASED_LABEL}</title>
             </AlertTriangle>
           )}
-        </div>
+        </Item>
       ))}
       {more !== undefined && more > 0 && <div className="text-fg-tertiary">{paramsMoreLabel(more)}</div>}
     </div>

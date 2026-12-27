@@ -1,20 +1,24 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { TableCell, TableRow } from "@/components/ui/table";
 
 import { INDENT_REM, OfferLinesTable, type LayoutEntry } from "./OfferLinesTable";
+import { WideRow } from "./offerTableUi";
+import type { SortState } from "./sorting";
 import { matchesFilter, matchesNoPriceMode, type NoPriceMode, type OfferFilter } from "./offerFilter";
 import { collectLines, pruneOfferTree, type OfferTreeNode } from "./offerTreeModel";
-import { formatMoney, pick, type VatView } from "./money";
+import { formatMoney, formatShort, pick, type VatView } from "./money";
 import {
   CHAPTER_MARK,
   nodeKpLabel,
   noPriceCountLabel,
-  PATH_SEPARATOR,
   rowsLabel,
+  showNoPriceLabel,
   UNALLOCATED_ARTICLE,
 } from "./ourPriceCopy";
+import { type SortKey, pathsOf } from "./offerTableModel";
 
 export interface OfferTreeProps {
   /** Дети корневой статьи: промежуточные статьи, разделы сметы и строки. */
@@ -26,8 +30,8 @@ export interface OfferTreeProps {
   canResolve?: boolean;
   mode: NoPriceMode;
   filter: OfferFilter;
-  /** Уровни раскрыты при входе (`?article=` и «только они»); щелчок по уровню переворачивает его. */
-  defaultOpen: boolean;
+  /** Строка, с которой открыли экран: спрятанная режимом «скрыть», она показана сразу. */
+  entryLine?: number | null;
   onOpenLine: (positionItemId: number) => void;
   /**
    * Только эти строки (раздел или остаток статьи). У уровня, где часть строк сюда не входит, число и сумма
@@ -36,6 +40,9 @@ export interface OfferTreeProps {
   lineIds?: ReadonlySet<number>;
   /** Строки сравнённого раздела: отклонения только для справки. */
   reference?: boolean;
+  /** Строки общей таблицы статей: без своей шапки. */
+  embedded?: boolean;
+  sort?: SortState<SortKey> | null;
 }
 
 type Group = Exclude<OfferTreeNode, { kind: "line" }>;
@@ -43,19 +50,6 @@ type Group = Exclude<OfferTreeNode, { kind: "line" }>;
 /** Метка узла в идентификаторах теста и ключах: у «Нераспределённого» нет id. */
 function nodeLabel(node: Group): string {
   return node.kind === "category" ? `cat-${node.id ?? UNALLOCATED_ARTICLE}` : `chap-${node.id}`;
-}
-
-/** Путь каждой строки: статьи и разделы от корня, номеров сметы нет. */
-function pathsOf(nodes: OfferTreeNode[], trail: string[]): Map<number, string> {
-  const paths = new Map<number, string>();
-  const walk = (level: OfferTreeNode[], titles: string[]) => {
-    for (const node of level) {
-      if (node.kind === "line") paths.set(node.line.position_item_id, titles.join(PATH_SEPARATOR));
-      else walk(node.children, [...titles, node.title]);
-    }
-  };
-  walk(nodes, trail);
-  return paths;
 }
 
 /** Уровни, у которых после отбора строк раздела осталось меньше строк, чем в их итоге. */
@@ -84,35 +78,43 @@ function GroupRow({ node, testKey, open, vat, colSpan, onToggle, partial }: Grou
   const { totals } = node;
   const kp = pick(totals.kp_total, vat);
   return (
-    <TableRow data-testid={`node-${testKey}`} className="bg-surface-sunken">
-      <TableCell colSpan={colSpan} style={{ paddingLeft: `${node.depth * INDENT_REM + 0.5}rem` }}>
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+    <TableRow data-testid={`node-${testKey}`} className="bg-surface-sunken hover:bg-surface-sunken">
+      <TableCell
+        colSpan={colSpan}
+        className="px-[9px] py-[5px] whitespace-normal"
+        style={{ paddingLeft: `${node.depth * INDENT_REM + 0.5}rem` }}
+      >
+        <div>
           <button
             type="button"
             data-testid={`node-toggle-${testKey}`}
             aria-expanded={open}
-            className="flex items-center gap-1 whitespace-normal text-left font-medium"
+            className="cursor-pointer text-left font-medium whitespace-normal"
             onClick={onToggle}
           >
-            {open ? <ChevronDown className="size-4 shrink-0" aria-hidden /> : <ChevronRight className="size-4 shrink-0" aria-hidden />}
+            {open ? (
+              <ChevronDown className="mr-1 inline-block size-4 align-[-3px]" aria-hidden />
+            ) : (
+              <ChevronRight className="mr-1 inline-block size-4 align-[-3px]" aria-hidden />
+            )}
             {node.kind === "chapter" && (
-              <span className="rounded border px-1 text-[0.6875rem] font-normal text-fg-secondary">{CHAPTER_MARK}</span>
+              <span className="mr-1 rounded border px-1 text-[0.6875rem] font-normal text-fg-secondary">{CHAPTER_MARK}</span>
             )}
             {node.kind === "category" && node.code !== null && (
-              <span className="font-mono text-xs font-normal text-fg-tertiary">{node.code}</span>
+              <span className="mr-1 font-normal text-fg-tertiary">{node.code}</span>
             )}
             {node.title}
           </button>
           {!partial && (
-            <span className="flex flex-wrap items-baseline gap-x-2 text-xs text-fg-secondary">
+            <span className="ml-2.5 inline-flex flex-wrap items-baseline gap-x-2 text-sm text-fg-secondary">
               {totals.no_price > 0 && (
                 <span data-testid={`node-no-price-${testKey}`} className="font-medium text-danger-text">
                   {noPriceCountLabel(totals.no_price)}
                 </span>
               )}
               <span data-testid={`node-lines-${testKey}`}>{rowsLabel(totals.lines)}</span>
-              <span data-testid={`node-kp-${testKey}`} className="tabular-nums">
-                {nodeKpLabel(kp === null ? "—" : formatMoney(kp))}
+              <span data-testid={`node-kp-${testKey}`} title={kp === null ? undefined : formatMoney(kp)}>
+                {nodeKpLabel(kp === null ? "—" : `${formatShort(kp)} ₽`)}
               </span>
             </span>
           )}
@@ -135,24 +137,38 @@ export function OfferTree({
   canResolve,
   mode,
   filter,
-  defaultOpen,
+  entryLine = null,
   onOpenLine,
   lineIds,
   reference,
+  embedded,
+  sort,
 }: OfferTreeProps) {
   const scoped = useMemo(
     () => (lineIds === undefined ? nodes : pruneOfferTree(nodes, (line) => lineIds.has(line.position_item_id))),
     [nodes, lineIds]
   );
   const partial = useMemo(() => (lineIds === undefined ? new Set<string>() : partialGroups(scoped)), [scoped, lineIds]);
+  // Спрятанные строки без цены раскрываются только здесь, где нажали.
+  const [revealed, setRevealed] = useState(
+    () => entryLine !== null && collectLines(scoped).some((l) => l.position_item_id === entryLine && l.state === "no_price")
+  );
+  const shownMode = mode === "hide" && revealed ? "show" : mode;
+  const hidden = useMemo(
+    () =>
+      shownMode === "hide"
+        ? collectLines(scoped).filter((line) => matchesFilter(line, filter) && line.state === "no_price").length
+        : 0,
+    [scoped, filter, shownMode]
+  );
   const visible = useMemo(
     () =>
       pruneOfferTree(
         scoped,
-        (line) => matchesFilter(line, filter) && matchesNoPriceMode(line, mode),
-        lineIds === undefined && filter === "all" && mode !== "only"
+        (line) => matchesFilter(line, filter) && matchesNoPriceMode(line, shownMode),
+        lineIds === undefined && filter === "all" && shownMode !== "only"
       ),
-    [scoped, lineIds, filter, mode]
+    [scoped, lineIds, filter, shownMode]
   );
   const lines = useMemo(() => collectLines(visible), [visible]);
   const paths = useMemo(() => pathsOf(visible, trail), [visible, trail]);
@@ -175,7 +191,7 @@ export function OfferTree({
       }
       const testKey = nodeLabel(node);
       const key = `${parentKey}/${testKey}`;
-      const open = defaultOpen !== flipped.has(key);
+      const open = !flipped.has(key);
       entries.push({
         kind: "group",
         key,
@@ -196,7 +212,7 @@ export function OfferTree({
   };
   walk(visible, "");
 
-  return (
+  const table = (
     <OfferLinesTable
       lines={lines}
       layout={{ entries, paths }}
@@ -205,6 +221,26 @@ export function OfferTree({
       canResolve={canResolve}
       onOpenLine={onOpenLine}
       reference={reference}
+      embedded={embedded}
+      sort={sort}
     />
+  );
+  if (hidden === 0) return table;
+  return (
+    <>
+      {/* Всё спрятано — вместо «нет строк» одна кнопка. */}
+      {entries.length > 0 && table}
+      <WideRow className="bg-surface-sunken px-[9px] py-1 pl-[26px]">
+        <Button
+          type="button"
+          variant="link"
+          data-testid="show-no-price"
+          onClick={() => setRevealed(true)}
+          className="h-auto cursor-pointer p-0 text-sm font-medium text-fg underline underline-offset-2"
+        >
+          {showNoPriceLabel(hidden)}
+        </Button>
+      </WideRow>
+    </>
   );
 }

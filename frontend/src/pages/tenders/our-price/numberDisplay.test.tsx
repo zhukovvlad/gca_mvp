@@ -104,8 +104,8 @@ function longLine(id: number, overrides: Partial<OurPriceLine> = {}): OurPriceLi
 
 describe("разбор участника: числа с длинной дробью", () => {
   it.each([
-    ["net", "?article=11", "110 000,79", "1 200,79", "900,79 – 1 300,79", "1 000,79", "+20 000,79 ₽"],
-    ["shown", "?vat=shown&article=11", "134 200,79", "1 464,79", "1 098,79 – 1 586,79", "1 220,79", "+24 400,79 ₽"],
+    ["net", "?article=11", "110 001", "1 201", "от 900,79 до 1 301", "1 001", "+20 000,79 ₽"],
+    ["shown", "?vat=shown&article=11", "134 201", "1 465", "от 1 099 до 1 587", "1 221", "+24 400,79 ₽"],
   ])("вид %s: плитка, полоса, статьи и строки", async (_view, search, perSqm, kp, fork, ours, toOurs) => {
     server.use(
       http.get(OFFER_PATH, () =>
@@ -127,12 +127,13 @@ describe("разбор участника: числа с длинной дроб
       }
     );
     await screen.findByTestId("line-5001");
-    expect(text("verdict-kp")).toContain(perSqm);
+    expect(text("strip-me-flag")).toContain(perSqm);
     expect(text("kp-5001")).toBe(`${kp}₽/м2`);
-    expect(text("fork-5001")).toBe(fork);
+    expect(text("track-5001")).toContain(fork);
     expect(text("ours-5001")).toContain(ours);
-    expect(text("to-ours-5001")).toContain(toOurs);
-    expect(text("qty-5001")).toBe("2 600,12");
+    expect(text("to-ours-5001")).toBe("+20,0 %");
+    expect(screen.getByTestId("to-ours-5001").title.replace(nbsp, " ")).toBe(toOurs);
+    expect(text("qty-5001")).toBe("2 600,12 м2");
     expect(text("kp-5002")).toBe(`${SUB_KOPECK_LABEL.replace(nbsp, " ")}₽/м2`);
     expectNoLongFractions();
   });

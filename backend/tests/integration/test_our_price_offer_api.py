@@ -404,6 +404,43 @@ class TestOfferHeader:
         (row,) = body["history"]["per_sqm"]
         assert (_dec(row["net"]), _dec(row["shown"])) == (D("1"), D("1.2"))
 
+    def test_each_history_point_carries_the_contract_on_this_area_and_the_percent_of_kp(self, member_client, stage):
+        stage.history(D("100"))
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("20"))
+        stage.kp(part, D("144"))
+
+        body = _ok(member_client, stage.tender, rnd, part)
+
+        (row,) = body["history"]["per_sqm"]
+        area = D(str(stage.tender.object.area_total_sp))
+        assert _pair(row["whole"]) == (D(row["net"]) * area, D(row["shown"]) * area)
+        kp = D(body["participants"][0]["per_sqm"]["net"])
+        assert abs(D(row["kp_pct"]) - (kp / D(row["net"]) - 1) * 100) < D("0.01")
+
+    def test_history_points_follow_the_single_rate(self, member_client, stage):
+        stage.history(D("100"))
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("20"))
+        stage.kp(part, D("144"))
+
+        plain = _ok(member_client, stage.tender, rnd, part)["history"]["per_sqm"][0]
+        single = _ok(member_client, stage.tender, rnd, part, single_rate="10")["history"]["per_sqm"][0]
+
+        assert D(single["whole"]["shown"]) == D(single["whole"]["net"]) * D("1.1")
+        assert (single["whole"]["net"], single["kp_pct"]) == (plain["whole"]["net"], plain["kp_pct"])
+
+    def test_without_an_area_history_points_have_no_sum_and_no_percent(self, world, db_session, factories, member_client):
+        stage = Stage(world, db_session, factories, area=None)
+        stage.history(D("100"))
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("20"))
+        stage.kp(part, D("144"))
+
+        (row,) = _ok(member_client, stage.tender, rnd, part)["history"]["per_sqm"]
+
+        assert (row["whole"], row["kp_pct"]) == (None, None)
+
     def test_participant_with_an_unknown_base_has_no_shown_rate(self, member_client, stage):
         stage.history(D("100"))
         rnd = stage.round()
