@@ -20,7 +20,7 @@ import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
 import type { MoneyPair, OurPriceLine, TargetChoice } from "@/types/domain";
 
-import { LineSheet } from "./LineSheet";
+import { LineSheet } from "./linePanelHarness";
 import { TargetCards, type TargetCardsProps } from "./TargetCards";
 
 const pair = (net: string, shown: string | null = net): MoneyPair => ({ net, shown });
@@ -67,6 +67,10 @@ function renderCards(
 }
 
 const card = (kind: "lowest" | "freshest" | "contractor") => screen.getByTestId(`figure-${kind}`);
+const diff = (kind: string) => screen.getByTestId(`figure-${kind}-diff`);
+/** Подпись разницы с обычными пробелами: в разметке числа связаны неразрывными. */
+const diffText = (kind: string) => diff(kind).textContent?.replace(/\s+/g, " ");
+const diffTitle = (kind: string) => diff(kind).getAttribute("title")?.replace(/\s+/g, " ");
 
 describe("карточки цели: состав", () => {
   it("по карточке на стратегию: самая низкая, самая свежая, с этим подрядчиком; у каждой своя цена и договор", () => {
@@ -74,16 +78,16 @@ describe("карточки цели: состав", () => {
       workLineFixture({ contractor: contractorFigureFixture({ analog_id: 8001, contract_id: 101, period: "2026-01" }) })
     );
     expect(card("lowest")).toHaveTextContent("самая низкая");
-    expect(card("lowest")).toHaveTextContent("1 000,00");
-    expect(card("lowest")).toHaveTextContent("Объект Ж · дог. ГП-08");
+    expect(card("lowest")).toHaveTextContent("1 000");
+    expect(card("lowest")).toHaveTextContent("Объект Ж, дог. ГП-08");
     expect(card("freshest")).toHaveTextContent("самая свежая");
-    expect(card("freshest")).toHaveTextContent("1 100,00");
-    expect(card("freshest")).toHaveTextContent("Объект З · дог. Д-112 · 08.2026");
+    expect(card("freshest")).toHaveTextContent("1 100");
+    expect(card("freshest")).toHaveTextContent("Объект З, дог. Д-112, 08.2026");
     expect(card("contractor")).toHaveTextContent("с этим подрядчиком");
-    expect(card("contractor")).toHaveTextContent("1 050,00");
+    expect(card("contractor")).toHaveTextContent("1 050");
   });
 
-  it("«с этим подрядчиком»: та же строка «КП выше / ниже», что у «самой свежей», текст из ответа", () => {
+  it("«с этим подрядчиком»: разница на объём со знаком, за единицу — в подсказке, как у «самой свежей»", () => {
     renderCards(
       workLineFixture({
         unit: "м3",
@@ -92,11 +96,12 @@ describe("карточки цели: состав", () => {
         to_contractor_unit: pair("30", "36.6"),
       })
     );
-    expect(screen.getByTestId("figure-contractor-diff")).toHaveTextContent(/^КП выше на 30,00 за м3 · \+300,00/);
-    expect(screen.getByTestId("figure-freshest-diff")).toHaveTextContent(/^КП выше на 100,00 за м3 · \+10 000,00/);
+    expect(diffText("contractor")).toBe("+300");
+    expect(diffTitle("contractor")).toMatch(/^30,00 за м3 · \+300,00 ₽$/);
+    expect(diffTitle("freshest")).toMatch(/^100,00 за м3 · \+10 000,00 ₽$/);
   });
 
-  it("«с этим подрядчиком»: КП ниже — минус в итоге, без знака у единицы; разницы нет — прочерк", () => {
+  it("«с этим подрядчиком»: КП ниже — минус в итоге, без знака у единицы", () => {
     renderCards(
       workLineFixture({
         unit: "м3",
@@ -105,7 +110,8 @@ describe("карточки цели: состав", () => {
         to_contractor_unit: pair("-10"),
       })
     );
-    expect(screen.getByTestId("figure-contractor-diff")).toHaveTextContent(/^КП ниже на 10,00 за м3 · −100,00/);
+    expect(diffText("contractor")).toBe("−100");
+    expect(diffTitle("contractor")).toMatch(/^10,00 за м3 · −100,00 ₽$/);
   });
 
   it("«с этим подрядчиком»: разницы нет (null) — прочерк", () => {
@@ -155,7 +161,6 @@ describe("карточки цели: что нажато", () => {
   it("выбора нет — нажата «самая низкая» (авто)", () => {
     renderCards(workLineFixture({ target_kind: "lowest", choice: null, contractor: contractorFigureFixture() }));
     expect(card("lowest")).toHaveAttribute("data-selected", "true");
-    expect(card("lowest")).toHaveTextContent("цель · авто");
     expect(card("freshest")).toHaveAttribute("data-selected", "false");
     expect(card("contractor")).toHaveAttribute("data-selected", "false");
   });
@@ -167,8 +172,7 @@ describe("карточки цели: что нажато", () => {
     for (const k of ["lowest", "freshest", "contractor"] as const) {
       expect(card(k)).toHaveAttribute("data-selected", String(k === kind));
     }
-    expect(card(kind)).toHaveTextContent("цель");
-    expect(card(kind)).not.toHaveTextContent("авто");
+    expect(within(card(kind)).getByRole("button")).toHaveAttribute("aria-pressed", "true");
   });
 
   it("договорились перекрывает цель, но карточка остаётся на выбранной стратегии", () => {
@@ -191,7 +195,7 @@ describe("карточки цели: что нажато", () => {
     const pinned = screen.getByTestId("figure-pinned");
     expect(pinned).toHaveAttribute("data-selected", "true");
     expect(pinned).toHaveTextContent("выбранный аналог");
-    expect(pinned).toHaveTextContent("1 100,00");
+    expect(pinned).toHaveTextContent("1 100");
     expect(pinned).toHaveTextContent("Объект З");
   });
 
@@ -265,35 +269,62 @@ describe("карточки цели: нажатие", () => {
   });
 });
 
-describe("карточки цели: цифры (вид «КП выше / ниже»)", () => {
-  it("«КП ниже»: отрицательная разница печатается с минусом, а слова — «ниже»", () => {
+describe("карточки цели: цифры", () => {
+  it("отрицательная разница печатается с минусом", () => {
     renderCards(workLineFixture({ to_lowest: pair("-300.00"), position: "below" }));
-    expect(card("lowest")).toHaveTextContent("КП ниже");
-    expect(card("lowest")).toHaveTextContent("−300,00");
+    expect(diffText("lowest")).toContain("−300");
   });
 
-  it("сначала разница за единицу, затем итог", () => {
-    renderCards(workLineFixture({ unit: "м3" }));
-    expect(screen.getByTestId("figure-lowest-diff")).toHaveTextContent(/^КП выше на 200,00 за м3 · \+20 000,00/);
+  it("процент из ответа — перед суммой у каждой стратегии, выбранной или нет", () => {
+    renderCards(
+      workLineFixture({
+        unit: "м3",
+        contractor: contractorFigureFixture(),
+        to_contractor: pair("300.00", "366.00"),
+        to_lowest_pct: "8.2",
+        to_freshest_pct: "-7.6",
+        to_contractor_pct: "3.8",
+      })
+    );
+    expect(diffText("lowest")).toBe("+8,2 %, +20,0 тыс");
+    expect(diffText("freshest")).toBe("−7,6 %, +10,0 тыс");
+    expect(diffText("contractor")).toBe("+3,8 %, +300");
   });
 
-  it("«ниже»: разница за единицу без знака после «на», итог со знаком", () => {
-    renderCards(workLineFixture({ unit: "м3", to_lowest: pair("-300.00"), to_lowest_unit: pair("-30", "-36.6") }));
-    expect(screen.getByTestId("figure-lowest-diff")).toHaveTextContent(/^КП ниже на 30,00 за м3 · −300,00/);
+  it("процента в ответе нет — только сумма", () => {
+    renderCards(workLineFixture({ to_freshest_pct: null }));
+    expect(diffText("freshest")).toBe("+10,0 тыс");
+  });
+
+  it("«-0.0»: «0,0 %» без знака и без цвета, даже при ненулевой сумме", () => {
+    renderCards(workLineFixture({ to_freshest_pct: "-0.0", to_freshest: pair("-4.00") }));
+    expect(diffText("freshest")).toBe("0,0 %, −4");
+    expect(diff("freshest").className).not.toMatch(/delta-/);
+  });
+
+  it("крупная цена — без копеек, полная величина в подсказке; мелкая копейки сохраняет", () => {
+    renderCards(
+      workLineFixture({
+        lowest: { value: pair("8904739.42"), analog_id: 8001, contract_id: 101, from_all_classes: false },
+        freshest: { value: pair("12.34"), analog_id: 8002, contract_id: 102, period: "2026-08" },
+      })
+    );
+    const big = within(card("lowest")).getByTitle(/^8\s904\s739,42$/);
+    expect(big.textContent).toMatch(/^8\s904\s739$/);
+    expect(card("freshest")).toHaveTextContent("12,34");
   });
 
   it("вид «с НДС»: цена и разница из shown", () => {
     renderCards(workLineFixture({ unit: "м3" }), { vat: "shown" });
-    expect(card("lowest")).toHaveTextContent("1 220,00");
-    expect(screen.getByTestId("figure-lowest-diff")).toHaveTextContent("КП выше на 244,00 за м3");
-    expect(card("lowest")).toHaveTextContent("+24 400,00");
+    expect(card("lowest")).toHaveTextContent("1 220");
+    expect(diffText("lowest")).toContain("+24,4 тыс");
+    expect(diffTitle("lowest")).toContain("за м3 · +24 400,00");
   });
 
-  it("без разницы за единицу (null): «КП выше: +…»", () => {
+  it("без разницы за единицу (null): сумма есть, подсказки нет", () => {
     renderCards(workLineFixture({ unit: "м3", to_lowest_unit: null }));
-    const diff = screen.getByTestId("figure-lowest-diff");
-    expect(diff).toHaveTextContent(/^КП выше: \+20 000,00/);
-    expect(diff).not.toHaveTextContent("за м3");
+    expect(diffText("lowest")).toContain("+20,0 тыс");
+    expect(diff("lowest")).not.toHaveAttribute("title");
   });
 
   it("нулевая разница: «КП на уровне расценки», без знака", () => {
@@ -324,13 +355,13 @@ describe("карточки цели: цифры (вид «КП выше / ниж
   it("разницы нет (null): прочерк, а не «+0,00»", () => {
     renderCards(workLineFixture({ to_lowest: null }));
     expect(screen.getByTestId("figure-lowest-diff")).toHaveTextContent("—");
-    expect(card("lowest")).not.toHaveTextContent("КП выше");
-    expect(card("lowest")).not.toHaveTextContent("КП ниже");
+    expect(card("lowest")).not.toHaveTextContent("+");
+    expect(card("lowest")).not.toHaveTextContent("−");
   });
 
   it("аналога нет среди справки: цена остаётся, объект не выдумывается", () => {
     renderCards(workLineFixture(), { analogs: [] });
-    expect(card("lowest")).toHaveTextContent("1 000,00");
+    expect(card("lowest")).toHaveTextContent("1 000");
     expect(card("lowest")).not.toHaveTextContent("Объект");
   });
 
@@ -353,7 +384,8 @@ describe("карточки цели: цифры (вид «КП выше / ниж
         },
       })
     );
-    expect(card("lowest")).toHaveTextContent("1 234,57");
+    expect(card("lowest")).toHaveTextContent("1 235");
+    expect(within(card("lowest")).getByTitle(/^1\s234,57$/)).toBeInTheDocument();
   });
 });
 
@@ -419,6 +451,7 @@ describe("нажатие карточки в панели: вид, а не ан�
   it("«сделать целью» у аналога — единственный путь с analog_id", async () => {
     renderPanel(() => sameAnalogView());
     const row = await screen.findByTestId("analog-8002");
+    await userEvent.click(within(row).getByTestId("analog-head-8002"));
     await userEvent.click(within(row).getByRole("button", { name: "сделать целью" }));
     await waitFor(() => expect(targets()).toHaveLength(1));
     expect(targets()[0].body).toEqual({ kind: "analog", analog_id: 8002 });

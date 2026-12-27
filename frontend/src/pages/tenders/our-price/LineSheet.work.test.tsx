@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
@@ -44,10 +44,10 @@ import type {
   TargetChoice,
 } from "@/types/domain";
 
-import { LineSheet, type LineSheetProps } from "./LineSheet";
+import { LineSheet, type HarnessProps as LineSheetProps } from "./linePanelHarness";
 import { formatUnitPrice } from "./money";
 import { PARAMS_COPY } from "./paramsCopy";
-import { OTHER_TYPES_COPY, PANEL_SCALE, REF_SEARCH, SAVING_LABEL, SHEET_SECTION, UNIT_WARN_ALL_OUTLIERS, zoneQueueHref } from "./ourPriceCopy";
+import { OTHER_TYPES_COPY, REF_SEARCH, SAVING_LABEL, SHEET_SECTION, UNIT_WARN_ALL_OUTLIERS, zoneQueueHref } from "./ourPriceCopy";
 
 const LINE_PATH = "/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId/lines/:positionItemId";
 const ADMIN = { id: 1, email: "admin@example.test", role: "admin" } as const;
@@ -131,7 +131,7 @@ describe("панель строки-работы: сравнение", () => {
       serve(() => scoped("other"));
       renderSheet();
       const comparison = await screen.findByTestId("sheet-comparison");
-      expect(within(comparison).getByText("другая зона")).toBeInTheDocument();
+      expect(comparison).toHaveTextContent("другая зона");
       expect(screen.getByTestId("zone-scope-why")).toHaveTextContent(
         "В зоне «Подземная часть» аналогов нет — взяты из зон «Надземная часть» (2) и «Весь объект» (1)."
       );
@@ -148,7 +148,7 @@ describe("панель строки-работы: сравнение", () => {
       );
       renderSheet();
       const comparison = await screen.findByTestId("sheet-comparison");
-      expect(within(comparison).getByText("зона не определена")).toBeInTheDocument();
+      expect(comparison).toHaveTextContent("зона не определена");
       expect(screen.getByTestId("zone-scope-why")).toHaveTextContent(
         "Зона раздела не определена — аналоги из всех зон. Когда зону выберут, сравнение пересчитается."
       );
@@ -264,18 +264,17 @@ describe("панель строки-работы: сравнение", () => {
     renderSheet();
     const low = await screen.findByTestId("figure-lowest");
     expect(low).toHaveTextContent("самая низкая");
-    expect(low).toHaveTextContent("1 000,00");
+    expect(low).toHaveTextContent("1 000");
     expect(low).toHaveTextContent("Объект Ж");
     expect(low).toHaveTextContent("ГП-08");
     expect(low).toHaveTextContent("03.2025");
-    expect(low).toHaveTextContent("КП выше");
-    expect(low).toHaveTextContent("+20 000,00");
+    expect(low).toHaveTextContent("+20,0 тыс");
     const fresh = screen.getByTestId("figure-freshest");
     expect(fresh).toHaveTextContent("самая свежая");
-    expect(fresh).toHaveTextContent("1 100,00");
+    expect(fresh).toHaveTextContent("1 100");
     expect(fresh).toHaveTextContent("Объект З");
     expect(fresh).toHaveTextContent("08.2026");
-    expect(fresh).toHaveTextContent("+10 000,00");
+    expect(fresh).toHaveTextContent("+10,0 тыс");
   });
 
   it("у работы нет лестницы ступеней, договоров ступени и ручной ступени", async () => {
@@ -292,7 +291,7 @@ describe("панель строки-работы: сравнение", () => {
     serve(() => ({ ...workLineViewFixture(), line: ourPriceLineFixture({ kind: "system" }), analogs: [] }));
     renderSheet();
     expect(await screen.findByTestId("rung-v-cls")).toBeInTheDocument();
-    expect(screen.queryByTestId("sheet-comparison")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("figure-lowest")).not.toBeInTheDocument();
     expect(screen.queryByTestId("analogs-table")).not.toBeInTheDocument();
   });
 
@@ -347,7 +346,7 @@ describe("панель строки-работы: сравнение", () => {
     await screen.findByTestId("analogs-table");
     expect(within(screen.getByTestId("analog-8001")).getByText("самая низкая")).toBeInTheDocument();
     expect(within(screen.getByTestId("analog-8002")).getByText("самая свежая")).toBeInTheDocument();
-    expect(within(screen.getByTestId("analog-8001")).getByText("договор с этим подрядчиком")).toBeInTheDocument();
+    expect(screen.getByTestId("analog-head-8001")).not.toHaveTextContent("договор с этим подрядчиком");
   });
 });
 
@@ -432,41 +431,32 @@ describe("панель работы: ширина и порядок секций
 
   const titles = () =>
     within(screen.getByTestId("line-sheet"))
-      .getAllByRole("heading", { level: 4 })
+      .getAllByRole("heading", { level: 3 })
       .map((h) => h.textContent);
 
-  it("работа: цены (в шапке), где строка, параметры, шкала, сравнение, аналоги, поиск по договорам, в файл подрядчику", async () => {
+  it("работа: сравнение, цель, в файл, параметры, искать шире с поиском по договорам", async () => {
     serve(() => workLineViewFixture());
     renderSheet();
     await screen.findByTestId("sheet-comparison");
     expect(titles()).toEqual([
-      SHEET_SECTION.prices,
-      SHEET_SECTION.where,
-      PARAMS_COPY.sectionTitle,
-      PANEL_SCALE.title,
       SHEET_SECTION.comparison,
-      SHEET_SECTION.analogs,
-      OTHER_TYPES_COPY.title,
-      REF_SEARCH.title,
+      SHEET_SECTION.target,
       SHEET_SECTION.export,
+      PARAMS_COPY.sectionTitle,
+      SHEET_SECTION.wider,
+      SHEET_SECTION.where,
     ]);
   });
 
-  it("сборная строка: цены (в шапке), где строка, параметры, шкала, сравнение, по частям, поиск по договорам, в файл подрядчику", async () => {
+  it("сборная строка: сравнение с разбором по частям, в файл, параметры, искать шире", async () => {
     serve(() => compositeLineViewFixture());
     renderSheet();
     await screen.findByTestId("composite-no-target");
-    expect(titles()).toEqual([
-      SHEET_SECTION.prices,
-      SHEET_SECTION.where,
-      PARAMS_COPY.sectionTitle,
-      PANEL_SCALE.title,
-      SHEET_SECTION.comparison,
-      OTHER_TYPES_COPY.title,
-      SHEET_SECTION.parts,
-      REF_SEARCH.title,
-      SHEET_SECTION.export,
-    ]);
+    const order = titles();
+    expect(order.indexOf(SHEET_SECTION.comparison)).toBeLessThan(order.indexOf(SHEET_SECTION.export));
+    expect(order.indexOf(SHEET_SECTION.export)).toBeLessThan(order.indexOf(PARAMS_COPY.sectionTitle));
+    expect(order.indexOf(PARAMS_COPY.sectionTitle)).toBeLessThan(order.indexOf(SHEET_SECTION.wider));
+    expect(screen.getByTestId("sheet-parts")).toBeInTheDocument();
   });
 });
 
@@ -536,11 +526,11 @@ describe("панель работы: «где строка»", () => {
     const analog = within(screen.getByTestId("analog-8001"));
     expect(analog.queryByTestId("where-article")).not.toBeInTheDocument();
     expect(analog.queryByTestId("where-path")).not.toBeInTheDocument();
-    expect(analog.getByRole("link", { name: /Открыть в смете/ })).toBeInTheDocument();
+    expect(analog.getByRole("link", { name: /Открыть в смете/, hidden: true })).toBeInTheDocument();
   });
 });
 
-describe("панель работы: не больше пяти аналогов", () => {
+describe("панель работы: не больше восьми аналогов", () => {
   const many = (n: number) =>
     Array.from({ length: n }, (_, i) =>
       ourPriceAnalogFixture({
@@ -553,57 +543,62 @@ describe("панель работы: не больше пяти аналогов
   const shownIds = () =>
     screen.getAllByTestId(/^analog-\d+$/).map((r) => Number(r.getAttribute("data-testid")!.slice(7)));
 
-  it("девять аналогов: пять карточек и «ещё 4 аналога из 9»", async () => {
-    serve(() => workLineViewFixture({ analogs: many(9) }));
+  it("двенадцать аналогов: восемь станций и «Ещё 4 аналога»", async () => {
+    serve(() => workLineViewFixture({ analogs: many(12) }));
     renderSheet();
     await screen.findByTestId("analogs-table");
-    expect(shownIds()).toHaveLength(5);
-    expect(screen.getByRole("button", { name: "ещё 4 аналога из 9" })).toBeInTheDocument();
+    expect(shownIds()).toHaveLength(8);
+    expect(screen.getByTestId("analogs-more")).toHaveTextContent("Ещё 4 аналога");
   });
 
-  it("сначала аналоги с метками цели (низкая, свежая, с подрядчиком), затем по цене", async () => {
-    const list = many(9);
-    list[7] = { ...list[7], is_lowest: true, price: pair("5000", "6100") };
-    list[8] = { ...list[8], is_freshest: true, price: pair("6000", "7320") };
+  it("по цене от низкой; аналоги с метками цели видны и из хвоста", async () => {
+    const list = many(12);
+    list[10] = { ...list[10], is_lowest: true, price: pair("5000", "6100") };
+    list[11] = { ...list[11], is_freshest: true, price: pair("6000", "7320") };
     serve(() =>
       workLineViewFixture({
         line: {
-          lowest: { value: pair("5000", "6100"), analog_id: 9007, contract_id: 207, from_all_classes: false },
-          freshest: { value: pair("6000", "7320"), analog_id: 9008, contract_id: 208, period: "2026-08" },
-          contractor: contractorFigureFixture({ analog_id: 9006, contract_id: 206 }),
+          lowest: { value: pair("5000", "6100"), analog_id: 9010, contract_id: 210, from_all_classes: false },
+          freshest: { value: pair("6000", "7320"), analog_id: 9011, contract_id: 211, period: "2026-08" },
+          contractor: contractorFigureFixture({ analog_id: 9009, contract_id: 209 }),
         },
         analogs: list,
       })
     );
     renderSheet();
     await screen.findByTestId("analogs-table");
-    expect(shownIds()).toEqual([9007, 9008, 9006, 9000, 9001]);
+    expect(shownIds()).toEqual([9000, 9001, 9002, 9003, 9004, 9009, 9010, 9011]);
   });
 
-  it("закреплённый аналог из хвоста после выбора попадает в пятёрку, а кнопки у него нет", async () => {
+  it("закреплённый аналог из хвоста после выбора виден среди восьми, а кнопки у него нет", async () => {
     serve(() =>
       workLineViewFixture({
-        line: { target_kind: "analog", choice: choice({ kind: "analog", analog_id: 9008 }) },
-        analogs: many(9),
+        line: { target_kind: "analog", choice: choice({ kind: "analog", analog_id: 9010 }) },
+        analogs: many(12),
       })
     );
     renderSheet();
     await screen.findByTestId("analogs-table");
-    expect(shownIds()[0]).toBe(9008);
-    expect(shownIds()).toHaveLength(5);
-    expect(within(screen.getByTestId("analog-9008")).queryByRole("button", { name: "сделать целью" })).not.toBeInTheDocument();
-    expect(within(screen.getByTestId("analog-9008")).getByText("цель")).toBeInTheDocument();
+    openStations();
+    expect(shownIds()).toContain(9010);
+    expect(shownIds()).toHaveLength(8);
+    expect(within(screen.getByTestId("analog-9010")).queryByRole("button", { name: "сделать целью" })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("analog-9010")).getByText("цель")).toBeInTheDocument();
   });
 
-  it("«ещё N» раскрывает остальные, «свернуть» возвращает пять", async () => {
-    serve(() => workLineViewFixture({ analogs: many(7) }));
+  it("«ещё N» раскрывает остальные, «свернуть» возвращает восемь", async () => {
+    serve(() => workLineViewFixture({ analogs: many(10) }));
     renderSheet();
-    await userEvent.click(await screen.findByRole("button", { name: "ещё 2 аналога из 7" }));
-    expect(shownIds()).toHaveLength(7);
+    await userEvent.click(await screen.findByRole("button", { name: "Ещё 2 аналога" }));
+    expect(shownIds()).toHaveLength(10);
     await userEvent.click(screen.getByRole("button", { name: "свернуть" }));
-    expect(shownIds()).toHaveLength(5);
+    expect(shownIds()).toHaveLength(8);
   });
 });
+
+/** Подробности аналога и «сделать целью» — под щелчком по его строке. */
+const openStations = () =>
+  document.querySelectorAll('[data-testid^="analog-head-"]').forEach((head) => fireEvent.click(head));
 
 describe("карточки цели в панели", () => {
   it("по умолчанию — самая низкая (авто); у admin кнопки на карточках", async () => {
@@ -611,7 +606,7 @@ describe("карточки цели в панели", () => {
     renderSheet();
     const low = await screen.findByTestId("figure-lowest");
     expect(low).toHaveAttribute("data-selected", "true");
-    expect(low).toHaveTextContent("цель · авто");
+    expect(within(low).getByRole("button")).toHaveAttribute("aria-pressed", "true");
     expect(within(screen.getByTestId("figure-freshest")).getByRole("button")).toBeEnabled();
   });
 
@@ -634,6 +629,7 @@ describe("карточки цели в панели", () => {
     );
     renderSheet();
     await screen.findByTestId("analogs-table");
+    openStations();
     expect(within(screen.getByTestId("analog-8001")).getByRole("button", { name: "сделать целью" })).toBeInTheDocument();
     expect(within(screen.getByTestId("analog-8002")).queryByRole("button", { name: "сделать целью" })).not.toBeInTheDocument();
   });
@@ -642,6 +638,7 @@ describe("карточки цели в панели", () => {
     serve(() => workLineViewFixture());
     renderSheet();
     await screen.findByTestId("analogs-table");
+    openStations();
     expect(within(screen.getByTestId("analog-8001")).getByText("самая низкая")).toBeInTheDocument();
     expect(within(screen.getByTestId("analog-8001")).getByRole("button", { name: "сделать целью" })).toBeInTheDocument();
   });
@@ -659,6 +656,7 @@ describe("карточки цели в панели", () => {
     );
     renderSheet();
     await screen.findByTestId("analogs-table");
+    openStations();
     expect(screen.queryByRole("button", { name: "сделать целью" })).not.toBeInTheDocument();
     expect(within(screen.getByTestId("figure-freshest")).queryByRole("button")).not.toBeInTheDocument();
   });
@@ -678,6 +676,7 @@ describe("карточки цели в панели", () => {
     serve(() => workLineViewFixture({ line: { target_kind: "freshest", choice: choice() } }));
     renderSheet();
     await screen.findByTestId("analogs-table");
+    openStations();
     const fresh = screen.getByTestId("analog-8002");
     expect(within(fresh).getByText("цель")).toBeInTheDocument();
     expect(within(fresh).getByRole("button", { name: "сделать целью" })).toBeInTheDocument();
@@ -726,6 +725,7 @@ describe("«В файл подрядчику»: сохранение цели", 
     serve(() => workLineViewFixture());
     renderSheet({ position: panelPosition({ seriesId: 3, adjust: true }) });
     await screen.findByTestId("analogs-table");
+    openStations();
     await userEvent.click(within(screen.getByTestId("analog-8002")).getByRole("button", { name: "сделать целью" }));
     await waitFor(() => expect(targets()).toHaveLength(1));
     expect(targets()[0].body).toEqual({ kind: "analog", analog_id: 8002 });
@@ -765,7 +765,7 @@ describe("«В файл подрядчику»: сохранение цели", 
     await userEvent.click(within(await screen.findByTestId("figure-freshest")).getByRole("button"));
     const overlay = await screen.findByTestId("recalc-overlay");
     expect(overlay).toHaveTextContent(SAVING_LABEL);
-    expect(screen.getByTestId("figure-lowest")).toHaveTextContent("1 000,00");
+    expect(screen.getByTestId("figure-lowest")).toHaveTextContent("1 000");
     release();
     await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
   });
@@ -775,6 +775,7 @@ describe("«В файл подрядчику»: сохранение цели", 
     const asked = serve(() => workLineViewFixture());
     renderSheet({ position: panelPosition({ seriesId: 3, adjust: true }) });
     await screen.findByTestId("analogs-table");
+    openStations();
     const before = asked.length;
     await userEvent.click(within(screen.getByTestId("analog-8002")).getByRole("button", { name: "сделать целью" }));
     expect(await screen.findByText(ANALOG_UNAVAILABLE_TOAST)).toBeInTheDocument();
@@ -855,7 +856,7 @@ describe("деньги панели работы — строками, без а
     );
     renderSheet();
     const low = await screen.findByTestId("figure-lowest");
-    expect(low).toHaveTextContent("1 234,57");
+    expect(low).toHaveTextContent("1 235");
   });
 });
 
@@ -873,11 +874,11 @@ describe("панель строки: параметры варианта", () =>
     expect(screen.queryByText(/вариант 1/)).not.toBeInTheDocument();
   });
 
-  it("без семьи — прежняя подпись панели", async () => {
+  it("без семьи — строки семьи в справке нет", async () => {
     serve(() => withParams({ family: null, variant_label: null, params: [] }));
     renderSheet();
     await screen.findByTestId("sheet-prices");
-    expect(screen.getByText("Сравнение строки КП с нашими договорами")).toBeInTheDocument();
+    expect(screen.queryByTestId("sheet-where-family")).not.toBeInTheDocument();
   });
 
   it("в «Ценах» нет строки «Второстепенные»", async () => {
@@ -886,12 +887,13 @@ describe("панель строки: параметры варианта", () =>
     expect(await screen.findByTestId("sheet-prices")).not.toHaveTextContent("Второстепенные");
   });
 
-  it("раздел параметров стоит сразу после «Где строка», работа и система показывают его при непустом params", async () => {
+  it("раздел параметров стоит после блока выгрузки и до справки, при непустом params", async () => {
     serve(() => withParams({ params: [ourPriceParamFixture({ name: "Параметр Т", value: "значение Т" })] }));
     renderSheet();
-    const where = await screen.findByTestId("sheet-where");
-    const work = screen.getByTestId("sheet-work-params");
-    expect(where.nextElementSibling).toBe(work);
+    const work = await screen.findByTestId("sheet-work-params");
+    const after = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(screen.getByTestId("sheet-export").compareDocumentPosition(work) & after).toBeTruthy();
+    expect(work.compareDocumentPosition(screen.getByTestId("sheet-where")) & after).toBeTruthy();
     expect(work).toHaveTextContent("Параметр Т");
     expect(work).toHaveTextContent("значение Т");
   });
@@ -1046,17 +1048,14 @@ describe("панель строки, похожей на комплект", () =
     await waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(2));
   });
 
-  it("сравнимая строка с lump: блок поправки в «Сравнении» сразу под карточками, раньше списка аналогов", async () => {
+  it("сравнимая строка с lump: блок поправки — в справке «Комплект или ставка», после сравнения", async () => {
     serve(() => workLineViewFixture({ line: { lump: lumpFixture({ rule: false, is_lump: false }) } }));
     renderSheet();
     const block = await screen.findByTestId("lump-block");
-    const comparison = screen.getByTestId("sheet-comparison");
-    expect(comparison).toContainElement(block);
-    const [firstAnalog] = within(comparison).getAllByTestId(/^analog-\d+$/);
-    expect(block.compareDocumentPosition(firstAnalog) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getAllByTestId("lump-block")).toHaveLength(1);
-    expect(within(block).getByRole("button", { name: "Как решило правило (ставка)" })).toBeInTheDocument();
-    expect(screen.queryByTestId("lump-why")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sheet-lump")).toContainElement(block);
+    expect(
+      screen.getByTestId("sheet-comparison").compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it("строка с lump: null — блока поправки нет", async () => {
@@ -1135,13 +1134,13 @@ describe("панель строки-работы: исключённые из а
     const make = () => noAnalogs([excluded(1, { marks: [markViewFixture({ kind: "tender" })] })]);
     serve(make);
     const admin = renderSheet({}, ADMIN);
-    expect(await screen.findByRole("button", { name: "Снять в этом тендере" })).toBeInTheDocument();
+    expect(await screen.findByTitle("Снять в этом тендере")).toBeInTheDocument();
     admin.unmount();
     serve(make);
     renderSheet({}, MEMBER);
     await screen.findByTestId("excluded-1");
     expect(screen.getByTestId("excluded-mark-1")).toHaveTextContent("не аналог в этом тендере");
-    expect(screen.queryByRole("button", { name: /Снять/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Снять|Вернуть/ })).not.toBeInTheDocument();
   });
 
   it("«Снять в этом тендере» шлёт DELETE с ключами строки КП панели и перечитывает панель", async () => {
@@ -1154,7 +1153,7 @@ describe("панель строки-работы: исключённые из а
       })
     );
     renderSheet();
-    await userEvent.click(await screen.findByRole("button", { name: "Снять в этом тендере" }));
+    await userEvent.click(await screen.findByTitle("Снять в этом тендере"));
     await waitFor(() =>
       expect(deletes).toEqual([
         `/api/v1/tenders/${OUR_PRICE_TENDER_ID}/rounds/${OUR_PRICE_ROUND_ID}/our-price/offers/${OUR_PRICE_OFFER_ID}/lines/${OUR_PRICE_LINE_ID}/not-analog/5`,
@@ -1204,7 +1203,7 @@ describe("панель строки: другие виды договоров", 
     serveTypes({ tender: general, available: [] });
     renderSheet();
     const section = await screen.findByTestId("sheet-other-types");
-    expect(within(section).getByRole("heading", { name: OTHER_TYPES_COPY.title })).toBeInTheDocument();
+    expect(within(screen.getByTestId("sheet-wider")).getByRole("heading", { name: SHEET_SECTION.wider })).toBeInTheDocument();
     expect(within(section).getByTestId("other-types-toggle-off")).toBeDisabled();
     expect(within(section).getByTestId("other-types-hint")).toHaveTextContent("В истории только договоры вида «Генподряд»");
   });
@@ -1282,8 +1281,8 @@ describe("панель строки: другие виды договоров", 
     });
     renderSheet();
     expect(await screen.findByTestId("tender-without-type")).toHaveTextContent(OTHER_TYPES_COPY.tenderWithoutType);
-    expect(screen.getByTestId("other-type-toggle-none")).toHaveTextContent(`${OTHER_TYPES_COPY.withoutType} · 1`);
-    expect(screen.getByTestId("other-type-toggle-3")).toHaveTextContent("Генподряд · 4");
+    expect(screen.getByTestId("other-type-toggle-none")).toHaveTextContent(`${OTHER_TYPES_COPY.withoutType}, 1 договор`);
+    expect(screen.getByTestId("other-type-toggle-3")).toHaveTextContent("Генподряд, 4 договора");
   });
 });
 

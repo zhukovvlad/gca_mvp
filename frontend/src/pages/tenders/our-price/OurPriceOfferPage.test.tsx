@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { http, HttpResponse } from "msw";
 import userEvent from "@testing-library/user-event";
 import { useLocation, useNavigate } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "@/App";
 import { handlerState } from "@/test/handlers";
@@ -47,6 +47,9 @@ import {
   PER_SQM_REASON_LABEL,
   PER_SQM_UNIT,
   PRICES_CAPTION_NET,
+  PANEL_CLOSE_LABEL,
+  PANEL_NEXT_LABEL,
+  PANEL_PREV_LABEL,
   VAT_BASE_ASSIGN_LABEL,
   VAT_BASE_FIELD_LABEL,
   VAT_BASE_SAVE_LABEL,
@@ -1809,6 +1812,7 @@ describe("параметр line: открытая строка живёт в а�
     renderPage("?inflation=3&line=5001");
     await loaded();
     const analog = await screen.findByTestId("analog-8001");
+    fireEvent.click(within(analog).getByTestId("analog-head-8001"));
     const href = within(analog).getByRole("link", { name: /Открыть в смете/ }).getAttribute("href");
     // Показаны номинальные цифры: ряда в запросе страницы строки нет; выбор «Привести» с рядом 3 для возврата остаётся.
     expect(href).toBe("/contracts/14/lines/8001?vat_mode=net&panel_vat=net&panel_series=3&panel_inflation=3&kp_line=5001");
@@ -1875,8 +1879,8 @@ describe("возврат фокуса при закрытии панели ст�
     await waitFor(() => expect(opener("5001")).toHaveFocus());
   });
 
-  it("вход по ?line= строки, которой нет на экране: фокус — на заголовок страницы", async () => {
-    // Строка 5001 — в статье 11, раскрыта статья 12: кнопки открытия 5001 на экране нет, запасная точка — H1.
+  it("статья открытой строки свёрнута и панель закрыта: фокус — на ближайшую показанную строку ниже", async () => {
+    // Строка 5001 — в статье 11, раскрыта статья 12: кнопки открытия 5001 на экране нет.
     const head = ourPriceOfferFixture().articles[0];
     serve(
       offerWith([line(5001, 11), line(5002, 12)], {
@@ -1893,7 +1897,122 @@ describe("возврат фокуса при закрытии панели ст�
     expect(document.querySelector('[data-line-open="5001"]')).toBeNull();
     fireEvent.click(within(sheet).getByRole("button", { name: "Закрыть" }));
     await waitFor(() => expect(screen.queryByTestId("line-sheet")).toBeNull());
-    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveFocus());
+    await waitFor(() => expect(opener("5002")).toHaveFocus());
+  });
+
+  it("все статьи свёрнуты: фокус после закрытия — на заголовке таблицы, а не на body", async () => {
+    renderPage("?article=11&line=5001");
+    await loaded();
+    const sheet = await screen.findByTestId("line-sheet");
+    fireEvent.click(screen.getByTestId("article-toggle-11"));
+    expect(document.querySelector("[data-line-open]")).toBeNull();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Закрыть" }));
+    await waitFor(() => expect(screen.queryByTestId("line-sheet")).toBeNull());
+    await waitFor(() => expect(document.querySelector("[data-table-heading]")).toHaveFocus());
+  });
+});
+
+const mediaQuery = (media: string, matches: boolean) =>
+  ({
+    matches,
+    media,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }) as unknown as MediaQueryList;
+
+describe("панель строки колонкой: стрелки и фокус по порядку таблицы", () => {
+  const opener = (id: number) => document.querySelector<HTMLElement>(`[data-line-open="${id}"]`);
+  const twoArticles = () => {
+    const head = ourPriceOfferFixture().articles[0];
+    return offerWith([line(5001, 11), line(5002, 12)], {
+      articles: [
+        { ...head, work_category_id: 11, title: "Статья 1" },
+        { ...head, work_category_id: 12, title: "Статья 2" },
+      ],
+    });
+  };
+  const button = (panel: HTMLElement, name: string) => within(panel).getByRole("button", { name });
+
+  beforeEach(() => {
+    vi.mocked(window.matchMedia).mockImplementation(
+      (query: string) =>
+        mediaQuery(query, query.includes("min-width"))
+    );
+  });
+  afterEach(() => {
+    vi.mocked(window.matchMedia).mockImplementation(
+      (query: string) => mediaQuery(query, false)
+    );
+  });
+
+  it("таблица рядом с панелью доступна, колонки «Ниже» и «Не сравнено» помечены спрятанными", async () => {
+    renderPage("?article=11&line=5001");
+    await loaded();
+    const panel = await screen.findByTestId("line-panel");
+    expect(screen.queryByTestId("line-sheet")).toBeNull();
+    const table = screen.getByTestId("article-total").closest("table")!;
+    expect(screen.getAllByRole("table")).toContain(table);
+    expect(panel).not.toHaveAttribute("aria-modal");
+    expect(screen.getByTestId("offer-split").className).toContain("grid-cols");
+    expect(table.closest(".min-w-0")!.className).toContain("[&_.opt]:hidden");
+    expect(screen.getByTestId("line-5001")).toHaveAttribute("data-open", "true");
+  });
+
+  it("строка свёрнутой статьи — сосед; переход раскрывает статью, фокус на другой стрелке у края", async () => {
+    serve(twoArticles());
+    renderPage("?article=11&line=5001");
+    await loaded();
+    const panel = await screen.findByTestId("line-panel");
+    expect(opener(5002)).toBeNull();
+    expect(button(panel, PANEL_PREV_LABEL)).toBeDisabled();
+    fireEvent.click(button(panel, PANEL_NEXT_LABEL));
+    await waitFor(() => expect(screen.getByTestId("loc")).toHaveTextContent("line=5002"));
+    await waitFor(() => expect(opener(5002)).not.toBeNull());
+    await waitFor(() => expect(button(screen.getByTestId("line-panel"), PANEL_PREV_LABEL)).toHaveFocus());
+    expect(button(screen.getByTestId("line-panel"), PANEL_NEXT_LABEL)).toBeDisabled();
+  });
+
+  it("стрелки идут по отбору: не прошедшие его строки пропускаются", async () => {
+    serve(filterOffer());
+    renderPage("?article=11&line=1");
+    await loaded();
+    await screen.findByTestId("line-panel");
+    fireEvent.click(screen.getByTestId("tile-below_lowest"));
+    fireEvent.click(button(screen.getByTestId("line-panel"), PANEL_NEXT_LABEL));
+    await waitFor(() => expect(screen.getByTestId("loc")).toHaveTextContent("line=3"));
+  });
+
+  it("отбор сменён и панель закрыта: фокус — на ближайшей показанной строке", async () => {
+    serve(filterOffer());
+    renderPage("?article=11&line=1");
+    await loaded();
+    const panel = await screen.findByTestId("line-panel");
+    fireEvent.click(screen.getByTestId("tile-above_lowest"));
+    expect(opener(1)).toBeNull();
+    fireEvent.click(button(panel, PANEL_CLOSE_LABEL));
+    await waitFor(() => expect(screen.queryByTestId("line-panel")).toBeNull());
+    await waitFor(() => expect(opener(2)).toHaveFocus());
+    expect(screen.getByTestId("offer-split").className).not.toContain("grid-cols");
+  });
+
+  it("стрелка при несохранённом тексте открывает вопрос, а не переходит", async () => {
+    serve(offerWith([line(5001, 11), line(5002, 11)]));
+    renderPage("?article=11&line=5001");
+    await loaded();
+    const panel = await screen.findByTestId("line-panel");
+    fireEvent.change(await within(panel).findByRole("textbox", { name: /Комментарий/ }), {
+      target: { value: "Черновик" },
+    });
+    fireEvent.click(button(panel, PANEL_NEXT_LABEL));
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getByTestId("loc")).toHaveTextContent("line=5001");
+    // Esc закрывает вопрос, а панель с текстом остаётся.
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByTestId("line-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("loc")).toHaveTextContent("line=5001");
   });
 });
 

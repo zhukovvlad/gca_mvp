@@ -1,5 +1,5 @@
-import { MoreHorizontal } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, MoreHorizontal } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import {
@@ -11,9 +11,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
+import { AnalogRail } from "@/components/ui-domain/AnalogRail";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,19 +43,20 @@ import {
   SUSPICION_CHANGED_NOTICE,
 } from "@/pages/contracts/suspiciousCopy";
 import { apiErrorCode, SUSPICION_CHANGED_CODE, useSetLumpSum, useSetMark, useSetNotError } from "@/services/queries";
-import type { AnalogSuspicion, LineIds, MarkKind, OurPriceAnalog, ZoneScope } from "@/types/domain";
+import type { AnalogSuspicion, Decimal, LineIds, MarkKind, OurPriceAnalog, ZoneScope } from "@/types/domain";
 
 import { LineWhere } from "./LineWhere";
 import { MarkDialog } from "./MarkDialog";
-import { formatMoney, formatUnitPrice, pick, type VatView } from "./money";
+import { cellPriceTitle, formatCellPrice, formatMoney, pick, type VatView } from "./money";
 import {
+  ANALOG_CHECK_PRICE,
   ANALOG_FIRST,
   ANALOG_MAKE_TARGET,
-  ANALOG_THIS_CONTRACTOR,
   analogOutlierNote,
   ANALOGS_EMPTY,
   ANALOGS_LESS,
   ANALOGS_NOMINAL_TITLE,
+  ANALOGS_RAIL_LABEL,
   analogsMore,
   analogZoneBadge,
   LUMP_ANALOG_ACTION,
@@ -69,9 +70,11 @@ import {
   markScopeText,
   periodRu,
   sideText,
+  TARGET_CARD,
 } from "./ourPriceCopy";
 import { releasedValueText } from "./paramsCopy";
-import { TargetMark, type TargetMarkKind } from "./TargetCards";
+import { RailTag } from "./RailTag";
+import type { TargetStrategy } from "./targetSelection";
 
 export interface AnalogsTableProps {
   analogs: OurPriceAnalog[];
@@ -99,6 +102,8 @@ export interface AnalogsTableProps {
   formLabel: string;
   /** Адрес «Открыть в смете» для аналога (договор, строка); нет — ссылки нет. */
   openHref?: (contractId: number, analogId: number) => string;
+  /** КП на линии договоров; `null` — цены КП нет, станции участника нет. */
+  kp?: { net: Decimal; node: ReactNode; no?: number } | null;
 }
 
 const DASH = "—";
@@ -125,12 +130,7 @@ function AnalogHint({ analog, suspicion, canAct, disabled, onPriceError, onTende
     <div
       data-testid={`analog-hint-${analog.analog_id}`}
       data-kind={suspicion.facts[0]?.kind}
-      className={cn(
-        "grid min-w-0 gap-1.5 rounded-[10px] border p-2.5",
-        suspicion.facts[0]?.kind === "twin"
-          ? "border-suspect-twin bg-suspect-twin-soft"
-          : "border-warning-border bg-warning-soft"
-      )}
+      className="grid min-w-0 gap-1.5 rounded-[10px] border border-warning-border bg-warning-soft p-2.5"
     >
       {suspicion.facts.map((fact, index) => (
         <div key={index} className="flex min-w-0 items-start gap-2">
@@ -142,12 +142,7 @@ function AnalogHint({ analog, suspicion, canAct, disabled, onPriceError, onTende
               {factorText(fact.ratio, fact.direction)}
             </span>
           )}
-          <span
-            className={cn(
-              "min-w-0 text-xs break-words",
-              fact.kind === "outlier" ? "text-warning-text" : "text-suspect-twin"
-            )}
-          >
+          <span className="min-w-0 text-xs break-words text-warning-text">
             <b>{fact.kind === "outlier" ? HINT_TITLE : `${HINT_TITLE} — ${HINT_TWIN_TITLE}`}</b>
             {fact.kind === "outlier" ? " — " : ": "}
             {hintSentence(fact, line)}
@@ -188,44 +183,34 @@ function AnalogHint({ analog, suspicion, canAct, disabled, onPriceError, onTende
   );
 }
 
-/** Метки цели аналога по порядку важности: низкая, свежая, с подрядчиком. */
-function marksOf(a: OurPriceAnalog, contractorAnalogId: number | null): TargetMarkKind[] {
-  const marks: TargetMarkKind[] = [];
+/** Метки стратегий аналога в порядке: низкая, свежая, с подрядчиком. */
+function marksOf(a: OurPriceAnalog, contractorAnalogId: number | null): TargetStrategy[] {
+  const marks: TargetStrategy[] = [];
   if (a.is_lowest) marks.push("lowest");
   if (a.is_freshest) marks.push("freshest");
   if (a.analog_id === contractorAnalogId) marks.push("contractor");
   return marks;
 }
 
-const MARK_RANK: Record<TargetMarkKind, number> = { lowest: 0, freshest: 1, contractor: 2, target: 3 };
-
 /**
- * Не больше пяти аналогов: сначала с метками цели (по важности метки), затем по цене от низкой;
- * равные остаются в порядке сервера. Цены сравниваются строками, без арифметики.
+ * Показанные и спрятанные станции: помеченные и цель видны всегда, остаток мест занимают самые
+ * дешёвые. Цены сравниваются строками, без арифметики.
  */
-function ordered(analogs: OurPriceAnalog[], contractorAnalogId: number | null, targetAnalogId: number | null) {
-  const rank = (a: OurPriceAnalog) => {
-    const marks = marksOf(a, contractorAnalogId).map((m) => MARK_RANK[m]);
-    if (a.analog_id === targetAnalogId) marks.push(MARK_RANK.target);
-    return marks.length === 0 ? null : Math.min(...marks);
-  };
-  return analogs
-    .map((a, index) => ({ a, index, rank: rank(a) }))
-    .sort((x, y) => {
-      if (x.rank !== y.rank) {
-        if (x.rank === null) return 1;
-        if (y.rank === null) return -1;
-        return x.rank - y.rank;
-      }
-      return compareDecimalStrings(x.a.price.net, y.a.price.net) || x.index - y.index;
-    })
-    .map((item) => item.a);
+function split(analogs: OurPriceAnalog[], contractorAnalogId: number | null, targetAnalogId: number | null) {
+  const byPrice = [...analogs].sort((a, b) => compareDecimalStrings(a.price.net, b.price.net) ?? 0);
+  const marked = byPrice.filter(
+    (a) => a.analog_id === targetAnalogId || marksOf(a, contractorAnalogId).length > 0
+  );
+  const free = Math.max(0, ANALOG_FIRST - marked.length);
+  const filled = byPrice.filter((a) => !marked.includes(a)).slice(0, free);
+  const first = byPrice.filter((a) => marked.includes(a) || filled.includes(a));
+  return { byPrice, first, rest: byPrice.filter((a) => !first.includes(a)) };
 }
 
 /**
- * Справка аналогов панели работы (спека упрощения каталога §2.11): карточки с «где строка» договора,
- * не больше пяти, остальные за «ещё N аналога из M». Выброс выделен и подписан кратностью, цель
- * закрепляется только у аналога остатка (`selectable`) — у любого, в том числе с меткой стратегии.
+ * Справка аналогов панели работы: станции на линии по возрастанию цены, КП на своём месте. Раскрытие
+ * станции — наименование, «где строка» и действия. Цель закрепляется только у аналога остатка
+ * (`selectable`) — у любого, в том числе с меткой стратегии.
  */
 export function AnalogsTable({
   analogs,
@@ -242,6 +227,7 @@ export function AnalogsTable({
   ids,
   formLabel,
   openHref,
+  kp = null,
 }: AnalogsTableProps) {
   const [open, setOpen] = useState(false);
   const [pendingLump, setPendingLump] = useState<OurPriceAnalog | null>(null);
@@ -257,204 +243,214 @@ export function AnalogsTable({
       </p>
     );
   }
-  const list = ordered(analogs, contractorAnalogId, targetAnalogId);
+  const { byPrice, first, rest } = split(analogs, contractorAnalogId, targetAnalogId);
   const showZone = zoneScope !== "own";
-  const shown = open ? list : list.slice(0, ANALOG_FIRST);
-  const hidden = list.length - ANALOG_FIRST;
-  return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <div data-testid="analogs-table" className="grid gap-2.5">
-        {shown.map((a) => {
-          const price = pick(a.price, vat);
-          const nominal = pick(a.nominal, vat);
-          const outlier = a.outlier_ratio !== null;
-          const isTarget = a.analog_id === targetAnalogId;
-          const marks = marksOf(a, contractorAnalogId);
-          return (
-            <div
-              key={a.analog_id}
-              data-testid={`analog-${a.analog_id}`}
-              data-outlier={outlier ? "true" : undefined}
-              className={cn(
-                "relative grid gap-2 rounded-lg border border-border bg-surface pb-3 text-[13.5px] [&>:not([data-an-top])]:mx-3.5",
-                outlier && "border-[color-mix(in_srgb,var(--warning)_40%,var(--border-default))]",
-                isTarget &&
-                  "border-[color-mix(in_srgb,var(--action-primary)_55%,var(--border-default))] before:absolute before:-top-px before:-bottom-px before:-left-px before:z-[1] before:w-1 before:rounded-l-lg before:bg-action before:content-['']"
-              )}
-            >
-              <div
-                data-an-top
-                className={cn(
-                  "grid grid-cols-[1fr_auto] items-start gap-3 rounded-t-[calc(var(--radius-lg)-1px)] border-b border-border-subtle bg-surface-sunken py-[9px] pr-2.5 pl-3.5",
-                  outlier && "bg-warning-soft"
-                )}
-              >
-                <div className="min-w-0">
-                  <b>{a.object_title}</b>
-                  <span className="text-xs text-fg-secondary">
-                    {" "}
-                    · дог. {a.number} · {a.contractor_title}
-                  </span>
-                  {a.with_this_contractor && (
-                    <Badge
-                      variant="secondary"
-                      className="ml-1.5 h-auto bg-mark-contractor-soft py-0.5 text-mark-contractor"
-                    >
-                      {ANALOG_THIS_CONTRACTOR}
-                    </Badge>
-                  )}
-                </div>
-                <div className="flex shrink-0 items-center gap-2 text-right whitespace-nowrap">
-                  <span
-                    data-testid={`analog-price-${a.analog_id}`}
-                    className="text-[14.5px] font-semibold tabular-nums"
-                    title={
-                      nominal !== null && price !== nominal
-                        ? `${ANALOGS_NOMINAL_TITLE}: ${formatMoney(nominal, "")}`
-                        : undefined
-                    }
-                  >
-                    {price === null ? DASH : formatUnitPrice(price)}
-                  </span>
-                  <span data-testid={`analog-date-${a.analog_id}`} className="text-xs text-fg-secondary tabular-nums">
-                    {periodRu(a.period)}
-                  </span>
-                  {canLump && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <Button
-                            type="button"
-                            size="icon-xs"
-                            variant="ghost"
-                            className="align-middle"
-                            data-testid={`analog-menu-${a.analog_id}`}
-                            aria-label={MARK_MENU_TRIGGER}
-                            disabled={setLump.isPending || setMark.isPending}
-                          />
-                        }
-                      >
-                        <MoreHorizontal aria-hidden="true" />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-auto min-w-56">
-                        <DropdownMenuGroup>
-                          <DropdownMenuLabel>{MARK_MENU_LABEL}</DropdownMenuLabel>
-                          <DropdownMenuItem data-testid={`analog-lump-${a.analog_id}`} onClick={() => setPendingLump(a)}>
-                            {LUMP_ANALOG_ACTION}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            data-testid={`analog-mark-tender-${a.analog_id}`}
-                            onClick={() => setPendingMark({ kind: "tender", analog: a })}
-                          >
-                            {MARK_ACTION.tender}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            data-testid={`analog-mark-price-error-${a.analog_id}`}
-                            onClick={() => setPendingMark({ kind: "price_error", analog: a })}
-                          >
-                            {MARK_ACTION.price_error}
-                          </DropdownMenuItem>
-                        </DropdownMenuGroup>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )}
-                </div>
-              </div>
-              {(marks.length > 0 || isTarget || a.outlier_ratio !== null || showZone) && (
-                <div className="flex flex-wrap gap-1.5">
-                  {marks.map((m) => (
-                    <TargetMark key={m} kind={m} />
-                  ))}
-                  {a.outlier_ratio !== null && (
-                    <Badge variant="outline" className="h-auto whitespace-normal py-0.5 text-left text-warning-text">
-                      {analogOutlierNote(a.outlier_ratio)}
-                    </Badge>
-                  )}
-                  {isTarget && <TargetMark kind="target" />}
-                  {showZone && (
-                    <Badge variant="secondary" data-testid={`analog-zone-${a.analog_id}`} className="h-auto py-0.5">
-                      {analogZoneBadge(a.zone)}
-                    </Badge>
-                  )}
-                </div>
-              )}
-              <p
-                data-testid={`analog-title-${a.analog_id}`}
-                className="leading-[1.45] break-words text-fg before:text-fg-tertiary before:content-['«'] after:text-fg-tertiary after:content-['»']"
-                title={a.title}
-              >
-                {a.title}
-              </p>
-              {a.suspicion !== null && (
-                <AnalogHint
-                  analog={a}
-                  suspicion={a.suspicion}
-                  canAct={canLump}
-                  disabled={setLump.isPending || setMark.isPending || setNotError.isPending}
-                  onPriceError={() => setPendingMark({ kind: "price_error", analog: a })}
-                  onTender={() => setPendingMark({ kind: "tender", analog: a })}
-                  onNotError={() => setPendingNotError(a)}
-                />
-              )}
-              {a.suspicion === null &&
-                a.not_error.map((decision, index) => (
-                  <p key={index} data-testid="analog-checked" className="text-2xs break-words text-fg-tertiary">
-                    {checkedLine(decision)}
-                  </p>
+  const shown = open ? byPrice : first;
+
+  const station = (a: OurPriceAnalog) => {
+    const price = pick(a.price, vat);
+    const nominal = pick(a.nominal, vat);
+    const outlier = a.outlier_ratio !== null;
+    const isTarget = a.analog_id === targetAnalogId;
+    const marks = marksOf(a, contractorAnalogId);
+    return (
+      <Collapsible data-testid={`analog-${a.analog_id}`} data-outlier={outlier ? "true" : undefined}>
+        <div className="flex items-start gap-1.5">
+          <CollapsibleTrigger
+            data-testid={`analog-head-${a.analog_id}`}
+            className="flex min-w-0 flex-1 cursor-pointer items-start justify-between gap-2.5 rounded-sm px-1.5 py-2 text-left hover:bg-surface-hover"
+          >
+            <span className="min-w-0">
+              <b className="font-semibold">{a.object_title}</b>{" "}
+              <span data-testid={`analog-date-${a.analog_id}`} className="text-fg-secondary">
+                {periodRu(a.period)}
+              </span>{" "}
+              <span className="inline-flex flex-wrap gap-1 align-middle">
+                {marks.map((m) => (
+                  <RailTag key={m} kind={m}>
+                    {TARGET_CARD[m]}
+                  </RailTag>
                 ))}
-              {columns.length > 0 && (
-                <dl data-testid={`analog-released-${a.analog_id}`} className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs">
-                  {columns.map((column, i) => {
-                    const released = a.released_values[i];
-                    if (released === undefined) return null;
-                    return (
-                      <div key={column.name} className="flex gap-1">
-                        <dt data-testid="analog-released-name" className="text-fg-secondary">
-                          {column.name}
-                        </dt>
-                        <dd
-                          data-testid="analog-released-value"
-                          data-differs={released.differs ? "true" : undefined}
-                          className={cn(released.differs && "rounded-sm bg-warning-soft px-1 text-warning-text")}
-                        >
-                          {releasedValueText(released)}
-                          {released.side !== null && (
-                            <>
-                              <span aria-hidden="true">{released.side === "up" ? " ↑" : " ↓"}</span>
-                              <span className="sr-only">{sideText(released.side)}</span>
-                            </>
-                          )}
-                        </dd>
-                      </div>
-                    );
-                  })}
-                </dl>
+                {isTarget && <RailTag kind="target">{TARGET_CARD.target}</RailTag>}
+                {showZone && (
+                  <RailTag testId={`analog-zone-${a.analog_id}`}>{analogZoneBadge(a.zone)}</RailTag>
+                )}
+              </span>
+              {(a.suspicion !== null || outlier) && (
+                <span className="ml-1 inline-flex items-center gap-1 text-[13px] whitespace-nowrap text-warning">
+                  <AlertTriangle aria-hidden="true" className="size-3" />
+                  {a.suspicion !== null ? ANALOG_CHECK_PRICE : analogOutlierNote(a.outlier_ratio as string)}
+                </span>
               )}
-              <LineWhere
-                article={a.article}
-                chapterPath={a.chapter_path}
-                scope="contract"
-                openHref={openHref?.(a.contract_id, a.analog_id)}
+            </span>
+            <b
+              data-testid={`analog-price-${a.analog_id}`}
+              className="flex-none font-semibold whitespace-nowrap tabular-nums"
+              title={
+                [
+                  price === null ? undefined : cellPriceTitle(price),
+                  nominal !== null && price !== nominal
+                    ? `${ANALOGS_NOMINAL_TITLE}: ${formatMoney(nominal, "")}`
+                    : undefined,
+                ]
+                  .filter((part) => part !== undefined)
+                  .join("; ") || undefined
+              }
+            >
+              {price === null ? DASH : formatCellPrice(price)}
+            </b>
+          </CollapsibleTrigger>
+          {canLump ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    className="mt-1 size-7 flex-none"
+                    data-testid={`analog-menu-${a.analog_id}`}
+                    aria-label={MARK_MENU_TRIGGER}
+                    disabled={setLump.isPending || setMark.isPending}
+                  />
+                }
+              >
+                <MoreHorizontal aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-auto min-w-56">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>{MARK_MENU_LABEL}</DropdownMenuLabel>
+                  <DropdownMenuItem data-testid={`analog-lump-${a.analog_id}`} onClick={() => setPendingLump(a)}>
+                    {LUMP_ANALOG_ACTION}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    data-testid={`analog-mark-tender-${a.analog_id}`}
+                    onClick={() => setPendingMark({ kind: "tender", analog: a })}
+                  >
+                    {MARK_ACTION.tender}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    data-testid={`analog-mark-price-error-${a.analog_id}`}
+                    onClick={() => setPendingMark({ kind: "price_error", analog: a })}
+                  >
+                    {MARK_ACTION.price_error}
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <span aria-hidden="true" className="size-7 flex-none" />
+          )}
+        </div>
+        <CollapsibleContent keepMounted>
+          <div className="grid min-w-0 gap-2 pr-[34px] pb-3 pl-1.5 text-[13px]">
+            <p className="text-fg-secondary">
+              дог. {a.number} · {a.contractor_title}
+            </p>
+            <p
+              data-testid={`analog-title-${a.analog_id}`}
+              className="leading-[1.45] break-words text-fg before:text-fg-tertiary before:content-['«'] after:text-fg-tertiary after:content-['»']"
+              title={a.title}
+            >
+              {a.title}
+            </p>
+            {outlier && <p className="text-warning-text">{analogOutlierNote(a.outlier_ratio as string)}</p>}
+            {a.suspicion !== null && (
+              <AnalogHint
+                analog={a}
+                suspicion={a.suspicion}
+                canAct={canLump}
+                disabled={setLump.isPending || setMark.isPending || setNotError.isPending}
+                onPriceError={() => setPendingMark({ kind: "price_error", analog: a })}
+                onTender={() => setPendingMark({ kind: "tender", analog: a })}
+                onNotError={() => setPendingNotError(a)}
               />
-              {canChoose && a.selectable && a.analog_id !== pinnedAnalogId && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onChoose(a.analog_id)}>
-                    <span aria-hidden="true">◎</span>
-                    {ANALOG_MAKE_TARGET}
+            )}
+            {a.suspicion === null &&
+              a.not_error.map((decision, index) => (
+                <p key={index} data-testid="analog-checked" className="text-2xs break-words text-fg-tertiary">
+                  {checkedLine(decision)}
+                </p>
+              ))}
+            {columns.length > 0 && (
+              <dl data-testid={`analog-released-${a.analog_id}`} className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs">
+                {columns.map((column, i) => {
+                  const released = a.released_values[i];
+                  if (released === undefined) return null;
+                  return (
+                    <div key={column.name} className="flex gap-1">
+                      <dt data-testid="analog-released-name" className="text-fg-secondary">
+                        {column.name}
+                      </dt>
+                      <dd
+                        data-testid="analog-released-value"
+                        data-differs={released.differs ? "true" : undefined}
+                        className={cn(released.differs && "rounded-sm bg-warning-soft px-1 text-warning-text")}
+                      >
+                        {releasedValueText(released)}
+                        {released.side !== null && (
+                          <>
+                            <span aria-hidden="true">{released.side === "up" ? " ↑" : " ↓"}</span>
+                            <span className="sr-only">{sideText(released.side)}</span>
+                          </>
+                        )}
+                      </dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            )}
+            <LineWhere
+              article={a.article}
+              chapterPath={a.chapter_path}
+              scope="contract"
+              openHref={openHref?.(a.contract_id, a.analog_id)}
+            />
+            {canChoose && a.selectable && a.analog_id !== pinnedAnalogId && (
+              <div>
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onChoose(a.analog_id)}>
+                  <span aria-hidden="true">◎</span>
+                  {ANALOG_MAKE_TARGET}
+                </Button>
+              </div>
+            )}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+    );
+  };
+
+  return (
+    <div data-testid="analogs-table">
+      <AnalogRail
+        text={ANALOGS_RAIL_LABEL}
+        kp={kp}
+        stations={shown.map((a) => ({
+          id: a.analog_id,
+          net: a.price.net,
+          target: a.analog_id === targetAnalogId,
+          node: station(a),
+        }))}
+        more={
+          rest.length === 0
+            ? null
+            : {
+                net: rest[0].price.net,
+                node: (
+                  <Button
+                    type="button"
+                    variant="link"
+                    aria-expanded={open}
+                    data-testid="analogs-more"
+                    className="h-auto cursor-pointer p-0 font-medium text-fg underline underline-offset-2"
+                    onClick={() => setOpen((value) => !value)}
+                  >
+                    {open ? ANALOGS_LESS : analogsMore(rest.length)}
                   </Button>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      {hidden > 0 && (
-        <CollapsibleTrigger
-          render={<Button type="button" size="sm" variant="outline" className="mt-3 w-full border-dashed" />}
-        >
-          {open ? ANALOGS_LESS : analogsMore(hidden, list.length)}
-        </CollapsibleTrigger>
-      )}
+                ),
+              }
+        }
+      />
       {canLump && (
         <MarkDialog
           kind={pendingMark?.kind ?? "tender"}
@@ -551,6 +547,6 @@ export function AnalogsTable({
           </AlertDialogContent>
         </AlertDialog>
       )}
-    </Collapsible>
+    </div>
   );
 }

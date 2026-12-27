@@ -5,12 +5,20 @@ import { formatDate, roundDecimalPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { MoneyPair, OurPriceAnalog, OurPriceLine } from "@/types/domain";
 
-import { TargetMark as OfferTargetMark } from "./OfferMarks";
-import { absDecimal, formatSigned, formatUnitPrice, pick, priceUnitLabel, type VatView } from "./money";
+import {
+  absDecimal,
+  cellPriceTitle,
+  formatCellPrice,
+  formatPct,
+  formatShort,
+  formatSigned,
+  formatUnitPrice,
+  pick,
+  priceUnitLabel,
+  type VatView,
+} from "./money";
 import {
   analogOutlierNote,
-  FIGURE_KP_ABOVE,
-  FIGURE_KP_BELOW,
   FIGURE_KP_EQUAL,
   FIGURE_NONE,
   periodRu,
@@ -25,13 +33,6 @@ import {
   targetSameContract,
 } from "./ourPriceCopy";
 import { selectedTarget, type TargetStrategy } from "./targetSelection";
-
-export type TargetMarkKind = TargetStrategy | "target";
-
-/** Цветная метка цели: один цвет на строке цели и на аналоге, по нему видно, какой аналог за какой цифрой. */
-export function TargetMark({ kind }: { kind: TargetMarkKind; className?: string }) {
-  return <OfferTargetMark kind={kind} />;
-}
 
 export interface TargetCardsProps {
   line: OurPriceLine;
@@ -62,36 +63,43 @@ function analogOf(analogs: OurPriceAnalog[], id: number | null): OurPriceAnalog 
   return id === null ? undefined : analogs.find((a) => a.analog_id === id);
 }
 
-function Diff({ testId, unit, vat, total, perUnit }: {
+/**
+ * Правая подпись цены: процент (когда сервер его даёт) и сумма на весь объём; разница за единицу —
+ * в подсказке.
+ */
+function Diff({ testId, unit, vat, total, perUnit, pct }: {
   testId: string;
   unit: string | null;
   vat: VatView;
   total: MoneyPair | null;
   perUnit: MoneyPair | null;
+  pct: string | null;
 }) {
   const delta = pick(total, vat);
   const deltaUnit = pick(perUnit, vat);
-  const sign = delta === null ? null : compareDecimalStrings(delta, "0");
+  // Цвет и слово «вровень» идут за процентом: «-0.0» с ненулевой суммой читается как «0,0 %» без цвета.
+  const sumSign = delta === null ? null : compareDecimalStrings(delta, "0");
+  const sign = pct !== null && compareDecimalStrings(absDecimal(pct), "0") === 0 ? 0 : sumSign;
   return (
     <span
       data-testid={testId}
-      className={
-        sign === 1
-          ? "block text-xs text-delta-up"
-          : sign === -1
-            ? "block text-xs text-delta-down"
-            : "block text-xs text-fg-secondary"
+      title={
+        delta === null || deltaUnit === null || unit === null
+          ? undefined
+          : `${formatUnitPrice(absDecimal(deltaUnit))} за ${unit} · ${formatSigned(delta)}`
       }
+      className={cn(
+        "block text-[13px] tabular-nums",
+        sign === 1 ? "text-delta-up" : sign === -1 ? "text-delta-down" : "text-fg-secondary"
+      )}
     >
-      <span className="tabular-nums">
-        {delta === null
-          ? "—"
-          : sign === 0
-            ? FIGURE_KP_EQUAL
-            : `${sign === 1 ? FIGURE_KP_ABOVE : FIGURE_KP_BELOW}${
-                deltaUnit === null || unit === null ? ":" : ` на ${formatUnitPrice(absDecimal(deltaUnit))} за ${unit} ·`
-              } ${formatSigned(delta)}`}
-      </span>
+      {delta === null
+        ? "—"
+        : sumSign === 0
+          ? FIGURE_KP_EQUAL
+          : [pct === null ? null : formatPct(pct), formatShort(delta, { plus: true })]
+              .filter((part) => part !== null)
+              .join(", ")}
     </span>
   );
 }
@@ -173,7 +181,7 @@ export function TargetCards({ line, analogs, vat, canEdit, busy = false, onChoos
         </div>
       )}
       {specs.length > 0 && (
-        <div role="group" aria-label="Цель для выгрузки" className="overflow-hidden rounded-lg border border-border">
+        <div role="group" aria-label="Цель для выгрузки">
           {specs.map((spec, index) => {
             const isSelected = spec.kind === "pinned" || spec.kind === selected;
             const earlier =
@@ -185,67 +193,64 @@ export function TargetCards({ line, analogs, vat, canEdit, busy = false, onChoos
             const value = pick(spec.price, vat);
             const date = spec.period ?? spec.analog?.period ?? null;
             const where =
-              spec.analog === undefined ? null : `${spec.analog.object_title} · дог. ${spec.analog.number}`;
-            const footer = isSelected
-              ? spec.kind === "lowest" && active === null
-                ? TARGET_CARD.targetAuto
-                : TARGET_CARD.target
-              : interactive
-                ? TARGET_CARD.choose
-                : null;
+              spec.analog === undefined ? null : `${spec.analog.object_title}, дог. ${spec.analog.number}`;
             const strategy = spec.kind === "pinned" ? null : spec.kind;
+            const pct =
+              spec.kind === "lowest"
+                ? line.to_lowest_pct
+                : spec.kind === "freshest"
+                  ? (line.to_freshest_pct ?? null)
+                  : spec.kind === "contractor"
+                    ? (line.to_contractor_pct ?? null)
+                    : null;
             const body = (
               <>
-                <span className="flex flex-wrap items-center gap-1.5">
-                  {spec.kind === "pinned" ? (
-                    <OfferTargetMark kind="pinned" label={spec.label} />
-                  ) : (
-                    <OfferTargetMark kind={spec.kind} />
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "mt-0.5 size-4 rounded-full border-solid",
+                    isSelected ? "border-[5px] border-action" : "border-2 border-fg-tertiary"
                   )}
+                />
+                <span className="min-w-0">
+                  <b className="block font-semibold first-letter:uppercase">{spec.label}</b>
+                  <span className="block text-[13px] text-fg-secondary">
+                    {[where, date === null ? null : periodRu(date)].filter((p): p is string => p !== null).join(", ")}
+                  </span>
                   {earlier !== undefined && (
-                    <span className="text-[0.6875rem] text-fg-tertiary">{targetSameContract(earlier.label)}</span>
+                    <span className="block text-xs text-fg-tertiary">{targetSameContract(earlier.label)}</span>
                   )}
                 </span>
-                {value === null ? (
-                  <span className="block text-fg-secondary">{FIGURE_NONE}</span>
-                ) : (
-                  <>
-                    <span className="block text-[17px] font-semibold tabular-nums">
-                      {formatUnitPrice(value)}{" "}
-                      <span className="text-xs font-normal text-fg-secondary">{priceUnitLabel(line.unit)}</span>
-                    </span>
-                    {(where !== null || date !== null) && (
-                      <span className="block text-xs text-fg-secondary">
-                        {[where, date === null ? null : periodRu(date)].filter((p): p is string => p !== null).join(" · ")}
-                      </span>
-                    )}
-                  </>
-                )}
-                {value !== null && spec.diff !== undefined && (
-                  <Diff
-                    testId={`${spec.testId}-diff`}
-                    unit={line.unit}
-                    vat={vat}
-                    total={spec.diff.total}
-                    perUnit={spec.diff.unit}
-                  />
-                )}
-                {footer !== null && (
-                  <span className={cn("block text-xs", isSelected ? "font-semibold" : "text-fg-secondary underline")}>
-                    {footer}
-                  </span>
-                )}
+                <span className="text-right whitespace-nowrap">
+                  {value === null ? (
+                    <span className="block text-[13px] text-fg-secondary">{FIGURE_NONE}</span>
+                  ) : (
+                    <b className="block font-semibold tabular-nums" title={cellPriceTitle(value)}>
+                      {formatCellPrice(value)}
+                    </b>
+                  )}
+                  {value !== null && spec.diff !== undefined && (
+                    <Diff
+                      testId={`${spec.testId}-diff`}
+                      unit={line.unit}
+                      vat={vat}
+                      total={spec.diff.total}
+                      perUnit={spec.diff.unit}
+                      pct={pct}
+                    />
+                  )}
+                </span>
               </>
             );
+            const grid = "grid w-full grid-cols-[20px_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-0.5 px-3 py-[11px] text-left";
             return (
               <div
                 key={spec.kind}
                 data-testid={spec.testId}
                 data-selected={String(isSelected)}
                 className={cn(
-                  "relative min-w-0 border-t border-border-subtle bg-surface first:border-t-0",
-                  isSelected &&
-                    "bg-surface-sunken before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-action before:content-['']"
+                  "min-w-0 border-x border-t border-border-subtle bg-surface first:rounded-t-sm last:rounded-b-sm last:border-b",
+                  isSelected && "bg-key"
                 )}
               >
                 {interactive && strategy !== null ? (
@@ -255,12 +260,12 @@ export function TargetCards({ line, analogs, vat, canEdit, busy = false, onChoos
                     aria-pressed={isSelected}
                     disabled={busy}
                     onClick={isSelected ? undefined : () => onChoose(strategy)}
-                    className="h-auto w-full flex-col items-stretch gap-1 rounded-none py-3 pr-3.5 pl-4 text-left font-normal whitespace-normal"
+                    className={cn(grid, "h-auto cursor-pointer rounded-none font-normal whitespace-normal aria-pressed:cursor-default")}
                   >
                     {body}
                   </Button>
                 ) : (
-                  <div className="grid gap-1 py-3 pr-3.5 pl-4">{body}</div>
+                  <div className={grid}>{body}</div>
                 )}
               </div>
             );

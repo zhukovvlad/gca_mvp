@@ -89,7 +89,7 @@ const TARGET_ICON: Record<TargetKind, ReactNode> = {
 const TARGET_CLASS: Record<TargetKind, string> = {
   lowest: "bg-mark-lowest text-mark-on",
   freshest: "bg-mark-freshest text-mark-on",
-  contractor: "bg-mark-contractor text-mark-on",
+  contractor: "bg-surface-sunken text-fg-secondary shadow-[inset_0_0_0_1px_var(--border-default)]",
   target: "bg-action text-action-text",
   pinned: "bg-action text-action-text",
 };

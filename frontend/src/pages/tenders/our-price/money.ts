@@ -88,6 +88,12 @@ export function formatCellPrice(value: Decimal): string {
   return compareDecimalStrings(absDecimal(value), "1000") === -1 ? formatUnitPrice(value) : formatPrice(value);
 }
 
+/** Подсказка с полной величиной — только когда `formatCellPrice` убрал копейки. */
+export function cellPriceTitle(value: Decimal): string | undefined {
+  const full = formatUnitPrice(value);
+  return formatCellPrice(value) === full ? undefined : full;
+}
+
 /** Подпись цены за единицу измерения строки: «₽/м3»; без единицы — просто «₽». */
 export function priceUnitLabel(unit: string | null): string {
   return unit === null ? "₽" : `₽/${unit}`;

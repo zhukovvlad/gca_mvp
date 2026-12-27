@@ -199,11 +199,11 @@ describe("тексты панели строки: сборная строка, �
     expect(text).toContain("«Тип конструкции»");
   });
 
-  it("«ещё N аналога из M»: склонение по N", () => {
-    expect(analogsMore(1, 6)).toBe("ещё 1 аналог из 6");
-    expect(analogsMore(3, 8)).toBe("ещё 3 аналога из 8");
-    expect(analogsMore(5, 10)).toBe("ещё 5 аналогов из 10");
-    expect(analogsMore(11, 16)).toBe("ещё 11 аналогов из 16");
+  it("«Ещё N аналога»: склонение по N", () => {
+    expect(analogsMore(1)).toBe("Ещё 1 аналог");
+    expect(analogsMore(3)).toBe("Ещё 3 аналога");
+    expect(analogsMore(5)).toBe("Ещё 5 аналогов");
+    expect(analogsMore(11)).toBe("Ещё 11 аналогов");
   });
 
   it("подписи карточек цели и «тот же договор, что …»", () => {
@@ -214,7 +214,7 @@ describe("тексты панели строки: сборная строка, �
   });
 
   it("источник числа в файл: четыре формулировки", () => {
-    expect(EXPORT_SOURCE.target("самая низкая")).toBe("наша расценка · цель: самая низкая");
+    expect(EXPORT_SOURCE.target("самая низкая")).toBe("цель: самая низкая");
     expect(EXPORT_SOURCE.agreedOverTarget).toBe("договорились · перекрывает цель");
     expect(EXPORT_SOURCE.agreedManual).toBe("договорились · вписано вручную");
     expect(EXPORT_SOURCE.nothing).toBe("в файл ничего не идёт");

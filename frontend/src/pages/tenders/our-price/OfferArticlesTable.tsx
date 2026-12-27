@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,8 @@ import type {
 } from "@/types/domain";
 
 import { FlatListBar, OfferLinesTable } from "./OfferLinesTable";
-import { OfferTree } from "./OfferTree";
+import { OfferTree, type TreeState } from "./OfferTree";
+import { isEntryHidden, treeOrder, type TreeOrder } from "./treeOrder";
 import { matchesFilter, matchesNoPriceMode, type NoPriceMode, type OfferFilter } from "./offerFilter";
 import { buildOfferTree, type OfferTreeNode } from "./offerTreeModel";
 import { formatCellPrice, formatMoney, formatSigned, pick, type VatView } from "./money";
@@ -43,6 +44,8 @@ import {
 } from "./ourPriceCopy";
 import { Missing, OfferTableHead, Pct, Track } from "./offerTableUi";
 import { articleKey } from "./ourPriceScreen";
+import type { LineOrder } from "./lineOrder";
+import { compareLines, OpenLineContext } from "./offerTableModel";
 import { SectionConfirmDialog } from "./SectionConfirmDialog";
 import { SectionDetails } from "./SectionDetails";
 import {
@@ -80,6 +83,14 @@ export interface OfferArticlesTableProps {
   onOpenKind?: (kindId: number) => void;
   /** Окно запроса главного объёма; только администратору. */
   onOpenRequest?: (requestId: number) => void;
+  /** Порядок строк для стрелок панели и возврата фокуса: меняется с отбором, сортировкой и раскрытиями. */
+  onOrder?: (order: LineOrder) => void;
+  /** Строка, на которую перешли стрелкой: её статья, раздел и уровни раскрываются. */
+  revealLine?: number | null;
+  /** Строка открытой панели. */
+  openLine?: number | null;
+  /** Место колонки панели рядом с таблицей; с ним прячутся «Ниже» и «Не сравнено». */
+  side?: ReactNode;
 }
 
 type CategoryNode = Extract<OfferTreeNode, { kind: "category" }>;
@@ -114,6 +125,10 @@ export function OfferArticlesTable({
   kindDescriptions,
   onOpenKind,
   onOpenRequest,
+  onOrder,
+  revealLine = null,
+  openLine = null,
+  side = null,
 }: OfferArticlesTableProps) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => {
     const keys = new Set(initialOpen === null ? [] : [initialOpen]);
@@ -126,6 +141,13 @@ export function OfferArticlesTable({
   const [mode, setMode] = useState<NoPriceMode>("hide");
   /** Выбранный столбец: дерево выпрямляется в один список; `null` — дерево. */
   const [sort, setSort] = useState<SortState<SortKey> | null>(null);
+  /** Раскрытые кнопкой строки без цены — по дереву статьи или раздела. */
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
+  /** Свёрнутые уровни дерева: ключ дерева → ключи уровней. */
+  const [closed, setClosed] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
+  /** Разделы, где свёрнут список строк. */
+  const [closedLines, setClosedLines] = useState<ReadonlySet<string>>(new Set());
+  const [seenReveal, setSeenReveal] = useState<number | null>(null);
   /** Открытое окно проверки: раздел и предмет. */
   const [confirming, setConfirming] = useState<{ key: string; subject: SectionConfirmSubject } | null>(null);
 
@@ -159,12 +181,129 @@ export function OfferArticlesTable({
     );
   }, [offer.lines, offer.section_rows]);
 
+  function flip(prev: ReadonlySet<string>, key: string): ReadonlySet<string> {
+    const next = new Set(prev);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  }
+
+  /** Свёрнутое забывает свои раскрытия: при новом открытии всё как в первый раз. */
+  function forget(keys: string[]) {
+    setRevealed((prev) => new Set([...prev].filter((key) => !keys.includes(key))));
+    setClosed((prev) => new Map([...prev].filter(([key]) => !keys.includes(key))));
+    setClosedLines((prev) => new Set([...prev].filter((key) => !keys.includes(key))));
+  }
+
   function toggle(key: string) {
-    setOpen((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
+    if (open.has(key)) {
+      const sections = (offer.section_rows ?? []).filter((row) => articleKey(row.root_id) === key);
+      forget([key, ...sections.map((row) => row.key)]);
+    }
+    setOpen((prev) => flip(prev, key));
+  }
+
+  const nodesOf = (rootNode: OfferTreeNode | undefined, row?: SectionRowView): OfferTreeNode[] => {
+    const root = rootNode !== undefined && rootNode.kind === "category" ? rootNode.children : [];
+    if (row === undefined) return root;
+    return findCategory(root, row.work_category_id)?.children ?? root;
+  };
+
+  /** Сравнённый раздел заменяет строки в итогах: его строки — справка и отбором не сужаются. */
+  const isCompared = (row: SectionRowView) => row.type === "kind" && row.compared && !isRowsSection(row);
+
+  const revealedIn = (treeKey: string, nodes: OfferTreeNode[], lineIds?: ReadonlySet<number>) =>
+    revealed.has(treeKey) ||
+    (entryLine !== null && (lineIds === undefined || lineIds.has(entryLine)) && isEntryHidden(nodes, entryLine));
+
+  const treeState = (treeKey: string, nodes: OfferTreeNode[], lineIds?: ReadonlySet<number>): TreeState => ({
+    revealed: revealedIn(treeKey, nodes, lineIds),
+    onReveal: () => setRevealed((prev) => new Set(prev).add(treeKey)),
+    closed: closed.get(treeKey) ?? new Set(),
+    onToggle: (key) => setClosed((prev) => new Map(prev).set(treeKey, flip(prev.get(treeKey) ?? new Set(), key))),
+  });
+
+  // Порядок и раскрытия считаются по тем же правилам, по которым таблица рисует: строки свёрнутого не монтируются.
+  const { order, trees } = useMemo(() => {
+    const all: number[] = [];
+    const matching = new Set<number>();
+    const rendered = new Set<number>();
+    const trees: Array<{ key: string; order: TreeOrder }> = [];
+    if (sort !== null) {
+      for (const line of [...offer.lines].sort((a, b) => compareLines(a, b, sort, vat))) {
+        all.push(line.position_item_id);
+        if (matchesFilter(line, filter) && matchesNoPriceMode(line, mode)) {
+          matching.add(line.position_item_id);
+          rendered.add(line.position_item_id);
+        }
+      }
+      return { order: { all, matching, rendered }, trees };
+    }
+    const add = (
+      treeKey: string,
+      nodes: OfferTreeNode[],
+      options: { lineIds?: ReadonlySet<number>; filter: OfferFilter; passes: boolean; shown: boolean }
+    ) => {
+      const shownMode = mode === "hide" && revealedIn(treeKey, nodes, options.lineIds) ? "show" : mode;
+      const part = treeOrder(nodes, {
+        lineIds: options.lineIds,
+        filter: options.filter,
+        mode: shownMode,
+        closed: closed.get(treeKey) ?? new Set(),
+        sort,
+        vat,
+      });
+      trees.push({ key: treeKey, order: part });
+      all.push(...part.all);
+      if (options.passes) part.matching.forEach((id) => matching.add(id));
+      if (options.passes && options.shown) part.rendered.forEach((id) => rendered.add(id));
+    };
+    for (const article of offer.articles) {
+      const key = articleKey(article.work_category_id);
+      const expanded = mode === "only" || open.has(key);
+      const rootNode = rootNodes.get(key);
+      const rows = articleSectionRows(offer, article.work_category_id);
+      if (rows.length === 0) {
+        add(key, nodesOf(rootNode), { filter, passes: true, shown: expanded });
+        continue;
+      }
+      for (const row of rows) {
+        const rowOpen = (mode === "only" && noPriceRows.has(row.key)) || open.has(row.key);
+        add(row.key, nodesOf(rootNode, row), {
+          lineIds: new Set(row.line_ids),
+          filter: isCompared(row) ? "all" : filter,
+          passes: sectionMatchesFilter(row, filter),
+          shown: expanded && rowOpen && !(row.type === "kind" && closedLines.has(row.key)),
+        });
+      }
+    }
+    return { order: { all, matching, rendered }, trees };
+    // `nodesOf`, `revealedIn` и `isCompared` читают только перечисленное.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offer, vat, filter, mode, sort, open, revealed, closed, closedLines, entryLine, rootNodes, noPriceRows]);
+
+  useEffect(() => {
+    onOrder?.(order);
+  }, [order, onOrder]);
+
+  if (revealLine !== seenReveal) {
+    setSeenReveal(revealLine);
+    const line = offer.lines.find((item) => item.position_item_id === revealLine);
+    if (line !== undefined) {
+      const sections = (offer.section_rows ?? []).filter((row) => row.line_ids.includes(line.position_item_id));
+      const keys = [articleKey(line.article_id), ...sections.map((row) => row.key)];
+      setOpen((prev) => new Set([...prev, ...keys]));
+      setClosedLines((prev) => new Set([...prev].filter((key) => !keys.includes(key))));
+      setClosed((prev) => {
+        const next = new Map(prev);
+        for (const tree of trees) {
+          const above = tree.order.groups.get(line.position_item_id);
+          const shut = next.get(tree.key);
+          if (above === undefined || shut === undefined) continue;
+          next.set(tree.key, new Set([...shut].filter((key) => !above.includes(key))));
+        }
+        return next;
+      });
+    }
   }
 
   /** Ячейки «КП», «Наша цена», отрезок и «Разница» без разделов: вилка класса и статья целиком. */
@@ -268,16 +407,17 @@ export function OfferArticlesTable({
 
   /** Строки раздела или остатка: та же таблица строк, суженная до `line_ids`. */
   function sectionLines(row: SectionRowView, rootNode: OfferTreeNode | undefined, rootTitle: string) {
-    const root = rootNode !== undefined && rootNode.kind === "category" ? rootNode.children : [];
-    const own = findCategory(root, row.work_category_id);
-    // Сравнённый раздел заменяет строки в итогах; у суммы строк торг идёт по ним и отбор действует.
-    const compared = row.type === "kind" && row.compared && !isRowsSection(row);
+    const own = findCategory(nodesOf(rootNode), row.work_category_id);
+    // У суммы строк торг идёт по ним и отбор действует.
+    const compared = isCompared(row);
+    const lineIds = new Set(row.line_ids);
     return (
       <OfferTree
         key={mode}
-        nodes={own === null ? root : own.children}
+        nodes={nodesOf(rootNode, row)}
         trail={own === null ? [rootTitle] : [rootTitle, own.title]}
-        lineIds={new Set(row.line_ids)}
+        lineIds={lineIds}
+        state={treeState(row.key, nodesOf(rootNode, row), lineIds)}
         reference={compared}
         vat={vat}
         rateClass={rateClass}
@@ -310,7 +450,10 @@ export function OfferArticlesTable({
           byVolume={byVolume}
           workerOn={offer.section_requests?.worker_on ?? false}
           open={forced || open.has(row.key)}
-          onToggle={() => toggle(row.key)}
+          onToggle={() => {
+            if (open.has(row.key)) forget([row.key]);
+            setOpen((prev) => flip(prev, row.key));
+          }}
           onOpenRequest={canResolve ? onOpenRequest : undefined}
           onConfirm={canResolve ? (subject) => setConfirming({ key: row.key, subject }) : undefined}
         >
@@ -321,6 +464,8 @@ export function OfferArticlesTable({
               row={row}
               vat={vat}
               lines={lines}
+              linesOpen={!closedLines.has(row.key)}
+              onToggleLines={() => setClosedLines((prev) => flip(prev, row.key))}
               description={kindDescriptions?.get(row.kind_id)}
               actions={
                 onOpenKind !== undefined && (
@@ -438,7 +583,8 @@ export function OfferArticlesTable({
           <OfferTree
             // Смена режима строк без цены начинает раскрытия заново.
             key={mode}
-            nodes={rootNode !== undefined && rootNode.kind === "category" ? rootNode.children : []}
+            nodes={nodesOf(rootNode)}
+            state={treeState(key, nodesOf(rootNode))}
             trail={[article.title]}
             vat={vat}
             rateClass={rateClass}
@@ -477,9 +623,12 @@ export function OfferArticlesTable({
   }
 
   return (
+    <OpenLineContext.Provider value={openLine}>
     <section aria-label={OFFER_ARTICLES_TITLE} className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h2
+          tabIndex={-1}
+          data-table-heading
           className="text-lg font-semibold"
           title={withSections || byVolume ? (rowsOnly ? ROWS_HEAD_NOTE : SECTION_HEAD_NOTE) : undefined}
         >
@@ -498,7 +647,11 @@ export function OfferArticlesTable({
             value={[mode]}
             onValueChange={(value) => {
               // Нажатая кнопка не снимается: режим всегда один из трёх.
-              if (value.length > 0) setMode(value[0] as NoPriceMode);
+              if (value.length === 0) return;
+              // Смена режима начинает раскрытия заново.
+              setRevealed(new Set());
+              setClosed(new Map());
+              setMode(value[0] as NoPriceMode);
             }}
           >
             {NO_PRICE_MODES.map((item) => (
@@ -526,13 +679,26 @@ export function OfferArticlesTable({
           </button>
         </div>
       )}
-      <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface">
+      <div
+        data-testid="offer-split"
+        className={cn(
+          side !== null &&
+            "grid grid-cols-[minmax(0,1fr)_460px] gap-4 max-[1340px]:grid-cols-[minmax(0,1fr)_410px] min-[1700px]:grid-cols-[minmax(0,1fr)_540px]"
+        )}
+      >
+      <div
+        className={cn(
+          "min-w-0 self-start overflow-hidden rounded-lg border border-border-subtle bg-surface",
+          side !== null && "[&_.opt]:hidden"
+        )}
+      >
         {sort !== null && <FlatListBar onRestore={() => setSort(null)} />}
         <Table>
           <OfferTableHead
             sort={sort}
             onSort={(key) => setSort((prev) => nextSort(prev ?? DEFAULT_SORT, key))}
             oursLabel={byVolume ? VOLUME_OURS_COLUMN : undefined}
+            narrow={side !== null}
           />
           <TableBody>
             {sort === null ? (
@@ -546,7 +712,10 @@ export function OfferArticlesTable({
           </TableBody>
         </Table>
       </div>
+      {side}
+      </div>
       {renderConfirm()}
     </section>
+    </OpenLineContext.Provider>
   );
 }

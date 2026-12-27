@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -19,7 +19,9 @@ import { qk } from "@/services/queryKeys";
 import { AllContractsTable } from "./AllContractsTable";
 import { CatalogProgressAlert } from "./CatalogProgressAlert";
 import { InflationRefusalSection } from "./InflationRefusalSection";
-import { LineSheet } from "./LineSheet";
+import { focusLineAfterClose, neighbours, sameOrder, type LineOrder } from "./lineOrder";
+import { LinePanel } from "./LinePanel";
+import { usePanelAside } from "./usePanelAside";
 import { NotComparableBreakdown } from "./NotComparableBreakdown";
 import { useWhyState } from "./breakdownUi";
 import { OfferArticlesTable } from "./OfferArticlesTable";
@@ -136,6 +138,18 @@ export default function OurPriceOfferPage() {
   const openerRef = useRef<HTMLElement | null>(null);
   const lastLineRef = useRef<number | null>(null);
   const h1Ref = useRef<HTMLHeadingElement>(null);
+  // Порядок строк отдаёт таблица: по нему ходят стрелки панели и выбирается, куда вернуть фокус.
+  const [order, setOrder] = useState<LineOrder | null>(null);
+  const orderRef = useRef<LineOrder | null>(null);
+  const onOrder = useCallback((next: LineOrder) => {
+    if (orderRef.current !== null && sameOrder(orderRef.current, next)) return;
+    orderRef.current = next;
+    setOrder(next);
+  }, []);
+  /** Строка, на которую идёт стрелка: таблица раскроет её статью. */
+  const [arrowTarget, setArrowTarget] = useState<number | null>(null);
+  const aside = usePanelAside();
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
 
   /** Открытие строки со страницы: запоминает кнопку открытия, если фокус на ней (клавиатура, щелчок по кнопке). */
   function openLineFrom(id: number) {
@@ -145,11 +159,14 @@ export default function OurPriceOfferPage() {
   }
 
   function returnFocus(): HTMLElement | null {
-    const opener = openerRef.current;
-    if (opener !== null && opener.isConnected) return opener;
     const id = lastLineRef.current;
-    const button = id === null ? null : document.querySelector<HTMLElement>(`[data-line-open="${id}"]`);
-    return button ?? h1Ref.current;
+    const opener = openerRef.current;
+    // Стрелки уводят с строки открытия: кнопка открытия годится только для своей строки.
+    if (opener !== null && opener.isConnected && opener.dataset.lineOpen === String(id)) return opener;
+    const current = orderRef.current;
+    const target = id === null || current === null ? id : focusLineAfterClose(current, id);
+    const button = target === null ? null : document.querySelector<HTMLElement>(`[data-line-open="${target}"]`);
+    return button ?? document.querySelector<HTMLElement>("[data-table-heading]") ?? h1Ref.current;
   }
 
   /** Открытая строка живёт в адресе: открытие пишет `line`, закрытие снимает (`replace`). */
@@ -192,6 +209,7 @@ export default function OurPriceOfferPage() {
   const entryRow = entryLine === null ? undefined : data.lines.find((l) => l.position_item_id === entryLine);
   const initialArticle = searchParams.get("article") ?? (entryRow === undefined ? null : articleKey(entryRow.article_id));
   const view = vatViewOf(shown);
+  const around = openLine === null || order === null ? { prev: null, next: null } : neighbours(order, openLine);
   const inflationCaption =
     shown.inflation === null ? NO_INFLATION_CAPTION : inflationCaptionOf(shown.inflation.sentence);
 
@@ -381,6 +399,10 @@ export default function OurPriceOfferPage() {
             entryLine={entryLine}
             kindDescriptions={kindDescriptions}
             onOpenKind={setOpenKind}
+            onOrder={onOrder}
+            openLine={openLine}
+            revealLine={arrowTarget === openLine ? arrowTarget : null}
+            side={aside && openLine !== null ? <div ref={setSlot} data-testid="line-panel-slot" /> : null}
             onOpenRequest={setOpenRequest}
             onShowWhy={
               participant.totals === null
@@ -402,8 +424,19 @@ export default function OurPriceOfferPage() {
         <SectionRequestDialog requestId={openRequest} onClose={() => setOpenRequest(null)} />
       )}
 
-      <LineSheet
+      <LinePanel
         sectionRows={data.section_rows}
+        participant={{
+          no: data.round_offers.find((item) => item.offer_id === offerId)?.no ?? 1,
+          title: participant.contractor.title,
+        }}
+        prev={around.prev}
+        next={around.next}
+        onGoTo={(id) => {
+          setArrowTarget(id);
+          setOpenLine(id);
+        }}
+        slot={slot}
         tenderId={tenderId}
         roundId={roundId}
         offerId={offerId}

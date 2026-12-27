@@ -1,3 +1,5 @@
+import { createContext, type ReactNode } from "react";
+
 import { compareDecimalStrings } from "@/lib/decimal";
 import { cn } from "@/lib/utils";
 import type { Decimal, OurPriceLine } from "@/types/domain";
@@ -101,4 +103,32 @@ export function pathsOf(nodes: OfferTreeNode[], trail: string[]): Map<number, st
   };
   walk(nodes, trail);
   return paths;
+}
+
+/** Строка, чья панель открыта: таблица её подсвечивает. */
+export const OpenLineContext = createContext<number | null>(null);
+
+/** Строка дерева: уровень (рисует вызывающий на всю ширину таблицы) или строка КП на глубине `depth`. */
+export type LayoutEntry =
+  | { kind: "group"; key: string; render: (colSpan: number) => ReactNode }
+  | { kind: "line"; line: OurPriceLine; depth: number };
+
+/** Порядок строк дерева: внутри уровня — по сортировке, порядок самих уровней задаёт раскладка. */
+export function arrangeRows(entries: LayoutEntry[], sort: SortState<SortKey>, vat: VatView): LayoutEntry[] {
+  const out: LayoutEntry[] = [];
+  let run: Array<Extract<LayoutEntry, { kind: "line" }>> = [];
+  const flush = () => {
+    run.sort((a, b) => compareLines(a.line, b.line, sort, vat));
+    out.push(...run);
+    run = [];
+  };
+  for (const entry of entries) {
+    if (entry.kind === "line") run.push(entry);
+    else {
+      flush();
+      out.push(entry);
+    }
+  }
+  flush();
+  return out;
 }

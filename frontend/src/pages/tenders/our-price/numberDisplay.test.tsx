@@ -9,6 +9,7 @@ import {
   OUR_PRICE_ROUND_ID,
   OUR_PRICE_TENDER_ID,
   ourPriceLineFixture,
+  workLineFixture,
   ourPriceLineViewFixture,
   ourPriceOfferFixture,
   ourPriceRoundFixture,
@@ -18,7 +19,7 @@ import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
 import type { MoneyPair, OurPriceLine, OurPriceLineView, OurPriceOffer } from "@/types/domain";
 
-import { LineSheet } from "./LineSheet";
+import { LineSheet } from "./linePanelHarness";
 import OurPriceOfferPage from "./OurPriceOfferPage";
 import OurPriceRoundPage from "./OurPriceRoundPage";
 import { SUB_KOPECK_LABEL } from "./ourPriceCopy";
@@ -146,6 +147,7 @@ function longView(): OurPriceLineView {
   const long = longFractions({
     ...base,
     line: longLine(OUR_PRICE_LINE_ID, {
+      work_rung: workLineFixture().work_rung,
       quantity: "2600.123456789",
       group: { lines: 2, share: "0.5000001", kp_per_sqm: pair("1", "1") },
       unit_mismatch: { kp_ratio: "5.3333333333", all_outliers: false, analogs: [], contracts: [{ contract_id: 101, ratio: "0.2222222222" }] },
@@ -164,8 +166,8 @@ function longView(): OurPriceLineView {
 
 describe("панель строки: числа с длинной дробью", () => {
   it.each([
-    ["net", "net", "1 200,79", "1 000,79", "+20 000,79 ₽"],
-    ["shown", "shown", "1 464,79", "1 220,79", "+24 400,79 ₽"],
+    ["net", "net", "1 201", "1 001", "+20,0 тыс"],
+    ["shown", "shown", "1 465", "1 221", "+24,4 тыс"],
   ] as const)("вид %s: цены, группа, договоры и кратность", async (_view, vat, kp, ours, toOurs) => {
     server.use(http.get(LINE_PATH, () => HttpResponse.json(longView())));
     renderWithProviders(
@@ -182,7 +184,7 @@ describe("панель строки: числа с длинной дробью",
     await screen.findByTestId("sheet-prices");
     await waitFor(() => expect(screen.getByTestId("sheet-kp-price")).toBeInTheDocument());
     expect(text("sheet-kp-price")).toContain(kp);
-    expect(text("sheet-ours")).toContain(ours);
+    expect(text("figure-lowest")).toContain(ours);
     expect(text("sheet-to-ours")).toContain(toOurs);
     expect(text("sheet-quantity")).toContain("2 600,12");
     expect(text("contract-102")).toContain(SUB_KOPECK_LABEL);
@@ -213,7 +215,7 @@ describe("панель строки: числа с длинной дробью",
     );
     await screen.findByTestId("sheet-kp-total");
     expect(text("sheet-kp-price")).toContain("786,79");
-    expect(text("sheet-kp-total")).toMatch(/,79 ₽$/);
+    expect(screen.getByTestId("sheet-kp-total").getAttribute("title")).toMatch(/,79\s₽$/);
     expectNoLongFractions();
   });
 });

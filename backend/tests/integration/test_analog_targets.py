@@ -995,6 +995,44 @@ class TestWorkToTarget:
         assert _conclusion(panel) == expected
         _assert_the_file_price(panel)
 
+    @pytest.mark.parametrize(
+        ("kp", "freshest", "contractor"),
+        [(D("160"), "6.7", "25.0"), (D("120"), "-20.0", "-6.3")],
+        ids=["above", "below"],
+    )
+    def test_every_card_has_its_percent_without_a_choice(
+        self, admin_client, stage, world, kp, freshest, contractor
+    ):
+        scene = _scene(stage, world, kp=kp)
+        _hist(stage, D("128"), chain=scene.chain, contractor=scene.part.contractor)
+
+        line = self._panel(admin_client, stage, scene)["line"]
+        single = self._panel(admin_client, stage, scene, single_rate="20")["line"]
+
+        assert (line["to_freshest_pct"], line["to_contractor_pct"]) == (freshest, contractor)
+        assert (single["to_freshest_pct"], single["to_contractor_pct"]) == (freshest, contractor)
+
+    def test_the_card_percent_is_the_percent_of_the_conclusion_once_chosen(
+        self, admin_client, stage, world, db_session, admin_user
+    ):
+        scene = _scene(stage, world)
+        _save(db_session, scene.item, "freshest", None, admin_user.id)
+
+        panel = self._panel(admin_client, stage, scene)
+
+        assert panel["line"]["to_freshest_pct"] == panel["to_target"]["pct"]
+
+    def test_a_card_without_a_figure_has_no_percent(self, admin_client, stage, world):
+        line = self._panel(admin_client, stage, _scene(stage, world))["line"]
+
+        assert (line["contractor"], line["to_contractor_pct"]) == (None, None)
+
+    def test_an_incomparable_line_has_no_card_percent(self, admin_client, stage, world):
+        line = self._panel(admin_client, stage, _scene(stage, world, kp=D("5000")))["line"]
+
+        assert line["state"] == "unit_mismatch"
+        assert (line["to_freshest_pct"], line["to_contractor_pct"]) == (None, None)
+
     def test_the_target_with_this_contractor(self, admin_client, stage, world, db_session, admin_user):
         scene = _scene(stage, world)
         _hist(stage, D("128"), chain=scene.chain, contractor=scene.part.contractor)

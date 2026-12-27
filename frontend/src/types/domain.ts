@@ -4382,6 +4382,9 @@ export interface OurPriceLine {
    * `null` - строка не `comparable`, самой низкой нет или она не положительна. От ставки показа не зависит.
    */
   to_lowest_pct: string | null;
+  /** То же к самой свежей расценке и к расценке с этим подрядчиком; есть только в ответе панели. */
+  to_freshest_pct?: string | null;
+  to_contractor_pct?: string | null;
   to_freshest_unit: MoneyPair | null;
   /** То же к цифре подрядчика участника (`contractor`); `null` - цифры подрядчика нет. */
   to_contractor: MoneyPair | null;

@@ -1520,6 +1520,15 @@ def _work_rung_view(ladder: WorkLadder | None) -> dict | None:
     }
 
 
+def _figure_pct(result: LineResult, over: Decimal | None, figure: Figure | None) -> str | None:
+    """Процент цены КП к цифре цели — отношение нетто к нетто, от ставки показа не зависит; знак «+» ставит
+    интерфейс. `None` — сравнивать нельзя или цена цели не положительна."""
+    if result.state is not LineState.comparable or over is None or figure is None or figure.value <= 0:
+        return None
+    with localcontext(_CONTEXT):
+        return pct_str(over / figure.value * 100)
+
+
 def _line_view(
     row: KpLineRow,
     result: LineResult,
@@ -3333,6 +3342,10 @@ def build_line_view(
             view_scene, participant, row, result, template, None if in_preview else references, single_rate
         ),
         "file_ours": _file_ours(scene, participant, row, normal, unit_texts[position_item_id], references),
+        "to_freshest_pct": _figure_pct(result, result.to_freshest_unit, result.freshest),
+        "to_contractor_pct": _figure_pct(
+            result, result.to_contractor_unit, None if result.ladder is None else result.ladder.contractor
+        ),
         "article": article_ref(tree, row.category_id),
         **_section_field(scene, participant.estimate_id, position_item_id),
         **_other_zones_field(other_zones(shown_reference.zones)),

@@ -24,7 +24,7 @@ import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
 import type { OurPriceLineView } from "@/types/domain";
 
-import { LineSheet, type LineSheetProps } from "./LineSheet";
+import { LineSheet, type HarnessProps as LineSheetProps } from "./linePanelHarness";
 
 const LINE_PATH = "/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId/lines/:positionItemId";
 const ADMIN = { id: 1, email: "admin@example.test", role: "admin" } as const;
@@ -241,7 +241,7 @@ describe("блок Г: семья по связи", () => {
     serve(() => referenceLineViewFixture({ zones: [], links: [referenceLinkGroupFixture({ kind })] }));
     renderSheet();
     const block = await screen.findByTestId("sheet-reference-link-41");
-    expect(within(block).getByRole("heading", { level: 4 })).toHaveTextContent(title);
+    expect(within(block).getByRole("heading", { level: 3 })).toHaveTextContent(title);
   });
 
   it("постоянная связь: «постоянный: 1 т = 0,667 м3» из пересчёта строк", async () => {
@@ -264,7 +264,7 @@ describe("блок Г: семья по связи", () => {
     );
     renderSheet();
     const block = await screen.findByTestId("sheet-reference-link-41");
-    expect(within(block).getByRole("heading", { level: 4 })).toHaveTextContent(
+    expect(within(block).getByRole("heading", { level: 3 })).toHaveTextContent(
       "Справочно: Щебень гравийный · т · пересчёт постоянный: 1 т = 0,667 м3"
     );
   });

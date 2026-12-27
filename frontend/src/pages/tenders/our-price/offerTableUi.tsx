@@ -75,12 +75,15 @@ export function OfferTableHead({
   onSort,
   oursLabel = TABLE_COLUMN.ours,
   unitGroupLabel = TABLE_GROUP_UNIT,
+  narrow = false,
 }: {
   /** `null` — столбец не выбран: порядок задаёт дерево. */
   sort: SortState<SortKey> | null;
   onSort: (key: SortKey) => void;
   oursLabel?: string;
   unitGroupLabel?: string;
+  /** Колонки `.opt` спрятаны: рядом стоит панель, и шапка групп считает на две меньше. */
+  narrow?: boolean;
 }) {
   // Без выбранной колонки стрелки нет: порядок дерева не совпадает ни с одной.
   const shown: SortState<SortKey | null> = sort ?? { key: null, dir: "desc" };
@@ -105,7 +108,7 @@ export function OfferTableHead({
         <TableHead colSpan={4} className={cn(group, "text-right")}>
           {unitGroupLabel}
         </TableHead>
-        <TableHead colSpan={2} className={cn(group, GROUP_EDGE, "text-left")}>
+        <TableHead colSpan={narrow ? 1 : 2} className={cn(group, GROUP_EDGE, "text-left")}>
           {TABLE_GROUP_DIFFERENCE}
         </TableHead>
         <TableHead className={cn(group, "opt")} />

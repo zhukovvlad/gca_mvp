@@ -274,6 +274,9 @@ export interface SectionDetailsProps {
   lines: ReactNode;
   /** Внутри таблицы статей: содержимое — строкой на всю ширину, строки раздела — в тех же колонках. */
   embedded?: boolean;
+  /** Раскрытие строк, когда его держит таблица; без него — своё. */
+  linesOpen?: boolean;
+  onToggleLines?: () => void;
 }
 
 /** Раскрытие раздела: главный объём и основание, состав по семьям, вынесенное и строки. */
@@ -284,8 +287,11 @@ export function SectionDetails({
   actions,
   lines,
   embedded = false,
+  linesOpen: heldOpen,
+  onToggleLines,
 }: SectionDetailsProps) {
-  const [linesOpen, setLinesOpen] = useState(true);
+  const [ownLinesOpen, setLinesOpen] = useState(true);
+  const linesOpen = heldOpen ?? ownLinesOpen;
   const [unpricedOpen, setUnpricedOpen] = useState(false);
   const rows = isRowsSection(row);
   // У суммы строк объём уже стоит под названием раздела: здесь — только чем он считается.
@@ -319,7 +325,7 @@ export function SectionDetails({
       ))}
       {!rows && row.parts !== null && <PartsTable parts={row.parts} vat={vat} />}
       <div className="flex flex-wrap gap-x-7 gap-y-2">
-        <Toggle testId="section-lines-toggle" open={linesOpen} onToggle={() => setLinesOpen((open) => !open)}>
+        <Toggle testId="section-lines-toggle" open={linesOpen} onToggle={onToggleLines ?? (() => setLinesOpen((open) => !open))}>
           {rows ? rowsAllLinesToggle(row.line_ids.length) : sectionLinesToggle(row.line_ids.length)}
         </Toggle>
         {rows && row.unpriced.length > 0 && (

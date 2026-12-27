@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TableCell, TableRow } from "@/components/ui/table";
 
-import { INDENT_REM, OfferLinesTable, type LayoutEntry } from "./OfferLinesTable";
+import { INDENT_REM, OfferLinesTable } from "./OfferLinesTable";
 import { WideRow } from "./offerTableUi";
 import type { SortState } from "./sorting";
 import { matchesFilter, matchesNoPriceMode, type NoPriceMode, type OfferFilter } from "./offerFilter";
@@ -16,9 +16,10 @@ import {
   noPriceCountLabel,
   rowsLabel,
   showNoPriceLabel,
-  UNALLOCATED_ARTICLE,
 } from "./ourPriceCopy";
-import { type SortKey, pathsOf } from "./offerTableModel";
+import { isEntryHidden, nodeLabel } from "./treeOrder";
+import type { Group } from "./treeOrder";
+import { pathsOf, type LayoutEntry, type SortKey } from "./offerTableModel";
 
 export interface OfferTreeProps {
   /** Дети корневой статьи: промежуточные статьи, разделы сметы и строки. */
@@ -43,13 +44,17 @@ export interface OfferTreeProps {
   /** Строки общей таблицы статей: без своей шапки. */
   embedded?: boolean;
   sort?: SortState<SortKey> | null;
+  /** Раскрытия, которые держит общая таблица статей (по ним она знает порядок строк); без них — свои. */
+  state?: TreeState;
 }
 
-type Group = Exclude<OfferTreeNode, { kind: "line" }>;
-
-/** Метка узла в идентификаторах теста и ключах: у «Нераспределённого» нет id. */
-function nodeLabel(node: Group): string {
-  return node.kind === "category" ? `cat-${node.id ?? UNALLOCATED_ARTICLE}` : `chap-${node.id}`;
+export interface TreeState {
+  /** Спрятанные строки без цены показаны кнопкой. */
+  revealed: boolean;
+  onReveal: () => void;
+  /** Ключи свёрнутых уровней. */
+  closed: ReadonlySet<string>;
+  onToggle: (key: string) => void;
 }
 
 /** Уровни, у которых после отбора строк раздела осталось меньше строк, чем в их итоге. */
@@ -143,6 +148,7 @@ export function OfferTree({
   reference,
   embedded,
   sort,
+  state,
 }: OfferTreeProps) {
   const scoped = useMemo(
     () => (lineIds === undefined ? nodes : pruneOfferTree(nodes, (line) => lineIds.has(line.position_item_id))),
@@ -150,9 +156,8 @@ export function OfferTree({
   );
   const partial = useMemo(() => (lineIds === undefined ? new Set<string>() : partialGroups(scoped)), [scoped, lineIds]);
   // Спрятанные строки без цены раскрываются только здесь, где нажали.
-  const [revealed, setRevealed] = useState(
-    () => entryLine !== null && collectLines(scoped).some((l) => l.position_item_id === entryLine && l.state === "no_price")
-  );
+  const [ownRevealed, setRevealed] = useState(() => isEntryHidden(scoped, entryLine));
+  const revealed = state?.revealed ?? ownRevealed;
   const shownMode = mode === "hide" && revealed ? "show" : mode;
   const hidden = useMemo(
     () =>
@@ -172,9 +177,14 @@ export function OfferTree({
   );
   const lines = useMemo(() => collectLines(visible), [visible]);
   const paths = useMemo(() => pathsOf(visible, trail), [visible, trail]);
-  const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set());
+  const [ownClosed, setFlipped] = useState<ReadonlySet<string>>(new Set());
+  const flipped = state?.closed ?? ownClosed;
 
   function toggle(key: string) {
+    if (state !== undefined) {
+      state.onToggle(key);
+      return;
+    }
     setFlipped((prev) => {
       const next = new Set(prev);
       if (!next.delete(key)) next.add(key);
@@ -235,7 +245,7 @@ export function OfferTree({
           type="button"
           variant="link"
           data-testid="show-no-price"
-          onClick={() => setRevealed(true)}
+          onClick={() => (state === undefined ? setRevealed(true) : state.onReveal())}
           className="h-auto cursor-pointer p-0 text-sm font-medium text-fg underline underline-offset-2"
         >
           {showNoPriceLabel(hidden)}

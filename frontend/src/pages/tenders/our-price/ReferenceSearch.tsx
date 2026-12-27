@@ -4,6 +4,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { apiErrorCode, REFERENCE_QUERY_MIN } from "@/services/queries";
 import type {
@@ -79,14 +80,18 @@ export function ReferenceSearch({
   return (
     <div data-testid="reference-search" className="space-y-2">
       <form className="flex flex-wrap items-center gap-2" onSubmit={submit}>
+        <Label htmlFor="reference-search-input" className="w-full text-[13px] font-normal text-fg-secondary">
+          {REF_SEARCH.label}
+        </Label>
         <Input
-          aria-label={REF_SEARCH.label}
+          id="reference-search-input"
           data-testid="reference-search-input"
+          placeholder={REF_SEARCH.placeholder}
           className="min-w-56 flex-1"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
         />
-        <Button type="submit" size="sm" disabled={text.length < REFERENCE_QUERY_MIN}>
+        <Button type="submit" variant="outline" disabled={text.length < REFERENCE_QUERY_MIN}>
           {REF_SEARCH.submit}
         </Button>
         <ToggleGroup
@@ -94,21 +99,21 @@ export function ReferenceSearch({
           size="sm"
           spacing={0}
           aria-label={REF_SEARCH.unitsLabel}
+          className="overflow-hidden rounded-sm border border-border-default bg-surface"
           value={[units]}
           onValueChange={(value) => {
             // Нажатая кнопка не снимается: единицы поиска всегда названы.
             if (value.length > 0) onUnits(value[0] as ReferenceUnits);
           }}
         >
-          <ToggleGroupItem value="all" className="aria-pressed:bg-primary aria-pressed:text-primary-foreground">
+          <ToggleGroupItem value="all" className="rounded-none border-0 not-last:border-r not-last:border-border-default aria-pressed:bg-primary aria-pressed:text-primary-foreground">
             {REF_SEARCH.unitsAll}
           </ToggleGroupItem>
-          <ToggleGroupItem value="kp" className="aria-pressed:bg-primary aria-pressed:text-primary-foreground">
+          <ToggleGroupItem value="kp" className="rounded-none border-0 not-last:border-r not-last:border-border-default aria-pressed:bg-primary aria-pressed:text-primary-foreground">
             {REF_SEARCH.unitsKp}
           </ToggleGroupItem>
         </ToggleGroup>
       </form>
-      <p className="text-xs text-fg-secondary">{REF_SEARCH.hint}</p>
       {search.isError && code === "search_query_invalid" && (
         <p role="alert" data-testid="reference-search-invalid" className="text-sm text-danger-text">
           {REF_SEARCH.invalid}

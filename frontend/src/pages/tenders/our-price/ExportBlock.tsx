@@ -19,6 +19,7 @@ import {
   COMMENT_TAG,
   COMMENT_TAG_EMPTY,
   COMMENT_TO_TEMPLATE,
+  EXPORT_GOES_LEAD,
   EXPORT_NOTHING_NOTE,
   EXPORT_OURS_NOTE,
   EXPORT_SOURCE,
@@ -145,7 +146,10 @@ export function ExportBlock({
   );
 
   // В файл идёт договорённое число, если оно есть, иначе наша расценка; источник называет, откуда оно.
-  const fileNumber = agreedPrice ?? ours;
+  // Книга получает цену в ставке КП: пока сервер её знает, строка называет её при любом положении экрана.
+  const withVat = vatRate === null ? null : pick(line.export_agreed ?? line.file_ours, "shown");
+  const fileNumber = withVat ?? agreedPrice ?? ours;
+  const fileBasis = withVat === null ? "net" : "shown";
   const source =
     line.export_agreed !== null
       ? line.file_ours !== null
@@ -188,38 +192,41 @@ export function ExportBlock({
   const sourceNote = line.export_agreed !== null ? null : ours === null ? EXPORT_NOTHING_NOTE : EXPORT_OURS_NOTE;
 
   return (
-    <div data-testid="export-block" className="space-y-4 text-sm">
-      <div className="space-y-1.5">
-        <p>
-          <span data-testid="export-ours" className="text-2xl font-semibold tabular-nums">
-            {fileNumber === null ? DASH : formatUnitPrice(fileNumber)}
-            <span className="ml-1.5 font-sans text-sm font-normal text-fg-secondary">{unit}</span>
-            <span data-testid="export-ours-vat" className="ml-1.5 font-sans text-sm font-normal text-fg-secondary">
-              {exportAmountVatLabel(basis, vatRate)}
-            </span>
-          </span>
+    <div data-testid="export-block" className="text-sm">
+      <p
+        data-testid="export-goes"
+        className="text-[13px] leading-[1.5] text-fg-secondary"
+        title={ours === null ? undefined : (sourceNote ?? undefined)}
+      >
+        {fileNumber !== null && `${EXPORT_GOES_LEAD} `}
+        <span data-testid="export-ours">
+          <b className="font-semibold text-fg tabular-nums">{fileNumber === null ? DASH : formatUnitPrice(fileNumber)}</b>{" "}
+          {unit}
+        </span>{" "}
+        <span data-testid="export-ours-vat">{exportAmountVatLabel(fileBasis, vatRate)}</span>
+        {", "}
+        <span data-testid="export-source">
+          {source}
+        </span>
+      </p>
+      {ours === null && sourceNote !== null && <p className="text-[13px] text-fg-secondary">{sourceNote}</p>}
+      {referenceSource !== null && (
+        <p data-testid="export-reference-source" className="mt-1 text-[13px] text-fg-secondary">
+          {referenceSource}
         </p>
-        <p data-testid="export-source" className="flex flex-wrap items-center gap-2">
-          <Badge variant="secondary" className="h-auto whitespace-normal py-0.5">
-            {source}
-          </Badge>
-          {sourceNote !== null && <span className="text-xs text-fg-secondary">{sourceNote}</span>}
-        </p>
-        {referenceSource !== null && (
-          <p data-testid="export-reference-source" className="text-xs text-fg-secondary">
-            {referenceSource}
-          </p>
-        )}
-      </div>
+      )}
 
-      <div className="space-y-1">
+      <div className="mt-2.5 space-y-1">
         {canEdit ? (
           <>
-            <Label htmlFor="agreed-input">{agreedCaption}</Label>
+            <Label htmlFor="agreed-input" className="font-normal" title={AGREED_HINT}>
+              {agreedCaption}
+            </Label>
             <div className="flex items-start gap-2">
               <Input
                 ref={agreedRef}
                 id="agreed-input"
+                title={AGREED_HINT}
                 inputMode="decimal"
                 autoComplete="off"
                 value={agreedText}
@@ -229,7 +236,7 @@ export function ExportBlock({
                 onChange={(event) => drafts.setAgreed(positionItemId, saved, event.target.value, basis)}
                 onKeyDown={onAgreedKey}
               />
-              <Button type="button" data-testid="agreed-save" disabled={!agreedDirty || agreedBusy} onClick={saveAgreed}>
+              <Button type="button" variant="outline" data-testid="agreed-save" disabled={!agreedDirty || agreedBusy} onClick={saveAgreed}>
                 {SAVE_LABEL}
               </Button>
             </div>
@@ -241,37 +248,29 @@ export function ExportBlock({
           </>
         ) : (
           <>
-            <p className="text-fg-secondary">{agreedCaption}</p>
+            <p className="text-fg-secondary" title={AGREED_HINT}>
+              {agreedCaption}
+            </p>
             <p data-testid="agreed-value" className="tabular-nums">
               {agreedPrice === null ? AGREED_PLACEHOLDER : formatUnitPrice(agreedPrice)}
             </p>
           </>
         )}
-        <p className="text-xs text-fg-secondary">{AGREED_HINT}</p>
       </div>
 
-      <div className="space-y-1">
+      <div className="mt-3 space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="flex items-baseline gap-2">
-            {canEdit ? <Label htmlFor="comment-input">{COMMENT_LABEL}</Label> : <span>{COMMENT_LABEL}</span>}
-            {tag !== null && (
-              <span data-testid="comment-tag" className="text-xs text-fg-secondary">
-                {tag}
-              </span>
-            )}
-          </span>
-          {canEdit && comment.kind === "custom" && (
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              className="h-auto p-0 text-xs"
-              title={comment.template_text ?? COMMENT_NO_TEMPLATE_HINT}
-              disabled={commentBusy}
-              onClick={() => drafts.toTemplate(positionItemId)}
-            >
-              {COMMENT_TO_TEMPLATE}
-            </Button>
+          {canEdit ? (
+            <Label htmlFor="comment-input" className="font-normal">
+              {COMMENT_LABEL}
+            </Label>
+          ) : (
+            <span>{COMMENT_LABEL}</span>
+          )}
+          {tag !== null && (
+            <Badge variant="secondary" data-testid="comment-tag">
+              {tag}
+            </Badge>
           )}
         </div>
         {canEdit ? (
@@ -279,6 +278,7 @@ export function ExportBlock({
             <Textarea
               ref={commentRef}
               id="comment-input"
+              className="min-h-[84px]"
               value={commentText}
               placeholder={COMMENT_PLACEHOLDER}
               aria-invalid={commentError !== null || undefined}
@@ -289,9 +289,30 @@ export function ExportBlock({
                 {commentError}
               </p>
             )}
-            <Button type="button" data-testid="comment-save" disabled={!commentDirty || commentBusy} onClick={saveComment}>
-              {SAVE_LABEL}
-            </Button>
+            <div className="flex flex-wrap items-center gap-3 pt-0.5">
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="comment-save"
+                disabled={!commentDirty || commentBusy}
+                onClick={saveComment}
+              >
+                {SAVE_LABEL}
+              </Button>
+              {comment.kind === "custom" && (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-[13px]"
+                  title={comment.template_text ?? COMMENT_NO_TEMPLATE_HINT}
+                  disabled={commentBusy}
+                  onClick={() => drafts.toTemplate(positionItemId)}
+                >
+                  {COMMENT_TO_TEMPLATE}
+                </Button>
+              )}
+            </div>
           </>
         ) : (
           <p data-testid="comment-text" className="whitespace-pre-wrap">

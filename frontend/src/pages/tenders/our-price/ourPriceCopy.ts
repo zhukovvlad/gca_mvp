@@ -678,6 +678,7 @@ export const MARK_CLEAR: Record<MarkKind, string> = {
   tender: "Снять в этом тендере",
   price_error: "Снять во всех тендерах…",
 };
+export const EXCLUDED_RETURN = "Вернуть";
 export const MARK_CLEAR_CONFIRM_TITLE = "Снять «ошибку в цене»?";
 export const MARK_CLEAR_CONFIRM_OK = "Снять везде";
 export function markReasonCounter(length: number): string {
@@ -894,13 +895,13 @@ export const SHEET_TITLE = "Строка КП";
 export const SHEET_ERROR_LABEL = "Не удалось открыть строку";
 export const SHEET_DESCRIPTION = "Сравнение строки КП с нашими договорами";
 export const SHEET_SECTION = {
-  where: "Где строка",
-  prices: "Цены",
-  comparison: "Сравнение",
-  analogs: "Аналоги",
+  where: "Где строка, семья и зона",
+  comparison: "Наши договоры и КП",
+  target: "С какой ценой торговаться",
+  wider: "Искать шире",
+  lump: "Комплект или ставка",
   ladder: "Лестница сравнения",
   family: "Вся семья в этом КП",
-  contracts: "Договоры на этой ступени",
   vatDropped: "Договоры, не попавшие в сравнение",
   parts: "По частям, для справки",
   export: "В файл подрядчику",
@@ -908,6 +909,7 @@ export const SHEET_SECTION = {
 /** «Другие виды договоров» (спека «Цены работ» §8.5): переключатель видов истории и блок их лестниц. */
 export const OTHER_TYPES_COPY = {
   title: "Другие виды договоров",
+  hint: "Договоры других видов работ. В сравнение сами не попадают.",
   withoutType: "Вид не указан",
   /** Подсказка выключенного переключателя: в истории нет договоров других видов. */
   onlyOwn: (tenderType: string | null) =>
@@ -922,10 +924,8 @@ export const OTHER_TYPES_COPY = {
 export const FAMILY_HISTORY_LINK = "Вся история семьи";
 export const SHEET_FIELD = {
   kpPrice: "Цена КП",
-  kpTotal: "Сумма строки в КП",
+  kpTotal: "Сумма в КП",
   quantity: "Объём",
-  toOurs: "К самой низкой",
-  ours: "Самая низкая (справкой)",
 } as const;
 
 /** Карточки цифр работы (спека лестницы аналогов §2.20): подписи и подсказки. */
@@ -936,12 +936,13 @@ export const FIGURE_KP_BELOW = "КП ниже";
 export const FIGURE_KP_EQUAL = "КП на уровне расценки";
 
 /** Справка аналогов: не больше пяти, остальные за «ещё N аналога из M». */
-export const ANALOG_FIRST = 5;
-export function analogsMore(hidden: number, total: number): string {
-  return `ещё ${formatNumber(hidden)} ${pluralForm(hidden, "аналог", "аналога", "аналогов")} из ${formatNumber(total)}`;
+export const ANALOG_FIRST = 8;
+export function analogsMore(hidden: number): string {
+  return `Ещё ${formatNumber(hidden)} ${pluralForm(hidden, "аналог", "аналога", "аналогов")}`;
 }
+export const ANALOGS_RAIL_LABEL = "Наши договоры и КП по возрастанию цены";
+export const ANALOG_CHECK_PRICE = "проверить цену";
 export const ANALOGS_LESS = "свернуть";
-export const ANALOG_THIS_CONTRACTOR = "договор с этим подрядчиком";
 export const ANALOG_MAKE_TARGET = "сделать целью";
 export const ANALOGS_EMPTY = "Аналогов на этой ступени нет.";
 export const ANALOGS_NOMINAL_TITLE = "номинал в договоре";
@@ -1087,7 +1088,7 @@ export const PARTS_OTHER_CLASS = "другой класс объекта";
 /** Блок «В файл подрядчику»: откуда число (спека упрощения каталога §2.11). */
 export const EXPORT_SOURCE = {
   ours: "наша расценка",
-  target: (label: string) => `наша расценка · цель: ${label}`,
+  target: (label: string) => `цель: ${label}`,
   agreedOverTarget: "договорились · перекрывает цель",
   agreedManual: "договорились · вписано вручную",
   nothing: "в файл ничего не идёт",
@@ -1121,22 +1122,19 @@ export const EXPORT_NOTHING_NOTE = "число появится, если впи
 export const SAVE_LABEL = "Сохранить";
 export const SAVING_LABEL = "Сохраняем…";
 
+export const EXPORT_GOES_LEAD = "Уйдёт";
 export const AGREED_PLACEHOLDER = "не договаривались";
 export const AGREED_HINT =
   "вписываете вы, GCA это число не меняет. В файл подрядчику идёт договорённое число, если оно есть, иначе наша расценка";
 
-/**
- * Налоговая подпись крупного числа блока «В файл подрядчику»: число стоит в базе блока, а в книгу
- * уходит цена в ставке КП, поэтому в режиме «Без НДС» подпись называет обе базы.
- */
+/** Налоговая подпись числа блока «В файл подрядчику»: с НДС — когда сервер прислал цену в ставке КП. */
 export function exportAmountVatLabel(basis: "shown" | "net", vatRate: Decimal | null): string {
-  if (basis === "shown" && vatRate !== null) return `${vatShownLabel(vatRate)} — как в файле`;
-  return vatRate === null ? VAT_NET_LABEL : `${VAT_NET_LABEL} · в файле — ${vatShownLabel(vatRate)}`;
+  return basis === "shown" && vatRate !== null ? vatShownLabel(vatRate) : VAT_NET_LABEL;
 }
 
 /** Подпись поля «Договорились»: единица строки КП и вид цены; единицы нет — без неё. */
 export function agreedLabel(unit: string | null, basis: string): string {
-  return unit === null ? `Договорились, ${basis}` : `Договорились, ${unit}, ${basis}`;
+  return unit === null ? `Договорились, ₽ ${basis}` : `Договорились, ₽ за ${unit} ${basis}`;
 }
 
 /** Метка под нашей расценкой в таблице строк. */
@@ -1148,7 +1146,7 @@ export const COMMENT_LABEL = "Комментарий для подрядчика
 export const COMMENT_PLACEHOLDER = "комментария нет";
 export const COMMENT_TAG = { template: "шаблон", custom: "свой текст" } as const;
 export const COMMENT_TAG_EMPTY = "свой текст (пусто)";
-export const COMMENT_TO_TEMPLATE = "к шаблону";
+export const COMMENT_TO_TEMPLATE = "Вернуть шаблон";
 export const COMMENT_NO_TEMPLATE_HINT = "комментария не будет";
 
 export const RUNG_SAVE_LABEL = "Сохранить эту ступень";
@@ -1186,6 +1184,10 @@ function pluralForm(n: number, one: string, few: string, many: string): string {
   if (mod10 === 1 && mod100 !== 11) return one;
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
   return many;
+}
+
+export function otherTypeLabel(title: string, contracts: number): string {
+  return `${title}, ${contracts} ${pluralForm(contracts, "договор", "договора", "договоров")}`;
 }
 
 export function groupLinesCaption(n: number): string {
@@ -1380,9 +1382,8 @@ export function refDeviation(text: string): string {
 export const REF_PARAM_VALUE = "параметр";
 
 export const REF_SEARCH = {
-  title: "Найти в договорах",
-  label: "Слова из наименования",
-  hint: "ищите по корням слов",
+  label: "Найти в договорах, по корням слов",
+  placeholder: "например, водопониж",
   submit: "Найти",
   unitsAll: "все единицы",
   unitsKp: "как у строки КП",
@@ -1662,61 +1663,49 @@ export const PARAM_RELEASED_LABEL = "значение отпущено при п
 /** Панель строки в новом облике (макет `panel.html`): вывод, шкала, подвал. Подписи — дословно из макета. */
 export const PANEL_CLOSE_LABEL = "Закрыть";
 export const PANEL_VERDICT_LABEL = "Вывод по строке";
-export const PANEL_VERDICT_TEXT = {
-  up: "КП выше нашей самой низкой цены",
-  down: "КП ниже нашей самой низкой цены",
-  eq: "КП на уровне нашей самой низкой цены",
+export const PANEL_VERDICT_LEAD = {
+  up: "КП выше цели",
+  down: "КП ниже цели",
+  eq: "КП на уровне цели",
 } as const;
-/** Подпись сжатой шапки при ненулевом проценте (макет: «+8,2 % КП выше нашей самой низкой»). */
-export const PANEL_VERDICT_COMPACT_TEXT = {
-  up: "КП выше нашей самой низкой",
-  down: "КП ниже нашей самой низкой",
-  eq: PANEL_VERDICT_TEXT.eq,
+export const PANEL_TARGET_NAME = {
+  lowest: "самая низкая",
+  freshest: "самая свежая",
+  contractor: "с этим подрядчиком",
+  analog: "выбранный аналог",
+  reference: "справочная",
 } as const;
-export const PANEL_DIFF_LEAD = "К самой низкой";
-export const PANEL_DIFF_SYSTEM_UNIT = "м² объекта";
-export function panelDiffVolume(volume: string, unit: string | null): string {
-  return `на объём ${volume}${unit === null ? "" : `${NBSP}${unit}`}`;
+export const PANEL_RUNG_LEAD = "Подбор:";
+export const PANEL_PREV_LABEL = "Предыдущая строка";
+export const PANEL_NEXT_LABEL = "Следующая строка";
+export const PANEL_ASIDE_LABEL = "Строка КП";
+export const CONTRACTS_RAIL_LABEL = "Договоры на этой ступени и КП по возрастанию цены";
+export function PANEL_KP_STATION(title: string | null): string {
+  return title === null ? "КП" : `КП ${title}`;
 }
-export function panelDiffUnit(unit: string): string {
-  return `за ${unit}`;
+export function panelRungPreview(rung: string): string {
+  return `Просмотр: ${rung}`;
+}
+export function panelRungPreviewFile(rung: string): string {
+  return `В файл подрядчику идёт действующая ступень — ${rung}`;
+}
+export const SHEET_WHERE_FAMILY = "Семья";
+export const SHEET_WHERE_ESTIMATE = "В смете КП";
+export const PANEL_VERDICT_TO_TARGET = "к цели";
+export const PANEL_DIFF_SYSTEM_UNIT = "м² здания";
+export function panelVolumeDiff(sum: string): string {
+  return `${sum}${NBSP}₽ на весь объём`;
+}
+export function panelUnitDiff(sum: string, unit: string): string {
+  return `${sum}${NBSP}₽ за ${unit}`;
+}
+export function panelToLowest(pct: string): string {
+  return `к самой низкой ${pct}`;
 }
 export const PANEL_PREVIEW_COMPACT = "Просмотр: ваше правило подбора";
 export const PANEL_BASIS_LEAD = "Цены";
 export function panelFootLine(no: number): string {
   return `Строка ${no}`;
-}
-
-/** Шкала «Наши цены и КП» (макет `scaleHtml`). */
-export const PANEL_SCALE = {
-  title: "Наши цены и КП",
-  unitWork: (unit: string): string => `цены за ${unit}`,
-  unitSystem: "цены за м² объекта",
-  ariaEmpty: "Сравнивать не с чем",
-  lowest: "самая низкая",
-  lowerBound: "нижняя граница",
-  upper: "верх вилки",
-  single: "единственная цена",
-  kp: "КП",
-  median: "медиана",
-  freshest: "самая свежая",
-  contractor: "с этим подрядчиком",
-  contractorSystem: "договор с этим подрядчиком",
-  otherWork: "другие аналоги",
-  otherSystem: "другие договоры",
-  equalOneWork: "вровень с аналогом",
-  equalOneSystem: "вровень с договором",
-} as const;
-export function panelScaleEqualMany(n: number, system: boolean): string {
-  return system ? `вровень с ${n} договорами` : `вровень с ${n} аналогами`;
-}
-export function panelScaleAria(kp: string, min: string | null, max: string | null): string {
-  return min === null || max === null ? `КП ${kp}` : `КП ${kp}; наши цены от ${min} до ${max}`;
-}
-/** «выброс ×3,2 правее шкалы» — выброс остаётся вне оси, но не пропадает. */
-export function panelScaleOutlier(ratio: Decimal, system: boolean): string {
-  const { text, smaller } = ratioParts(ratio);
-  return `${system ? "договор" : "выброс"} ${smaller ? `в ${text} раз меньше` : `×${text}`} ${smaller ? "левее" : "правее"} шкалы`;
 }
 
 /* ---------- разделы: главный объём статьи ---------- */

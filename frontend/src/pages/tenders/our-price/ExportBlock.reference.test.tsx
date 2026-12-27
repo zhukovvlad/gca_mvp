@@ -42,7 +42,7 @@ function renderBlock(choice: TargetChoice, opts: { line?: Partial<OurPriceLine>;
 describe("блок «В файл подрядчику»: справочная цель", () => {
   it("подпись источника — происхождение справочной цели", () => {
     renderBlock(referenceChoiceFixture({ origin: "zone" }));
-    expect(screen.getByTestId("export-source")).toHaveTextContent("наша расценка · цель: справочная · другая зона");
+    expect(screen.getByTestId("export-source")).toHaveTextContent("цель: справочная · другая зона");
   });
 
   it("источник: договор, путь разделов, цитата номинала и единица договора", () => {

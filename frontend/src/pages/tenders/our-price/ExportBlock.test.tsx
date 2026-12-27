@@ -85,10 +85,10 @@ describe("наша расценка справкой и подписи поля"
       },
     });
     const ours = screen.getByTestId("export-ours");
-    expect(ours).toHaveTextContent("500,00");
+    expect(ours).toHaveTextContent("610,00");
     expect(ours).toHaveTextContent("₽/компл");
-    expect(ours).not.toHaveTextContent("10,00");
-    expect(screen.getByTestId("export-source")).toHaveTextContent(EXPORT_OURS_NOTE);
+    expect(ours).not.toHaveTextContent("12,20");
+    expect(screen.getByTestId("export-goes")).toHaveAttribute("title", EXPORT_OURS_NOTE);
   });
 
   it("file_ours: null - прочерк и «в файл ничего не идёт»", () => {
@@ -96,29 +96,33 @@ describe("наша расценка справкой и подписи поля"
     expect(screen.getByTestId("export-ours")).toHaveTextContent("—");
     const source = screen.getByTestId("export-source");
     expect(source).toHaveTextContent(EXPORT_SOURCE.nothing);
-    expect(source).not.toHaveTextContent(EXPORT_OURS_NOTE);
+    expect(screen.getByTestId("export-goes")).not.toHaveAttribute("title");
   });
 
   it("наша расценка с подписью, что она считается из данных; заглушка и подсказка договорённости", () => {
     renderBlock();
-    expect(screen.getByTestId("export-ours")).toHaveTextContent("1 000,00");
-    expect(screen.getByTestId("export-source")).toHaveTextContent(EXPORT_OURS_NOTE);
+    // Цена в ставке КП из ответа — и при виде «без НДС»: такой она ляжет в книгу.
+    expect(screen.getByTestId("export-ours")).toHaveTextContent("1 220,00");
+    expect(screen.getByTestId("export-goes")).toHaveTextContent("с НДС 22 %");
+    expect(screen.getByTestId("export-goes")).toHaveAttribute("title", EXPORT_OURS_NOTE);
+    expect(screen.queryByText(EXPORT_OURS_NOTE)).not.toBeInTheDocument();
     expect(agreedField()).toHaveValue("");
     expect(agreedField()).toHaveAttribute("placeholder", AGREED_PLACEHOLDER);
-    expect(screen.getByText(AGREED_HINT)).toBeInTheDocument();
+    expect(agreedField()).toHaveAttribute("title", AGREED_HINT);
+    expect(screen.queryByText(AGREED_HINT)).not.toBeInTheDocument();
   });
 
   it("подпись поля — единица строки и вид цены: без НДС и с НДС по ставке КП", () => {
     const net = renderBlock();
-    expect(screen.getByLabelText("Договорились, м2, без НДС")).toBeInTheDocument();
+    expect(screen.getByLabelText("Договорились, ₽ за м2 без НДС")).toBeInTheDocument();
     net.unmount();
     renderBlock({ vatView: "shown" });
-    expect(screen.getByLabelText("Договорились, м2, с НДС 22 %")).toBeInTheDocument();
+    expect(screen.getByLabelText("Договорились, ₽ за м2 с НДС 22 %")).toBeInTheDocument();
   });
 
   it("база КП неизвестна: переключатель «с НДС» не действует, поле — только нетто", async () => {
     renderBlock({ vatView: "shown", vatRate: null });
-    expect(screen.getByLabelText("Договорились, м2, без НДС")).toBeInTheDocument();
+    expect(screen.getByLabelText("Договорились, ₽ за м2 без НДС")).toBeInTheDocument();
     await userEvent.type(agreedField(), "10");
     await userEvent.click(screen.getByTestId("agreed-save"));
     await waitFor(() => expect(decisions()).toHaveLength(1));
@@ -129,14 +133,20 @@ describe("наша расценка справкой и подписи поля"
 describe("подпись суммы: налоговая база числа и ставка файла", () => {
   const vat = () => screen.getByTestId("export-ours-vat");
 
-  it("база shown: «с НДС 22 % — как в файле»", () => {
+  it("база shown: «с НДС 22 %»", () => {
     renderBlock({ vatView: "shown" });
-    expect(vat()).toHaveTextContent("с НДС 22 % — как в файле");
+    expect(vat()).toHaveTextContent(/^с НДС 22 %$/);
   });
 
-  it("«Без НДС», ставка КП известна: число нетто, подпись называет и ставку файла", () => {
+  it("«Без НДС», ставка КП известна: всё равно цена файла с НДС", () => {
     renderBlock({ vatView: "net" });
-    expect(vat()).toHaveTextContent("без НДС · в файле — с НДС 22 %");
+    expect(vat()).toHaveTextContent(/^с НДС 22 %$/);
+  });
+
+  it("цены в ставке КП в ответе нет — число нетто и «без НДС», клиент НДС не считает", () => {
+    renderBlock({ line: { file_ours: { net: "100", shown: null } } });
+    expect(screen.getByTestId("export-ours")).toHaveTextContent("100,00");
+    expect(vat()).toHaveTextContent(/^без НДС$/);
   });
 
   it("«Без НДС», ставка КП неизвестна: просто «без НДС»", () => {
@@ -144,14 +154,14 @@ describe("подпись суммы: налоговая база числа и �
     expect(vat()).toHaveTextContent(/^без НДС$/);
   });
 
-  it("правка начата в базе КП, затем режим «Без НДС»: поле — «с НДС 22 %», число 100,00 — «без НДС · в файле — с НДС 22 %»", async () => {
+  it("правка начата в базе КП, затем режим «Без НДС»: поле — «с НДС 22 %», число остаётся ценой файла с НДС", async () => {
     const line = { file_ours: { net: "100", shown: "122" }, export_agreed: { net: "100", shown: "122" } };
     const { rerender } = renderWithProviders(blockElement({ vatView: "shown", line }));
     await userEvent.type(agreedField(), "1");
     rerender(blockElement({ vatView: "net", line }));
-    expect(screen.getByLabelText("Договорились, м2, с НДС 22 %")).toBeInTheDocument();
-    expect(screen.getByTestId("export-ours")).toHaveTextContent("100,00");
-    expect(vat()).toHaveTextContent("без НДС · в файле — с НДС 22 %");
+    expect(screen.getByLabelText("Договорились, ₽ за м2 с НДС 22 %")).toBeInTheDocument();
+    expect(screen.getByTestId("export-ours")).toHaveTextContent("122,00");
+    expect(vat()).toHaveTextContent(/^с НДС 22 %$/);
   });
 });
 
@@ -166,9 +176,9 @@ describe("«В файл подрядчику»: откуда число", () => 
   });
   const source = () => screen.getByTestId("export-source");
 
-  it("цели нет, самая низкая по умолчанию: «наша расценка · цель: самая низкая»", () => {
+  it("цели нет, самая низкая по умолчанию: «цель: самая низкая»", () => {
     renderBlock();
-    expect(source()).toHaveTextContent("наша расценка · цель: самая низкая");
+    expect(source()).toHaveTextContent("цель: самая низкая");
   });
 
   it.each([
@@ -177,19 +187,19 @@ describe("«В файл подрядчику»: откуда число", () => 
     ["analog", "выбранный аналог"],
   ] as const)("действующий выбор %s: «цель: %s»", (kind, label) => {
     renderBlock({ line: { target_kind: kind, choice: choice(kind) } });
-    expect(source()).toHaveTextContent(`наша расценка · цель: ${label}`);
+    expect(source()).toHaveTextContent(`цель: ${label}`);
   });
 
   it("выбор не действует: цель — самая низкая", () => {
     renderBlock({ line: { target_kind: "lowest", choice: choice("contractor", false) } });
-    expect(source()).toHaveTextContent("наша расценка · цель: самая низкая");
+    expect(source()).toHaveTextContent("цель: самая низкая");
   });
 
   it("«Договорились» поверх цели: «договорились · перекрывает цель», в файл идёт договорённое число", () => {
     renderBlock({ line: { target_kind: "agreed", agreed: agreedFixture(), choice: choice("freshest") } });
     expect(source()).toHaveTextContent("договорились · перекрывает цель");
     expect(source()).not.toHaveTextContent("наша расценка");
-    expect(screen.getByTestId("export-ours")).toHaveTextContent("1 234,57");
+    expect(screen.getByTestId("export-ours")).toHaveTextContent("1 506,17");
     expect(screen.getByTestId("export-ours")).not.toHaveTextContent("1 000,00");
   });
 
@@ -449,11 +459,11 @@ describe("черновик договорной цены: база, сравне
 
   it("A5.1: подпись поля называет базу черновика, а не текущий режим; без черновика — режим", async () => {
     const view = renderBlock({ vatView: "shown" });
-    expect(screen.getByLabelText("Договорились, м2, с НДС 22 %")).toBeInTheDocument();
+    expect(screen.getByLabelText("Договорились, ₽ за м2 с НДС 22 %")).toBeInTheDocument();
     await userEvent.type(agreedField(), "5");
     view.rerender(blockElement({ vatView: "net" }));
-    expect(screen.getByLabelText("Договорились, м2, с НДС 22 %")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Договорились, м2, без НДС")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Договорились, ₽ за м2 с НДС 22 %")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Договорились, ₽ за м2 без НДС")).not.toBeInTheDocument();
   });
 
   it("A5.1: после записи черновик сбрасывается — подпись и база снова по режиму", async () => {
@@ -463,7 +473,7 @@ describe("черновик договорной цены: база, сравне
     await waitFor(() => expect(decisions()).toHaveLength(1));
     await waitFor(() => expect(screen.getByTestId("agreed-save")).toBeDisabled());
     view.rerender(blockElement({ vatView: "net" }));
-    expect(screen.getByLabelText("Договорились, м2, без НДС")).toBeInTheDocument();
+    expect(screen.getByLabelText("Договорились, ₽ за м2 без НДС")).toBeInTheDocument();
   });
 
   it("A5.2: черновик набран, открыта другая строка — поле новой строки без черновика", async () => {
@@ -485,7 +495,7 @@ describe("черновик договорной цены: база, сравне
     expect(screen.getByTestId("export-ours")).toHaveTextContent("1 220,00");
     expect(screen.getByTestId("export-ours")).not.toHaveTextContent("1 200,00");
     expect(agreedField()).toHaveValue("1220.00");
-    expect(screen.getByLabelText("Договорились, м2, с НДС 22 %")).toBeInTheDocument();
+    expect(screen.getByLabelText("Договорились, ₽ за м2 с НДС 22 %")).toBeInTheDocument();
   });
 
   it("A5.3: у наблюдателя без правки значение «Договорились» — тоже из export_agreed", () => {

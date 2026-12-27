@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useContext, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, Pencil } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -56,14 +56,12 @@ import {
   SUB,
   TITLE_CELL,
   TRACK_CELL,
+  arrangeRows,
   compareLines,
+  OpenLineContext,
+  type LayoutEntry,
   type SortKey,
 } from "./offerTableModel";
-
-/** Строка дерева: уровень (рисует вызывающий на всю ширину таблицы) или строка КП на глубине `depth`. */
-export type LayoutEntry =
-  | { kind: "group"; key: string; render: (colSpan: number) => ReactNode }
-  | { kind: "line"; line: OurPriceLine; depth: number };
 
 /** Раскладка таблицы деревом; пока пользователь не выбрал столбец сортировки, строки идут по ней. */
 export interface LineLayout {
@@ -168,12 +166,17 @@ function LineRow({ line, depth, vat, rateClass, canResolve, reference, path, onO
   const below = belowValue(line, vat);
   const none = noPrice ? null : noneValue(line, vat);
   const muted = reference ? "text-fg-tertiary" : undefined;
+  const current = useContext(OpenLineContext) === id;
 
   return (
     <TableRow
       data-testid={`line-${id}`}
       data-no-price={noPrice ? "true" : undefined}
-      className="cursor-pointer border-border-subtle bg-section-header hover:bg-surface-hover"
+      data-open={current ? "true" : undefined}
+      className={cn(
+        "cursor-pointer border-border-subtle hover:bg-surface-hover",
+        current ? "bg-key" : "bg-section-header"
+      )}
       onClick={() => onOpenLine(id)}
     >
       <TableCell className={TITLE_CELL} style={{ paddingLeft: `${LINE_INDENT_REM + Math.max(0, depth - 1) * INDENT_REM}rem` }}>
@@ -344,35 +347,10 @@ export function OfferLinesTable({
 
   const sorted = useMemo(() => [...lines].sort((a, b) => compareLines(a, b, sort, vat)), [lines, sort, vat]);
 
-  // Дерево: строки внутри уровня — в порядке общей сортировки; порядок самих уровней задаёт раскладка.
-  type BodyRow =
-    | { kind: "group"; key: string; render: (colSpan: number) => ReactNode }
-    | { kind: "line"; line: OurPriceLine; depth: number };
-  const bodyRows: BodyRow[] = [];
-  if (!treeMode || layout === undefined) {
-    for (const line of sorted) bodyRows.push({ kind: "line", line, depth: 0 });
-  } else {
-    const byId = new Map(sorted.map((line) => [line.position_item_id, line]));
-    const rank = new Map(sorted.map((line, index) => [line.position_item_id, index]));
-    let run: Array<{ id: number; depth: number }> = [];
-    const flush = () => {
-      run.sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
-      for (const { id, depth } of run) {
-        const line = byId.get(id);
-        if (line !== undefined) bodyRows.push({ kind: "line", line, depth });
-      }
-      run = [];
-    };
-    for (const entry of layout.entries) {
-      if (entry.kind === "line") {
-        run.push({ id: entry.line.position_item_id, depth: entry.depth });
-      } else {
-        flush();
-        bodyRows.push(entry);
-      }
-    }
-    flush();
-  }
+  const bodyRows: LayoutEntry[] =
+    !treeMode || layout === undefined
+      ? sorted.map((line) => ({ kind: "line", line, depth: 0 }))
+      : arrangeRows(layout.entries, sort, vat);
 
   const rows = bodyRows.map((entry) =>
     entry.kind === "group" ? (

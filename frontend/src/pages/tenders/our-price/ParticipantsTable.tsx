@@ -58,7 +58,6 @@ const HEAD_CLASS =
   "h-auto px-2 py-2.5 text-right align-bottom text-sm leading-[1.3] font-medium whitespace-normal text-fg-secondary max-[1340px]:px-[7px]";
 const CELL_CLASS = "px-2 py-[9px] text-right align-middle max-[1340px]:px-[7px]";
 const SUB_CLASS = "block text-sm font-normal whitespace-normal text-fg-secondary";
-const BUTTON_SURFACE = "bg-surface dark:bg-surface";
 const TONE_TEXT = { up: "text-delta-up", down: "text-delta-down" } as const;
 
 /** Сумма с полной величиной в подсказке; пустая — прочерк. */
@@ -381,7 +380,7 @@ export function ParticipantsTable({ round, view, singleRate = null, offerHref, o
               to={href}
               className={cn(
                 buttonVariants({ variant: isCheapest ? "default" : "outline" }),
-                isCheapest ? "hover:bg-action-hover" : BUTTON_SURFACE,
+                isCheapest && "hover:bg-action-hover",
                 "max-[1340px]:px-2"
               )}
             >
@@ -391,7 +390,7 @@ export function ParticipantsTable({ round, view, singleRate = null, offerHref, o
           {participant.state === "no_estimate" && participant.sent_files_count > 0 && (
             <Link
               to={`/tenders/${round.tender.id}/rounds/${round.round.id}/our-price/offers/${participant.offer_id}/file`}
-              className={cn(buttonVariants({ variant: "outline" }), BUTTON_SURFACE)}
+              className={buttonVariants({ variant: "outline" })}
             >
               {kpFileSentLink(participant.sent_files_count)}
             </Link>

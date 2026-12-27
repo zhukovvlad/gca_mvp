@@ -152,8 +152,9 @@ def _pair(pair: dict | None) -> tuple[Decimal, Decimal | None] | None:
 
 
 def _breakdown_part(line: dict) -> dict:
-    """Строка панели без `file_ours`: это поле есть только у панели, строки разбора его не несут."""
-    return {key: value for key, value in line.items() if key not in {"file_ours", "article"}}
+    """Строка панели без полей, которые есть только у панели: строки разбора их не несут."""
+    panel_only = {"file_ours", "article", "to_freshest_pct", "to_contractor_pct"}
+    return {key: value for key, value in line.items() if key not in panel_only}
 
 
 def _line_of(body: dict, item) -> dict:
