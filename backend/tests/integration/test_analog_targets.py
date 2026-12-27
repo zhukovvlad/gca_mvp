@@ -1080,6 +1080,20 @@ class TestWorkToTarget:
         assert _conclusion(panel) == ("reference", D("20"), "20.0", D("200"))
         _assert_the_file_price(panel)
 
+    @pytest.mark.parametrize("quantity", [None, D("0"), D("-10")], ids=["empty", "zero", "negative"])
+    def test_a_reference_target_without_a_weight_has_no_total(self, admin_client, stage, db_session, quantity):
+        ctx = _zone_scene(stage)
+        response = ctx.put(admin_client, _body(ctx.rows[0].id, origin="zone"))
+        assert response.status_code == 204, response.text
+        ctx.item.quantity = quantity
+        ctx.item.suggested_quantity = None
+        db_session.commit()
+
+        panel = ctx.panel(admin_client)
+
+        assert panel["line"]["choice"]["active"] is True
+        assert _conclusion(panel) == ("reference", D("20"), "20.0", None)
+
     def test_a_reference_target_with_a_unit_conversion(self, admin_client, stage):
         scene, ctx = _linked(stage, price=D("1107.24"), kp_price=D("14400"))
         row = _panel_row(ctx.panel(admin_client), scene.ref_item.id)
