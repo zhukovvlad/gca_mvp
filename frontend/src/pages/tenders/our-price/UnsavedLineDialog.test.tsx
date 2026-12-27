@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -18,7 +19,7 @@ import { renderWithProviders, waitForDialogFocus } from "@/test/utils";
 import type { MoneyPair, OurPriceOffer } from "@/types/domain";
 
 import OurPriceOfferPage from "./OurPriceOfferPage";
-import { KP_FILE_EXPORT_LABEL, UNSAVED_TITLE } from "./ourPriceCopy";
+import { COMMENT_TO_TEMPLATE, KP_FILE_EXPORT_LABEL, UNSAVED_TITLE } from "./ourPriceCopy";
 import { PARAMS_COPY } from "./paramsCopy";
 
 const OFFER_PATH = "/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId";
@@ -543,6 +544,83 @@ describe("вопрос о несохранённом при уходе от ст
     });
     await waitFor(() => expect(address()).toContain("line=5002"));
     expect(visited).toHaveLength(1);
+  });
+
+  it("запись принята, экран ещё перечитывается: «Назад» исхода не меняет", async () => {
+    await open();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    type(comment(), "новый");
+    await leave();
+    server.use(
+      http.get(OFFER_PATH, async () => {
+        await gate;
+        return HttpResponse.json(offer());
+      })
+    );
+    fireEvent.click(saveAndGo());
+    // Панель уже отдала сохранённый текст (правки нет, `beforeunload` снят), а разбор участника ещё идёт.
+    await waitFor(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    });
+    await act(async () => void navigate(-1));
+    expect(address()).toBe(OPEN);
+    expect(dialog()).toBeInTheDocument();
+    await act(async () => release());
+    await waitFor(() => expect(address()).toContain("line=5002"));
+    expect(visited).toHaveLength(1);
+    expect(sent()).toEqual(["PUT comment 5001"]);
+  });
+
+  it("сети нет: отказ сразу, окно закрыто, текст на месте, повтор возможен", async () => {
+    await open();
+    server.use(http.put(`${LINE_PATH}/:decision`, () => HttpResponse.error()));
+    type(agreed(), "700");
+    await leave();
+    onlineManager.setOnline(false);
+    try {
+      fireEvent.click(saveAndGo());
+      await gone();
+      expect(address()).toBe(OPEN);
+      expect(agreed()).toHaveValue("700");
+      await waitFor(() => expect(agreed()).toHaveFocus());
+      expect(screen.getByTestId("agreed-save")).toBeEnabled();
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it("«К шаблону», закрыли и снова открыли ту же строку: поздний ответ не стирает набранное", async () => {
+    server_.comment[5001] = "был";
+    await open();
+    const release = hold("comment");
+    fireEvent.click(screen.getByRole("button", { name: COMMENT_TO_TEMPLATE }));
+    await waitFor(() => expect(sent()).toEqual(["DELETE comment 5001"]));
+    fireEvent.click(screen.getByRole("button", { name: "Закрыть" }));
+    await waitFor(() => expect(screen.queryByTestId("export-block")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("line-5001"));
+    await screen.findByTestId("export-block");
+    type(comment(), "набрано заново");
+    await release();
+    // Поле «вернулось к шаблону» и на сервере, а набранное осталось черновиком.
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+    expect(comment()).toHaveValue("набрано заново");
+  });
+
+  it("«К шаблону», набрали сразу после щелчка: ответ не стирает набранное", async () => {
+    server_.comment[5001] = "был";
+    await open();
+    const release = hold("comment");
+    fireEvent.click(screen.getByRole("button", { name: COMMENT_TO_TEMPLATE }));
+    await waitFor(() => expect(sent()).toEqual(["DELETE comment 5001"]));
+    type(comment(), "набрано следом");
+    await release();
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
+    expect(comment()).toHaveValue("набрано следом");
   });
 
   it("beforeunload стоит, только пока есть правка", async () => {

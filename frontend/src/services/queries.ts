@@ -3542,6 +3542,8 @@ function useKpDecision<V>(
   return useMutation({
     mutationKey: kpDecisionMutationKey(tenderId, roundId, offerId),
     mutationFn: call,
+    // Без сети — отказ сразу: запись на паузе не завершается, а окно ухода от строки ждёт её исхода.
+    networkMode: "always",
     onSuccess: () => invalidateAfterDecision(qc, tenderId, roundId, offerId),
     onError: (error) => {
       if (!isFieldRefusal(error)) toastApiError(error);

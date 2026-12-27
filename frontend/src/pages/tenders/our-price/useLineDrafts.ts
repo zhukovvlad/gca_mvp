@@ -57,6 +57,8 @@ export function useLineDrafts(tenderId: number, roundId: number, offerId: number
   const [store, setStore] = useState<Store>(EMPTY);
   const storeRef = useRef<Store>(EMPTY);
   const scopeRef = useRef(scope);
+  // Номер, а не сама область: закрытая и снова открытая строка — уже не та, что отправляла запрос.
+  const epochRef = useRef(0);
   const runningRef = useRef<Partial<Record<DraftField, Promise<boolean>>>>({});
   const mountedRef = useRef(true);
 
@@ -75,14 +77,15 @@ export function useLineDrafts(tenderId: number, roundId: number, offerId: number
   useLayoutEffect(() => {
     if (scopeRef.current === scope) return;
     scopeRef.current = scope;
+    epochRef.current += 1;
     runningRef.current = {};
     patch(() => EMPTY);
   }, [scope, patch]);
 
   /** Одна запись поля: пока она идёт, повторный вызов получает тот же исход. Ответ чужой строке не пишется. */
   function track(field: DraftField, request: Promise<unknown>, onDone: (current: Store) => Store): Promise<boolean> {
-    const startedIn = scopeRef.current;
-    const current = () => mountedRef.current && scopeRef.current === startedIn;
+    const startedIn = epochRef.current;
+    const current = () => mountedRef.current && epochRef.current === startedIn;
     const settle = (change: (value: Store) => Store) => {
       if (!current()) return;
       delete runningRef.current[field];
@@ -136,11 +139,11 @@ export function useLineDrafts(tenderId: number, roundId: number, offerId: number
 
   /** Записать правки по очереди. Возвращает поле, на котором сервер отказал. */
   async function save(fields: readonly DraftField[] = DRAFT_FIELDS): Promise<DraftField | null> {
-    const startedIn = scopeRef.current;
+    const startedIn = epochRef.current;
     for (const field of fields) {
       const running = runningRef.current[field];
       if (running !== undefined && !(await running)) return field;
-      if (scopeRef.current !== startedIn) return null;
+      if (epochRef.current !== startedIn) return null;
       if (!(await saveField(field))) return field;
     }
     return null;
@@ -158,10 +161,11 @@ export function useLineDrafts(tenderId: number, roundId: number, offerId: number
   /** Вернуть комментарий к шаблону: пока идёт, это такая же запись поля. */
   function toTemplate(id: number) {
     if (runningRef.current.comment !== undefined) return;
-    void track("comment", deleteComment.mutateAsync({ positionItemId: id }), (now) => ({
-      ...now,
-      draft: dropField(now.draft, "comment"),
-    }));
+    const atClick = storeRef.current.draft?.comment ?? null;
+    void track("comment", deleteComment.mutateAsync({ positionItemId: id }), (now) =>
+      // Набранное после щелчка остаётся черновиком, как и после «Сохранить».
+      (now.draft?.comment ?? null) === atClick ? { ...now, draft: dropField(now.draft, "comment") } : now
+    );
   }
 
   function edit(id: number, saved: LineDraft["saved"], field: DraftField, change: (draft: LineDraft) => LineDraft) {
