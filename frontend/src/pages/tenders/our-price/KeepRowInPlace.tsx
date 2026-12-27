@@ -71,9 +71,10 @@ export class KeepRowInPlace extends Component<Props> {
       if (row !== null && target !== null) {
         const { top } = row.getBoundingClientRect();
         const height = bottomOf(row) - top;
-        // Под узкими колонками строка выше прежней: у нижнего края окна она поднимается, чтобы читаться целиком.
-        const fits = Math.max(UNDER_HEADER, window.innerHeight - height - EDGE);
-        const place = opening ? Math.min(target, fits) : target;
+        // При открытии строка читается целиком: у нижнего края поднимается (под узкими колонками она выше прежней),
+        // из-под шапки опускается. Не влезает в окно — видно её начало.
+        const lowest = window.innerHeight - height - EDGE;
+        const place = opening ? Math.max(UNDER_HEADER, Math.min(target, lowest)) : target;
         if (Math.abs(top - place) > 1) window.scrollBy(0, top - place);
       } else {
         const lift = opening ? this.lift() : 0;

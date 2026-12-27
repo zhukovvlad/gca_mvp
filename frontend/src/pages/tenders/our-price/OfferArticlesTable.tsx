@@ -99,6 +99,28 @@ export interface OfferArticlesTableProps {
 /** С какого числа строк плоский список раскладывается пачками, а отбор не раскрывает статьи сам. */
 const LONG_LIST = 200;
 
+/** Что в дереве раскрыто и свёрнуто. */
+interface Disclosure {
+  /** Раскрытые статьи и разделы. */
+  open: ReadonlySet<string>;
+  /** Статьи и разделы, которые раскрыл отбор, а человек свернул. */
+  shut: ReadonlySet<string>;
+  /** Раскрытые кнопкой строки без цены — по дереву статьи или раздела. */
+  revealed: ReadonlySet<string>;
+  /** Свёрнутые уровни дерева: ключ дерева → ключи уровней. */
+  closed: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Разделы, где свёрнут список строк. */
+  closedLines: ReadonlySet<string>;
+}
+
+const NOTHING: Disclosure = {
+  open: new Set(),
+  shut: new Set(),
+  revealed: new Set(),
+  closed: new Map(),
+  closedLines: new Set(),
+};
+
 type CategoryNode = Extract<OfferTreeNode, { kind: "category" }>;
 
 /** Статья дерева по id среди `nodes` и их подстатей. */
@@ -136,23 +158,22 @@ export function OfferArticlesTable({
   openLine = null,
   side = null,
 }: OfferArticlesTableProps) {
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => {
+  /** Раскрытия без отбора: отбор их не трогает, и «Все строки» показывает дерево таким, каким его оставили. */
+  const [plain, setPlain] = useState<Disclosure>(() => {
     const keys = new Set(initialOpen === null ? [] : [initialOpen]);
     for (const row of offer.section_rows ?? []) {
       if (entryLine === null || !row.line_ids.includes(entryLine)) continue;
       keys.add(articleKey(row.root_id)).add(row.key);
     }
-    return keys;
+    return { ...NOTHING, open: keys };
   });
+  /** Раскрытия текущего отбора: с новым отбором начинаются заново. */
+  const [filtered, setFiltered] = useState<Disclosure>(NOTHING);
+  const { open, shut, revealed, closed, closedLines } = filter === "all" ? plain : filtered;
+  const setDisclosure = filter === "all" ? setPlain : setFiltered;
   const [mode, setMode] = useState<NoPriceMode>("hide");
   /** Выбранный столбец: дерево выпрямляется в один список; `null` — дерево. */
   const [sort, setSort] = useState<SortState<SortKey> | null>(null);
-  /** Раскрытые кнопкой строки без цены — по дереву статьи или раздела. */
-  const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
-  /** Свёрнутые уровни дерева: ключ дерева → ключи уровней. */
-  const [closed, setClosed] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
-  /** Разделы, где свёрнут список строк. */
-  const [closedLines, setClosedLines] = useState<ReadonlySet<string>>(new Set());
   /**
    * Отбор раскрывает статьи со своими строками; длинный — нет: сотни строк дерева рисуются секундами, и
    * вместо строк у статьи стоит их число.
@@ -163,12 +184,10 @@ export function OfferArticlesTable({
       offer.lines.filter((line) => matchesFilter(line, filter) && matchesNoPriceMode(line, mode)).length <= LONG_LIST,
     [offer.lines, filter, mode]
   );
-  /** Статьи и разделы, которые раскрыл отбор, а человек свернул; с новым отбором забываются. */
-  const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
   const [seenFilter, setSeenFilter] = useState({ filter, autoOpen });
   if (seenFilter.filter !== filter || seenFilter.autoOpen !== autoOpen) {
     setSeenFilter({ filter, autoOpen });
-    setShut(new Set());
+    setFiltered(NOTHING);
   }
   const [seenReveal, setSeenReveal] = useState<number | null>(null);
   /** Открытое окно проверки: раздел и предмет. */
@@ -220,20 +239,26 @@ export function OfferArticlesTable({
   }
 
   /** Свёрнутое забывает свои раскрытия: при новом открытии всё как в первый раз. */
-  function forget(keys: string[]) {
-    setRevealed((prev) => new Set([...prev].filter((key) => !keys.includes(key))));
-    setClosed((prev) => new Map([...prev].filter(([key]) => !keys.includes(key))));
-    setClosedLines((prev) => new Set([...prev].filter((key) => !keys.includes(key))));
-  }
+  const without = (prev: Disclosure, keys: string[]): Disclosure => ({
+    ...prev,
+    revealed: new Set([...prev.revealed].filter((key) => !keys.includes(key))),
+    closed: new Map([...prev.closed].filter(([key]) => !keys.includes(key))),
+    closedLines: new Set([...prev.closedLines].filter((key) => !keys.includes(key))),
+  });
 
   const isOpen = (key: string) => (autoOpen ? !shut.has(key) : open.has(key));
 
-  function toggle(key: string) {
-    if (isOpen(key)) {
-      const sections = (offer.section_rows ?? []).filter((row) => articleKey(row.root_id) === key);
-      forget([key, ...sections.map((row) => row.key)]);
-    }
-    (autoOpen ? setShut : setOpen)((prev) => flip(prev, key));
+  /** Раскрывает или сворачивает статью либо раздел; `inner` — деревья внутри, `auto` — раскрыл ли его отбор. */
+  function toggle(key: string, wasOpen: boolean, inner: string[], auto: boolean) {
+    setDisclosure((prev) => {
+      const next = wasOpen ? without(prev, inner) : prev;
+      return auto ? { ...next, shut: flip(next.shut, key) } : { ...next, open: flip(next.open, key) };
+    });
+  }
+
+  function toggleArticle(key: string) {
+    const sections = (offer.section_rows ?? []).filter((row) => articleKey(row.root_id) === key);
+    toggle(key, isOpen(key), [key, ...sections.map((row) => row.key)], autoOpen);
   }
 
   const nodesOf = (rootNode: OfferTreeNode | undefined, row?: SectionRowView): OfferTreeNode[] => {
@@ -263,9 +288,13 @@ export function OfferArticlesTable({
 
   const treeState = (treeKey: string, nodes: OfferTreeNode[], lineIds?: ReadonlySet<number>): TreeState => ({
     revealed: revealedIn(treeKey, nodes, lineIds),
-    onReveal: () => setRevealed((prev) => new Set(prev).add(treeKey)),
+    onReveal: () => setDisclosure((prev) => ({ ...prev, revealed: new Set(prev.revealed).add(treeKey) })),
     closed: closed.get(treeKey) ?? new Set(),
-    onToggle: (key) => setClosed((prev) => new Map(prev).set(treeKey, flip(prev.get(treeKey) ?? new Set(), key))),
+    onToggle: (key) =>
+      setDisclosure((prev) => ({
+        ...prev,
+        closed: new Map(prev.closed).set(treeKey, flip(prev.closed.get(treeKey) ?? new Set(), key)),
+      })),
   });
 
   // Порядок и раскрытия считаются по тем же правилам, по которым таблица рисует: строки свёрнутого не монтируются.
@@ -337,18 +366,21 @@ export function OfferArticlesTable({
     if (line !== undefined) {
       const sections = (offer.section_rows ?? []).filter((row) => row.line_ids.includes(line.position_item_id));
       const keys = [articleKey(line.article_id), ...sections.map((row) => row.key)];
-      setOpen((prev) => new Set([...prev, ...keys]));
-      setShut((prev) => new Set([...prev].filter((key) => !keys.includes(key))));
-      setClosedLines((prev) => new Set([...prev].filter((key) => !keys.includes(key))));
-      setClosed((prev) => {
-        const next = new Map(prev);
+      setDisclosure((prev) => {
+        const next = new Map(prev.closed);
         for (const tree of trees) {
           const above = tree.order.groups.get(line.position_item_id);
-          const shut = next.get(tree.key);
-          if (above === undefined || shut === undefined) continue;
-          next.set(tree.key, new Set([...shut].filter((key) => !above.includes(key))));
+          const levels = next.get(tree.key);
+          if (above === undefined || levels === undefined) continue;
+          next.set(tree.key, new Set([...levels].filter((key) => !above.includes(key))));
         }
-        return next;
+        return {
+          ...prev,
+          open: new Set([...prev.open, ...keys]),
+          shut: new Set([...prev.shut].filter((key) => !keys.includes(key))),
+          closed: next,
+          closedLines: new Set([...prev.closedLines].filter((key) => !keys.includes(key))),
+        };
       });
     }
   }
@@ -497,10 +529,7 @@ export function OfferArticlesTable({
           byVolume={byVolume}
           workerOn={offer.section_requests?.worker_on ?? false}
           open={forced || isRowOpen(row)}
-          onToggle={() => {
-            if (isRowOpen(row)) forget([row.key]);
-            (autoOpen && !isCompared(row) ? setShut : setOpen)((prev) => flip(prev, row.key));
-          }}
+          onToggle={() => toggle(row.key, isRowOpen(row), [row.key], autoOpen && !isCompared(row))}
           onOpenRequest={canResolve ? onOpenRequest : undefined}
           onConfirm={canResolve ? (subject) => setConfirming({ key: row.key, subject }) : undefined}
         >
@@ -512,7 +541,9 @@ export function OfferArticlesTable({
               vat={vat}
               lines={lines}
               linesOpen={!closedLines.has(row.key)}
-              onToggleLines={() => setClosedLines((prev) => flip(prev, row.key))}
+              onToggleLines={() =>
+                setDisclosure((prev) => ({ ...prev, closedLines: flip(prev.closedLines, row.key) }))
+              }
               description={kindDescriptions?.get(row.kind_id)}
               actions={
                 onOpenKind !== undefined && (
@@ -609,7 +640,7 @@ export function OfferArticlesTable({
               data-testid={`article-toggle-${key}`}
               aria-expanded={expanded}
               className="flex cursor-pointer items-start gap-1.5 text-left font-medium"
-              onClick={() => toggle(key)}
+              onClick={() => toggleArticle(key)}
             >
               <Chevron className="mt-[3px] size-3.5 shrink-0 text-fg-tertiary" aria-hidden />
               {article.code !== null && <span className="min-w-[1.5em] font-normal text-fg-tertiary">{article.code}</span>}
@@ -704,9 +735,9 @@ export function OfferArticlesTable({
               // Нажатая кнопка не снимается: режим всегда один из трёх.
               if (value.length === 0) return;
               // Смена режима начинает раскрытия заново.
-              setRevealed(new Set());
-              setClosed(new Map());
-              setClosedLines(new Set());
+              const restart = (prev: Disclosure) => ({ ...NOTHING, open: prev.open, shut: prev.shut });
+              setPlain(restart);
+              setFiltered(restart);
               setMode(value[0] as NoPriceMode);
             }}
           >

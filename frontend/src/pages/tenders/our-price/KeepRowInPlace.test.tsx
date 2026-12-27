@@ -86,6 +86,14 @@ describe("прокрутка при открытии панели", () => {
     expect(row).toBe(808);
   });
 
+  it("начало строки под шапкой: при открытии строка выходит из-под неё", () => {
+    [split, row] = [-900, 45];
+    const { rerender } = render(view(false, null));
+    rerender(view(true, 1));
+    settle();
+    expect(row).toBe(64);
+  });
+
   it("закрытие страницу назад не возвращает", () => {
     [split, row] = [64, 307];
     const { rerender } = render(view(true, 1));

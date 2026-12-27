@@ -133,10 +133,19 @@ describe("таблица статей: отбор плиткой", () => {
       categories: [...base.categories, { id: 12, parent_id: null, code: "02", title: "Статья 2", sort_order: 2 }],
       node_totals: {
         categories: { "11": nodeTotalsFixture(2, 0), "12": nodeTotalsFixture(1, 1) },
-        chapters: { "11": { "6000": nodeTotalsFixture(2, 0) }, "12": { "6000": nodeTotalsFixture(1, 1) } },
+        chapters: { "11": { "6000": nodeTotalsFixture(2, 0), "6100": nodeTotalsFixture(1, 0) }, "12": { "6000": nodeTotalsFixture(1, 1) } },
       },
       lines: [
-        ourPriceLineFixture({ position_item_id: 1, article_id: 11, category_id: 11, state: "unit_mismatch" }),
+        ourPriceLineFixture({
+          position_item_id: 1,
+          article_id: 11,
+          category_id: 11,
+          state: "unit_mismatch",
+          chapter_path: [
+            { chapter_item_id: 6000, title: "Смета КП", number: null },
+            { chapter_item_id: 6100, title: "Подраздел", number: null },
+          ],
+        }),
         ourPriceLineFixture({ position_item_id: 2, article_id: 11, category_id: 11, state: "comparable" }),
         ourPriceLineFixture({ position_item_id: 3, article_id: 12, category_id: 12, state: "no_price" }),
       ],
@@ -215,8 +224,45 @@ describe("таблица статей: отбор плиткой", () => {
     expect(screen.queryByTestId("article-12")).toBeNull();
     fireEvent.click(screen.getByTestId("article-toggle-11"));
     expect(line(1000)).toBeInTheDocument();
+    // Раскрытое при отборе в обычное дерево не переходит.
+    view.rerender(table(offer, closed));
+    expect(line(1000)).toBeNull();
+    view.rerender(table(offer, { ...closed, filter: "unit_mismatch" }));
+    expect(line(1000)).toBeNull();
     view.rerender(table({ ...offer, lines: offer.lines.slice(0, -1) }, { ...closed, filter: "unit_mismatch" }));
     expect(line(1000)).toBeInTheDocument();
+  });
+
+  it("уровни: свёрнутое при отборе и без него друг на друга не влияет", () => {
+    const offer = two();
+    const level = () => screen.getAllByTestId(/^node-toggle-/)[0];
+    const view = renderWithProviders(table(offer, { filter: "unit_mismatch" }));
+    fireEvent.click(level());
+    expect(line(1)).toBeNull();
+    view.rerender(table(offer));
+    expect(line(1)).toBeInTheDocument();
+    fireEvent.click(level());
+    expect(line(1)).toBeNull();
+    view.rerender(table(offer, { filter: "unit_mismatch" }));
+    expect(line(1)).toBeInTheDocument();
+    // Сворачивание статьи при отборе забывает только раскрытия отбора.
+    fireEvent.click(screen.getByTestId("article-toggle-11"));
+    view.rerender(table(offer));
+    expect(level()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("строки без цены, показанные при отборе, без него снова спрятаны — и наоборот", () => {
+    const offer = two();
+    const view = renderWithProviders(table(offer, { initialOpen: "12", filter: "not_comparable" }));
+    fireEvent.click(screen.getByTestId("show-no-price"));
+    expect(line(3)).toBeInTheDocument();
+    view.rerender(table(offer, { initialOpen: "12" }));
+    expect(line(3)).toBeNull();
+    fireEvent.click(screen.getByTestId("show-no-price"));
+    view.rerender(table(offer, { initialOpen: "12", filter: "not_comparable" }));
+    fireEvent.click(screen.getByTestId("article-toggle-12"));
+    view.rerender(table(offer, { initialOpen: "12" }));
+    expect(line(3)).toBeInTheDocument();
   });
 
   it("порядок для стрелок показывает раскрытые отбором строки", () => {
