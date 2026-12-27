@@ -4830,6 +4830,11 @@ export interface KpFileHeader {
   inflation_target_month: string | null;
   /** Месяц этапа `ГГГГ-ММ` независимо от ряда (поле «В ценах»); `null` - у этапа нет цели. */
   target_month: string | null;
+  /** Номер этапа тендера. */
+  stage_no: number;
+  /** База НДС КП и сумма КП в ней; `null` — итог сметы неизвестен. */
+  vat_rate: Decimal;
+  kp_total: Decimal | null;
 }
 
 /** Столбец листа: `key` - поле строки файла, `title` - подпись. */
@@ -4842,11 +4847,16 @@ export interface KpFileSectionRow {
   kind: "section";
   number: string | null;
   title: string;
+  position_item_id: number;
+  /** Раздел над этим разделом; `null` — верхний. */
+  chapter_item_id: number | null;
 }
 
 export interface KpFileLineRow {
   kind: "line";
   position_item_id: number;
+  /** Раздел, в котором лежит строка; `null` — вне разделов. */
+  chapter_item_id: number | null;
   number: string | null;
   title: string;
   unit: string;

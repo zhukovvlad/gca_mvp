@@ -85,7 +85,7 @@ export function ExcludedAnalogs({ items, workRung, vat, canEdit, ids, family = n
       <div
         key={item.analog_id}
         data-testid={`excluded-${item.analog_id}`}
-        className="grid gap-1 border-t border-border-subtle py-2 text-[13px]"
+        className="grid gap-1 border-t border-border-subtle py-2 text-sm"
       >
         <div className="flex items-start justify-between gap-2.5">
           <span className="min-w-0">

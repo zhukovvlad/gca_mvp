@@ -80,7 +80,7 @@ export function ReferenceSearch({
   return (
     <div data-testid="reference-search" className="space-y-2">
       <form className="flex flex-wrap items-center gap-2" onSubmit={submit}>
-        <Label htmlFor="reference-search-input" className="w-full text-[13px] font-normal text-fg-secondary">
+        <Label htmlFor="reference-search-input" className="w-full text-sm font-normal text-fg-secondary">
           {REF_SEARCH.label}
         </Label>
         <Input

@@ -30,23 +30,24 @@ export function SentFilesList({ tenderId, roundId, offerId }: SentFilesListProps
   const files = filesQ.data;
 
   return (
-    <section className="space-y-2">
-      <h2 className="text-lg font-medium text-fg">{KP_FILE_SENT_TITLE}</h2>
+    <section>
+      <h2 className="inline font-semibold text-fg">{KP_FILE_SENT_TITLE}</h2>
+      {": "}
       {filesQ.isError ? (
-        <p data-testid="sent-files-error" className="text-sm text-danger-text">
+        <span data-testid="sent-files-error" className="text-danger-text">
           {KP_FILE_SENT_ERROR}
-        </p>
+        </span>
       ) : files === undefined ? (
-        <Skeleton className="h-16" />
+        <Skeleton className="h-8" />
       ) : files.length === 0 ? (
-        <p className="text-sm text-fg-secondary">{KP_FILE_SENT_EMPTY}</p>
+        <span>{KP_FILE_SENT_EMPTY}</span>
       ) : (
-        <ul className="divide-y divide-border rounded-lg border border-border text-sm">
+        <ul className="mt-1 divide-y divide-border-subtle text-sm">
           {files.map((file) => (
             <li
               key={file.id}
               data-testid={`sent-file-${file.id}`}
-              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2"
+              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1.5"
             >
               <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
                 <span className="tabular-nums">{formatDate(file.created_at)}</span>

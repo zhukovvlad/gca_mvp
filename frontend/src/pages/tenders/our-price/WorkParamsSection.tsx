@@ -38,7 +38,7 @@ export function WorkParamsSection({ params, basis, kind, rule = null, ignored, o
     <section data-testid="sheet-work-params" className="grid gap-3 border-t border-border-subtle px-[18px] py-[15px]">
       <h3 className="text-base leading-[1.35] font-semibold text-fg">{PARAMS_COPY.sectionTitle}</h3>
       <div className="overflow-x-auto" data-testid="work-params-scroll">
-        <table className="w-full table-fixed border-collapse text-[13px]">
+        <table className="w-full table-fixed border-collapse text-sm">
           <colgroup>
             <col style={{ width: "36%" }} />
             <col style={{ width: "44%" }} />

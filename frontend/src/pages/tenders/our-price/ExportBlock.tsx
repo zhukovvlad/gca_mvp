@@ -195,7 +195,7 @@ export function ExportBlock({
     <div data-testid="export-block" className="text-sm">
       <p
         data-testid="export-goes"
-        className="text-[13px] leading-[1.5] text-fg-secondary"
+        className="text-sm leading-[1.5] text-fg-secondary"
         title={ours === null ? undefined : (sourceNote ?? undefined)}
       >
         {fileNumber !== null && `${EXPORT_GOES_LEAD} `}
@@ -209,9 +209,9 @@ export function ExportBlock({
           {source}
         </span>
       </p>
-      {ours === null && sourceNote !== null && <p className="text-[13px] text-fg-secondary">{sourceNote}</p>}
+      {ours === null && sourceNote !== null && <p className="text-sm text-fg-secondary">{sourceNote}</p>}
       {referenceSource !== null && (
-        <p data-testid="export-reference-source" className="mt-1 text-[13px] text-fg-secondary">
+        <p data-testid="export-reference-source" className="mt-1 text-sm text-fg-secondary">
           {referenceSource}
         </p>
       )}
@@ -304,7 +304,7 @@ export function ExportBlock({
                   type="button"
                   variant="link"
                   size="sm"
-                  className="h-auto p-0 text-[13px]"
+                  className="h-auto p-0 text-sm"
                   title={comment.template_text ?? COMMENT_NO_TEMPLATE_HINT}
                   disabled={commentBusy}
                   onClick={() => drafts.toTemplate(positionItemId)}

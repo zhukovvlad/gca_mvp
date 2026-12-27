@@ -68,7 +68,11 @@ describe("Положение цен проходит три экрана тен�
     expect(params().get("single_rate")).toBe("20");
     expect(params().get("series")).toBe("2");
     // На файле адрес не переписывается, а «Своя ставка» нажата.
-    expect(await screen.findByRole("button", { name: "Своя ставка" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(await screen.findByTestId("pill-vat"));
+    const fileVatMenu = await screen.findByRole("dialog", { name: "НДС" });
+    expect(within(fileVatMenu).getByRole("button", { name: "Своя ставка" })).toHaveAttribute("aria-pressed", "true");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "НДС" })).not.toBeInTheDocument());
     expect(params().get("vat_mode")).toBe("single");
 
     const crumb = (await screen.findAllByRole("link")).find((a) =>

@@ -3422,6 +3422,12 @@ class FileInputs:
     references: dict[int, ReferenceSource]
 
 
+def _file_kp_total(scene: _Scene, participant: _Participant) -> Decimal | None:
+    """Сумма КП в его базе НДС — то же число, что в списке участников этапа; из уже прочитанных корней сметы."""
+    net = estimate_net_total(scene.roots_by_estimate.get(participant.estimate_id, {}))
+    return None if net is None else money_pair(net, participant.base, unit=False)["shown"]
+
+
 def build_file_inputs(
     db: Session,
     tender_id: int,
@@ -3487,6 +3493,7 @@ def build_file_inputs(
         target_month=scene.target_month,
         contractor_title=participant.contractor_title,
         exported_on=exported_on,
+        kp_total=_file_kp_total(scene, participant),
         lump_targets=lump_targets,
         excluded_targets=excluded_targets,
     )

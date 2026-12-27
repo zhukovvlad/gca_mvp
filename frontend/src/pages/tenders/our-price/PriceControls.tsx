@@ -47,6 +47,8 @@ export interface PriceControlsProps {
   inflationRefused?: boolean;
   /** Только `menus`: месяц приведения ответа (`inflation.target_month`) для пилюли «Приведено к …». */
   adjustedMonth?: string | null;
+  /** Только `menus`: текст пилюли НДС вместо названия режима — у файла подрядчику ставка из КП названа числом. */
+  vatPillText?: string;
   /**
    * Только `menus`: режим показанных цифр. Текст пилюли НДС и тон пилюли приведения называют его (спека
    * tender-controls §3.1а: утверждение о видимых ценах — по показанному кадру); состояние выбора внутри меню
@@ -105,6 +107,7 @@ export function PriceControls({
   captionHidden = false,
   inflationRefused = false,
   adjustedMonth = null,
+  vatPillText,
   shown,
   position,
   rateOptions,
@@ -165,7 +168,7 @@ export function PriceControls({
     <p
       data-testid="prices-caption"
       title={captionText}
-      className={cn(align === "start" && "truncate", "text-[13px] leading-5 text-fg-secondary", captionPlace, captionHidden && "sr-only")}
+      className={cn(align === "start" && "truncate", "text-sm leading-5 text-fg-secondary", captionPlace, captionHidden && "sr-only")}
     >
       <b className="font-medium text-fg">{caption.vat}</b> · {caption.inflation}
     </p>
@@ -178,11 +181,12 @@ export function PriceControls({
         ? undefined
         : rateOptions.find((rate) => compareDecimalStrings(rate, pill.singleRate as string) === 0);
     const vatText =
-      pill.vatMode === "own"
+      vatPillText ??
+      (pill.vatMode === "own"
         ? PILL_VAT.own
         : pill.vatMode === "single"
           ? pillVatSingle(pillListed ?? pill.singleRate)
-          : PILL_VAT.net;
+          : PILL_VAT.net);
     const tone = inflationRefused ? "refused" : pill.adjusted ? "adjusted" : "plain";
     return (
       <div

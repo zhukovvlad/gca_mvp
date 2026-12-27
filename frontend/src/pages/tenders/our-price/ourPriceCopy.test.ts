@@ -656,8 +656,6 @@ describe("А14: sideText", () => {
 describe("А13: BREAKDOWN_COPY дословно", () => {
   it("заголовки, части, группы, подписи, плашки, действия, «что делать»", () => {
     const c = BREAKDOWN_COPY;
-    expect(c.stripTitle).toBe("Что система сравнила и что нет");
-    expect(c.stripTotal("1 000 ₽")).toBe("Сумма КП 1 000 ₽");
     expect(c.parts).toEqual({
       compared: "Система сравнила",
       cannot: "Пока не умеет сравнить",
@@ -673,15 +671,7 @@ describe("А13: BREAKDOWN_COPY дословно", () => {
     expect(c.shareOfTile(0.05)).toBe("<0,1 % плитки");
     expect(c.listSuffix).toEqual({ flat: "по убыванию суммы", tree: "по семьям, сначала дорогие" });
     expect(c.columns).toEqual({ title: "Наименование", unit: "Ед.", quantity: "Кол-во", total: "Сумма" });
-    expect(c.caption).toEqual({ prefix: "= ", join: " + " });
     expect(c.noVariantLabel).toBe("—");
-    expect(c.groupsShort).toEqual({
-      waiting: "ждёт разбора",
-      catalog: "каталог",
-      contractor: "подрядчик",
-      object: "данные объекта",
-      no_analog: "аналога нет",
-    });
     expect(c.groupsTitle).toBe("Почему не с чем сравнить");
     expect(c.groups).toEqual({
       waiting: "Ждёт разбора в каталоге",

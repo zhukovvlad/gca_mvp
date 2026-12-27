@@ -41,7 +41,7 @@ function RequestBody({ requestId, onClose }: { requestId: number; onClose: () =>
         </DialogDescription>
       </DialogHeader>
       {request !== undefined && (
-        <div className="flex min-w-0 flex-col gap-3 text-[13px]">
+        <div className="flex min-w-0 flex-col gap-3 text-sm">
           {request.privacy_matches.length > 0 && (
             <div>
               <span className={BLOCK_TITLE}>{SECTION_REQUEST_COPY.matches}</span>
@@ -73,7 +73,7 @@ function RequestBody({ requestId, onClose }: { requestId: number; onClose: () =>
         </div>
       )}
       {action.isError && (
-        <p role="alert" className="text-[13px] text-danger-text">
+        <p role="alert" className="text-sm text-danger-text">
           {apiErrorDetail(action.error) ?? SECTION_REQUEST_COPY.actionFailed}
         </p>
       )}

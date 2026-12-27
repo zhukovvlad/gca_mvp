@@ -412,17 +412,17 @@ export function LineBody({
       {headSlot !== null &&
         createPortal(
           <div data-testid="sheet-stick" data-stuck={stuck || undefined}>
-            <h2 id={headingId} className="text-[19px] leading-[1.25] font-semibold text-fg [overflow-wrap:anywhere]">
+            <h2 id={headingId} className="text-lg leading-[1.25] font-semibold text-fg [overflow-wrap:anywhere]">
               {data === undefined ? SHEET_TITLE : data.line.title}
             </h2>
             {article !== null && (
-              <span className="block text-[13px] text-fg-secondary">
+              <span className="block text-sm text-fg-secondary">
                 {article.code === null ? "" : `${article.code} `}
                 {article.title}
               </span>
             )}
             {stuck && compact !== null && (
-              <p data-testid="sheet-stick-verdict" aria-hidden="true" className="mt-1.5 text-[13px] text-fg-secondary">
+              <p data-testid="sheet-stick-verdict" aria-hidden="true" className="mt-1.5 text-sm text-fg-secondary">
                 {compact}
               </p>
             )}
@@ -430,7 +430,7 @@ export function LineBody({
           headSlot
         )}
       {data === undefined && (
-        <p className="px-[18px] py-3 text-[13px] leading-[1.45] text-fg-secondary">{SHEET_DESCRIPTION}</p>
+        <p className="px-[18px] py-3 text-sm leading-[1.45] text-fg-secondary">{SHEET_DESCRIPTION}</p>
       )}
       {data === undefined && query.failure !== null && ignore === null && (
         <div
@@ -445,7 +445,7 @@ export function LineBody({
         <div
           role="alert"
           data-testid="rule-refusal"
-          className="mx-[18px] space-y-2 rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg"
+          className="mx-[18px] space-y-2 rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-sm leading-normal text-fg"
         >
           <p>{apiErrorDetail(query.failure) ?? SHEET_ERROR_LABEL}</p>
           <Button type="button" variant="outline" size="sm" onClick={resetRule}>
@@ -469,7 +469,7 @@ export function LineBody({
             <p
               role="note"
               data-testid="sheet-section-note"
-              className="mx-[18px] mt-3 rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg-secondary"
+              className="mx-[18px] mt-3 rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-sm leading-normal text-fg-secondary"
             >
               {sectionSheetNote(sectionTitle(sectionRows, data.line.section.kind_id))}
             </p>
@@ -522,9 +522,9 @@ function RulePreviewBanner({
     <div
       role="note"
       data-testid="rule-preview-banner"
-      className="grid min-h-[124px] gap-1.5 rounded-lg border border-dashed border-border-strong bg-surface-sunken px-[18px] py-3.5 text-[13.5px]"
+      className="grid min-h-[124px] gap-1.5 rounded-lg border border-dashed border-border-strong bg-surface-sunken px-[18px] py-3.5 text-sm"
     >
-      <p className="text-[15px] font-semibold">
+      <p className="text-md font-semibold">
         {PARAMS_COPY.rule.previewTitle}
       </p>
       {preview !== null && preview.ignored.length > 0 && (
@@ -690,7 +690,7 @@ function PanelContent({
       <header data-testid="sheet-head" className="grid gap-3.5 px-[18px] py-[15px]">
         <div ref={slotRef} data-testid="panel-verdict-slot" className="grid gap-3">
           {rungPreview !== null && !ruleMode && (
-            <div data-testid="panel-rung-preview" role="note" className="text-[13px] text-fg-secondary">
+            <div data-testid="panel-rung-preview" role="note" className="text-sm text-fg-secondary">
               <b className="block font-semibold text-fg">{panelRungPreview(rungPreview.viewed)}</b>
               {panelRungPreviewFile(rungPreview.effective)}
             </div>
@@ -712,7 +712,7 @@ function PanelContent({
           <div className="px-[18px] pb-4">
             <p
               data-testid="zone-required-note"
-              className="rounded-md border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg"
+              className="rounded-md border border-border-subtle bg-surface-sunken px-3 py-2 text-sm leading-normal text-fg"
             >
               {zoneRequiredNote(line.family)}
             </p>
@@ -820,13 +820,13 @@ function PanelContent({
         >
           {line.family !== null && (
             <div data-testid="sheet-where-family">
-              <span className="block text-[13px] text-fg-secondary">{SHEET_WHERE_FAMILY}</span>
+              <span className="block text-sm text-fg-secondary">{SHEET_WHERE_FAMILY}</span>
               <FamilyLabel name={line.family} />
               {historyHref !== null && (
                 <Link
                   to={historyHref}
                   data-testid="sheet-family-history"
-                  className="ml-2 text-[13px] font-medium underline underline-offset-2"
+                  className="ml-2 text-sm font-medium underline underline-offset-2"
                 >
                   {FAMILY_HISTORY_LINK}
                 </Link>
@@ -835,7 +835,7 @@ function PanelContent({
           )}
           {((line.article ?? null) !== null || line.chapter_path.length > 0) && (
             <div>
-              <span className="block text-[13px] text-fg-secondary">{SHEET_WHERE_ESTIMATE}</span>
+              <span className="block text-sm text-fg-secondary">{SHEET_WHERE_ESTIMATE}</span>
               <LineWhere article={line.article} chapterPath={line.chapter_path} />
             </div>
           )}
@@ -850,7 +850,7 @@ function PanelContent({
       )}
       <footer
         data-testid="sheet-foot"
-        className="flex flex-wrap justify-between gap-x-4 gap-y-1.5 border-t border-border-subtle px-[18px] py-[15px] text-[12.5px] text-fg-secondary"
+        className="flex flex-wrap justify-between gap-x-4 gap-y-1.5 border-t border-border-subtle px-[18px] py-[15px] text-xs text-fg-secondary"
       >
         <span>{panelFootLine(line.position_item_id)}</span>
         <span data-testid="panel-foot-prices">
@@ -934,7 +934,7 @@ function Figures({ line, vat }: { line: OurPriceLine; vat: VatView }) {
   const price = comparedKpPrice(line, vat);
   const total = pick(line.kp.total, vat);
   const unit = line.unit === null ? "" : ` ${line.unit}`;
-  const label = "text-[13px] text-fg-secondary";
+  const label = "text-sm text-fg-secondary";
   const value = "m-0 text-base font-semibold whitespace-nowrap tabular-nums";
   return (
     <dl data-testid="sheet-prices" className="m-0 flex flex-wrap justify-between gap-2.5">
@@ -982,7 +982,7 @@ interface ComparisonProps {
 }
 
 const NOTE_CLASS =
-  "rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg";
+  "rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-sm leading-normal text-fg";
 
 /**
  * «Наши договоры и КП» и «С какой ценой торговаться». «Сделать целью» — у `admin` и только у сравнимой строки:
@@ -1041,7 +1041,7 @@ function Comparison({
         title={SHEET_SECTION.comparison}
         testId="sheet-comparison"
         aside={
-          <span data-testid="sheet-basis" className="text-[13px] text-fg-secondary">
+          <span data-testid="sheet-basis" className="text-sm text-fg-secondary">
             {unit === null || unit === "" ? "" : `${unit}, `}
             {priceBasisLabel(vat, vatRate, single)}
             {line.lowest?.from_all_classes === true && <span data-testid="sheet-all-classes">{` · ${ALL_CLASSES_LABEL}`}</span>}
@@ -1049,12 +1049,12 @@ function Comparison({
         }
       >
         {inflation !== null && (
-          <p className="text-[13px] text-fg-secondary">
+          <p className="text-sm text-fg-secondary">
             <span data-testid="panel-inflation-caption">{inflationTail(inflation)}</span>. {KP_NOT_ADJUSTED_NOTE}
           </p>
         )}
         {rungNo !== null && (
-          <p className="text-[13px] text-fg-secondary">
+          <p className="text-sm text-fg-secondary">
             {analogsInContracts(line.analogs_count, contracts)}. {PANEL_RUNG_LEAD} {workRungLabel(rungNo)}
             {scopeMark !== null && `, ${scopeMark}`}
             {line.zone !== null && (
@@ -1231,7 +1231,7 @@ function ContractRail({
                   <span className="text-fg-secondary">
                     · {c.year} · {c.rate_class.title}
                   </span>
-                  <span className="block text-[13px] text-fg-secondary">
+                  <span className="block text-sm text-fg-secondary">
                     {contractNumber(c.number)} · {c.contractor_title}
                   </span>
                   {(c.is_lower_bound || c.with_this_contractor) && (
@@ -1241,7 +1241,7 @@ function ContractRail({
                     </span>
                   )}
                   {c.ratio !== null && (
-                    <span className="block text-[13px] text-warning-text">{ratioNote(c.ratio)}</span>
+                    <span className="block text-sm text-warning-text">{ratioNote(c.ratio)}</span>
                   )}
                 </span>
                 <b
@@ -1288,7 +1288,7 @@ function OtherWorkTypes({
   const tenderType = data.tender_work_type;
   return (
     <div data-testid="sheet-other-types" className="grid gap-2.5">
-      <p className="text-[13px] text-fg-secondary">{OTHER_TYPES_COPY.hint}</p>
+      <p className="text-sm text-fg-secondary">{OTHER_TYPES_COPY.hint}</p>
       {available.length === 0 ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <Toggle
@@ -1336,7 +1336,7 @@ function OtherWorkTypes({
         </ToggleGroup>
       )}
       {tenderType === null && (
-        <p data-testid="tender-without-type" className="text-[13px] text-fg-secondary">
+        <p data-testid="tender-without-type" className="text-sm text-fg-secondary">
           {OTHER_TYPES_COPY.tenderWithoutType}
         </p>
       )}
@@ -1515,7 +1515,7 @@ function Family({
               key={member.position_item_id}
               data-testid={`group-line-${member.position_item_id}`}
               className={cn(
-                "flex items-start justify-between gap-3 rounded-md border border-border-subtle px-3 py-2 text-[13.5px]",
+                "flex items-start justify-between gap-3 rounded-md border border-border-subtle px-3 py-2 text-sm",
                 member.position_item_id === line.position_item_id &&
                   "border-info-border bg-info-soft",
               )}
@@ -1550,7 +1550,7 @@ function UnitWarn({ line, vat }: { line: OurPriceLine; vat: VatView }) {
       <div
         role="note"
         data-testid="unit-warn"
-        className="space-y-1 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-[13px] leading-normal text-warning-text"
+        className="space-y-1 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-sm leading-normal text-warning-text"
       >
         <p className="font-semibold">{UNIT_WARN_TITLE}</p>
         {mismatch.kp_ratio !== null && (

@@ -5,20 +5,22 @@ import { describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/test/utils";
 
 import { ContextTag, FamilyLabel, ParamsList, PricePosition, ReasonTag, SourceMark, TargetMark } from "./OfferMarks";
-import { POSITION_MARK_LABEL, TARGET_MARK_LABEL } from "./ourPriceCopy";
+import { TARGET_MARK_LABEL } from "./ourPriceCopy";
+
+const LABEL = { above: "выше", inside: "внутри", below: "ниже" } as const;
 
 describe("OfferMarks: пять форм меток", () => {
   it("положение цены: знак — текстом, цвет добавляется к тексту; «выше» — delta-up, «ниже» — delta-down", () => {
     renderWithProviders(
       <>
         {(["above", "inside", "below"] as const).map((position) => (
-          <PricePosition key={position} position={position} label={POSITION_MARK_LABEL[position]} />
+          <PricePosition key={position} position={position} label={LABEL[position]} />
         ))}
       </>
     );
-    expect(screen.getByText(POSITION_MARK_LABEL.above)).toHaveClass("text-delta-up");
-    expect(screen.getByText(POSITION_MARK_LABEL.below)).toHaveClass("text-delta-down");
-    expect(screen.getByText(POSITION_MARK_LABEL.inside)).not.toHaveClass("text-delta-up", "text-delta-down");
+    expect(screen.getByText(LABEL.above)).toHaveClass("text-delta-up");
+    expect(screen.getByText(LABEL.below)).toHaveClass("text-delta-down");
+    expect(screen.getByText(LABEL.inside)).not.toHaveClass("text-delta-up", "text-delta-down");
     expect(document.querySelectorAll("svg")).toHaveLength(3);
   });
 

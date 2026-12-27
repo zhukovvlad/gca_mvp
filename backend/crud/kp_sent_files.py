@@ -88,6 +88,7 @@ def _line_view(line: FileLine) -> dict:
         "comment": line.comment,
         "comment_kind": line.comment_kind,
         "state": line.state,
+        "chapter_item_id": line.chapter_item_id,
     }
 
 
@@ -110,10 +111,19 @@ def preview_view(header: FileHeader, rows: Sequence[FileSection | FileLine]) -> 
             "inflation_series": header.inflation_series,
             "inflation_target_month": header.inflation_target_month,
             "target_month": header.target_month,
+            "stage_no": header.stage_no,
+            "vat_rate": header.vat_rate,
+            "kp_total": header.kp_total,
         },
         "columns": file_columns(header.inflation_years is not None),
         "rows": [
-            {"kind": "section", "number": row.number, "title": row.title}
+            {
+                "kind": "section",
+                "number": row.number,
+                "title": row.title,
+                "position_item_id": row.position_item_id,
+                "chapter_item_id": row.chapter_item_id,
+            }
             if isinstance(row, FileSection)
             else _line_view(row)
             for row in rows

@@ -93,7 +93,7 @@ export function PanelVerdict({ line, target, vat, compact, state, targetPrice = 
             <span
               data-testid="sheet-to-ours"
               title={volume === null ? undefined : (perUnit ?? undefined)}
-              className="block text-[13px] text-fg-secondary"
+              className="block text-sm text-fg-secondary"
             >
               {volume ?? perUnit}
             </span>
@@ -101,11 +101,11 @@ export function PanelVerdict({ line, target, vat, compact, state, targetPrice = 
         </span>
       </div>
       {target.kind !== "lowest" && line.to_lowest_pct !== null && (
-        <p data-testid="panel-verdict-lowest" className="mt-1 text-[13px] text-fg-secondary">
+        <p data-testid="panel-verdict-lowest" className="mt-1 text-sm text-fg-secondary">
           {panelToLowest(formatPct(line.to_lowest_pct))}
         </p>
       )}
-      {state !== undefined && <div className="mt-2 text-[13px]">{state}</div>}
+      {state !== undefined && <div className="mt-2 text-sm">{state}</div>}
     </section>
   );
 }

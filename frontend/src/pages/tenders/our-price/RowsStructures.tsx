@@ -24,7 +24,7 @@ import { pctSign, SIGN_TEXT_CLASS } from "./verdictModel";
 
 const DASH = "—";
 const HEAD = "h-auto border-b border-border-default px-2.5 py-1.5 align-bottom text-xs font-medium text-fg-secondary";
-const CELL = "px-2.5 py-2 align-top text-[13px] tabular-nums";
+const CELL = "px-2.5 py-2 align-top text-sm tabular-nums";
 
 function Frame({ testId, heads, children }: { testId: string; heads: ReactNode; children: ReactNode }) {
   return (

@@ -89,7 +89,7 @@ function Diff({ testId, unit, vat, total, perUnit, pct }: {
           : `${formatUnitPrice(absDecimal(deltaUnit))} за ${unit} · ${formatSigned(delta)}`
       }
       className={cn(
-        "block text-[13px] tabular-nums",
+        "block text-sm tabular-nums",
         sign === 1 ? "text-delta-up" : sign === -1 ? "text-delta-down" : "text-fg-secondary"
       )}
     >
@@ -214,7 +214,7 @@ export function TargetCards({ line, analogs, vat, canEdit, busy = false, onChoos
                 />
                 <span className="min-w-0">
                   <b className="block font-semibold first-letter:uppercase">{spec.label}</b>
-                  <span className="block text-[13px] text-fg-secondary">
+                  <span className="block text-sm text-fg-secondary">
                     {[where, date === null ? null : periodRu(date)].filter((p): p is string => p !== null).join(", ")}
                   </span>
                   {earlier !== undefined && (
@@ -223,7 +223,7 @@ export function TargetCards({ line, analogs, vat, canEdit, busy = false, onChoos
                 </span>
                 <span className="text-right whitespace-nowrap">
                   {value === null ? (
-                    <span className="block text-[13px] text-fg-secondary">{FIGURE_NONE}</span>
+                    <span className="block text-sm text-fg-secondary">{FIGURE_NONE}</span>
                   ) : (
                     <b className="block font-semibold tabular-nums" title={cellPriceTitle(value)}>
                       {formatCellPrice(value)}

@@ -242,4 +242,18 @@ describe("тема: шрифт и размеры", () => {
       expect(read(`pages/tenders/our-price/${page}.tsx`)).toContain('"kp-screen container-wide');
     }
   });
+
+  it("на экранах КП в пикселях пишутся только крупные числа, которых нет в шкале", () => {
+    const large = new Set(["17", "19", "20", "34", "38", "42", "46", "54"]);
+    const found: string[] = [];
+    for (const dir of ["pages/tenders/our-price", "components/ui-domain"]) {
+      for (const name of readdirSync(`src/${dir}`)) {
+        if (!/\.tsx?$/.test(name) || name.includes(".test.")) continue;
+        for (const [, px] of read(`${dir}/${name}`).matchAll(/text-\[([\d.]+)px\]/g)) {
+          if (!large.has(px)) found.push(`${name}: ${px}px`);
+        }
+      }
+    }
+    expect(found).toEqual([]);
+  });
 });

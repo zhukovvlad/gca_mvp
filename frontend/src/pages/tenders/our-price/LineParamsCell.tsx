@@ -31,7 +31,7 @@ export function LineParamsCell({ family, params, basis, inline = false }: LinePa
   const shown = expanded ? params : params.slice(0, VISIBLE_PARAMS);
 
   return (
-    <div className={inline ? "text-sm leading-[1.35] text-fg-secondary" : "mt-1 text-[11.5px] leading-[1.45] text-fg-secondary"}>
+    <div className={inline ? "text-sm leading-[1.35] text-fg-secondary" : "mt-1 text-xs leading-[1.45] text-fg-secondary"}>
       {family !== null && (
         <span data-testid="params-family" className="block">
           <FamilyLabel name={family} />
@@ -55,7 +55,7 @@ export function LineParamsCell({ family, params, basis, inline = false }: LinePa
           size="xs"
           className={cn(
             "h-auto px-0 text-accent-text dark:text-accent",
-            inline ? "ml-1 align-baseline text-sm" : "mt-[3px] text-[11.5px]"
+            inline ? "ml-1 align-baseline text-sm" : "mt-[3px] text-xs"
           )}
           onClick={(event) => {
             event.stopPropagation();

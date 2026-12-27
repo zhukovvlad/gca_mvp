@@ -63,7 +63,7 @@ export function ReasonTag({ tone, icon, text, href }: { tone: ReasonTone; icon: 
     </>
   );
   const base = cn(
-    "inline-flex max-w-full items-start gap-[5px] rounded-md border border-transparent bg-[var(--t-soft)] py-0.5 pr-2 pl-1.5 text-left text-[11.5px] leading-4 font-medium whitespace-normal text-[var(--t-text)]",
+    "inline-flex max-w-full items-start gap-[5px] rounded-md border border-transparent bg-[var(--t-soft)] py-0.5 pr-2 pl-1.5 text-left text-xs leading-4 font-medium whitespace-normal text-[var(--t-text)]",
     TONE_CLASS[tone]
   );
   if (href === undefined) return <span className={base}>{body}</span>;
@@ -113,7 +113,7 @@ export function TargetMark({ kind, label }: { kind: TargetKind; label?: string }
 /** С чем сравнили: серый прямоугольный тег; необязательная приставка — тише основного текста. */
 export function ContextTag({ text, caption }: { text: string; caption?: string }) {
   return (
-    <span className="inline-flex max-w-full items-center gap-1 rounded-sm bg-surface-sunken py-px px-1.5 text-left text-[11.5px] leading-4 font-normal text-fg-secondary shadow-[inset_0_0_0_1px_var(--border-subtle)]">
+    <span className="inline-flex max-w-full items-center gap-1 rounded-sm bg-surface-sunken py-px px-1.5 text-left text-xs leading-4 font-normal text-fg-secondary shadow-[inset_0_0_0_1px_var(--border-subtle)]">
       {caption !== undefined && <span className="whitespace-nowrap text-fg-tertiary">{caption}</span>}
       <span>{text}</span>
     </span>
@@ -123,7 +123,7 @@ export function ContextTag({ text, caption }: { text: string; caption?: string }
 /** Откуда взялась цифра: значок и текст. */
 export function SourceMark({ icon, text }: { icon: ReactNode; text: string }) {
   return (
-    <span className="inline-flex items-center gap-1 text-[11.5px] leading-4 font-normal text-fg-tertiary">
+    <span className="inline-flex items-center gap-1 text-xs leading-4 font-normal text-fg-tertiary">
       <span className="flex-none [&>svg]:size-3" aria-hidden="true">
         {icon}
       </span>
@@ -158,7 +158,7 @@ export function ParamsList({
       className={
         inline
           ? "inline"
-          : "mt-1 grid gap-px border-l-2 border-border-default pl-[9px] text-[11.5px] leading-[1.45] text-fg-secondary"
+          : "mt-1 grid gap-px border-l-2 border-border-default pl-[9px] text-xs leading-[1.45] text-fg-secondary"
       }
     >
       {params.map((param, index) => (

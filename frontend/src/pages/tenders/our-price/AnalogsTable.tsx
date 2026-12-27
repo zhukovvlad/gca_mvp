@@ -277,7 +277,7 @@ export function AnalogsTable({
                 )}
               </span>
               {(a.suspicion !== null || outlier) && (
-                <span className="ml-1 inline-flex items-center gap-1 text-[13px] whitespace-nowrap text-warning">
+                <span className="ml-1 inline-flex items-center gap-1 text-sm whitespace-nowrap text-warning">
                   <AlertTriangle aria-hidden="true" className="size-3" />
                   {a.suspicion !== null ? ANALOG_CHECK_PRICE : analogOutlierNote(a.outlier_ratio as string)}
                 </span>
@@ -343,7 +343,7 @@ export function AnalogsTable({
           )}
         </div>
         <CollapsibleContent keepMounted>
-          <div className="grid min-w-0 gap-2 pr-[34px] pb-3 pl-1.5 text-[13px]">
+          <div className="grid min-w-0 gap-2 pr-[34px] pb-3 pl-1.5 text-sm">
             <p className="text-fg-secondary">
               дог. {a.number} · {a.contractor_title}
             </p>

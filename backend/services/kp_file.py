@@ -78,12 +78,18 @@ class KpSourceLine:
     #: Как в КП: валовая цена в базе НДС КП.
     unit_price: Decimal | None
     total: Decimal | None
+    #: `position_items.chapter_item_id`: раздел, в котором лежит строка или раздел, как записал импорт.
+    chapter_item_id: int | None = None
 
 
 @dataclass(frozen=True)
 class FileSection:
     number: str | None
     title: str
+    #: `position_items.id` раздела и раздела над ним: по номеру и месту связь не восстановить, когда лотов
+    #: несколько. Оба только для предпросмотра, в книгу не пишутся.
+    position_item_id: int = 0
+    chapter_item_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +114,8 @@ class FileLine:
     #: нужен шапке, чтобы перечислить годы коэффициентов; предпросмотр
     #: собирает строки по явному списку ключей и его не отдаёт.
     inflation_source: SourceContract | None = None
+    #: Раздел строки, как `FileSection.chapter_item_id`.
+    chapter_item_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -130,6 +138,10 @@ class FileHeader:
     filename: str
     #: Месяц этапа `ГГГГ-ММ` независимо от ряда (спека экранов тендера §2.7); только предпросмотр, в XLSX не пишется.
     target_month: str | None = None
+    #: Номер этапа, база НДС КП и сумма КП в этой базе; как и `target_month`, только предпросмотр.
+    stage_no: int = 0
+    vat_rate: Decimal | None = None
+    kp_total: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -163,6 +175,8 @@ class FileContext:
     excluded_targets: frozenset[int] = frozenset()
     #: Месяц этапа (`held_on`, иначе самая поздняя дата подготовки КП); `None` — цели нет.
     target_month: YearMonth | None = None
+    #: Сумма КП в базе НДС КП; `None` — итог сметы неизвестен.
+    kp_total: Decimal | None = None
 
 
 # --- вход комментария ---------------------------------------------------------------------
@@ -375,6 +389,7 @@ def _file_line(
         comment_kind=comment_kind,
         state=result.state.value,
         inflation_source=inflation_source,
+        chapter_item_id=src.chapter_item_id,
     )
 
 
@@ -394,7 +409,14 @@ def build_file_rows(
     rows: list[FileSection | FileLine] = []
     for src in source_lines:
         if src.is_chapter:
-            rows.append(FileSection(number=safe_str(src.number), title=safe_str(src.title)))
+            rows.append(
+                FileSection(
+                    number=safe_str(src.number),
+                    title=safe_str(src.title),
+                    position_item_id=src.position_item_id,
+                    chapter_item_id=src.chapter_item_id,
+                )
+            )
         else:
             rows.append(
                 _file_line(
@@ -476,5 +498,8 @@ def build_header(context: FileContext, rows: Sequence[FileSection | FileLine]) -
         inflation_series=plan.series_name if plan is not None else None,
         inflation_target_month=plan.target_month if plan is not None else None,
         target_month=None if context.target_month is None else f"{context.target_month.year:04d}-{context.target_month.month:02d}",
+        stage_no=context.stage_number,
+        vat_rate=context.kp_vat_base,
+        kp_total=context.kp_total,
         filename=f"КП {contractor} этап {context.stage_number} — наши расценки {context.exported_on:%Y-%m-%d}.xlsx",
     )

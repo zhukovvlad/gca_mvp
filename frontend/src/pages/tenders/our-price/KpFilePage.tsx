@@ -24,8 +24,11 @@ import {
   KP_FILE_DOWNLOAD_LABEL,
   KP_FILE_ERROR_TITLE,
   KP_FILE_TITLE,
+  kpFileCrumbStage,
   kpFileErrorLabel,
   kpFileInProgressNote,
+  kpFileSubtitle,
+  kpFileVatPill,
   HINT_FILE_ALWAYS_OWN,
   NO_INFLATION_CAPTION,
   PRICES_CAPTION_FILE,
@@ -109,42 +112,56 @@ function KpFileScreen({ tenderId, roundId, offerId }: { tenderId: number; roundI
 
   const { header } = preview;
   const query = url.carry(new URLSearchParams()).toString();
-  const offerPath = `/tenders/${tenderId}/rounds/${roundId}/our-price/offers/${offerId}${query === "" ? "" : `?${query}`}`;
+  const search = query === "" ? "" : `?${query}`;
+  const stagePath = `/tenders/${tenderId}/rounds/${roundId}/our-price`;
   // Подпись приведения — по показанному предпросмотру, а не по адресу.
   const inflationCaption = header.inflation_series === null ? NO_INFLATION_CAPTION : header.level_label;
 
   return (
-    <div data-testid="kp-file-page" className="kp-screen container-wide space-y-4 py-8">
+    <div data-testid="kp-file-page" className="kp-screen container-wide space-y-3 py-5">
       <Breadcrumbs
         items={[
           { label: BREADCRUMB_TENDERS, to: "/tenders" },
           { label: header.tender, to: `/tenders/${tenderId}` },
-          { label: header.contractor, to: offerPath },
+          { label: kpFileCrumbStage(header.stage_no), to: `${stagePath}${search}` },
+          { label: header.contractor, to: `${stagePath}/offers/${offerId}${search}` },
           { label: KP_FILE_TITLE },
         ]}
       />
-      <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 pt-1">
         <div className="min-w-0">
           <h1 className="text-3xl font-semibold text-fg">{KP_FILE_TITLE}</h1>
-          <p className="mt-1 text-sm text-fg-secondary">
-            {header.contractor} · {header.round}
-          </p>
+          <p className="mt-[3px] text-base text-fg-secondary">{kpFileSubtitle(header.contractor, header.round)}</p>
         </div>
-        <PriceControls
-          position={{ vatMode: "own", singleRate: null, seriesId: seriesState.selectedSeriesId, adjust: seriesState.adjustOn }}
-          rateOptions={[]}
-          unavailable={{ single: HINT_FILE_ALWAYS_OWN, net: HINT_FILE_ALWAYS_OWN }}
-          targetMonth={header.target_month}
-          series={seriesState.list}
-          seriesListFailed={seriesState.failed}
-          selectedSeriesName={header.inflation_series ?? undefined}
-          caption={{ vat: PRICES_CAPTION_FILE, inflation: inflationCaption }}
-          // Вид НДС на файле не переключается: «Своя ставка» нажата, остальные недоступны, адрес не трогаем.
-          onVatMode={() => {}}
-          onSingleRate={() => {}}
-          onSeries={url.setSeries}
-          onAdjust={url.setAdjust}
-        />
+        <div className="flex flex-wrap items-start justify-end gap-2">
+          <PriceControls
+            variant="menus"
+            align="end"
+            // Ставка названа на пилюле, приведение — в карточке итогов.
+            captionHidden
+            vatPillText={kpFileVatPill(header.vat_rate)}
+            inflationRefused={refused}
+            adjustedMonth={header.inflation_target_month}
+            shown={{ vatMode: "own", singleRate: null, adjusted: header.inflation_series !== null }}
+            position={{ vatMode: "own", singleRate: null, seriesId: seriesState.selectedSeriesId, adjust: seriesState.adjustOn }}
+            rateOptions={[]}
+            unavailable={{ single: HINT_FILE_ALWAYS_OWN, net: HINT_FILE_ALWAYS_OWN }}
+            targetMonth={header.target_month}
+            series={seriesState.list}
+            seriesListFailed={seriesState.failed}
+            selectedSeriesName={header.inflation_series ?? undefined}
+            caption={{ vat: PRICES_CAPTION_FILE, inflation: inflationCaption }}
+            // Вид НДС на файле не переключается: «Своя ставка» нажата, остальные недоступны, адрес не трогаем.
+            onVatMode={() => {}}
+            onSingleRate={() => {}}
+            onSeries={url.setSeries}
+            onAdjust={url.setAdjust}
+          />
+          <Button type="button" disabled={busy} loading={exportFile.isPending} onClick={() => exportFile.mutate()}>
+            <Download aria-hidden />
+            {KP_FILE_DOWNLOAD_LABEL}
+          </Button>
+        </div>
       </div>
 
       <InflationRefusalSection
@@ -163,13 +180,6 @@ function KpFileScreen({ tenderId, roundId, offerId }: { tenderId: number; roundI
         </Alert>
       )}
 
-      <div className="flex justify-end">
-        <Button type="button" disabled={busy} loading={exportFile.isPending} onClick={() => exportFile.mutate()}>
-          <Download aria-hidden />
-          {KP_FILE_DOWNLOAD_LABEL}
-        </Button>
-      </div>
-
       <RecalcOverlay active={busy} label={RECALC_LABEL}>
         <KpFileTable
           tenderId={tenderId}
@@ -177,10 +187,9 @@ function KpFileScreen({ tenderId, roundId, offerId }: { tenderId: number; roundI
           offerId={offerId}
           preview={preview}
           canEdit={currentUser?.role === "admin"}
+          sent={<SentFilesList tenderId={tenderId} roundId={roundId} offerId={offerId} />}
         />
       </RecalcOverlay>
-
-      <SentFilesList tenderId={tenderId} roundId={roundId} offerId={offerId} />
     </div>
   );
 }

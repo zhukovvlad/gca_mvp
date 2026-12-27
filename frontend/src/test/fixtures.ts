@@ -4305,6 +4305,9 @@ export function panelPosition(overrides: Partial<Position> = {}): Position {
   return { vatMode: "net", singleRate: null, seriesId: null, adjust: false, ...overrides };
 }
 
+/** `position_item_id` раздела предпросмотра. */
+export const KP_FILE_SECTION_ID = 990001;
+
 /** Предпросмотр: глава, строка со своим комментарием, строка в разборе, строка без цены. */
 export function kpFilePreviewFixture(opts: { withInflation?: boolean } = {}): KpFilePreview {
   const withInflation = opts.withInflation ?? true;
@@ -4341,13 +4344,17 @@ export function kpFilePreviewFixture(opts: { withInflation?: boolean } = {}): Kp
       inflation_series: withInflation ? "Ряд А" : null,
       inflation_target_month: withInflation ? "2026-03" : null,
       target_month: "2026-03",
+      stage_no: 3,
+      vat_rate: "22",
+      kp_total: "58500.00",
     },
     columns,
     rows: [
-      { kind: "section", number: "1", title: "Раздел 1" },
+      { kind: "section", number: "1", title: "Раздел 1", position_item_id: KP_FILE_SECTION_ID, chapter_item_id: null },
       {
         kind: "line",
         position_item_id: OUR_PRICE_LINE_ID,
+        chapter_item_id: KP_FILE_SECTION_ID,
         number: "1.1",
         title: "Работа 1",
         unit: "м2",
@@ -4365,6 +4372,7 @@ export function kpFilePreviewFixture(opts: { withInflation?: boolean } = {}): Kp
       {
         kind: "line",
         position_item_id: OUR_PRICE_LINE_ID + 1,
+        chapter_item_id: KP_FILE_SECTION_ID,
         number: "1.2",
         title: "Работа 2",
         unit: "шт",
