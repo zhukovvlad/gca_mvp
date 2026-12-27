@@ -26,6 +26,20 @@ const EDGE = 12;
 const bottomOf = (row: HTMLElement) => (row.closest("tr") ?? row).getBoundingClientRect().bottom;
 
 /**
+ * Место строки при открытой панели, ближайшее к `top`, где она читается целиком: не под шапкой и не за нижним краем.
+ * Не влезает в окно — видно её начало.
+ */
+function readable(row: HTMLElement, top: number): number {
+  const height = bottomOf(row) - row.getBoundingClientRect().top;
+  return Math.max(UNDER_HEADER, Math.min(top, window.innerHeight - height - EDGE));
+}
+
+function moveTo(row: HTMLElement, place: number) {
+  const { top } = row.getBoundingClientRect();
+  if (Math.abs(top - place) > 1) window.scrollBy(0, top - place);
+}
+
+/**
  * Прокрутка при открытии и закрытии панели. Открытая панель видна целиком: таблица, стоящая ниже, подводится под
  * шапку, иначе от панели видна была бы полоса у низа окна. Строка, о которой речь, остаётся на месте (при подводке —
  * сдвигается вместе с таблицей), хотя колонки сузились и строки над ней стали выше. Классовый компонент — положение
@@ -69,20 +83,14 @@ export class KeepRowInPlace extends Component<Props> {
     let left = FRAMES;
     const hold = () => {
       if (row !== null && target !== null) {
-        const { top } = row.getBoundingClientRect();
-        const height = bottomOf(row) - top;
-        // При открытии строка читается целиком: у нижнего края поднимается (под узкими колонками она выше прежней),
-        // из-под шапки опускается. Не влезает в окно — видно её начало.
-        const lowest = window.innerHeight - height - EDGE;
-        const place = opening ? Math.max(UNDER_HEADER, Math.min(target, lowest)) : target;
-        if (Math.abs(top - place) > 1) window.scrollBy(0, top - place);
+        moveTo(row, opening ? readable(row, target) : target);
       } else {
         const lift = opening ? this.lift() : 0;
         if (lift > 1) window.scrollBy(0, lift);
         if (row !== null && (opening || document.activeElement === row)) {
           const { top, bottom } = row.getBoundingClientRect();
-          const cut = opening && bottomOf(row) > window.innerHeight && top > UNDER_HEADER;
-          if (cut || bottom <= 0 || top >= window.innerHeight) row.scrollIntoView({ block: "center" });
+          if (bottom <= 0 || top >= window.innerHeight) row.scrollIntoView({ block: "center" });
+          if (opening) moveTo(row, readable(row, row.getBoundingClientRect().top));
         }
       }
       if (--left > 0) this.frame = requestAnimationFrame(hold);
