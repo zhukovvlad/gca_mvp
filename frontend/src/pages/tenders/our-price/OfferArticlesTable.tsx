@@ -15,6 +15,7 @@ import type {
   SectionRowView,
 } from "@/types/domain";
 
+import { KeepRowInPlace } from "./KeepRowInPlace";
 import { LongLinesTable } from "./LongLinesTable";
 import { FlatListBar, OfferLinesTable } from "./OfferLinesTable";
 import { OfferTree, type TreeState } from "./OfferTree";
@@ -42,6 +43,7 @@ import {
   VOLUME_TOTAL_LABEL,
   WHY_BACK_BUTTON,
   WHY_BACK_TEXT,
+  rowsLabel,
 } from "./ourPriceCopy";
 import { Missing, OfferTableHead, Pct, Track } from "./offerTableUi";
 import { articleKey } from "./ourPriceScreen";
@@ -94,7 +96,7 @@ export interface OfferArticlesTableProps {
   side?: ReactNode;
 }
 
-/** С какого числа строк плоский список раскладывается пачками. */
+/** С какого числа строк плоский список раскладывается пачками, а отбор не раскрывает статьи сам. */
 const LONG_LIST = 200;
 
 type CategoryNode = Extract<OfferTreeNode, { kind: "category" }>;
@@ -151,6 +153,23 @@ export function OfferArticlesTable({
   const [closed, setClosed] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
   /** Разделы, где свёрнут список строк. */
   const [closedLines, setClosedLines] = useState<ReadonlySet<string>>(new Set());
+  /**
+   * Отбор раскрывает статьи со своими строками; длинный — нет: сотни строк дерева рисуются секундами, и
+   * вместо строк у статьи стоит их число.
+   */
+  const autoOpen = useMemo(
+    () =>
+      filter !== "all" &&
+      offer.lines.filter((line) => matchesFilter(line, filter) && matchesNoPriceMode(line, mode)).length <= LONG_LIST,
+    [offer.lines, filter, mode]
+  );
+  /** Статьи и разделы, которые раскрыл отбор, а человек свернул; с новым отбором забываются. */
+  const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
+  const [seenFilter, setSeenFilter] = useState({ filter, autoOpen });
+  if (seenFilter.filter !== filter || seenFilter.autoOpen !== autoOpen) {
+    setSeenFilter({ filter, autoOpen });
+    setShut(new Set());
+  }
   const [seenReveal, setSeenReveal] = useState<number | null>(null);
   /** Открытое окно проверки: раздел и предмет. */
   const [confirming, setConfirming] = useState<{ key: string; subject: SectionConfirmSubject } | null>(null);
@@ -207,12 +226,14 @@ export function OfferArticlesTable({
     setClosedLines((prev) => new Set([...prev].filter((key) => !keys.includes(key))));
   }
 
+  const isOpen = (key: string) => (autoOpen ? !shut.has(key) : open.has(key));
+
   function toggle(key: string) {
-    if (open.has(key)) {
+    if (isOpen(key)) {
       const sections = (offer.section_rows ?? []).filter((row) => articleKey(row.root_id) === key);
       forget([key, ...sections.map((row) => row.key)]);
     }
-    setOpen((prev) => flip(prev, key));
+    (autoOpen ? setShut : setOpen)((prev) => flip(prev, key));
   }
 
   const nodesOf = (rootNode: OfferTreeNode | undefined, row?: SectionRowView): OfferTreeNode[] => {
@@ -223,6 +244,18 @@ export function OfferArticlesTable({
 
   /** Сравнённый раздел заменяет строки в итогах: его строки — справка и отбором не сужаются. */
   const isCompared = (row: SectionRowView) => row.type === "kind" && row.compared && !isRowsSection(row);
+
+  /** Строки сравнённого раздела отбору не отвечают, поэтому сам он при отборе не раскрывается. */
+  const isRowOpen = (row: SectionRowView) => (isCompared(row) ? open.has(row.key) : isOpen(row.key));
+
+  /** При отборе статья без его строк и разделов не показывается. */
+  function hasMatches(key: string, rows: SectionRowView[]): boolean {
+    if (filter === "all") return true;
+    if (rows.length > 0 && mode !== "only") return rows.some((row) => sectionMatchesFilter(row, filter));
+    return (linesByArticle.get(key) ?? []).some(
+      (line) => matchesFilter(line, filter) && (mode !== "only" || line.state === "no_price")
+    );
+  }
 
   const revealedIn = (treeKey: string, nodes: OfferTreeNode[], lineIds?: ReadonlySet<number>) =>
     revealed.has(treeKey) ||
@@ -272,7 +305,7 @@ export function OfferArticlesTable({
     };
     for (const article of offer.articles) {
       const key = articleKey(article.work_category_id);
-      const expanded = mode === "only" || open.has(key);
+      const expanded = mode === "only" || isOpen(key);
       const rootNode = rootNodes.get(key);
       const rows = articleSectionRows(offer, article.work_category_id);
       if (rows.length === 0) {
@@ -280,7 +313,7 @@ export function OfferArticlesTable({
         continue;
       }
       for (const row of rows) {
-        const rowOpen = (mode === "only" && noPriceRows.has(row.key)) || open.has(row.key);
+        const rowOpen = (mode === "only" && noPriceRows.has(row.key)) || isRowOpen(row);
         add(row.key, nodesOf(rootNode, row), {
           lineIds: new Set(row.line_ids),
           filter: isCompared(row) ? "all" : filter,
@@ -290,9 +323,9 @@ export function OfferArticlesTable({
       }
     }
     return { order: { all, matching, rendered }, trees };
-    // `nodesOf`, `revealedIn` и `isCompared` читают только перечисленное.
+    // `nodesOf`, `revealedIn`, `isRowOpen` и `isCompared` читают только перечисленное.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [offer, vat, filter, mode, sort, open, revealed, closed, closedLines, entryLine, rootNodes, noPriceRows]);
+  }, [offer, vat, filter, mode, sort, open, autoOpen, shut, revealed, closed, closedLines, entryLine, rootNodes, noPriceRows]);
 
   useEffect(() => {
     onOrder?.(order);
@@ -305,6 +338,7 @@ export function OfferArticlesTable({
       const sections = (offer.section_rows ?? []).filter((row) => row.line_ids.includes(line.position_item_id));
       const keys = [articleKey(line.article_id), ...sections.map((row) => row.key)];
       setOpen((prev) => new Set([...prev, ...keys]));
+      setShut((prev) => new Set([...prev].filter((key) => !keys.includes(key))));
       setClosedLines((prev) => new Set([...prev].filter((key) => !keys.includes(key))));
       setClosed((prev) => {
         const next = new Map(prev);
@@ -462,10 +496,10 @@ export function OfferArticlesTable({
           vat={vat}
           byVolume={byVolume}
           workerOn={offer.section_requests?.worker_on ?? false}
-          open={forced || open.has(row.key)}
+          open={forced || isRowOpen(row)}
           onToggle={() => {
-            if (open.has(row.key)) forget([row.key]);
-            setOpen((prev) => flip(prev, row.key));
+            if (isRowOpen(row)) forget([row.key]);
+            (autoOpen && !isCompared(row) ? setShut : setOpen)((prev) => flip(prev, row.key));
           }}
           onOpenRequest={canResolve ? onOpenRequest : undefined}
           onConfirm={canResolve ? (subject) => setConfirming({ key: row.key, subject }) : undefined}
@@ -555,13 +589,15 @@ export function OfferArticlesTable({
     const below = totals?.below ?? null;
     // Нет строк в категории — пустая ячейка: «0,00 ₽» читался бы как сумма, которой нет.
     const aboveLines = (linesByArticle.get(key) ?? []).filter((line) => matchesFilter(line, "above_lowest")).length;
+    const filterLines =
+      filter === "all" ? 0 : (linesByArticle.get(key) ?? []).filter((line) => matchesFilter(line, filter)).length;
     const belowLines = totals?.below_lines ?? 0;
     const sectioned = articleSectionRows(offer, article.work_category_id).length > 0;
     // Разницу может давать и сравнённый раздел, а число строк его не считает.
     const hasAbove = aboveLines > 0 || (sectioned && above !== null && compareDecimalStrings(above.net, "0") === 1);
     const hasBelow = belowLines > 0 || (sectioned && below !== null && compareDecimalStrings(below.net, "0") === -1);
     // «Только они» раскрывает все статьи, и корни без таких строк тоже: пустота подписана, а не спрятана.
-    const expanded = mode === "only" || open.has(key);
+    const expanded = mode === "only" || isOpen(key);
     const rootNode = rootNodes.get(key);
     const Chevron = expanded ? ChevronDown : ChevronRight;
     return (
@@ -577,7 +613,14 @@ export function OfferArticlesTable({
             >
               <Chevron className="mt-[3px] size-3.5 shrink-0 text-fg-tertiary" aria-hidden />
               {article.code !== null && <span className="min-w-[1.5em] font-normal text-fg-tertiary">{article.code}</span>}
-              <span className="[overflow-wrap:anywhere]">{article.title}</span>
+              <span className="[overflow-wrap:anywhere]">
+                {article.title}
+                {filterLines > 0 && (
+                  <span data-testid={`article-lines-${key}`} className="ml-2 inline-block text-sm font-normal whitespace-nowrap text-fg-secondary">
+                    {rowsLabel(filterLines)}
+                  </span>
+                )}
+              </span>
             </button>
           </TableCell>
           <SumCell testId={`art-sum-${key}`} pair={article.amount} vat={vat} />
@@ -629,6 +672,10 @@ export function OfferArticlesTable({
       ),
     };
   }, [offer, tree, sort, filter, mode, vat]);
+
+  const shownArticles = offer.articles.filter((article) =>
+    hasMatches(articleKey(article.work_category_id), articleSectionRows(offer, article.work_category_id))
+  );
 
   return (
     <OpenLineContext.Provider value={openStore}>
@@ -688,6 +735,7 @@ export function OfferArticlesTable({
           </button>
         </div>
       )}
+      <KeepRowInPlace narrow={side !== null} openLine={openLine}>
       <div
         data-testid="offer-split"
         className={cn(
@@ -711,7 +759,6 @@ export function OfferArticlesTable({
             onSort={sortBy}
             oursLabel={byVolume ? VOLUME_OURS_COLUMN : undefined}
             narrow={side !== null}
-            openLine={openLine}
             vat={vat}
             rateClass={rateClass}
             canResolve={canResolve === true}
@@ -729,7 +776,10 @@ export function OfferArticlesTable({
               {flat === null ? (
                 <>
                   {renderTotal()}
-                  {offer.articles.map((article) => renderArticle(article))}
+                  {shownArticles.map((article) => renderArticle(article))}
+                  {filter !== "all" && shownArticles.length === 0 && (
+                    <OfferLinesTable embedded lines={[]} vat={vat} rateClass={rateClass} onOpenLine={openRow} />
+                  )}
                 </>
               ) : (
                 <OfferLinesTable
@@ -750,6 +800,7 @@ export function OfferArticlesTable({
       </div>
       {side}
       </div>
+      </KeepRowInPlace>
       {renderConfirm()}
     </section>
     </OpenLineContext.Provider>

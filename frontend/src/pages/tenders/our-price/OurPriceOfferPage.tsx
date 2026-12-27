@@ -410,7 +410,10 @@ export default function OurPriceOfferPage() {
             onOrder={onOrder}
             openLine={openLine}
             revealLine={arrowTarget === openLine ? arrowTarget : null}
-            side={aside && openLine !== null ? <div ref={setSlot} data-testid="line-panel-slot" /> : null}
+            side={aside && openLine !== null ? (
+                // Высота в окно: и под коротким отбором страницу можно подвести к панели.
+                <div ref={setSlot} data-testid="line-panel-slot" className="min-h-[calc(100vh-76px)]" />
+              ) : null}
             onOpenRequest={setOpenRequest}
             onShowWhy={
               participant.totals === null
