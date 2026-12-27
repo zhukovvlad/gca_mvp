@@ -58,7 +58,7 @@ const DASH = "—";
 const DIVIDE_UNITS = ["M3", "M2", "M", "TON", "MON"];
 const FIELD_LABEL = "text-xs font-medium text-fg-secondary";
 const HEAD = "h-auto px-2 py-1.5 text-xs font-medium text-fg-secondary";
-const CELL = "px-2 py-1.5 align-top text-[13px] whitespace-normal";
+const CELL = "px-2 py-1.5 align-top text-sm whitespace-normal";
 const NUMBER_CELL = `${CELL} text-right tabular-nums whitespace-nowrap`;
 
 function divideLabel(code: string): string {
@@ -109,7 +109,7 @@ function Chips({
       <span className={FIELD_LABEL}>{label}</span>
       <div className="flex flex-wrap items-center gap-1.5">
         {families.length === 0 && onRemove === undefined && (
-          <span className="text-[13px] text-fg-tertiary">{COPY.noFamilies}</span>
+          <span className="text-sm text-fg-tertiary">{COPY.noFamilies}</span>
         )}
         {families.map((family) => (
           <span
@@ -251,7 +251,7 @@ function KindForm({
       {rows ? (
         <div className="flex flex-col gap-1">
           <span className={FIELD_LABEL}>{COPY.unit}</span>
-          <p className="text-[13px]">{kind.unit_label}</p>
+          <p className="text-sm">{kind.unit_label}</p>
         </div>
       ) : (
         <div className="flex flex-col gap-1.5">
@@ -328,20 +328,20 @@ function KindForm({
       {children}
       <div className="flex flex-col items-end gap-2">
         {fresh !== null && dirty && (
-          <p data-testid="section-preview" role="status" className="text-[13px]">
+          <p data-testid="section-preview" role="status" className="text-sm">
             {COPY.preview(fresh.requests, formatUsd(fresh.reserve_usd))}
             {!data.worker_on && <span className="block text-xs text-fg-secondary">{COPY.workerOff}</span>}
           </p>
         )}
         {failure !== null && (
-          <p role="alert" className="self-stretch text-[13px] text-danger-text">
+          <p role="alert" className="self-stretch text-sm text-danger-text">
             {apiErrorCode(failure) === "kind_changed"
               ? COPY.kindChanged
               : (apiErrorDetail(failure) ?? COPY.writeFailed)}
           </p>
         )}
         {saved && (
-          <p role="status" className="text-[13px] text-fg-secondary">
+          <p role="status" className="text-sm text-fg-secondary">
             {COPY.saved}
           </p>
         )}
@@ -374,11 +374,11 @@ function KindReading({ kind }: { kind: SectionKindDef }) {
     <>
       <div className="flex flex-col gap-1">
         <span className={FIELD_LABEL}>{COPY.unit}</span>
-        <p className="text-[13px]">{kind.unit_label}</p>
+        <p className="text-sm">{kind.unit_label}</p>
       </div>
       <div className="flex flex-col gap-1">
         <span className={FIELD_LABEL}>{COPY.description}</span>
-        <p data-testid="section-description-text" className="text-[13px] leading-normal [overflow-wrap:anywhere]">
+        <p data-testid="section-description-text" className="text-sm leading-normal [overflow-wrap:anywhere]">
           {kind.description}
         </p>
       </div>
@@ -721,7 +721,7 @@ function Estimates({
         </TableBody>
       </Table>
       {failure !== null && (
-        <p role="alert" className="mt-2 text-[13px] text-danger-text">
+        <p role="alert" className="mt-2 text-sm text-danger-text">
           {apiErrorCode(failure) === "coverage_changed"
             ? COPY.coverageChanged
             : apiErrorCode(failure) === "volume_first"

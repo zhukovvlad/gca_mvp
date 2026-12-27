@@ -32,8 +32,13 @@ const many = (n: number): OurPriceAnalog[] =>
 const IDS: LineIds = { tenderId: 6, roundId: 2, offerId: 64, kpItemId: 5001 };
 const FORM = "«Двутавр 20Б1», т";
 
-function renderTable(props: Partial<AnalogsTableProps> = {}) {
-  return renderWithProviders(
+/** Раскрывает все станции: подробности аналога под щелчком по его строке. */
+function openStations() {
+  document.querySelectorAll('[data-testid^="analog-head-"]').forEach((head) => fireEvent.click(head));
+}
+
+function renderTable(props: Partial<AnalogsTableProps> = {}, open = true) {
+  const view = renderWithProviders(
     <AnalogsTable
       analogs={props.analogs ?? many(2)}
       vat={props.vat ?? "net"}
@@ -49,30 +54,47 @@ function renderTable(props: Partial<AnalogsTableProps> = {}) {
       ids={IDS}
       formLabel={FORM}
       openHref={props.openHref}
+      kp={props.kp}
     />
   );
+  if (open) openStations();
+  return view;
 }
 
 const ids = () => screen.getAllByTestId(/^analog-\d+$/).map((r) => Number(r.getAttribute("data-testid")!.slice(7)));
 
 describe("справка аналогов", () => {
-  it("первые пять, остальные за «ещё N аналога из M»", () => {
-    renderTable({ analogs: many(8) });
-    expect(ids()).toEqual([9000, 9001, 9002, 9003, 9004]);
-    fireEvent.click(screen.getByRole("button", { name: "ещё 3 аналога из 8" }));
-    expect(ids()).toHaveLength(8);
-    expect(ids().slice(5)).toEqual([9005, 9006, 9007]);
+  it("первые восемь станций, остальные за «Ещё N аналога»; «свернуть» возвращает восемь", () => {
+    renderTable({ analogs: many(11) }, false);
+    expect(ids()).toEqual([9000, 9001, 9002, 9003, 9004, 9005, 9006, 9007]);
+    fireEvent.click(screen.getByRole("button", { name: "Ещё 3 аналога" }));
+    expect(ids()).toHaveLength(11);
+    expect(ids().slice(8)).toEqual([9008, 9009, 9010]);
     fireEvent.click(screen.getByRole("button", { name: "свернуть" }));
-    expect(ids()).toHaveLength(5);
+    expect(ids()).toHaveLength(8);
   });
 
-  it("склонение: 1 аналог, 2 аналога, 5 аналогов", () => {
-    const one = renderTable({ analogs: many(6) });
-    expect(screen.getByRole("button", { name: "ещё 1 аналог из 6" })).toBeInTheDocument();
+  it("склонение: 1 аналог, 5 аналогов", () => {
+    const one = renderTable({ analogs: many(9) }, false);
+    expect(screen.getByTestId("analogs-more")).toHaveTextContent("Ещё 1 аналог");
     one.unmount();
-    const five = renderTable({ analogs: many(10) });
-    expect(screen.getByRole("button", { name: "ещё 5 аналогов из 10" })).toBeInTheDocument();
-    five.unmount();
+    renderTable({ analogs: many(13) }, false);
+    expect(screen.getByTestId("analogs-more")).toHaveTextContent("Ещё 5 аналогов");
+  });
+
+  it("станция свёрнута: подробности под щелчком по строке, меню «…» доступно сразу", () => {
+    renderTable({ canLump: true, analogs: [ourPriceAnalogFixture({ analog_id: 7 })] }, false);
+    expect(screen.getByTestId("analog-head-7")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "сделать целью" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Действия со строкой договора" })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("analog-head-7"));
+    expect(screen.getByRole("button", { name: "сделать целью" })).toBeInTheDocument();
+  });
+
+  it("КП стоит в ряду на своём месте по цене", () => {
+    renderTable({ analogs: many(3), kp: { net: "1000.50", node: <span>КП участника</span> } }, false);
+    const rail = screen.getAllByRole("listitem").map((li) => li.getAttribute("data-testid"));
+    expect(rail).toEqual(["rail-station", "rail-kp", "rail-station", "rail-station"]);
   });
 
   it("область не own: у каждого аналога метка его зоны, у аналога без зоны — «зона: не определена»", () => {
@@ -276,19 +298,18 @@ describe("справка аналогов", () => {
     });
   });
 
-  it("пять и меньше: кнопки «ещё» нет", () => {
-    renderTable({ analogs: many(5) });
-    expect(screen.queryByRole("button", { name: /ещё/ })).not.toBeInTheDocument();
+  it("восемь и меньше: кнопки «ещё» нет", () => {
+    renderTable({ analogs: many(8) });
+    expect(screen.queryByTestId("analogs-more")).not.toBeInTheDocument();
   });
 
-  it("порядок: аналоги с метками цели — первыми (низкая, свежая, с подрядчиком), остальные — по цене от низкой", () => {
-    const list = many(8);
-    list[6] = { ...list[6], is_freshest: true, price: { net: "5000", shown: "6100" } };
-    list[7] = { ...list[7], price: { net: "900", shown: "1098" } };
-    renderTable({ analogs: list, contractorAnalogId: 9005 });
-    // свежая (9006, дорогая) идёт раньше «с подрядчиком» (9005, дешёвая): порядок меток, а не цены;
-    // дальше без меток — 9007 за 900, затем 9000 и 9001
-    expect(ids()).toEqual([9006, 9005, 9007, 9000, 9001]);
+  it("по цене от низкой; аналоги с метками цели видны и тогда, когда дороже свёрнутого хвоста", () => {
+    const list = many(11);
+    list[9] = { ...list[9], is_freshest: true, price: { net: "5000", shown: "6100" } };
+    list[10] = { ...list[10], price: { net: "900", shown: "1098" } };
+    renderTable({ analogs: list, contractorAnalogId: 9008 }, false);
+    // свежая (9009) и «с подрядчиком» (9008) вошли в восемь вместо более дешёвых без меток; ряд — по цене
+    expect(ids()).toEqual([9010, 9000, 9001, 9002, 9003, 9004, 9008, 9009]);
   });
 
   it("порядок по цене сравнивает строки как числа: 900 ниже 1000, хотя «9» больше «1»", () => {
@@ -323,7 +344,8 @@ describe("справка аналогов", () => {
     expect(row).toHaveTextContent("Подрядчик А");
     expect(row).toHaveTextContent("Стены монолитные B40, 200 мм");
     expect(row).toHaveTextContent("03.2025");
-    expect(row).toHaveTextContent("66 800,00");
+    expect(screen.getByTestId("analog-price-1").textContent).toMatch(/^66\s800$/);
+    expect(screen.getByTestId("analog-price-1").getAttribute("title")).toMatch(/66\s800,00/);
   });
 
   it("у карточки аналога — «где строка»: статья его раздела и путь по смете договора", () => {
@@ -356,10 +378,13 @@ describe("справка аналогов", () => {
     expect(screen.getByTestId("analog-price-1")).toHaveAttribute("title", expect.stringContaining("100,00"));
   });
 
-  it("договор с этим подрядчиком — тихая подпись у карточки, отдельно от метки цели", () => {
-    renderTable({ analogs: [ourPriceAnalogFixture({ analog_id: 1, with_this_contractor: true })] });
-    expect(within(screen.getByTestId("analog-1")).getByText("договор с этим подрядчиком")).toBeInTheDocument();
-    expect(within(screen.getByTestId("analog-1")).queryByText("с этим подрядчиком")).not.toBeInTheDocument();
+  it("договор этого подрядчика без цели «С этим подрядчиком» метки не получает; подрядчик — в раскрытой станции", () => {
+    renderTable({
+      analogs: [ourPriceAnalogFixture({ analog_id: 1, with_this_contractor: true, contractor_title: "Подрядчик А" })],
+    });
+    const head = screen.getByTestId("analog-head-1");
+    expect(head).not.toHaveTextContent("подрядчик");
+    expect(screen.getByTestId("analog-1")).toHaveTextContent("Подрядчик А");
   });
 
   it("выброс: строка выделена, метка кратности, «сделать целью» нет", () => {
@@ -367,7 +392,7 @@ describe("справка аналогов", () => {
     const row = screen.getByTestId("analog-1");
     expect(row).toHaveAttribute("data-outlier", "true");
     expect(row).toHaveTextContent("в 10 раз меньше остальных — проверьте единицу учёта");
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "сделать целью" })).not.toBeInTheDocument();
   });
 
   it("«сделать целью»: у selectable только для canChoose; клик отдаёт analog_id", () => {
@@ -389,7 +414,7 @@ describe("справка аналогов", () => {
     renderTable({ analogs: [ourPriceAnalogFixture({ analog_id: 7 })], targetAnalogId: 7, pinnedAnalogId: 7 });
     const row = screen.getByTestId("analog-7");
     expect(within(row).getByText("цель")).toBeInTheDocument();
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "сделать целью" })).not.toBeInTheDocument();
   });
 
   it("цель — стратегия, указывающая на аналог: метка «цель», кнопка закрепить остаётся", () => {
@@ -443,7 +468,7 @@ describe("подсказка «подозрительная цена» у ана
 
   it("подсказка стоит сразу после наименования аналога, раньше статьи и пути в смете", () => {
     renderTable({ analogs: [hinted()], columns: [{ name: "Марка" }] });
-    const card = screen.getByTestId("analog-9300");
+    const card = screen.getByTestId("analog-title-9300").parentElement!;
     const order = Array.from(card.children).map((el) => el.getAttribute("data-testid") ?? el.tagName);
     const title = order.indexOf("analog-title-9300");
     expect(title).toBeGreaterThanOrEqual(0);
@@ -458,7 +483,7 @@ describe("подсказка «подозрительная цена» у ана
       analogs: [ourPriceAnalogFixture({ analog_id: 9304, suspicion: null, not_error: [notErrorDecisionOutlier] })],
       columns: [{ name: "Марка" }],
     });
-    const order = Array.from(screen.getByTestId("analog-9304").children).map(
+    const order = Array.from(screen.getByTestId("analog-title-9304").parentElement!.children).map(
       (el) => el.getAttribute("data-testid") ?? el.tagName
     );
     const title = order.indexOf("analog-title-9304");
@@ -467,7 +492,7 @@ describe("подсказка «подозрительная цена» у ана
     expect(order.indexOf("analog-released-9304")).toBeGreaterThan(title + 1);
   });
 
-  it("тон: выброс — тёплый (warning), двойник — тон двойника (suspect-twin)", () => {
+  it("тон: выброс — тёплый (warning), двойник — тот же: подозрительное всегда предупреждение", () => {
     renderTable({ analogs: [hinted()] });
     expect(hintOf()).toHaveClass("bg-warning-soft", "border-warning-border");
   });
@@ -500,7 +525,8 @@ describe("подсказка «подозрительная цена» у ана
     const hint = hintOf();
     expect(hint).toHaveTextContent("Подозрительная цена — та же цена, другая единица");
     expect(within(hint).queryByTestId("analog-hint-factor")).not.toBeInTheDocument();
-    expect(hint).toHaveClass("bg-suspect-twin-soft", "border-suspect-twin");
+    expect(hint).toHaveClass("bg-warning-soft", "border-warning-border");
+    expect(hint.innerHTML).not.toContain("suspect-twin");
     expect(hint).toHaveTextContent("но там за м, а здесь за м²");
     expect(within(hint).queryByTestId("price-strip")).not.toBeInTheDocument();
   });
@@ -618,6 +644,7 @@ describe("подсказка «подозрительная цена» у ана
       />,
       { queryClient }
     );
+    openStations();
     await userEvent.click(within(hintOf()).getByRole("button", { name: "Не ошибка…" }));
     expect(await screen.findByTestId("mark-scope")).toHaveTextContent("выброс в «Устройство плитной теплоизоляции»");
     await userEvent.type(screen.getByLabelText("Причина"), "это комплект с монтажом");
@@ -665,6 +692,7 @@ describe("подсказка «подозрительная цена» у ана
       />,
       { queryClient }
     );
+    openStations();
     await userEvent.click(within(hintOf()).getByRole("button", { name: "Не ошибка…" }));
     await userEvent.type(await screen.findByLabelText("Причина"), "причина");
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));

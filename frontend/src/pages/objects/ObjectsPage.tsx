@@ -48,7 +48,6 @@ export default function ObjectsPage() {
   return (
     <div className="container-page py-8">
       <PageHeader
-        serif
         title="Объекты"
         subtitle={data ? `Всего: ${data.total}` : undefined}
         actions={

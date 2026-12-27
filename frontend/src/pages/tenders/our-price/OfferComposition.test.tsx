@@ -2,6 +2,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 
+import { compositionToneClass } from "@/components/ui-domain/compositionTones";
 import { ourPriceOfferFixture } from "@/test/fixtures";
 import { renderWithProviders } from "@/test/utils";
 import type { MoneyPair, OurPriceOffer, OurPriceTotals } from "@/types/domain";
@@ -10,7 +11,7 @@ import { NotComparableBreakdown } from "./NotComparableBreakdown";
 import { useWhyState } from "./breakdownUi";
 import { OfferComposition } from "./OfferComposition";
 import type { OfferFilter } from "./offerFilter";
-import { FILTER_LABEL } from "./ourPriceCopy";
+import { COMPOSITION_COMPARED_NOTE, TILE_LABEL, VOLUME_COMPOSITION_NOTE } from "./ourPriceCopy";
 import type { VatView } from "./money";
 import { ourPriceVolumeOfferFixture } from "@/test/fixtures";
 
@@ -93,13 +94,13 @@ describe("покрытие самых свежих расценок (§2.12): с
     {
       name: "часть: сумма и «по 3 из 4 строк»",
       totals: { comparable_lines: 4, freshest_lines: 3, over_freshest: pair("7000.00", "8540.00") },
-      money: "+7 000,00",
+      money: "+7,00 тыс ₽",
       note: "по 3 из 4 строк",
     },
     {
       name: "все: сумма без подписи",
       totals: { comparable_lines: 4, freshest_lines: 4, over_freshest: pair("9000.00", "10980.00") },
-      money: "+9 000,00",
+      money: "+9,00 тыс ₽",
       note: null,
     },
   ] as const;
@@ -121,7 +122,7 @@ describe("покрытие самых свежих расценок (§2.12): с
 describe("подсказка строки «не разобраны»", () => {
   it("называет строки, похожие на комплект", () => {
     renderComposition(ourPriceOfferFixture());
-    expect(screen.getByTestId("tile-not_comparable")).toHaveTextContent("похожие на комплект");
+    expect(screen.getByTestId("tile-not_comparable")).toHaveAttribute("title", expect.stringContaining("похожие на комплект"));
   });
 });
 
@@ -129,9 +130,9 @@ describe("нейтральные подписи строк состава", () =
   it("у строк «выше» нет слов про торг, только счёт строк", () => {
     renderComposition(ourPriceOfferFixture());
     for (const key of ["above_lowest", "above_freshest"] as const) {
-      expect(screen.getByTestId(`tile-${key}`)).toHaveTextContent(FILTER_LABEL[key]);
+      expect(screen.getByTestId(`tile-${key}`)).toHaveTextContent(TILE_LABEL[key]);
       expect(screen.getByTestId(`tile-${key}`).textContent).not.toMatch(/торг/i);
-      expect(screen.getByTestId(`tile-${key}`)).toHaveTextContent(/\d+ стр\./);
+      expect(screen.getByTestId(`tile-${key}`)).toHaveTextContent(/\d+\s+(строка|строки|строк)|по разделам/);
     }
   });
 });
@@ -166,7 +167,7 @@ function totalsOf(reasons: Record<string, [number, string]>): OurPriceTotals {
   };
 }
 
-describe("плашка «Разобрать по причинам»", () => {
+describe("кнопка «Почему не с чем сравнить»", () => {
   it("суммы групп — точным сложением строк ответа: ждёт + каталог, подрядчик, данные объекта; в виде «с НДС» — свои строки", () => {
     // 0.10 + 0.20 в числах с плавающей точкой — не 0.30; здесь — строки.
     const offer = offerWith(
@@ -179,15 +180,14 @@ describe("плашка «Разобрать по причинам»", () => {
       })
     );
     const { unmount } = renderWithProviders(<Harness offer={offer} />);
-    expect(screen.getByTestId("why-cta-sums")).toHaveTextContent(
-      "0,30 ₽ может сдвинуть каталог, 1 000,00 ₽ — вопрос подрядчику, 500,00 ₽ — данные объекта"
-    );
+    const summary = () => screen.getByTestId("why-cta").getAttribute("title")?.replace(/\s+/g, " ");
+    expect(summary()).toContain("0,30 ₽ может сдвинуть каталог, 1 000,00 ₽ — вопрос подрядчику, 500,00 ₽ — данные объекта");
     unmount();
     renderWithProviders(<Harness offer={offer} vat="shown" />);
-    expect(screen.getByTestId("why-cta-sums")).toHaveTextContent("0,36 ₽ может сдвинуть каталог, 1 200,00 ₽ — вопрос подрядчику");
+    expect(summary()).toContain("0,36 ₽ может сдвинуть каталог, 1 200,00 ₽ — вопрос подрядчику");
   });
 
-  it("раскрытие и «Свернуть»: фокус остаётся на плашке после обоих", () => {
+  it("раскрытие и «Свернуть»: фокус остаётся на кнопке после обоих", () => {
     const offer = offerWith(totalsOf({ in_progress: [1, "100.00"], lump_sum: [1, "50.00"] }));
     renderWithProviders(<Harness offer={offer} />);
     const cta = screen.getByTestId("why-cta");
@@ -207,16 +207,16 @@ describe("плашка «Разобрать по причинам»", () => {
 });
 
 describe("разделы, сравнённые целиком, в «Из чего состоит КП»", () => {
-  const text = () => screen.getByTestId("part-compared").textContent?.replace(/\s+/g, " ") ?? "";
+  const text = () => screen.getByTestId("part-compared").getAttribute("title")?.replace(/\s+/g, " ") ?? "";
 
   it("к числу строк — «и N разделов целиком»", () => {
     renderComposition(offerWith({ comparable_lines: 4, compared_sections: 2 }));
-    expect(text()).toContain("4 стр. и 2 раздела целиком. ");
+    expect(text()).toContain("4 стр. · и 2 раздела целиком. ");
   });
 
   it("разделов нет — подпись прежняя", () => {
     renderComposition(offerWith({ comparable_lines: 4, compared_sections: 0 }));
-    expect(text()).toContain("4 стр. ");
+    expect(text()).toContain("4 стр.");
     expect(text()).not.toContain("целиком");
   });
 });
@@ -257,20 +257,22 @@ describe("оценка по объёмам", () => {
   it("с корректировками: ни полосы, ни процентов, суммы прежние и строка корректировок", () => {
     renderComposition(volumeOffer(pair("-30000000", "-36600000")));
     expect(screen.queryByTestId("breakdown-strip")).not.toBeInTheDocument();
-    expect(text()).not.toContain("% суммы КП");
-    expect(text()).toContain("Сумма КП 150,00 млн ₽");
+    expect(text()).not.toContain("%");
+    expect(screen.getByTestId("tile-all").textContent?.replace(/\s/g, " ")).toContain("150 млн ₽");
     expect(text()).toContain("80,00 млн ₽");
     expect(screen.getByTestId("part-corrections").textContent?.replace(/\s/g, " ")).toContain(
-      "В том числе корректировки со знаком минус−30,00 млн ₽"
+      "В том числе корректировки со знаком минус — −30,00 млн ₽"
     );
   });
+
+  const comparedTitle = () => screen.getByTestId("part-compared").getAttribute("title") ?? "";
 
   it("без отрицательных сумм блок прежний; подпись — против самых низких и свежих расценок", () => {
     renderComposition(volumeOffer(pair("0", "0")));
     expect(screen.getByTestId("strip-bar")).toBeInTheDocument();
-    expect(text()).toContain("% суммы КП");
+    expect(screen.getByTestId("part-compared").textContent).toMatch(/\d\s*%/);
     expect(screen.queryByTestId("part-corrections")).not.toBeInTheDocument();
-    expect(text()).toContain("Из них против самых низких и самых свежих расценок:");
+    expect(comparedTitle()).toContain(VOLUME_COMPOSITION_NOTE);
   });
 
   it("при area отрицательного вывода нет и подпись прежняя", () => {
@@ -278,6 +280,16 @@ describe("оценка по объёмам", () => {
     renderComposition({ ...offer, tender: { ...offer.tender, price_basis: "area" } });
     expect(screen.getByTestId("strip-bar")).toBeInTheDocument();
     expect(screen.queryByTestId("part-corrections")).not.toBeInTheDocument();
-    expect(text()).toContain("Из них против наших расценок:");
+    expect(comparedTitle()).toContain(COMPOSITION_COMPARED_NOTE);
+  });
+});
+
+describe("штриховка в полосе состава", () => {
+  it("есть только у части «разные единицы»", () => {
+    renderComposition(ourPriceOfferFixture());
+    const segments = Array.from(screen.getByTestId("strip-bar").querySelectorAll<HTMLElement>('[data-testid^="seg-"]'));
+    expect(segments.length).toBeGreaterThan(1);
+    const hatch = compositionToneClass("hatch").split(" ")[0];
+    expect(segments.filter((seg) => seg.classList.contains(hatch)).map((seg) => seg.dataset.testid)).toEqual(["seg-unit_mismatch"]);
   });
 });

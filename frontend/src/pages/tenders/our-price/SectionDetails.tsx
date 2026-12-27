@@ -37,6 +37,7 @@ import {
   unitCodeLabel,
 } from "./ourPriceCopy";
 import { RowsStructures, RowsUnpriced } from "./RowsStructures";
+import { WideRow } from "./offerTableUi";
 import { isRowsSection, sectionPrice } from "./sectionModel";
 import { formatCompact } from "./verdictModel";
 
@@ -109,7 +110,7 @@ function ShareBars({ row, parts }: { row: SectionKindView; parts: SectionPartVie
         {sides.map((side) => (
           <div key={side.key} className="contents">
             <span
-              className={cn("text-[12.5px]", side.key === "kp" ? "font-semibold text-fg" : "text-fg-secondary")}
+              className={cn("text-xs", side.key === "kp" ? "font-semibold text-fg" : "text-fg-secondary")}
             >
               {side.label}
             </span>
@@ -153,7 +154,7 @@ function ShareBars({ row, parts }: { row: SectionKindView; parts: SectionPartVie
 }
 
 const CALLOUT =
-  "max-w-[900px] rounded-md border border-warning-border bg-warning-soft px-3.5 py-2.5 text-[13px] leading-normal text-fg";
+  "max-w-[900px] rounded-md border border-warning-border bg-warning-soft px-3.5 py-2.5 text-sm leading-normal text-fg";
 
 /** Плашка «нет части» и вынесенные из цены раздела работы. */
 function Callouts({ row, vat }: { row: SectionKindView; vat: VatView }) {
@@ -190,7 +191,7 @@ function Callouts({ row, vat }: { row: SectionKindView; vat: VatView }) {
 }
 
 const HEAD = "h-auto border-b border-border-default px-2.5 py-1.5 align-bottom text-xs font-medium text-fg-secondary";
-const CELL = "px-2.5 py-2 align-top text-[13px] tabular-nums";
+const CELL = "px-2.5 py-2 align-top text-sm tabular-nums";
 
 function PartsTable({ parts, vat }: { parts: SectionPartView[]; vat: VatView }) {
   const amount = (side: SectionPartSide) => {
@@ -223,7 +224,7 @@ function PartsTable({ parts, vat }: { parts: SectionPartView[]; vat: VatView }) 
                 <TableCell className={cn(CELL, "text-right")}>
                   {part.volume === null ? DASH : `${formatQuantity(part.volume)} ${unitCodeLabel(part.unit_code)}`}
                   {part.volume_reason !== null && (
-                    <span className="block text-[11.5px] text-fg-tertiary">
+                    <span className="block text-xs text-fg-tertiary">
                       {SECTION_PART_VOLUME_REASON[part.volume_reason]}
                     </span>
                   )}
@@ -254,7 +255,7 @@ function Toggle(props: { testId: string; open: boolean; onToggle: () => void; ch
       data-testid={props.testId}
       aria-expanded={props.open}
       onClick={props.onToggle}
-      className="inline-flex cursor-pointer items-center gap-1 self-start rounded-sm border-0 bg-transparent p-0 text-[13px] font-medium text-accent-text hover:underline dark:text-accent"
+      className="inline-flex cursor-pointer items-center gap-1 self-start rounded-sm border-0 bg-transparent p-0 text-sm font-medium text-accent-text hover:underline dark:text-accent"
     >
       {props.children}
       <Chevron className="size-3" aria-hidden />
@@ -271,12 +272,26 @@ export interface SectionDetailsProps {
   actions?: ReactNode;
   /** Строки раздела — дерево строк; монтируется только раскрытым. */
   lines: ReactNode;
-  defaultLinesOpen?: boolean;
+  /** Внутри таблицы статей: содержимое — строкой на всю ширину, строки раздела — в тех же колонках. */
+  embedded?: boolean;
+  /** Раскрытие строк, когда его держит таблица; без него — своё. */
+  linesOpen?: boolean;
+  onToggleLines?: () => void;
 }
 
 /** Раскрытие раздела: главный объём и основание, состав по семьям, вынесенное и строки. */
-export function SectionDetails({ row, vat, description, actions, lines, defaultLinesOpen = false }: SectionDetailsProps) {
-  const [linesOpen, setLinesOpen] = useState(defaultLinesOpen);
+export function SectionDetails({
+  row,
+  vat,
+  description,
+  actions,
+  lines,
+  embedded = false,
+  linesOpen: heldOpen,
+  onToggleLines,
+}: SectionDetailsProps) {
+  const [ownLinesOpen, setLinesOpen] = useState(true);
+  const linesOpen = heldOpen ?? ownLinesOpen;
   const [unpricedOpen, setUnpricedOpen] = useState(false);
   const rows = isRowsSection(row);
   // У суммы строк объём уже стоит под названием раздела: здесь — только чем он считается.
@@ -288,9 +303,9 @@ export function SectionDetails({ row, vat, description, actions, lines, defaultL
   const comments = (rows ? [] : row.unpriced).flatMap((item) =>
     item.comment === null ? [] : [{ id: item.position_item_id, text: sectionUnpricedComment(item.title, item.comment) }]
   );
-  return (
+  const body = (
     <div data-testid={`section-details-${row.key}`} className="flex flex-col gap-3.5 px-[18px] pt-3.5 pb-4">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 text-[13px]">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 text-sm">
         <span className="text-fg-secondary">{SECTION_MAIN_VOLUME}</span>
         <span data-testid="section-basis" className="min-w-[16rem] flex-1 [overflow-wrap:anywhere]">
           {basis}
@@ -310,7 +325,7 @@ export function SectionDetails({ row, vat, description, actions, lines, defaultL
       ))}
       {!rows && row.parts !== null && <PartsTable parts={row.parts} vat={vat} />}
       <div className="flex flex-wrap gap-x-7 gap-y-2">
-        <Toggle testId="section-lines-toggle" open={linesOpen} onToggle={() => setLinesOpen((open) => !open)}>
+        <Toggle testId="section-lines-toggle" open={linesOpen} onToggle={onToggleLines ?? (() => setLinesOpen((open) => !open))}>
           {rows ? rowsAllLinesToggle(row.line_ids.length) : sectionLinesToggle(row.line_ids.length)}
         </Toggle>
         {rows && row.unpriced.length > 0 && (
@@ -323,9 +338,18 @@ export function SectionDetails({ row, vat, description, actions, lines, defaultL
       {linesOpen && (
         <>
           {row.compared && !rows && <p className="text-xs text-fg-secondary">{SECTION_REFERENCE_NOTE}</p>}
-          {lines}
+          {!embedded && lines}
         </>
       )}
     </div>
+  );
+  if (!embedded) return body;
+  return (
+    <>
+      <WideRow className="bg-surface-sunken">
+        <div className="ml-[22px] bg-surface">{body}</div>
+      </WideRow>
+      {linesOpen && lines}
+    </>
   );
 }

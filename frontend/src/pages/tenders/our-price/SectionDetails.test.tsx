@@ -10,13 +10,12 @@ import { SectionDetails } from "./SectionDetails";
 const pair = (net: string, shown: string = net): MoneyPair => ({ net, shown });
 const text = (node: HTMLElement) => node.textContent?.replace(/\s+/g, " ") ?? "";
 
-function renderDetails(row: SectionKindView, props: { vat?: "net" | "shown"; open?: boolean; actions?: string } = {}) {
+function renderDetails(row: SectionKindView, props: { vat?: "net" | "shown"; actions?: string } = {}) {
   return render(
     <SectionDetails
       row={row}
       vat={props.vat ?? "net"}
       lines={<div>строки дерева</div>}
-      defaultLinesOpen={props.open}
       actions={props.actions === undefined ? undefined : <button type="button">{props.actions}</button>}
     />
   );
@@ -127,21 +126,21 @@ describe("раскрытие раздела", () => {
     expect(screen.getByText("Примечание участника у „Крепление“: входит в бетон")).toBeInTheDocument();
   });
 
-  it("строки раскрываются с клавиатуры; у сравнённого раздела — «для справки»", async () => {
+  it("строки видны сразу и сворачиваются с клавиатуры; у сравнённого раздела — «для справки»", async () => {
     renderDetails(sectionKindFixture());
     const toggle = screen.getByTestId("section-lines-toggle");
     expect(toggle).toHaveTextContent("Строки раздела (2)");
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("строки дерева")).not.toBeInTheDocument();
-    toggle.focus();
-    await userEvent.keyboard("{Enter}");
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("строки дерева")).toBeInTheDocument();
     expect(screen.getByText(/для справки: раздел сравнён целиком/)).toBeInTheDocument();
+    toggle.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("строки дерева")).not.toBeInTheDocument();
   });
 
   it("у несравнённого раздела подписи «для справки» нет", () => {
-    renderDetails(sectionKindFixture({ compared: false, reason: "volume_check" }), { open: true });
+    renderDetails(sectionKindFixture({ compared: false, reason: "volume_check" }));
     expect(screen.getByText("строки дерева")).toBeInTheDocument();
     expect(screen.queryByText(/для справки/)).not.toBeInTheDocument();
   });

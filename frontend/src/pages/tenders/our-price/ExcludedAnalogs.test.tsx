@@ -107,7 +107,7 @@ describe("список «Исключены»", () => {
   });
 
   describe("отметки", () => {
-    it("две отметки — отдельными блоками, каждая со своей областью, причиной, автором, датой и «Снять»", () => {
+    it("две отметки — отдельными блоками, каждая со своей областью, причиной, автором, датой и «Вернуть»", () => {
       renderList([item(1, { marks: [markViewFixture(), tender({ set_at: "2026-11-20T09:30:00+00:00" })] })]);
       open();
       const blocks = screen.getAllByTestId("excluded-mark-1");
@@ -116,17 +116,17 @@ describe("список «Исключены»", () => {
       expect(blocks[0]).toHaveTextContent("цена м² плитки на погонном метре плинтуса");
       expect(blocks[0]).toHaveTextContent("admin@example.com");
       expect(blocks[0]).toHaveTextContent("23.11.2026");
-      expect(within(blocks[0]).getByRole("button", { name: "Снять во всех тендерах…" })).toBeInTheDocument();
+      expect(within(blocks[0]).getByRole("button", { name: "Вернуть" })).toHaveAttribute("title", "Снять во всех тендерах…");
       expect(blocks[1]).toHaveTextContent("не аналог в этом тендере");
       expect(blocks[1]).toHaveTextContent("20.11.2026");
-      expect(within(blocks[1]).getByRole("button", { name: "Снять в этом тендере" })).toBeInTheDocument();
+      expect(within(blocks[1]).getByRole("button", { name: "Вернуть" })).toHaveAttribute("title", "Снять в этом тендере");
     });
 
     it("member: отметки видны, кнопок «Снять» нет", () => {
       renderList([item(1, { marks: [markViewFixture(), tender()] })], { canEdit: false });
       open();
       expect(screen.getAllByTestId("excluded-mark-1")).toHaveLength(2);
-      expect(screen.queryByRole("button", { name: /Снять/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Снять|Вернуть/ })).not.toBeInTheDocument();
     });
 
     it("«Снять в этом тендере» уходит сразу: DELETE по строке КП, сброс ourPriceAll и предпросмотров файла", async () => {
@@ -141,7 +141,7 @@ describe("список «Исключены»", () => {
       const spy = vi.spyOn(queryClient, "invalidateQueries");
       renderList([item(7, { marks: [tender()] })], {}, queryClient);
       open();
-      await userEvent.click(screen.getByRole("button", { name: "Снять в этом тендере" }));
+      await userEvent.click(screen.getByTitle("Снять в этом тендере"));
       await waitFor(() => expect(asked).toEqual(["7"]));
       await waitFor(() => {
         const keys = spy.mock.calls.map((c) => JSON.stringify((c[0] as { queryKey: unknown }).queryKey));
@@ -162,14 +162,14 @@ describe("список «Исключены»", () => {
         family: "Устройство плинтуса",
       });
       open();
-      await userEvent.click(screen.getByRole("button", { name: "Снять во всех тендерах…" }));
+      await userEvent.click(screen.getByTitle("Снять во всех тендерах…"));
       expect(await screen.findByTestId("excluded-clear-confirm")).toHaveTextContent(
         "Строка «Плинтус» договора VEER вернётся в аналоги во всех тендерах, кроме тех, где на ней стоит отметка «не аналог в этом тендере» (здесь — тендер 6), и снова войдёт в обычную ставку семьи «Устройство плинтуса»."
       );
       expect(asked).toHaveLength(0);
       await userEvent.click(screen.getByRole("button", { name: "Отмена" }));
       expect(asked).toHaveLength(0);
-      await userEvent.click(screen.getByRole("button", { name: "Снять во всех тендерах…" }));
+      await userEvent.click(screen.getByTitle("Снять во всех тендерах…"));
       await userEvent.click(await screen.findByRole("button", { name: "Снять везде" }));
       await waitFor(() => expect(asked).toEqual(["8"]));
     });
@@ -177,7 +177,7 @@ describe("список «Исключены»", () => {
     it("без тендерной отметки в подтверждении нет оговорки «здесь — тендер»", async () => {
       renderList([item(8, { title: "Плинтус", object_title: "VEER", marks: [markViewFixture()] })], { family: null });
       open();
-      await userEvent.click(screen.getByRole("button", { name: "Снять во всех тендерах…" }));
+      await userEvent.click(screen.getByTitle("Снять во всех тендерах…"));
       expect(await screen.findByTestId("excluded-clear-confirm")).toHaveTextContent(
         "Строка «Плинтус» договора VEER вернётся в аналоги во всех тендерах, и снова войдёт в обычную ставку семьи."
       );

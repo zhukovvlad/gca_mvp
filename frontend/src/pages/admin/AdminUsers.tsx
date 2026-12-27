@@ -42,7 +42,6 @@ export default function AdminUsers() {
   return (
     <div className="container-page py-8">
       <PageHeader
-        serif
         title="Пользователи"
         subtitle={data ? `Всего: ${data.total}` : "Все пользователи системы"}
         actions={

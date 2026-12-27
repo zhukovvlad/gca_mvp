@@ -31,7 +31,7 @@ function Meter({ percent }: { percent: number }) {
   );
 }
 
-const BIG = "mt-2 text-[44px] leading-none font-[650] tracking-[-0.03em]";
+const BIG = "mt-2 text-[44px] leading-none font-semibold tracking-[-0.03em]";
 const NOTE = "mt-1 text-xs text-fg-secondary";
 
 /**

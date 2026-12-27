@@ -1,3 +1,4 @@
+import { compareDecimalStrings } from "@/lib/decimal";
 import { formatDate, formatDecimalMoney, formatNumber, pluralRu, roundDecimal } from "@/lib/format";
 import type {
   NearestParam,
@@ -76,7 +77,7 @@ export function emptyReasonOf(participant: OurPriceParticipant): EmptyReason | n
 }
 
 /** Выгрузка файла подрядчику (спека 4б §2.14). */
-export const KP_FILE_EXPORT_LABEL = "Выгрузить КП с нашими расценками";
+export const KP_FILE_EXPORT_LABEL = "Файл подрядчику";
 export const KP_FILE_BLOCKED_NOTE = "база НДС КП неизвестна";
 
 /** Назначение базы НДС КП вручную (спека 4б §2.12). */
@@ -88,8 +89,10 @@ export const VAT_BASE_FIELD_LABEL = "Ставка НДС, %";
 export const VAT_BASE_SAVE_LABEL = "Сохранить";
 export const VAT_BASE_SAVE_FALLBACK = "Не удалось сохранить базу НДС.";
 
-export const CHEAPEST_PER_SQM_LABEL = "дешевле всех на м²";
-export const DETAIL_LINK_LABEL = "Разобрать по строкам →";
+const PER_SQM_UNIT_TEXT = "₽/м²";
+
+export const CHEAPEST_LABEL = "дешевле всех";
+export const DETAIL_LINK_LABEL = "По строкам";
 
 /** Ставка без хвостовых нулей и с запятой: «22.00» → «22», «16.50» → «16,5». Строка, не число. */
 export function rateText(rate: Decimal): string {
@@ -134,26 +137,80 @@ export const HINT_FILE_ALWAYS_OWN = "Файл подрядчику всегда 
 export const HINT_MONTH_LOCKED = "Цены приводятся к месяцу этапа";
 export const PRICE_CONTROLS_LABEL = "Параметры цен";
 
-export const ARTICLES_TITLE = "Статьи × участники, ₽ на м² объекта";
+export const ARTICLES_TITLE = "Статьи и участники";
 export const ARTICLE_COLUMN_LABEL = "Статья";
-export const FORK_COLUMN_LABEL = "Наши договоры класса, ₽/м²";
-export const LEGEND_DEAR = "выше наших договоров";
-export const LEGEND_CHEAP = "ниже наших договоров";
-export const LEGEND_BEST = "подчёркнуто — дешевле всех участников по статье";
-export const LEGEND_MISMATCH = "⚠ — строки в разных единицах";
-export const MATRIX_HINT =
-  "Под ценой — разница с нижней границей наших договоров класса × площадь объекта. Нажмите на ячейку — откроется разбор этого участника по строкам, сразу на этой статье.";
+
+/** Колонка наших договоров таблицы статей: один договор класса — «наш договор». */
+export function oursColumnLabel(contracts: number | null): string {
+  return contracts === 1 ? "Наш договор" : "Наши договоры";
+}
+export const MATRIX_TOTAL_LABEL = "Всё КП";
+export const MATRIX_EMPTY_LABEL = "нет";
+export const MATRIX_MISMATCH_LEGEND = "строки в разных единицах";
+export const MATRIX_MISMATCH_TITLE = "Строк в разных единицах";
+export const MATRIX_CHEAPEST_LEGEND = "дешевле всех по статье";
+export const HEAT_LEGEND = [
+  { step: "up1", label: "дороже наших на 5–25 %" },
+  { step: "up2", label: "25–75 %" },
+  { step: "up3", label: "больше 75 %" },
+  { step: "down1", label: "дешевле на 5–25 %" },
+  { step: "down2", label: "больше 25 %" },
+] as const;
+export const UNIT_GROUP_LABEL = "Что показывать";
+export const UNIT_SQM_LABEL = "₽ на м²";
+export const UNIT_SUM_LABEL = "Сумма, ₽";
+
+/** Подпись таблицы статей: называет базу разницы под ценой. */
+export function matrixHint(rateClass: string, contracts: { object: string; year: number }[]): string {
+  const single = contracts.length === 1;
+  const base = single ? "нашим договором класса" : "нижней границей наших договоров класса";
+  const lead = `Под ценой разница с ${base}. Нажмите на ячейку, чтобы открыть статью в КП.`;
+  if (!single) return lead;
+  return `${lead} В классе «${rateClass}» у нас один договор: ${contracts[0].object}, ${contracts[0].year}.`;
+}
+
+/** Таблица участников этапа. */
+export const PARTICIPANT_COLUMNS = {
+  participant: "Участник",
+  sum: "Сумма КП",
+  perSqm: PER_SQM_UNIT_TEXT,
+  line: "Цена за м²: наш договор класса → КП",
+  difference: "Разница",
+  overLowest: "Дороже самых низких",
+  below: "Ниже самой низкой",
+  unitMismatch: "Разные единицы",
+  notComparable: "Не с чем сравнить",
+  verdict: "Сравнимые работы к медиане",
+  coverage: "Сравнено",
+  actions: "Действия",
+} as const;
+
+export function oursRowTitle(contracts: number): string {
+  return contracts === 1 ? "Наш договор класса" : "Медиана наших договоров класса";
+}
+export const OURS_NO_CLASS = "в классе нет наших договоров";
+export const ON_THIS_AREA = "на эту площадь";
+export function contractsCount(n: number): string {
+  return `${formatNumber(n)} ${pluralForm(n, "договор", "договора", "договоров")}`;
+}
+export function lineStationsNote(n: number): string {
+  return `Наши договоры на линии: ${formatNumber(n)}, крупная станция того же класса.`;
+}
+export function freshestCaption(amount: string): string {
+  return `к свежим ${amount}`;
+}
+export function linesWords(n: number): string {
+  return n === 0 ? "строк нет" : `${formatNumber(n)} ${pluralForm(n, "строка", "строки", "строк")}`;
+}
+export const NO_CONTRACTS_WITH_CONTRACTOR = "наших договоров с ним нет";
+export const PCT_NO_BASE = "Процента нет: медиана наших договоров класса не больше нуля.";
+export const MIXED_RATES_WARNING =
+  "Суммы участников показаны в разных ставках НДС и между собой не вычитаются.";
+export const MIXED_RATES_NET_ACTION = "Без НДС";
+export const MIXED_RATES_SINGLE_ACTION = "Единая ставка";
 
 /** Значение `?article=` для строки «Нераспределённое» (у неё нет `work_category_id`). */
 export const UNALLOCATED_ARTICLE = "unallocated";
-
-export const CARD_LABEL = {
-  overLowest: "КП выше самых низких расценок",
-  overFreshest: "КП выше самых свежих расценок",
-  below: "Ниже самой низкой расценки",
-  unitMismatch: "Разные единицы",
-  notComparable: "Не с чем сравнить",
-} as const;
 
 /**
  * Подпись покрытия у суммы «КП выше самых свежих расценок» (спека лестницы аналогов §2.12):
@@ -175,7 +232,7 @@ export function linesCount(n: number): string {
 }
 
 export function contractsWithContractor(n: number): string {
-  return `у нас ${n} договор${pluralRu(n)} с ним`;
+  return `у нас с ним ${n} договор${pluralRu(n)}`;
 }
 
 export function participantsCount(n: number): string {
@@ -185,12 +242,6 @@ export function participantsCount(n: number): string {
 /** «2026-03-10» → «10.03.2026»: перестановкой частей строки, без часовых поясов. */
 export function dateRu(iso: string): string {
   return iso.split("-").reverse().join(".");
-}
-
-export function medianCaption(pct: string): string {
-  const text = pct.replace(".", ",");
-  const signed = text.startsWith("-") || /^0(,0+)?$/.test(text) ? text : `+${text}`;
-  return `${signed} % к медиане наших`;
 }
 
 export function progressCaption(done: number, total: number): string {
@@ -221,16 +272,12 @@ export function errorLabel(
 
 export const REFUSAL_REASON_UNNAMED = "Причина не названа.";
 export const PROGRESS_ARIA_LABEL = "Прогресс разбора каталога";
-export const ARCHIVED_SUFFIX = " (в архиве)";
-export function seriesFallbackLabel(raw: unknown): string {
-  return `Ряд ${String(raw)}`;
-}
 
 export const BREADCRUMB_TENDERS = "Тендеры";
 export const BREADCRUMB_OUR_PRICE = "Против нашей цены";
 
-export function roundTitle(stageNo: number, participants: number): string {
-  return `Этап ${stageNo} против нашей цены · ${participantsCount(participants)}`;
+export function roundTitle(stageNo: number): string {
+  return `Этап ${stageNo} против нашей цены`;
 }
 
 interface SubtitleParts {
@@ -243,7 +290,7 @@ interface SubtitleParts {
   workType?: string | null;
 }
 
-function subtitleOf(first: string | null, parts: SubtitleParts): string {
+function subtitleOf(first: string | null, parts: SubtitleParts, separator = " · "): string {
   return [
     first,
     `объект ${parts.objectTitle}`,
@@ -252,11 +299,11 @@ function subtitleOf(first: string | null, parts: SubtitleParts): string {
     parts.workType ? lowerFirst(parts.workType) : null,
   ]
     .filter((part): part is string => part !== null)
-    .join(" · ");
+    .join(separator);
 }
 
 export function roundSubtitle(parts: SubtitleParts): string {
-  return subtitleOf(parts.heldOn !== null ? dateRu(parts.heldOn) : null, parts);
+  return subtitleOf(parts.heldOn !== null ? dateRu(parts.heldOn) : null, parts, ", ");
 }
 
 /** Подзаголовок разбора участника: «Этап 3, 10.03.2026 · объект …». */
@@ -264,8 +311,6 @@ export function offerSubtitle(stageNo: number, parts: SubtitleParts): string {
   const stage = `Этап ${stageNo}`;
   return subtitleOf(parts.heldOn !== null ? `${stage}, ${dateRu(parts.heldOn)}` : stage, parts);
 }
-
-export const OFFER_SWITCHER_LABEL = "Участник:";
 
 export function offerCrumbStage(stageNo: number): string {
   return `этап ${stageNo}: все участники`;
@@ -275,15 +320,6 @@ export function offerTitle(contractor: string): string {
   return `КП «${contractor}» против нашей цены`;
 }
 
-export const FILTER_LABEL: Record<OfferFilter, string> = {
-  all: "Все строки",
-  above_lowest: CARD_LABEL.overLowest,
-  above_freshest: CARD_LABEL.overFreshest,
-  below_lowest: CARD_LABEL.below,
-  unit_mismatch: CARD_LABEL.unitMismatch,
-  not_comparable: CARD_LABEL.notComparable,
-};
-
 /** Подписи плиток нейтральные: у «выше» подписи нет, только счёт строк (спека лестницы аналогов §2.12). */
 export const FILTER_HINT: Partial<Record<Exclude<OfferFilter, "all">, string>> = {
   below_lowest: "риск допработ и замены",
@@ -291,28 +327,14 @@ export const FILTER_HINT: Partial<Record<Exclude<OfferFilter, "all">, string>> =
   not_comparable: "не разобраны, нет в договорах, нет цены, похожие на комплект",
 };
 
-export const PER_SQM_TILE_LABEL = "КП на м² объекта";
-export const PER_SQM_UNIT = "₽/м²";
+export const PER_SQM_UNIT = PER_SQM_UNIT_TEXT;
 
 /** Карточка вывода страницы участника (макет page.html: `verdict()`, `drawScale()`, `allContracts()`). */
 const NBSP = "\u00A0";
 export const VERDICT_LABEL = "Вывод";
-export function verdictLead(rateClass: string): string {
-  return `КП на м² объекта против наших договоров класса «${rateClass}»`;
-}
-export const VERDICT_KP_WORD = "КП на м² объекта";
 export const VERDICT_NO_HISTORY = "в истории нет договоров этого вида работ";
 export const VERDICT_NO_CLASS = "у класса объекта нет договоров — медианы нет";
 export const VERDICT_NO_PCT = "процент к медиане не считается: медиана наших договоров класса не больше нуля";
-export const VERDICT_ABOVE = "КП дороже";
-export const VERDICT_BELOW = "КП ниже";
-export const VERDICT_LEVEL = "КП на уровне медианы";
-export function verdictMedianBase(median: string): string {
-  return `к медиане наших договоров класса · ${median}${NBSP}${PER_SQM_UNIT}`;
-}
-export const VERDICT_PAIR_KP = "КП";
-export const VERDICT_PAIR_ONE = "Наш договор класса";
-export const VERDICT_PAIR_MEDIAN = "Наши договоры класса, медиана";
 
 export const NOTE_NO_PER_SQM =
   "На весь объект — не посчитать, пока у КП нет цены за м². Наши договоры видны на шкале для ориентира.";
@@ -330,26 +352,14 @@ export function noteWholeZero(lowest: string | null, oneContract: boolean): stri
   return `На весь объект КП вровень с нижней границей наших договоров класса${tail}: разница 0${NBSP}₽.`;
 }
 export function noteOneContract(title: string, year: number): string {
-  return `В классе один договор — ${title}, ${year}: и медиана, и нижняя граница — одна точка.`;
+  return `В классе он один: ${title}, ${year}.`;
 }
 
-export const SCALE_LABEL = "Шкала цены за м²: КП среди наших договоров";
-export const SCALE_TITLE = "Наши договоры этого вида работ, ₽ за м²";
-export const SCALE_LEGEND_CLASS = "класс объекта";
-export const SCALE_LEGEND_OTHER = "другие классы";
-export const SCALE_FLAG_KP = "Это КП";
-export const SCALE_FLAG_MEDIAN = "медиана класса";
-export const SCALE_FLAG_ONE = "наш договор класса";
 export const SCALE_TIP_CLASS = "класс объекта";
-export function scaleFlagEqual(n: number): string {
-  return `вровень с ${n} ${pluralForm(n, "договором", "договорами", "договорами")}`;
-}
-export function scaleTick(value: number): string {
-  return value >= 1000 ? `${String(value / 1000).replace(".", ",")}${NBSP}тыс` : String(value);
-}
 
 export const RANK_NONE = "Наших договоров этого вида работ в истории нет";
-export const RANK_TOGGLE = "Все договоры по цене за м²";
+export const RANK_TOGGLE = "Все договоры по цене";
+export const RANK_TOGGLE_OPEN = "Скрыть договоры";
 export function contractsOfKind(n: number): string {
   return `наших ${pluralForm(n, "договора", "договоров", "договоров")} этого вида работ`;
 }
@@ -359,7 +369,14 @@ export const ALL_TITLE = "Наши договоры по цене за м²";
 export function allCount(n: number): string {
   return `${n} ${pluralForm(n, "договор", "договора", "договоров")} этого вида работ · КП на своём месте`;
 }
-export const ALL_COLUMNS = { object: "Объект", year: "Год", rateClass: "Класс", price: PER_SQM_UNIT };
+export const ALL_COLUMNS = {
+  object: "Объект",
+  year: "Год",
+  rateClass: "Класс",
+  price: PER_SQM_UNIT,
+  whole: "На эту площадь",
+  pct: "КП к договору",
+};
 export function allMeRow(contractor: string): string {
   return `Это КП · ${contractor}`;
 }
@@ -372,7 +389,7 @@ export function pillVatSingle(rate: string | null): string {
 export const PILL_INFL_REFUSED_KEY = "Приведение";
 export const PILL_INFL_REFUSED = "не выполнено";
 export const PILL_INFL_NOMINAL = "Номинал";
-export const PILL_INFL_NOMINAL_TAIL = "· без приведения";
+export const PILL_INFL_NOMINAL_TAIL = ", без приведения";
 const MONTH_DATIVE = [
   "январю",
   "февралю",
@@ -396,26 +413,6 @@ export const PILL_VAT_LABEL = "НДС";
 export const PILL_INFL_LABEL = "Поправка на инфляцию";
 
 export const OFFER_ARTICLES_TITLE = "Статьи: где дороже и где ниже";
-export const OFFER_COLUMN = {
-  article: "Статья",
-  perSqm: "КП, ₽/м²",
-  whole: "Статья целиком",
-  bars: "По строкам: ← ниже · дороже →",
-  above: "Дороже расценки",
-  below: "Ниже платили",
-  none: "Не с чем / разные ед.",
-} as const;
-export const OFFER_TOTAL_LABEL = "Итого на м² объекта";
-
-export const LINE_COLUMN = {
-  work: "Работа в КП · вариант",
-  unit: "Ед.",
-  quantity: "Объём",
-  kpPrice: "Цена КП",
-  fork: "Наши договоры: вилка, ₽",
-  ours: "Самая низкая",
-  toOurs: "К самой низкой",
-} as const;
 
 export const EMPTY_LINES_LABEL = "В этой статье строк под фильтр нет.";
 
@@ -433,14 +430,22 @@ export const NO_PRICE_MODE_LABEL: Record<"show" | "hide" | "only", string> = {
   hide: "скрыть",
   only: "только они",
 };
+/** Порядок кнопок режима. */
+export const NO_PRICE_MODES = ["hide", "show", "only"] as const;
 
 /** «1 строка», «2 строки», «5 строк»: форма слова по числу. */
 export function rowsLabel(count: number): string {
   const mod10 = count % 10;
   const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return `${count} строка`;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return `${count} строки`;
-  return `${count} строк`;
+  if (mod10 === 1 && mod100 !== 11) return `${formatNumber(count)} строка`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return `${formatNumber(count)} строки`;
+  return `${formatNumber(count)} строк`;
+}
+
+/** «Показать 3 строки без цены»: кнопка под раскрытой статьёй, где они спрятаны. */
+export function showNoPriceLabel(count: number): string {
+  const one = count % 10 === 1 && count % 100 !== 11;
+  return `Показать ${one ? `${count} строку` : rowsLabel(count)} без цены`;
 }
 
 export const noPriceCountLabel = (count: number): string => `${count} без цены`;
@@ -602,6 +607,7 @@ export const MARK_CLEAR: Record<MarkKind, string> = {
   tender: "Снять в этом тендере",
   price_error: "Снять во всех тендерах…",
 };
+export const EXCLUDED_RETURN = "Вернуть";
 export const MARK_CLEAR_CONFIRM_TITLE = "Снять «ошибку в цене»?";
 export const MARK_CLEAR_CONFIRM_OK = "Снять везде";
 export function markReasonCounter(length: number): string {
@@ -816,15 +822,17 @@ export function periodRu(period: string | null): string {
 /** Панель строки (спека 4а §2.12, §2.14): тексты. */
 export const SHEET_TITLE = "Строка КП";
 export const SHEET_ERROR_LABEL = "Не удалось открыть строку";
+export const EXPORT_LOAD_ERROR = "Не удалось загрузить действующую ступень: что уйдёт в файл, не показано.";
+export const EXPORT_RETRY_LABEL = "Повторить";
 export const SHEET_DESCRIPTION = "Сравнение строки КП с нашими договорами";
 export const SHEET_SECTION = {
-  where: "Где строка",
-  prices: "Цены",
-  comparison: "Сравнение",
-  analogs: "Аналоги",
+  where: "Где строка, семья и зона",
+  comparison: "Наши договоры и КП",
+  target: "С какой ценой торговаться",
+  wider: "Искать шире",
+  lump: "Комплект или ставка",
   ladder: "Лестница сравнения",
   family: "Вся семья в этом КП",
-  contracts: "Договоры на этой ступени",
   vatDropped: "Договоры, не попавшие в сравнение",
   parts: "По частям, для справки",
   export: "В файл подрядчику",
@@ -832,6 +840,7 @@ export const SHEET_SECTION = {
 /** «Другие виды договоров» (спека «Цены работ» §8.5): переключатель видов истории и блок их лестниц. */
 export const OTHER_TYPES_COPY = {
   title: "Другие виды договоров",
+  hint: "Договоры других видов работ. В сравнение сами не попадают.",
   withoutType: "Вид не указан",
   /** Подсказка выключенного переключателя: в истории нет договоров других видов. */
   onlyOwn: (tenderType: string | null) =>
@@ -846,26 +855,21 @@ export const OTHER_TYPES_COPY = {
 export const FAMILY_HISTORY_LINK = "Вся история семьи";
 export const SHEET_FIELD = {
   kpPrice: "Цена КП",
-  kpTotal: "Сумма строки в КП",
+  kpTotal: "Сумма в КП",
   quantity: "Объём",
-  toOurs: "К самой низкой",
-  ours: "Самая низкая (справкой)",
 } as const;
 
-/** Карточки цифр работы (спека лестницы аналогов §2.20): подписи и подсказки. */
-export const FIGURE_LABEL = { lowest: "Самая низкая расценка", freshest: "Самая свежая расценка" } as const;
 export const FIGURE_NONE = "нет аналога с датой цены";
-export const FIGURE_KP_ABOVE = "КП выше";
-export const FIGURE_KP_BELOW = "КП ниже";
 export const FIGURE_KP_EQUAL = "КП на уровне расценки";
 
 /** Справка аналогов: не больше пяти, остальные за «ещё N аналога из M». */
-export const ANALOG_FIRST = 5;
-export function analogsMore(hidden: number, total: number): string {
-  return `ещё ${formatNumber(hidden)} ${pluralForm(hidden, "аналог", "аналога", "аналогов")} из ${formatNumber(total)}`;
+export const ANALOG_FIRST = 8;
+export function analogsMore(hidden: number): string {
+  return `Ещё ${formatNumber(hidden)} ${pluralForm(hidden, "аналог", "аналога", "аналогов")}`;
 }
+export const ANALOGS_RAIL_LABEL = "Наши договоры и КП по возрастанию цены";
+export const ANALOG_CHECK_PRICE = "проверить цену";
 export const ANALOGS_LESS = "свернуть";
-export const ANALOG_THIS_CONTRACTOR = "договор с этим подрядчиком";
 export const ANALOG_MAKE_TARGET = "сделать целью";
 export const ANALOGS_EMPTY = "Аналогов на этой ступени нет.";
 export const ANALOGS_NOMINAL_TITLE = "номинал в договоре";
@@ -876,14 +880,6 @@ export function analogOutlierNote(ratio: Decimal): string {
   return `${smaller ? `в ${text} раз меньше остальных` : `×${text} к остальным`} — проверьте единицу учёта`;
 }
 
-/** Карточки цели строки-работы (спека упрощения каталога §2.9, §2.11): по стратегии, без объединения. */
-export const TARGET_TEXT = {
-  agreed: "договорённая цена",
-  lowest: "самая низкая расценка",
-  freshest: "самая свежая расценка",
-  contractor: "расценка с этим подрядчиком",
-  analog: "выбранный аналог",
-} as const;
 export const TARGET_CARD = {
   lowest: "самая низкая",
   freshest: "самая свежая",
@@ -1011,7 +1007,7 @@ export const PARTS_OTHER_CLASS = "другой класс объекта";
 /** Блок «В файл подрядчику»: откуда число (спека упрощения каталога §2.11). */
 export const EXPORT_SOURCE = {
   ours: "наша расценка",
-  target: (label: string) => `наша расценка · цель: ${label}`,
+  target: (label: string) => `цель: ${label}`,
   agreedOverTarget: "договорились · перекрывает цель",
   agreedManual: "договорились · вписано вручную",
   nothing: "в файл ничего не идёт",
@@ -1045,22 +1041,19 @@ export const EXPORT_NOTHING_NOTE = "число появится, если впи
 export const SAVE_LABEL = "Сохранить";
 export const SAVING_LABEL = "Сохраняем…";
 
+export const EXPORT_GOES_LEAD = "Уйдёт";
 export const AGREED_PLACEHOLDER = "не договаривались";
 export const AGREED_HINT =
   "вписываете вы, GCA это число не меняет. В файл подрядчику идёт договорённое число, если оно есть, иначе наша расценка";
 
-/**
- * Налоговая подпись крупного числа блока «В файл подрядчику»: число стоит в базе блока, а в книгу
- * уходит цена в ставке КП, поэтому в режиме «Без НДС» подпись называет обе базы.
- */
+/** Налоговая подпись числа блока «В файл подрядчику»: с НДС — когда сервер прислал цену в ставке КП. */
 export function exportAmountVatLabel(basis: "shown" | "net", vatRate: Decimal | null): string {
-  if (basis === "shown" && vatRate !== null) return `${vatShownLabel(vatRate)} — как в файле`;
-  return vatRate === null ? VAT_NET_LABEL : `${VAT_NET_LABEL} · в файле — ${vatShownLabel(vatRate)}`;
+  return basis === "shown" && vatRate !== null ? vatShownLabel(vatRate) : VAT_NET_LABEL;
 }
 
 /** Подпись поля «Договорились»: единица строки КП и вид цены; единицы нет — без неё. */
 export function agreedLabel(unit: string | null, basis: string): string {
-  return unit === null ? `Договорились, ${basis}` : `Договорились, ${unit}, ${basis}`;
+  return unit === null ? `Договорились, ₽ ${basis}` : `Договорились, ₽ за ${unit} ${basis}`;
 }
 
 /** Метка под нашей расценкой в таблице строк. */
@@ -1072,7 +1065,7 @@ export const COMMENT_LABEL = "Комментарий для подрядчика
 export const COMMENT_PLACEHOLDER = "комментария нет";
 export const COMMENT_TAG = { template: "шаблон", custom: "свой текст" } as const;
 export const COMMENT_TAG_EMPTY = "свой текст (пусто)";
-export const COMMENT_TO_TEMPLATE = "к шаблону";
+export const COMMENT_TO_TEMPLATE = "Вернуть шаблон";
 export const COMMENT_NO_TEMPLATE_HINT = "комментария не будет";
 
 export const RUNG_SAVE_LABEL = "Сохранить эту ступень";
@@ -1110,6 +1103,10 @@ function pluralForm(n: number, one: string, few: string, many: string): string {
   if (mod10 === 1 && mod100 !== 11) return one;
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
   return many;
+}
+
+export function otherTypeLabel(title: string, contracts: number): string {
+  return `${title}, ${contracts} ${pluralForm(contracts, "договор", "договора", "договоров")}`;
 }
 
 export function groupLinesCaption(n: number): string {
@@ -1181,12 +1178,54 @@ export const OUR_PRICE_ENTRY_NO_ESTIMATES = "В этапе нет КП со см
 export const KP_FILE_TITLE = "Файл подрядчику";
 export const KP_FILE_DOWNLOAD_LABEL = "Скачать xlsx";
 export const KP_FILE_SENT_TITLE = "Отправлено подрядчику";
-export const KP_FILE_SENT_EMPTY = "Файлов ещё не отправляли";
+export const KP_FILE_SENT_EMPTY = "файлов ещё не отправляли";
 export const KP_FILE_SENT_ERROR = "Не удалось загрузить список отправленных файлов";
 export const KP_FILE_SENT_DOWNLOAD = "скачать";
 /** Ссылка у участника без сметы: страница файла остаётся единственным местом списка отправленных. */
 export function kpFileSentLink(n: number): string {
   return `Отправленные файлы (${n})`;
+}
+/** Подзаголовок экрана файла: чьё КП и этап. */
+export function kpFileSubtitle(contractor: string, stage: string): string {
+  return `КП «${contractor}», ${stage}. Ниже таблица ровно в том виде, в каком она уйдёт.`;
+}
+/** Крошка к этапу с экрана файла. */
+export function kpFileCrumbStage(stageNo: number): string {
+  return `Этап ${stageNo}: все участники`;
+}
+/** Пилюля НДС файла: ставка не выбирается, она из КП. */
+export function kpFileVatPill(rate: Decimal): string {
+  return `${kpFileVatWords(rate)}, ставка КП`;
+}
+function kpFileVatWords(rate: Decimal): string {
+  return compareDecimalStrings(rate, "0") === 0 ? "Без НДС" : `С НДС ${rateText(rate)}${NBSP}%`;
+}
+export function kpFileSumLabel(rate: Decimal): string {
+  return compareDecimalStrings(rate, "0") === 0 ? "Сумма КП без НДС" : `Сумма КП с НДС ${rateText(rate)}${NBSP}%`;
+}
+export const KP_FILE_OURS_COUNT_LABEL = "Строк с нашей расценкой";
+export const KP_FILE_COMMENT_COUNT_LABEL = "Строк с комментарием";
+export function kpFileCountOf(part: number, all: number): string {
+  return `${formatNumber(part)} из ${formatNumber(all)}`;
+}
+export function kpFileLevelLine(label: string): string {
+  return `Уровень цен: ${label}`;
+}
+export const KP_FILE_ROWS_TITLE = "Строки файла";
+export const KP_FILE_FILTER_GROUP = "Какие строки показать";
+export const KP_FILE_FILTER_LABEL = {
+  all: "Все строки, как в файле",
+  ours: "С нашей расценкой",
+  comment: "С комментарием",
+} as const;
+export const KP_FILE_FILTER_EMPTY = {
+  ours: "Строк с нашей расценкой в файле нет.",
+  comment: "Строк с комментарием в файле нет.",
+} as const;
+export const KP_FILE_YEAR_COLUMN = { year: "Год договора", coefficient: "Множитель", source: "Источник" } as const;
+export const KP_FILE_EDIT_SHORT = "править";
+export function kpFileEditAria(title: string): string {
+  return `${KP_FILE_EDIT_COMMENT_LABEL}: ${title}`;
 }
 export const KP_FILE_YEARS_TITLE = "Коэффициенты приведения по ИПЦ";
 export const KP_FILE_FORECAST_TAG = "прогноз";
@@ -1304,9 +1343,8 @@ export function refDeviation(text: string): string {
 export const REF_PARAM_VALUE = "параметр";
 
 export const REF_SEARCH = {
-  title: "Найти в договорах",
-  label: "Слова из наименования",
-  hint: "ищите по корням слов",
+  label: "Найти в договорах, по корням слов",
+  placeholder: "например, водопониж",
   submit: "Найти",
   unitsAll: "все единицы",
   unitsKp: "как у строки КП",
@@ -1364,10 +1402,6 @@ export const REF_OUTLIER_CONFIRM = {
   confirm: "Всё равно сделать целью",
   cancel: "Отмена",
 } as const;
-
-export function refOutlierConfirmText(ratioNote: string): string {
-  return `${ratioNote}. Выбрать её целью?`;
-}
 
 // ---------------------------------------------------------------------------
 //  Карточка справочной цели (спека справочных аналогов §2.14, §2.15)
@@ -1444,7 +1478,7 @@ export function refExportSource(row: {
 // ---------------------------------------------------------------------------
 
 /** Число доли для подписей «N % суммы КП» и «N % плитки»: одна запятая, «<0,1» у малой ненулевой. */
-function formatShareNumber(percent: number): string {
+export function formatShareNumber(percent: number): string {
   return percent > 0 && percent < 0.1 ? "<0,1" : percent.toFixed(1).replace(".", ",");
 }
 
@@ -1452,8 +1486,6 @@ function formatShareNumber(percent: number): string {
 export const BREAKDOWN_COPY = {
   coveredBySections: (amount: string) =>
     `Из них ${amount} — железобетон, который сравнён разделом целиком, за м³ бетона.`,
-  stripTitle: "Что система сравнила и что нет",
-  stripTotal: (kpTotal: string): string => `Сумма КП ${kpTotal}`,
   parts: {
     compared: "Система сравнила",
     cannot: "Пока не умеет сравнить",
@@ -1473,22 +1505,14 @@ export const BREAKDOWN_COPY = {
     catalog: "Каталог может поправить",
     contractor: "Вопрос подрядчику",
     object: "Данные объекта",
-    no_analog: "Аналога честно нет",
-  } satisfies Record<GroupKey, string>,
-  /** Короткие названия групп для подписи «= … + …» под частью «Пока не умеет сравнить». */
-  groupsShort: {
-    waiting: "ждёт разбора",
-    catalog: "каталог",
-    contractor: "подрядчик",
-    object: "данные объекта",
-    no_analog: "аналога нет",
+    no_analog: "Аналога нет",
   } satisfies Record<GroupKey, string>,
   mover: {
-    waiting: "Сдвигает: администратор каталога",
-    catalog: "Сдвигает: администратор каталога",
-    contractor: "Сдвигает: менеджер тендера",
-    object: "Сдвигает: заполнение карточки объекта",
-    no_analog: "Никто сейчас: нужен новый договор",
+    waiting: "Решает: администратор каталога",
+    catalog: "Решает: администратор каталога",
+    contractor: "Решает: менеджер тендера",
+    object: "Решает: тот, кто заполняет карточку объекта",
+    no_analog: "Решает: никто, нужен новый договор",
   } satisfies Record<GroupKey, string>,
   /**
    * Плашки правила долей. У полосы: `zero_total` — сумма КП равна нулю, `negative` — отрицательные суммы. У групп
@@ -1510,8 +1534,6 @@ export const BREAKDOWN_COPY = {
   /** Хвост заголовка списка: «<подпись причины> · …». */
   listSuffix: { flat: "по убыванию суммы", tree: "по семьям, сначала дорогие" },
   columns: { title: "Наименование", unit: "Ед.", quantity: "Кол-во", total: "Сумма" },
-  /** Подпись «= ждёт разбора + каталог» под частью «Пока не умеет сравнить». */
-  caption: { prefix: "= ", join: " + " },
   /** Вариант с id без главных параметров и без своей подписи. */
   noVariantLabel: "—",
   nodes: { noFamily: "семья не назначена", noVariant: "вариант не определён" },
@@ -1544,11 +1566,6 @@ export const TARGET_MARK_LABEL: Record<"lowest" | "freshest" | "contractor" | "t
   target: "цель",
   pinned: "выбранный аналог",
 };
-export const POSITION_MARK_LABEL: Record<"above" | "inside" | "below", string> = {
-  above: "выше всего, что платили",
-  inside: "в нашей вилке",
-  below: "ниже всего, что платили",
-};
 export const FAMILY_LABEL_TITLE = "Семья каталога";
 export function paramsMoreLabel(n: number): string {
   return `ещё ${n}`;
@@ -1556,15 +1573,8 @@ export function paramsMoreLabel(n: number): string {
 
 /** Блок «Из чего состоит КП» и разбор «Почему не с чем сравнить» (макет page.html: `composition()`, `whyBlock()`). */
 export const COMPOSITION_TITLE = "Из чего состоит КП";
-export const COMPOSITION_STRIP_LABEL = "Доли частей суммы КП";
-export function compositionTotal(amount: string, lines: number): string {
-  return `Сумма КП ${amount} · ${linesCount(lines)}`;
-}
 export const COMPOSITION_COMPARED_NOTE = "Из них против наших расценок:";
 export const COMPOSITION_FILTER_ON = "фильтр включён";
-export const COMPOSITION_NO_FRESH_NOTE = "у сравнимых строк нет датированных расценок";
-export const WHY_CTA_CLOSED = "Разобрать по причинам";
-export const WHY_CTA_OPEN = "Разбор по причинам открыт ниже";
 export function whyCtaSummary(parts: { catalog: string; ask: string | null; object: string | null }): string {
   return [
     `${parts.catalog} может сдвинуть каталог`,
@@ -1575,35 +1585,51 @@ export function whyCtaSummary(parts: { catalog: string; ask: string | null; obje
     .join(", ");
 }
 export const WHY_CLOSE_LABEL = "Свернуть";
-export function whySummary(amount: string, lines: number): string {
-  return `Не с чем сравнить: ${amount} · ${linesCount(lines)} Нажмите причину — ниже откроются её строки.`;
-}
 export const WHY_BACK_TEXT = "Строки ниже — только «не с чем сравнить». Разбор по причинам — над статьями.";
 export const WHY_BACK_BUTTON = "Показать разбор ↑";
-export const ARTICLES_FILTER_LABEL = "Фильтр строк";
 export const PARAM_RELEASED_LABEL = "значение отпущено при подборе";
 
 /** Панель строки в новом облике (макет `panel.html`): вывод, шкала, подвал. Подписи — дословно из макета. */
 export const PANEL_CLOSE_LABEL = "Закрыть";
 export const PANEL_VERDICT_LABEL = "Вывод по строке";
-export const PANEL_VERDICT_TEXT = {
-  up: "КП выше нашей самой низкой цены",
-  down: "КП ниже нашей самой низкой цены",
-  eq: "КП на уровне нашей самой низкой цены",
+export const PANEL_VERDICT_LEAD = {
+  up: "КП выше цели",
+  down: "КП ниже цели",
+  eq: "КП на уровне цели",
 } as const;
-/** Подпись сжатой шапки при ненулевом проценте (макет: «+8,2 % КП выше нашей самой низкой»). */
-export const PANEL_VERDICT_COMPACT_TEXT = {
-  up: "КП выше нашей самой низкой",
-  down: "КП ниже нашей самой низкой",
-  eq: PANEL_VERDICT_TEXT.eq,
+export const PANEL_TARGET_NAME = {
+  lowest: "самая низкая",
+  freshest: "самая свежая",
+  contractor: "с этим подрядчиком",
+  analog: "выбранный аналог",
+  reference: "справочная",
 } as const;
-export const PANEL_DIFF_LEAD = "К самой низкой";
-export const PANEL_DIFF_SYSTEM_UNIT = "м² объекта";
-export function panelDiffVolume(volume: string, unit: string | null): string {
-  return `на объём ${volume}${unit === null ? "" : `${NBSP}${unit}`}`;
+export const PANEL_RUNG_LEAD = "Подбор:";
+export const PANEL_PREV_LABEL = "Предыдущая строка";
+export const PANEL_NEXT_LABEL = "Следующая строка";
+export const PANEL_ASIDE_LABEL = "Строка КП";
+export const CONTRACTS_RAIL_LABEL = "Договоры на этой ступени и КП по возрастанию цены";
+export function PANEL_KP_STATION(title: string | null): string {
+  return title === null ? "КП" : `КП ${title}`;
 }
-export function panelDiffUnit(unit: string): string {
-  return `за ${unit}`;
+export function panelRungPreview(rung: string): string {
+  return `Просмотр: ${rung}`;
+}
+export function panelRungPreviewFile(rung: string): string {
+  return `В файл подрядчику идёт действующая ступень — ${rung}`;
+}
+export const SHEET_WHERE_FAMILY = "Семья";
+export const SHEET_WHERE_ESTIMATE = "В смете КП";
+export const PANEL_VERDICT_TO_TARGET = "к цели";
+export const PANEL_DIFF_SYSTEM_UNIT = "м² здания";
+export function panelVolumeDiff(sum: string): string {
+  return `${sum}${NBSP}₽ на весь объём`;
+}
+export function panelUnitDiff(sum: string, unit: string): string {
+  return `${sum}${NBSP}₽ за ${unit}`;
+}
+export function panelToLowest(pct: string): string {
+  return `к самой низкой ${pct}`;
 }
 export const PANEL_PREVIEW_COMPACT = "Просмотр: ваше правило подбора";
 export const PANEL_BASIS_LEAD = "Цены";
@@ -1611,48 +1637,9 @@ export function panelFootLine(no: number): string {
   return `Строка ${no}`;
 }
 
-/** Шкала «Наши цены и КП» (макет `scaleHtml`). */
-export const PANEL_SCALE = {
-  title: "Наши цены и КП",
-  unitWork: (unit: string): string => `цены за ${unit}`,
-  unitSystem: "цены за м² объекта",
-  ariaEmpty: "Сравнивать не с чем",
-  lowest: "самая низкая",
-  lowerBound: "нижняя граница",
-  upper: "верх вилки",
-  single: "единственная цена",
-  kp: "КП",
-  median: "медиана",
-  freshest: "самая свежая",
-  contractor: "с этим подрядчиком",
-  contractorSystem: "договор с этим подрядчиком",
-  otherWork: "другие аналоги",
-  otherSystem: "другие договоры",
-  equalOneWork: "вровень с аналогом",
-  equalOneSystem: "вровень с договором",
-} as const;
-export function panelScaleEqualMany(n: number, system: boolean): string {
-  return system ? `вровень с ${n} договорами` : `вровень с ${n} аналогами`;
-}
-export function panelScaleAria(kp: string, min: string | null, max: string | null): string {
-  return min === null || max === null ? `КП ${kp}` : `КП ${kp}; наши цены от ${min} до ${max}`;
-}
-/** «выброс ×3,2 правее шкалы» — выброс остаётся вне оси, но не пропадает. */
-export function panelScaleOutlier(ratio: Decimal, system: boolean): string {
-  const { text, smaller } = ratioParts(ratio);
-  return `${system ? "договор" : "выброс"} ${smaller ? `в ${text} раз меньше` : `×${text}`} ${smaller ? "левее" : "правее"} шкалы`;
-}
-
 /* ---------- разделы: главный объём статьи ---------- */
 
 export const SECTION_HEAD_NOTE = "раздел сравнивается целиком за свой главный объём; что не сравнить — по строкам";
-export const SECTION_COLUMN = {
-  kp: "КП за единицу",
-  ours: "Наши договоры, за единицу",
-  toMedian: "К медиане договоров",
-  bars: "← ниже · дороже →",
-} as const;
-export const PER_SQM_BUILDING_UNIT = "₽/м² здания";
 export const SECTION_BY_LINES = "по строкам";
 export const SECTION_IN_TOTALS_LINES = "в итогах — строки";
 export const SECTION_OTHER_CLASS = "другой класс";
@@ -1661,10 +1648,6 @@ export const SECTION_ONE_CONTRACT_CAPTION = "к одному договору";
 
 export function sectionContractsCaption(n: number): string {
   return `по ${formatNumber(n)} ${pluralForm(n, "договору", "договорам", "договорам")}`;
-}
-
-export function sectionMedianCaption(value: string): string {
-  return `медиана ${value}`;
 }
 
 export function sectionPriceUnit(unitLabel: string): string {
@@ -1768,7 +1751,7 @@ export const ROWS_STRUCTURES_HEAD = {
   share: "Доля стоимости",
   unitPrice: "КП, ₽/м³",
   contracts: "Наши договоры, ₽/м³",
-  pct: "Отклонение",
+  pct: "Разница",
 };
 export const ROWS_STRUCTURES_NONE = "не с чем сравнить";
 export const ROWS_UNPRICED_HEAD = { comment: "Примечание участника", rows: "Строки без цены" };
@@ -2235,8 +2218,6 @@ export function volumeRestCaption(share: string): string {
   return `по строкам; сравнено ${share} таких работ`;
 }
 export const VOLUME_NOTE_PRICES = "Сравниваются цены, а не объёмы: лишние объёмы здесь не видны.";
-export const VOLUME_NOTE_PER_SQM_LEAD = "Справочно:";
-export const VOLUME_NOTE_PER_SQM_TAIL = "на м² здания.";
 
 /** Отклонение и доля сравнённого в карточке участника, матрице и таблице статей. */
 export function volumeCompared(share: string): string {
@@ -2249,9 +2230,6 @@ export const VOLUME_CARD = {
   low: "Мало данных для вывода",
   toMedian: "сравнимые работы к медиане",
 } as const;
-export const VOLUME_PER_SQM_UNIT = "₽/м² здания";
-export const VOLUME_CHEAPEST = "дешевле всех";
-export const VOLUME_MATRIX_TITLE = "Статьи и участники";
 export const VOLUME_MATRIX_HINT =
   "Сверху — ₽ на м² здания: по этой цене участники сравниваются между собой. Под ней — отклонение сравнимых работ от медианы наших договоров на те же объёмы и доля стоимости, которую удалось сравнить; прочерк — работ с положительной стоимостью нет. Проценты участников между собой не сравнивайте: у каждого сравнена своя часть КП.";
 export const VOLUME_TOTAL_LABEL = "Итого";
@@ -2265,3 +2243,116 @@ export const VOLUME_COMPOSITION_NOTE = "Из них против самых ни
 export const VOLUME_CORRECTIONS_ROW = "В том числе корректировки со знаком минус";
 export const VOLUME_CORRECTIONS_NOTE =
   "Уже учтены в суммах выше. Из-за них части нельзя показать долями суммы КП.";
+
+/** Экран одного КП, схема метро: вывод, плитки состава и таблица. */
+export const OFFER_SWITCHER_GROUP = "Участник";
+export const OFFER_NO_SUM = "нет суммы";
+export const VERDICT_SUM_LABEL = "Сумма КП";
+export function verdictSumBase(amount: string, oneContract: boolean): string {
+  return `${oneContract ? "наш договор класса" : "медиана наших договоров класса"} на эту площадь ${amount}`;
+}
+export const VERDICT_DEARER = "КП дороже на";
+export const VERDICT_CHEAPER = "КП ниже на";
+export const VERDICT_DIFFERENCE = "Разница";
+export function verdictLevelHeadline(oneContract: boolean): string {
+  return oneContract ? "КП на уровне нашего договора класса" : "КП на уровне медианы договоров класса";
+}
+export function verdictPctBase(oneContract: boolean): string {
+  return oneContract ? "к нашему договору класса" : "к медиане наших договоров класса";
+}
+export function verdictLevelNote(pct: string, difference: string): string {
+  return `${pct}, разница ${difference}`;
+}
+export function lineKpLabel(price: string): string {
+  return `КП ${price}${NBSP}${PER_SQM_UNIT}`;
+}
+export function lineMedianLabel(price: string, oneContract: boolean): string {
+  return `${oneContract ? "наш договор класса" : "медиана класса"} ${price}`;
+}
+export function stationTitle(object: string, year: number, rateClass: string, sameClass: boolean, price: string): string {
+  return `${object} · ${year} · ${rateClass}${sameClass ? ` · ${SCALE_TIP_CLASS}` : ""} · ${price}${NBSP}${PER_SQM_UNIT}`;
+}
+
+export const TILE_LABEL: Record<OfferFilter, string> = {
+  all: "Все строки",
+  above_lowest: "Выше самых низких",
+  above_freshest: "Выше самых свежих",
+  below_lowest: "Ниже самой низкой",
+  unit_mismatch: "Разные единицы",
+  not_comparable: "Не с чем сравнить",
+};
+export const TILE_ALL_CAPTION = "всё КП";
+/** Сумму дали разделы, а строк с такой разницей нет. */
+export const TILE_BY_SECTIONS = "по разделам";
+export const TILE_HINT: Partial<Record<OfferFilter, string>> = {
+  below_lowest: "риск допработ",
+  unit_mismatch: "вопрос подрядчику",
+};
+export function tileNoPrice(n: number): string {
+  return `${formatNumber(n)} без цены`;
+}
+export const LEGEND_OUTSIDE = "Доп. работы";
+export function legendShare(label: string, share: string | null): string {
+  return share === null ? label : `${label} ${share}`;
+}
+export const WHY_OPEN_LABEL = "Почему не с чем сравнить";
+export const WHY_HIDE_LABEL = "Скрыть причины";
+export function whyLead(amount: string, lines: number): string {
+  return `${amount}, ${rowsLabel(lines)}. Слева причины, справа их строки.`;
+}
+export const WHY_PICK_HINT = "Выберите причину слева — здесь появятся её строки.";
+
+export const TABLE_HEADING = "Где дороже и где ниже";
+export const TABLE_GROUP_UNIT = "За единицу: статья на м² объекта, строка на свою единицу";
+export const TABLE_GROUP_DIFFERENCE = "Разница по строкам";
+export const TABLE_COLUMN = {
+  work: "Статья и работа",
+  sum: "Сумма КП",
+  kp: "КП",
+  ours: "Наша цена",
+  track: "наша цена → КП",
+  diff: "Разница",
+  above: "Дороже",
+  below: "Ниже",
+  none: "Не сравнено",
+} as const;
+export const TABLE_WHOLE_KP = "Всё КП";
+export const TABLE_NONE = "нет";
+export const TABLE_PRICE_LOWEST = "самая низкая";
+export const TABLE_PRICE_MEDIAN = "медиана";
+export function otherUnitsCaption(n: number): string {
+  return `${formatNumber(n)} в других ед.`;
+}
+export function trackText(pct: string): string {
+  return `наша цена → КП, ${pct}`;
+}
+export function forkRange(min: string, max: string): string {
+  return `от ${min} до ${max}`;
+}
+export function contractsRange(count: number, fork: string | null): string {
+  return [count > 0 ? contractsCount(count) : null, fork].filter((part) => part !== null).join(", ");
+}
+export const FLAT_LIST_NOTE = "Все работы одним списком, по столбцу.";
+export const SORT_MENU_LABEL = "Другие сортировки";
+export const SORT_MENU_ITEM = {
+  unit: "По единице",
+  quantity: "По объёму",
+  fork: "По нижней границе вилки",
+} as const;
+/** Подпись под заголовком «Работа»: «по объёму ↑». */
+export const sortCaption = (key: keyof typeof SORT_MENU_ITEM, dir: "asc" | "desc") =>
+  `${SORT_MENU_ITEM[key].toLowerCase()} ${dir === "asc" ? "↑" : "↓"}`;
+
+// Несохранённый текст панели строки: вопрос при уходе.
+export const UNSAVED_TITLE = "Сохранить изменения в строке?";
+export const UNSAVED_SAVE_LABEL = "Сохранить и перейти";
+export const UNSAVED_DISCARD_LABEL = "Не сохранять";
+export const UNSAVED_STAY_LABEL = "Остаться";
+const UNSAVED_FIELD_NAME = { agreed: "«Договорились»", comment: "комментарий" } as const;
+export const unsavedFields = (fields: readonly (keyof typeof UNSAVED_FIELD_NAME)[]) =>
+  `Не сохранены: ${fields.map((field) => UNSAVED_FIELD_NAME[field]).join(", ")}.`;
+
+// Ошибка отрисовки любого экрана.
+export const ROUTE_ERROR_TITLE = "Экран не построен";
+export const ROUTE_ERROR_TEXT = "При показе экрана произошла ошибка. Обновите страницу.";
+export const ROUTE_ERROR_RELOAD = "Обновить";

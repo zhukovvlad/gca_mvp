@@ -9,6 +9,7 @@ import {
   OUR_PRICE_ROUND_ID,
   OUR_PRICE_TENDER_ID,
   ourPriceLineFixture,
+  workLineFixture,
   ourPriceLineViewFixture,
   ourPriceOfferFixture,
   ourPriceRoundFixture,
@@ -18,7 +19,7 @@ import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
 import type { MoneyPair, OurPriceLine, OurPriceLineView, OurPriceOffer } from "@/types/domain";
 
-import { LineSheet } from "./LineSheet";
+import { LineSheet } from "./linePanelHarness";
 import OurPriceOfferPage from "./OurPriceOfferPage";
 import OurPriceRoundPage from "./OurPriceRoundPage";
 import { SUB_KOPECK_LABEL } from "./ourPriceCopy";
@@ -74,9 +75,9 @@ const text = (testId: string) => (screen.getByTestId(testId).textContent ?? "").
 
 describe("экран этапа: числа с длинной дробью", () => {
   it.each([
-    ["net", "", "110 000,79", "500 000,79"],
-    ["shown", "?vat=shown", "134 200,79", "610 000,79"],
-  ])("вид %s: ячейки, вилка, карточка и итоги — не больше двух знаков", async (_view, search, perSqm, whole) => {
+    ["net", "", "110 001", "+500 тыс"],
+    ["shown", "?vat=shown", "134 201", "+610 тыс"],
+  ])("вид %s: ячейки, вилка, таблица участников и итоги — не больше двух знаков", async (_view, search, perSqm, diff) => {
     server.use(http.get(ROUND_PATH, () => HttpResponse.json(longFractions(ourPriceRoundFixture()))));
     renderWithProviders(
       <Routes>
@@ -86,10 +87,10 @@ describe("экран этапа: числа с длинной дробью", () 
     );
     await screen.findByTestId("cell-11-7001");
     expect(text("cell-11-7001")).toContain(perSqm);
-    expect(text("card-7001")).toContain(perSqm);
+    expect(text("participant-7001")).toContain(perSqm);
     // Общая колонка при разных ставках участников — нетто (спека 4а §2.9), в любом виде.
-    expect(text("fork-11")).toContain("90 000,79 – 130 000,79");
-    expect(text("cell-11-7001")).toContain(whole);
+    expect(text("fork-11")).toContain("90 001 – 130 001");
+    expect(text("cell-11-7001")).toContain(diff);
     expectNoLongFractions();
   });
 });
@@ -104,8 +105,8 @@ function longLine(id: number, overrides: Partial<OurPriceLine> = {}): OurPriceLi
 
 describe("разбор участника: числа с длинной дробью", () => {
   it.each([
-    ["net", "?article=11", "110 000,79", "1 200,79", "900,79 – 1 300,79", "1 000,79", "+20 000,79 ₽"],
-    ["shown", "?vat=shown&article=11", "134 200,79", "1 464,79", "1 098,79 – 1 586,79", "1 220,79", "+24 400,79 ₽"],
+    ["net", "?article=11", "110 001", "1 201", "от 900,79 до 1 301", "1 001", "+20 000,79 ₽"],
+    ["shown", "?vat=shown&article=11", "134 201", "1 465", "от 1 099 до 1 587", "1 221", "+24 400,79 ₽"],
   ])("вид %s: плитка, полоса, статьи и строки", async (_view, search, perSqm, kp, fork, ours, toOurs) => {
     server.use(
       http.get(OFFER_PATH, () =>
@@ -118,21 +119,21 @@ describe("разбор участника: числа с длинной дроб
       )
     );
     renderWithProviders(
-      <Routes>
-        <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
-      </Routes>,
+      <></>,
       {
+        routes: [{ path: "/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId", element: <OurPriceOfferPage /> }],
         initialRoute: `${STAGE}/offers/${OUR_PRICE_OFFER_ID}${search}`,
         initialUser: { id: 1, email: "u@example.com", role: "admin" },
       }
     );
     await screen.findByTestId("line-5001");
-    expect(text("verdict-kp")).toContain(perSqm);
+    expect(text("strip-me-flag")).toContain(perSqm);
     expect(text("kp-5001")).toBe(`${kp}₽/м2`);
-    expect(text("fork-5001")).toBe(fork);
+    expect(text("track-5001")).toContain(fork);
     expect(text("ours-5001")).toContain(ours);
-    expect(text("to-ours-5001")).toContain(toOurs);
-    expect(text("qty-5001")).toBe("2 600,12");
+    expect(text("to-ours-5001")).toBe("+20,0 %");
+    expect(screen.getByTestId("to-ours-5001").title.replace(nbsp, " ")).toBe(toOurs);
+    expect(text("qty-5001")).toBe("2 600,12 м2");
     expect(text("kp-5002")).toBe(`${SUB_KOPECK_LABEL.replace(nbsp, " ")}₽/м2`);
     expectNoLongFractions();
   });
@@ -146,6 +147,7 @@ function longView(): OurPriceLineView {
   const long = longFractions({
     ...base,
     line: longLine(OUR_PRICE_LINE_ID, {
+      work_rung: workLineFixture().work_rung,
       quantity: "2600.123456789",
       group: { lines: 2, share: "0.5000001", kp_per_sqm: pair("1", "1") },
       unit_mismatch: { kp_ratio: "5.3333333333", all_outliers: false, analogs: [], contracts: [{ contract_id: 101, ratio: "0.2222222222" }] },
@@ -164,8 +166,8 @@ function longView(): OurPriceLineView {
 
 describe("панель строки: числа с длинной дробью", () => {
   it.each([
-    ["net", "net", "1 200,79", "1 000,79", "+20 000,79 ₽"],
-    ["shown", "shown", "1 464,79", "1 220,79", "+24 400,79 ₽"],
+    ["net", "net", "1 201", "1 001", "+20,0 тыс"],
+    ["shown", "shown", "1 465", "1 221", "+24,4 тыс"],
   ] as const)("вид %s: цены, группа, договоры и кратность", async (_view, vat, kp, ours, toOurs) => {
     server.use(http.get(LINE_PATH, () => HttpResponse.json(longView())));
     renderWithProviders(
@@ -182,7 +184,7 @@ describe("панель строки: числа с длинной дробью",
     await screen.findByTestId("sheet-prices");
     await waitFor(() => expect(screen.getByTestId("sheet-kp-price")).toBeInTheDocument());
     expect(text("sheet-kp-price")).toContain(kp);
-    expect(text("sheet-ours")).toContain(ours);
+    expect(text("figure-lowest")).toContain(ours);
     expect(text("sheet-to-ours")).toContain(toOurs);
     expect(text("sheet-quantity")).toContain("2 600,12");
     expect(text("contract-102")).toContain(SUB_KOPECK_LABEL);
@@ -213,7 +215,7 @@ describe("панель строки: числа с длинной дробью",
     );
     await screen.findByTestId("sheet-kp-total");
     expect(text("sheet-kp-price")).toContain("786,79");
-    expect(text("sheet-kp-total")).toMatch(/,79 ₽$/);
+    expect(screen.getByTestId("sheet-kp-total").getAttribute("title")).toMatch(/,79\s₽$/);
     expectNoLongFractions();
   });
 });

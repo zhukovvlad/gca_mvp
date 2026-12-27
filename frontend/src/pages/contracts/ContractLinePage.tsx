@@ -250,7 +250,6 @@ export default function ContractLinePage() {
 
       <div className="mt-4">
         <PageHeader
-          serif
           title={contractLineTitle(contract.number)}
           actions={
             estimate.file === null ? undefined : (
@@ -376,9 +375,7 @@ export default function ContractLinePage() {
                 },
                 panel
               )}
-              // Фон — `surface`, как `.btn` макета: у `outline` фон страницы, и на зелёной
-              // полосе светлой темы кнопка терялась.
-              className={cn(buttonVariants({ variant: "outline" }), "bg-surface dark:bg-surface")}
+              className={buttonVariants({ variant: "outline" })}
             >
               {BACK_TO_PANEL}
             </Link>

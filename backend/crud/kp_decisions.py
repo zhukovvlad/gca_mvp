@@ -329,6 +329,7 @@ def load_file_skeleton(db: Session, estimate_id: int) -> tuple[dict[int, int], l
             PositionItem.is_chapter,
             PositionItem.chapter_number_in_proposal,
             PositionItem.job_title_in_proposal,
+            PositionItem.chapter_item_id,
         )
         .select_from(PositionItem)
         .join(Proposal, Proposal.id == PositionItem.proposal_id)
@@ -347,8 +348,9 @@ def load_file_skeleton(db: Session, estimate_id: int) -> tuple[dict[int, int], l
             quantity=None,
             unit_price=None,
             total=None,
+            chapter_item_id=chapter_item_id,
         )
-        for pid, _lot_id, is_chapter, number, title in rows
+        for pid, _lot_id, is_chapter, number, title, chapter_item_id in rows
         if is_chapter
     ]
     return lot_of, chapters
@@ -367,6 +369,7 @@ def kp_source_line(row: KpLineRow, unit_text: str) -> KpSourceLine:
         quantity=row.quantity,
         unit_price=row.line.unit_price,
         total=row.line.total,
+        chapter_item_id=row.chapter_item_id,
     )
 
 

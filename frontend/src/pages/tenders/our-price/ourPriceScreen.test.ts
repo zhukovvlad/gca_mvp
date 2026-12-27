@@ -1,6 +1,9 @@
+import { act, renderHook } from "@testing-library/react";
+import { createElement } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import { articleKey, contractLineHref, pricesCaption, vatViewOf, type Position, type ShownPrices } from "./ourPriceScreen";
+import { articleKey, contractLineHref, pricesCaption, vatViewOf, type Position, type ShownPrices, useTenderPriceUrl } from "./ourPriceScreen";
 
 const base = { contractId: 14, analogId: 8001, kpLineId: 5001 };
 const at = (over: Partial<Position>): Position => ({
@@ -147,5 +150,33 @@ describe("pricesCaption и vatViewOf — подпись по показанно�
       "Цены с НДС 10 % — ставка КП"
     );
     expect(pricesCaption(shown({}), own)).toBe("Цены с НДС по ставке каждого КП");
+  });
+});
+
+describe("вид таблицы статей в адресе (`unit`)", () => {
+  function probe(initial: string) {
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      createElement(MemoryRouter, { initialEntries: [initial] }, children);
+    return renderHook(() => ({ url: useTenderPriceUrl(), location: useLocation() }), { wrapper });
+  }
+
+  it("без ключа и с чужим значением — ₽ на м²; `unit=sum` — сумма", () => {
+    expect(probe("/x").result.current.url.unit).toBe("sqm");
+    expect(probe("/x?unit=abc").result.current.url.unit).toBe("sqm");
+    expect(probe("/x?unit=sum").result.current.url.unit).toBe("sum");
+  });
+
+  it("выбор пишет и снимает ключ, прочие ключи не трогает", () => {
+    const { result } = probe("/x?vat_mode=own&article=11");
+    act(() => result.current.url.setUnit("sum"));
+    expect(result.current.location.search).toBe("?vat_mode=own&article=11&unit=sum");
+    act(() => result.current.url.setUnit("sqm"));
+    expect(result.current.location.search).toBe("?vat_mode=own&article=11");
+  });
+
+  it("`unit=sum` едет в адрес перехода вместе с положением цен", () => {
+    const { result } = probe("/x?vat_mode=own&unit=sum");
+    expect(result.current.url.carry(new URLSearchParams()).toString()).toBe("vat_mode=own&unit=sum");
+    expect(probe("/x").result.current.url.carry(new URLSearchParams()).toString()).toBe("");
   });
 });

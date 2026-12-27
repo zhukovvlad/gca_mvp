@@ -19,7 +19,7 @@ import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
 import type { OurPriceLineView, RefRow } from "@/types/domain";
 
-import { LineSheet, type LineSheetProps } from "./LineSheet";
+import { LineSheet, type HarnessProps as LineSheetProps } from "./linePanelHarness";
 import { SAVING_LABEL } from "./ourPriceCopy";
 
 const LINE_PATH = "/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId/lines/:positionItemId";

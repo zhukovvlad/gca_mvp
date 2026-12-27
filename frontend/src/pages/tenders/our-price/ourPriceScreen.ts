@@ -23,6 +23,10 @@ import {
   pricesCaptionKp,
   pricesCaptionSingle,
   UNALLOCATED_ARTICLE,
+  VAT_MIXED_RATES_LABEL,
+  VAT_NET_LABEL,
+  VAT_UNKNOWN_LABEL,
+  vatShownLabel,
 } from "./ourPriceCopy";
 
 // ---------------------------------------------------------------------------
@@ -47,8 +51,12 @@ const KEY_SINGLE_RATE = "single_rate";
 const KEY_SERIES = "series";
 const KEY_INFLATION = "inflation";
 const ADJUST = "adjust";
+const KEY_UNIT = "unit";
+
+/** Что показывает таблица статей этапа: ₽ на м² или сумму. В адресе — `unit=sum`. */
+export type UnitMode = "sqm" | "sum";
 /** Ключи положения в порядке, в котором они едут в соседние экраны. */
-const CARRIED_KEYS = [KEY_VAT_MODE, KEY_SINGLE_RATE, KEY_SERIES, KEY_INFLATION] as const;
+const CARRIED_KEYS = [KEY_VAT_MODE, KEY_SINGLE_RATE, KEY_SERIES, KEY_INFLATION, KEY_UNIT] as const;
 
 function vatModeOf(raw: string | null): ComparisonVatMode {
   return raw === "own" || raw === "single" ? raw : "net";
@@ -56,7 +64,7 @@ function vatModeOf(raw: string | null): ComparisonVatMode {
 
 /**
  * Положение блока живёт в адресе: `vat_mode` (`own` / `single` / `net`, нет ключа — «Без НДС»),
- * `single_rate`, `series` и `inflation=adjust` (нет ключа — «Номинал»). Остальные ключи адреса
+ * `single_rate`, `series`, `inflation=adjust` (нет ключа — «Номинал») и `unit=sum` (вид таблицы статей). Остальные ключи адреса
  * (`article`, `line`) положение не трогает. Старые ключи читаются как раньше и переписываются одним
  * `replace`: `vat=shown` — `vat_mode=own`, `inflation=<число>` — `series=<число>&inflation=adjust`.
  */
@@ -76,6 +84,7 @@ export function useTenderPriceUrl() {
   const seriesKey = parseId(searchParams.get(KEY_SERIES));
   const seriesId = seriesKey ?? legacySeries;
   const adjust = rawInflation === ADJUST || legacySeries !== null;
+  const unit: UnitMode = searchParams.get(KEY_UNIT) === "sum" ? "sum" : "sqm";
 
   // Старые ключи переписываются, как только замечены: новые ключи при этом не затираются.
   useEffect(() => {
@@ -119,13 +128,18 @@ export function useTenderPriceUrl() {
     update((p) => (adjustOn ? p.set(KEY_INFLATION, ADJUST) : p.delete(KEY_INFLATION)));
   }
 
-  /** Копирует четыре ключа положения в адрес перехода как есть (старые ключи — уже в новом виде). */
+  function setUnit(next: UnitMode) {
+    update((p) => (next === "sum" ? p.set(KEY_UNIT, "sum") : p.delete(KEY_UNIT)));
+  }
+
+  /** Копирует ключи положения и вида таблицы в адрес перехода как есть (старые ключи — уже в новом виде). */
   function carry(next: URLSearchParams): URLSearchParams {
     const values: Record<(typeof CARRIED_KEYS)[number], string | null> = {
       [KEY_VAT_MODE]: searchParams.get(KEY_VAT_MODE) ?? (legacyVat === "shown" ? "own" : null),
       [KEY_SINGLE_RATE]: searchParams.get(KEY_SINGLE_RATE),
       [KEY_SERIES]: searchParams.get(KEY_SERIES) ?? (legacySeries === null ? null : String(legacySeries)),
       [KEY_INFLATION]: adjust ? ADJUST : null,
+      [KEY_UNIT]: unit === "sum" ? "sum" : null,
     };
     for (const key of CARRIED_KEYS) {
       const value = values[key];
@@ -146,6 +160,8 @@ export function useTenderPriceUrl() {
     setSingleRate,
     setSeries,
     setAdjust,
+    unit,
+    setUnit,
     carry,
   };
 }
@@ -176,6 +192,33 @@ export interface ShownPrices {
 /** Поле пары денег: `shown` в единой ставке и в ставке КП, `net` — без НДС. */
 export function vatViewOf(shown: ShownPrices): VatView {
   return shown.view === "net" ? "net" : "shown";
+}
+
+/**
+ * Вид общей колонки наших договоров: `shown` при единой ставке или одной ставке участников, иначе нетто.
+ */
+export function commonView(historyRate: Decimal | null, view: VatView, singleRate: string | null): VatView {
+  return view === "shown" && (singleRate !== null || historyRate !== null) ? "shown" : "net";
+}
+
+export function commonVatCaption(historyRate: Decimal | null, view: VatView, singleRate: string | null): string {
+  if (view === "net") return VAT_NET_LABEL;
+  const rate = singleRate ?? historyRate;
+  return rate === null ? VAT_MIXED_RATES_LABEL : vatShownLabel(rate);
+}
+
+/**
+ * Подпись ставки у сумм участника: без базы — «база НДС неизвестна» в любом режиме; при единой ставке —
+ * она (эхо ответа), иначе ставка КП.
+ */
+export function participantVatCaption(
+  participant: OurPriceParticipant,
+  view: VatView,
+  singleRate: string | null
+): string {
+  if (participant.vat_rate === null) return VAT_UNKNOWN_LABEL;
+  if (view === "net") return VAT_NET_LABEL;
+  return vatShownLabel(singleRate ?? participant.vat_rate);
 }
 
 /** Ответ этапа или разбора, как его видит кадр. */
@@ -497,6 +540,9 @@ export function usePanelRead<R>(
   return {
     /** Ответ источника; заглушка прошлого ключа тоже. */
     data: source.data,
+    /** Когда `data` получены. */
+    dataUpdatedAt: source.dataUpdatedAt,
+    refetch: source.refetch,
     isPlaceholderData: source.isPlaceholderData,
     isFetching: source.isFetching,
     refused,

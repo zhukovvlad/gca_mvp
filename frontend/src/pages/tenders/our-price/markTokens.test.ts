@@ -11,8 +11,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import analogsSource from "./AnalogsTable.tsx?raw";
-import cardsSource from "./TargetCards.tsx?raw";
+import marksSource from "./OfferMarks.tsx?raw";
 
 const css = readFileSync("src/index.css", "utf8");
 const MARKS = ["lowest", "freshest", "contractor", "contractor-soft", "on"];
@@ -35,7 +34,7 @@ describe("метки цели — токены оформления", () => {
   });
 
   it("классы *-mark-* из компонентов есть в @theme", () => {
-    const used = [...(cardsSource + analogsSource).matchAll(/(?:bg|text|border-t|border-l)-mark-([a-z-]+)/g)].map(
+    const used = [...marksSource.matchAll(/(?:bg|text|border-t|border-l)-mark-([a-z-]+)/g)].map(
       (m) => m[1]
     );
     expect(used.length).toBeGreaterThan(0);

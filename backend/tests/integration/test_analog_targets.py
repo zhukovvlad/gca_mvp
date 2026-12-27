@@ -38,6 +38,14 @@ from tests.integration.test_our_price_offer_api import _history as _sys_history
 from tests.integration.test_our_price_offer_api import _put as _sys_line
 from tests.integration.test_our_price_round_api import SERIES_NAME, Stage
 from tests.integration.test_our_price_round_api import _get as _round_get
+from tests.integration.test_ref_analogs_target import (
+    Ctx,
+    _body,
+    _link_conversion,
+    _linked,
+    _panel_row,
+    _zone_scene,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -930,3 +938,231 @@ class TestDecisionCounts:
 
         assert (before["decisions_count"], after["decisions_count"]) == (0, 1)
         assert before["confirmation_token"] != after["confirmation_token"]
+
+
+# ---------------------------------------------------------------------------
+#  Вывод к цели у работы
+# ---------------------------------------------------------------------------
+
+
+def _conclusion(panel: dict) -> tuple | None:
+    found = panel["to_target"]
+    if found is None:
+        return None
+    total = None if found["total"] is None else D(found["total"]["net"])
+    return found["kind"], D(found["unit"]["net"]), found["pct"], total
+
+
+def _assert_the_file_price(panel: dict) -> None:
+    """Цена КП минус разница за единицу — та самая цена, что идёт в файл."""
+    line = panel["line"]
+    kp = D(line["kp"]["unit_price"]["net"])
+    assert abs(kp - D(panel["to_target"]["unit"]["net"]) - D(line["file_ours"]["net"])) < TOLERANCE
+
+
+class TestWorkToTarget:
+    def _panel(self, client, stage, scene, **params) -> dict:
+        return _panel(client, stage.tender, scene.rnd, scene.part, scene.item, **params)
+
+    def test_the_lowest_repeats_the_three_numbers_of_the_line(self, admin_client, stage, world):
+        scene = _scene(stage, world)
+
+        panel = self._panel(admin_client, stage, scene)
+
+        line = panel["line"]
+        assert _conclusion(panel) == ("lowest", D("60"), "60.0", D("600"))
+        assert panel["to_target"]["unit"] == line["to_lowest_unit"]
+        assert panel["to_target"]["pct"] == line["to_lowest_pct"]
+        assert panel["to_target"]["total"] == line["to_lowest"]
+        _assert_the_file_price(panel)
+
+    @pytest.mark.parametrize(
+        ("kind", "key", "expected"),
+        [
+            ("freshest", None, ("freshest", D("10"), "6.7", D("100"))),
+            ("analog", "mid", ("analog", D("40"), "33.3", D("400"))),
+        ],
+        ids=["freshest", "analog"],
+    )
+    def test_a_chosen_target_is_the_base_of_the_conclusion(
+        self, admin_client, stage, world, db_session, admin_user, kind, key, expected
+    ):
+        scene = _scene(stage, world)
+        _save(db_session, scene.item, kind, None if key is None else scene.ids[key], admin_user.id)
+
+        panel = self._panel(admin_client, stage, scene)
+
+        assert _conclusion(panel) == expected
+        _assert_the_file_price(panel)
+
+    @pytest.mark.parametrize(
+        ("kp", "freshest", "contractor"),
+        [(D("160"), "6.7", "25.0"), (D("120"), "-20.0", "-6.3")],
+        ids=["above", "below"],
+    )
+    def test_every_card_has_its_percent_without_a_choice(
+        self, admin_client, stage, world, kp, freshest, contractor
+    ):
+        scene = _scene(stage, world, kp=kp)
+        _hist(stage, D("128"), chain=scene.chain, contractor=scene.part.contractor)
+
+        line = self._panel(admin_client, stage, scene)["line"]
+        single = self._panel(admin_client, stage, scene, single_rate="20")["line"]
+
+        assert (line["to_freshest_pct"], line["to_contractor_pct"]) == (freshest, contractor)
+        assert (single["to_freshest_pct"], single["to_contractor_pct"]) == (freshest, contractor)
+
+    def test_the_card_percent_is_the_percent_of_the_conclusion_once_chosen(
+        self, admin_client, stage, world, db_session, admin_user
+    ):
+        scene = _scene(stage, world)
+        _save(db_session, scene.item, "freshest", None, admin_user.id)
+
+        panel = self._panel(admin_client, stage, scene)
+
+        assert panel["line"]["to_freshest_pct"] == panel["to_target"]["pct"]
+
+    def test_a_card_without_a_figure_has_no_percent(self, admin_client, stage, world):
+        line = self._panel(admin_client, stage, _scene(stage, world))["line"]
+
+        assert (line["contractor"], line["to_contractor_pct"]) == (None, None)
+
+    def test_an_incomparable_line_has_no_card_percent(self, admin_client, stage, world):
+        line = self._panel(admin_client, stage, _scene(stage, world, kp=D("5000")))["line"]
+
+        assert line["state"] == "unit_mismatch"
+        assert (line["to_freshest_pct"], line["to_contractor_pct"]) == (None, None)
+
+    def test_the_target_with_this_contractor(self, admin_client, stage, world, db_session, admin_user):
+        scene = _scene(stage, world)
+        _hist(stage, D("128"), chain=scene.chain, contractor=scene.part.contractor)
+        _save(db_session, scene.item, "contractor", None, admin_user.id)
+
+        panel = self._panel(admin_client, stage, scene)
+
+        assert _conclusion(panel) == ("contractor", D("32"), "25.0", D("320"))
+        _assert_the_file_price(panel)
+
+    def test_the_agreed_price_changes_the_kind_of_the_line_and_not_the_conclusion(
+        self, admin_client, stage, world, db_session, admin_user
+    ):
+        scene = _scene(stage, world)
+        _save(db_session, scene.item, "freshest", None, admin_user.id)
+        before = self._panel(admin_client, stage, scene)
+
+        _agree(db_session, scene.item, D("90"), admin_user)
+        after = self._panel(admin_client, stage, scene)
+
+        assert after["line"]["target_kind"] == "agreed"
+        assert after["to_target"] == before["to_target"]
+
+    def test_a_reset_choice_on_a_comparable_line_goes_back_to_the_lowest(
+        self, admin_client, stage, world, db_session, admin_user
+    ):
+        scene = _scene(stage, world)
+        _save(db_session, scene.item, "analog", scene.ids["out"], admin_user.id)
+
+        panel = self._panel(admin_client, stage, scene)
+
+        assert panel["line"]["choice"]["active"] is False
+        assert _conclusion(panel) == ("lowest", D("60"), "60.0", D("600"))
+
+    @pytest.mark.parametrize("saved", [None, "freshest"], ids=["no-choice", "reset-choice"])
+    def test_an_incomparable_line_without_a_reference_has_none(
+        self, admin_client, stage, world, db_session, admin_user, saved
+    ):
+        scene = _scene(stage, world, kp=D("5000"))
+        if saved is not None:
+            _save(db_session, scene.item, saved, None, admin_user.id)
+
+        panel = self._panel(admin_client, stage, scene)
+
+        assert panel["line"]["state"] == "unit_mismatch"
+        assert panel["to_target"] is None
+
+    @pytest.mark.parametrize(
+        "change",
+        [{"unit_cost_total": D("0"), "total_cost_total": D("0")}, {"unit_cost_total": None}],
+        ids=["zero", "empty"],
+    )
+    def test_without_a_positive_price_there_is_none(self, admin_client, stage, world, db_session, change):
+        scene = _scene(stage, world)
+        db_session.execute(sa.update(PositionItem).where(PositionItem.id == scene.item.id).values(**change))
+        db_session.commit()
+
+        assert self._panel(admin_client, stage, scene)["to_target"] is None
+
+    def test_an_unknown_vat_base_has_none(self, admin_client, stage, world, db_session):
+        scene = _scene(stage, world)
+        scene.part.proposal.vat_rate = None
+        db_session.commit()
+
+        assert self._panel(admin_client, stage, scene)["to_target"] is None
+
+    def test_the_single_rate_moves_the_money_and_not_the_percent(self, admin_client, stage, world):
+        scene = _scene(stage, world)
+
+        found = self._panel(admin_client, stage, scene, single_rate="20")["to_target"]
+
+        assert (D(found["unit"]["shown"]), found["pct"], D(found["total"]["shown"])) == (D("72"), "60.0", D("720"))
+
+    def test_a_reference_target_of_a_line_without_analogs(self, admin_client, stage):
+        ctx = _zone_scene(stage)
+        assert ctx.panel(admin_client)["to_target"] is None
+        response = ctx.put(admin_client, _body(ctx.rows[0].id, origin="zone"))
+        assert response.status_code == 204, response.text
+
+        panel = ctx.panel(admin_client)
+
+        assert panel["line"]["state"] != "comparable"
+        assert _conclusion(panel) == ("reference", D("20"), "20.0", D("200"))
+        _assert_the_file_price(panel)
+
+    @pytest.mark.parametrize("quantity", [None, D("0"), D("-10")], ids=["empty", "zero", "negative"])
+    def test_a_reference_target_without_a_weight_has_no_total(self, admin_client, stage, db_session, quantity):
+        ctx = _zone_scene(stage)
+        response = ctx.put(admin_client, _body(ctx.rows[0].id, origin="zone"))
+        assert response.status_code == 204, response.text
+        ctx.item.quantity = quantity
+        ctx.item.suggested_quantity = None
+        db_session.commit()
+
+        panel = ctx.panel(admin_client)
+
+        assert panel["line"]["choice"]["active"] is True
+        assert _conclusion(panel) == ("reference", D("20"), "20.0", None)
+
+    def test_a_reference_target_with_a_unit_conversion(self, admin_client, stage):
+        scene, ctx = _linked(stage, price=D("1107.24"), kp_price=D("14400"))
+        row = _panel_row(ctx.panel(admin_client), scene.ref_item.id)
+        body = _body(scene.ref_item.id, origin="link", conversion=_link_conversion(row))
+        response = ctx.put(admin_client, body)
+        assert response.status_code == 204, response.text
+
+        panel = ctx.panel(admin_client)
+
+        assert panel["to_target"]["kind"] == "reference"
+        assert D(panel["line"]["file_ours"]["net"]) != D("1107.24")
+        _assert_the_file_price(panel)
+
+    def test_a_reference_target_adjusted_by_the_series(self, admin_client, stage, db_session):
+        rnd, part, item, series_id = _inflation_scene(stage, db_session, "ok")
+        ctx = Ctx(stage, rnd, part, item, [])
+        (analog,) = ctx.panel(admin_client, inflation_series_id=series_id)["analogs"]
+        response = ctx.put(admin_client, _body(analog["analog_id"]), inflation_series_id=series_id)
+        assert response.status_code == 204, response.text
+
+        panel = ctx.panel(admin_client, inflation_series_id=series_id)
+
+        assert panel["to_target"]["kind"] == "reference"
+        assert D(panel["line"]["file_ours"]["net"]) != D("100")
+        _assert_the_file_price(panel)
+
+    def test_a_reset_choice_without_analogs_has_none(self, admin_client, stage, db_session, admin_user):
+        ctx = _zone_scene(stage)
+        _save(db_session, ctx.item, "freshest", None, admin_user.id)
+
+        panel = ctx.panel(admin_client)
+
+        assert panel["line"]["choice"]["active"] is False
+        assert panel["to_target"] is None

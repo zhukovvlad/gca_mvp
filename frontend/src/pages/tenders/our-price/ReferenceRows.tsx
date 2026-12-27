@@ -172,7 +172,7 @@ function ReferenceRowCard({
             · дог. {contract.number} · {contract.year} · {contract.rate_class.title} · {contract.contractor_title}
           </span>
           {row.with_this_contractor && (
-            <Badge variant="secondary" className="ml-1.5 h-auto bg-mark-contractor-soft py-0.5 text-mark-contractor">
+            <Badge variant="secondary" className="ml-1.5 h-auto py-0.5">
               {REF_THIS_CONTRACTOR}
             </Badge>
           )}

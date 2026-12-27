@@ -219,7 +219,7 @@ export function PassportHeader({
           <p className="text-2xs tracking-widest text-fg-tertiary uppercase">
             Паспорт проекта · свод по статьям классификатора
           </p>
-          <h1 className="mt-1 font-serif text-2xl leading-tight text-fg">
+          <h1 className="mt-1 text-3xl font-semibold text-fg">
             {contract.object_title}
             <span className="mx-2 text-fg-tertiary">·</span>
             <span className="font-mono text-lg">{contract.contract_number}</span>

@@ -480,6 +480,8 @@ class TestNodeTotals:
             "sort_order",
             "per_sqm",
             "whole",
+            "amount",
+            "whole_pct",
             "unit_mismatch_lines",
             "ours_class_per_sqm",
             "lines_totals",

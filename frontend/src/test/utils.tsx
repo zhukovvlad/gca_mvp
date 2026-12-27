@@ -1,7 +1,7 @@
-import { type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactElement, type ReactNode } from "react";
 import { render, screen, waitFor, type RenderOptions } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { createMemoryRouter, MemoryRouter, Outlet, RouterProvider, type RouteObject } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "sonner";
 import { expect, vi } from "vitest";
@@ -66,15 +66,45 @@ interface WrapperProps {
   children: ReactNode;
   queryClient?: QueryClient;
   initialRoute?: string;
+  routes?: RouteObject[];
 }
 
-export function AllProviders({ children, queryClient, initialRoute = "/" }: WrapperProps) {
+const RouterExtras = createContext<ReactNode>(null);
+
+/** Корень data router: маршруты теста и рядом то, что передано в `render`, — внутри роутера. */
+function RouterRoot() {
+  return (
+    <>
+      <Outlet />
+      {useContext(RouterExtras)}
+    </>
+  );
+}
+
+function DataRouter({ routes, initialRoute, children }: { routes: RouteObject[]; initialRoute: string; children: ReactNode }) {
+  const [router] = useState(() =>
+    createMemoryRouter([{ element: <RouterRoot />, children: routes }], { initialEntries: [initialRoute] })
+  );
+  return (
+    <RouterExtras.Provider value={children}>
+      <RouterProvider router={router} />
+    </RouterExtras.Provider>
+  );
+}
+
+export function AllProviders({ children, queryClient, initialRoute = "/", routes }: WrapperProps) {
   const client = queryClient ?? createTestQueryClient();
   return (
     <ThemeProvider attribute="data-theme" defaultTheme="light" enableSystem={false}>
       <TooltipProvider>
         <QueryClientProvider client={client}>
-          <MemoryRouter initialEntries={[initialRoute]}>{children}</MemoryRouter>
+          {routes === undefined ? (
+            <MemoryRouter initialEntries={[initialRoute]}>{children}</MemoryRouter>
+          ) : (
+            <DataRouter routes={routes} initialRoute={initialRoute}>
+              {children}
+            </DataRouter>
+          )}
           {/*
             Toaster есть и в App.tsx. В тестах он нужен потому, что тост — это
             единственный канал, которым экран сообщает об отказе сервера
@@ -91,6 +121,11 @@ export function AllProviders({ children, queryClient, initialRoute = "/" }: Wrap
 interface RenderWithProvidersOptions extends Omit<RenderOptions, "wrapper"> {
   initialRoute?: string;
   queryClient?: QueryClient;
+  /**
+   * Маршруты data router — для экранов с `useBlocker`, которому `MemoryRouter` не годится. `ui` тогда
+   * рисуется рядом с ними внутри роутера (пробники адреса, кнопки перехода).
+   */
+  routes?: RouteObject[];
   /**
    * Предзаполнить кэш `currentUser`.
    * - По умолчанию: DEFAULT_TEST_USER (admin).
@@ -109,7 +144,7 @@ export function renderWithProviders(
   ui: ReactElement,
   options: RenderWithProvidersOptions = {}
 ) {
-  const { initialRoute, queryClient: qcFromOptions, initialUser = DEFAULT_TEST_USER, ...rest } = options;
+  const { initialRoute, routes, queryClient: qcFromOptions, initialUser = DEFAULT_TEST_USER, ...rest } = options;
   const qc = qcFromOptions ?? createTestQueryClient();
 
   // Предзаполняем кэш currentUser — ProtectedRoute не будет делать реальный запрос
@@ -119,7 +154,7 @@ export function renderWithProviders(
 
   return render(ui, {
     wrapper: ({ children }) => (
-      <AllProviders queryClient={qc} initialRoute={initialRoute}>
+      <AllProviders queryClient={qc} initialRoute={initialRoute} routes={routes}>
         {children}
       </AllProviders>
     ),

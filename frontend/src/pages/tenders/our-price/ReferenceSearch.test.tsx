@@ -22,7 +22,7 @@ import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/utils";
 import type { OurPriceLineView } from "@/types/domain";
 
-import { LineSheet, type LineSheetProps } from "./LineSheet";
+import { LineSheet, type HarnessProps as LineSheetProps } from "./linePanelHarness";
 
 const LINE_PATH = "/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId/lines/:positionItemId";
 const ADMIN = { id: 1, email: "admin@example.test", role: "admin" } as const;
@@ -57,11 +57,14 @@ async function search(text: string) {
 }
 
 describe("поиск по договорам: поле и запрос", () => {
-  it("подсказка «ищите по корням слов» и переключатель единиц стоят под полем", async () => {
+  it("подпись «по корням слов», образец в поле и переключатель единиц", async () => {
     serve();
     renderSheet();
     const block = await screen.findByTestId("sheet-reference-search");
-    expect(block).toHaveTextContent("ищите по корням слов");
+    expect(within(block).getByLabelText("Найти в договорах, по корням слов")).toHaveAttribute("placeholder", "например, водопониж");
+    // Поиск — часть раздела «Искать шире», а не свой раздел.
+    expect(screen.getByTestId("sheet-wider")).toContainElement(block);
+    expect(screen.getByTestId("sheet-wider")).toContainElement(screen.getByTestId("sheet-other-types"));
     expect(within(block).getByRole("button", { name: "все единицы" })).toHaveAttribute("aria-pressed", "true");
     expect(within(block).getByRole("button", { name: "как у строки КП" })).toHaveAttribute("aria-pressed", "false");
   });

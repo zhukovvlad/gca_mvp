@@ -54,6 +54,9 @@ pytestmark = pytest.mark.integration
 D = Decimal
 
 HEADER_KEYS = {
+    "stage_no",
+    "vat_rate",
+    "kp_total",
     "tender",
     "object",
     "round",
@@ -69,10 +72,11 @@ HEADER_KEYS = {
     "inflation_target_month",
     "target_month",
 }
-SECTION_KEYS = {"kind", "number", "title"}
+SECTION_KEYS = {"kind", "number", "title", "position_item_id", "chapter_item_id"}
 LINE_KEYS = {
     "kind",
     "position_item_id",
+    "chapter_item_id",
     "number",
     "title",
     "unit",
@@ -971,6 +975,81 @@ class TestPreviewRows:
 # ---------------------------------------------------------------------------
 #  Предпросмотр равен файлу
 # ---------------------------------------------------------------------------
+
+
+class TestPreviewSectionLinks:
+    def test_every_row_points_at_a_section_of_the_same_response_or_at_nothing(
+        self, member_client, stage, db_session, world, factories
+    ):
+        scene = _file_scene(stage, db_session, world, factories)
+        chapter1, chapter2 = scene.chapters
+
+        rows = _preview(member_client, stage, scene.rnd, scene.part)["rows"]
+
+        sections = {r["position_item_id"] for r in rows if r["kind"] == "section"}
+        assert sections == {chapter1.id, chapter2.id}
+        assert [r["chapter_item_id"] for r in rows if r["kind"] == "section"] == [None, None]
+        links = {r["position_item_id"]: r["chapter_item_id"] for r in rows if r["kind"] == "line"}
+        assert links == {
+            scene.l1.id: chapter1.id,
+            scene.l2.id: chapter1.id,
+            scene.l5.id: chapter1.id,
+            scene.l3.id: chapter2.id,
+            scene.l4.id: chapter2.id,
+        }
+
+    def test_a_nested_section_names_its_parent_and_a_line_outside_sections_names_none(
+        self, member_client, stage, db_session
+    ):
+        stage.history(D("100"))
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
+        top = _chapter(stage, part.proposal, "1", "Раздел")
+        nested = _chapter(stage, part.proposal, "1.1", "Подраздел")
+        nested.chapter_item_id = top.id
+        inside = _kp_line(stage, part.proposal, nested, D("120"), number="1.1.1")
+        loose = _kp_line(stage, part.proposal, None, D("120"), number="9")
+        db_session.flush()
+
+        body = _preview(member_client, stage, rnd, part)
+
+        (section,) = (r for r in body["rows"] if r["kind"] == "section" and r["position_item_id"] == nested.id)
+        assert section["chapter_item_id"] == top.id
+        assert _by_item(body, inside)["chapter_item_id"] == nested.id
+        assert _by_item(body, loose)["chapter_item_id"] is None
+
+    def test_the_section_links_cost_no_statements(self, member_client, stage, db_session):
+        stage.history(D("100"))
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
+        top = _chapter(stage, part.proposal, "1", "Раздел")
+        _kp_line(stage, part.proposal, top, D("120"), number="1.1")
+        with count_statements(db_session) as small:
+            _preview(member_client, stage, rnd, part)
+
+        parent = top
+        for depth in range(3):
+            nested = _chapter(stage, part.proposal, f"1.{depth + 2}", "Подраздел")
+            nested.chapter_item_id = parent.id
+            _kp_line(stage, part.proposal, nested, D("120"), number=f"1.{depth + 2}.1")
+            parent = nested
+        db_session.flush()
+        with count_statements(db_session) as large:
+            _preview(member_client, stage, rnd, part)
+
+        assert len(large) == len(small)
+
+    def test_the_header_carries_the_kp_total_of_the_offer_screen(
+        self, member_client, stage, db_session, world, factories
+    ):
+        scene = _file_scene(stage, db_session, world, factories)
+
+        header = _preview(member_client, stage, scene.rnd, scene.part)["header"]
+        offer = _json(member_client.get(_base(stage, scene.rnd, scene.part)))
+
+        (entry,) = (o for o in offer["round_offers"] if o["offer_id"] == scene.part.offer.id)
+        assert _dec(header["kp_total"]) == _dec(entry["kp_total"]["shown"])
+        assert (header["stage_no"], _dec(header["vat_rate"])) == (1, D("20"))
 
 
 class TestPreviewEqualsTheFile:

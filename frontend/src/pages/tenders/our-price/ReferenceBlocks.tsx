@@ -21,12 +21,12 @@ import type { VatView } from "./money";
 import {
   REF_NOTE,
   REF_OTHER_CLASS,
-  REF_SEARCH,
   REF_ZONES_TITLE,
   refLinkTitle,
   refZoneBadge,
   workRungLabel,
   markFormLabel,
+  SHEET_SECTION,
 } from "./ourPriceCopy";
 import { ReferenceRows } from "./ReferenceRows";
 import { ReferenceSearch } from "./ReferenceSearch";
@@ -44,6 +44,8 @@ export interface ReferencePanelProps {
   /** Запись цели и диалог выбора — только `admin`; остальные видят блоки и поиск без кнопок. */
   canEdit: boolean;
   /** Подключённые виды договоров панели: поиск несёт их в `extra_work_types` и показывает группой под своим видом. */
+  /** Начало раздела «Искать шире»: переключатель видов договоров; поиск стоит под ним. */
+  wider?: ReactNode;
   extraTypes?: readonly WorkTypeKey[];
 }
 
@@ -62,6 +64,7 @@ export function ReferencePanel({
   vat,
   canEdit,
   extraTypes = [],
+  wider = null,
 }: ReferencePanelProps) {
   const { line } = data;
   const [committed, setCommitted] = useState("");
@@ -117,6 +120,25 @@ export function ReferencePanel({
   const blocks = data.reference_zones.length > 0 || data.reference_links.length > 0;
   return (
     <>
+      <RefSection title={SHEET_SECTION.wider} testId="sheet-wider">
+        {wider}
+        <div data-testid="sheet-reference-search">
+          <ReferenceSearch
+            committed={committed}
+            units={units}
+            onSearch={setCommitted}
+            onUnits={setUnits}
+            search={{ data: search.data?.response, isFetching: search.isFetching, isError: search.isError, error: search.error }}
+            vat={searchView(vat, search.data?.sent.singleRate ?? null)}
+            kpUnit={kpUnit}
+            canChoose={canEdit}
+            busy={put.isPending}
+            onChoose={(row) => choose(row, "search")}
+            ids={{ tenderId, roundId, offerId, kpItemId: line.position_item_id }}
+            formLabel={markFormLabel(line.title, kpUnit)}
+          />
+        </div>
+      </RefSection>
       {data.reference_zones.length > 0 && (
         <RefSection title={REF_ZONES_TITLE} testId="sheet-reference-zones">
           {data.reference_zones.map((group) => (
@@ -145,22 +167,6 @@ export function ReferencePanel({
         </RefSection>
       ))}
       {blocks && <p className="text-xs text-fg-tertiary">{REF_NOTE}</p>}
-      <RefSection title={REF_SEARCH.title} testId="sheet-reference-search">
-        <ReferenceSearch
-          committed={committed}
-          units={units}
-          onSearch={setCommitted}
-          onUnits={setUnits}
-          search={{ data: search.data?.response, isFetching: search.isFetching, isError: search.isError, error: search.error }}
-          vat={searchView(vat, search.data?.sent.singleRate ?? null)}
-          kpUnit={kpUnit}
-          canChoose={canEdit}
-          busy={put.isPending}
-          onChoose={(row) => choose(row, "search")}
-          ids={{ tenderId, roundId, offerId, kpItemId: line.position_item_id }}
-          formLabel={markFormLabel(line.title, kpUnit)}
-        />
-      </RefSection>
       {canEdit && (
         <ReferenceTargetDialog
           target={target}
@@ -199,8 +205,8 @@ function linkTitle(group: ReferenceLinkGroup, kpUnit: string | null): string {
 
 function RefSection({ title, testId, children }: { title: string; testId: string; children: ReactNode }) {
   return (
-    <section data-testid={testId} className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border-subtle px-7 py-5">
-      <h4 className="text-[15px] leading-[1.35] font-semibold text-fg">{title}</h4>
+    <section data-testid={testId} className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border-subtle px-[18px] py-[15px]">
+      <h3 className="text-base leading-[1.35] font-semibold text-fg">{title}</h3>
       {children}
     </section>
   );

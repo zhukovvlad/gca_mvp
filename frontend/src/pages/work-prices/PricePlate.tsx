@@ -52,9 +52,9 @@ function TypeBlock({
         className={
           usual
             ? secondary
-              ? "mt-1.5 text-[44px] leading-[.95] font-[650] tracking-[-0.035em] whitespace-nowrap"
-              : "mt-3.5 text-[72px] leading-[.95] font-[650] tracking-[-0.035em] whitespace-nowrap"
-            : "mt-2.5 text-[30px] leading-none font-[650] tracking-[-0.02em] whitespace-nowrap"
+              ? "mt-1.5 text-[44px] leading-[.95] font-semibold tracking-[-0.035em] whitespace-nowrap"
+              : "mt-3.5 text-[72px] leading-[.95] font-semibold tracking-[-0.035em] whitespace-nowrap"
+            : "mt-2.5 text-[30px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap"
         }
       >
         {usual ? rub(stats.usual) : rangeText(stats)}

@@ -44,7 +44,8 @@ describe("VolumeVerdictCard: виды вывода", () => {
     expect(text()).toContain("Сравнено 80 % стоимости работ КП.");
     expect(text()).not.toContain("один договор опирается");
     expect(text()).toContain(VOLUME_NOTE_PRICES);
-    expect(text()).toContain("Справочно: 110 000,00 ₽ на м² здания.");
+    expect(text()).toContain("110 000 ₽/м² здания, справочно");
+    expect(screen.getByTestId("verdict-kp").textContent).toContain("млн");
   });
 
   it("дешевле: минус и синий тон", () => {
@@ -97,7 +98,8 @@ describe("VolumeVerdictCard: виды вывода", () => {
     expect(screen.queryByTestId("volume-parts")).not.toBeInTheDocument();
     expect(text()).toContain("Сравнено 0 % стоимости работ КП.");
     expect(card()).not.toHaveTextContent(VOLUME_NOTE_PRICES);
-    expect(text()).toContain("Справочно:");
+    expect(screen.getByTestId("verdict-kp")).toBeInTheDocument();
+    expect(text()).toContain("справочно");
   });
 
   it("нет работ для сравнения: доля не считается; у неположительной суммы нет справки на м²", () => {
@@ -110,12 +112,12 @@ describe("VolumeVerdictCard: виды вывода", () => {
     expect(card()).toHaveTextContent(VOLUME_HEADLINE.no_works);
     expect(text()).toContain("Доля сравнённого не считается.");
     expect(text()).not.toContain("Сравнено 0");
-    expect(text()).not.toContain("Справочно:");
+    expect(text()).not.toContain("справочно");
   });
 
   it("без площади справки на м² нет", () => {
     renderCard(offerWith({}, { per_sqm: null, per_sqm_reason: "no_area" }));
-    expect(text()).not.toContain("Справочно:");
+    expect(text()).not.toContain("справочно");
     expect(screen.getByTestId("verdict-pct")).toBeInTheDocument();
   });
 
@@ -174,6 +176,27 @@ describe("VolumeVerdictCard: части и НДС", () => {
     expect(screen.getByTestId("volume-part-1").textContent?.replace(/\s/g, " ")).toContain("+24,40 млн ₽");
     expect(screen.getByTestId("verdict-pct").textContent?.replace(/\s/g, "")).toBe("+20,0%");
     expect(text()).toContain("Сравнено 80 % стоимости работ КП.");
-    expect(text()).toContain("134 200,00 ₽ на м²");
+    expect(text()).toContain("134 200 ₽/м² здания, справочно");
+  });
+});
+
+describe("VolumeVerdictCard: сумма КП и чего при оценке по объёмам нет", () => {
+  it("сумма КП — из итогов участника, в показанном виде; цена на м² — справочно", () => {
+    renderCard(offerWith(), "shown");
+    expect(screen.getByTestId("verdict-kp").textContent?.replace(/\s/g, " ")).toContain("232 млн");
+    expect(text()).toContain("₽/м² здания, справочно");
+  });
+
+  it("линии наших договоров и разницы за м² нет", () => {
+    renderCard(offerWith());
+    expect(screen.queryByTestId("per-sqm-strip")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("verdict-difference")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("verdict-rank")).not.toBeInTheDocument();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  it("суммы КП нет в ответе — «нет суммы», а не ноль", () => {
+    renderCard(offerWith({}, { totals: null }));
+    expect(screen.getByTestId("verdict-kp")).toHaveTextContent("нет суммы");
   });
 });

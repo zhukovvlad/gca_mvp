@@ -158,7 +158,7 @@ function Option({
       <span id={titleId + "-title"} className="text-sm font-semibold">
         {title}
       </span>
-      <div id={textId} className="col-start-2 text-[12.5px] leading-[1.45] text-fg-secondary">
+      <div id={textId} className="col-start-2 text-xs leading-[1.45] text-fg-secondary">
         {children}
       </div>
     </div>
@@ -249,7 +249,7 @@ function VolumeOptions({
 
   return (
     <>
-      <p className="text-[12.5px] leading-[1.45] text-fg-secondary">
+      <p className="text-xs leading-[1.45] text-fg-secondary">
         {rows
           ? ROWS.volumeIntro(
               estimate.volume_reasons,
@@ -313,13 +313,13 @@ function VolumeOptions({
           {invalid && <span className="block text-danger-text">{SECTION_KIND_COPY.manualInvalid}</span>}
         </Option>
       </RadioGroup>
-      <p className="text-[12.5px] leading-[1.45] text-fg-secondary">
+      <p className="text-xs leading-[1.45] text-fg-secondary">
         {hints.peersMedianVolume !== null && `${COPY.peers(quantity(hints.peersMedianVolume))} `}
         {hints.contractsMedian === null
           ? COPY.noContracts
           : median !== null && COPY.contracts(`${sectionPrice(median)} ₽/${unit}`)}
       </p>
-      {rows && priceAsked && <p className="text-[12.5px] leading-[1.45] text-fg-secondary">{ROWS.priceLater}</p>}
+      {rows && priceAsked && <p className="text-xs leading-[1.45] text-fg-secondary">{ROWS.priceLater}</p>}
     </>
   );
 }
@@ -333,7 +333,7 @@ function UnpricedList({ unpriced }: { unpriced: SectionEstimateView["unpriced"] 
   const hidden = unpriced.length - UNPRICED_SHOWN;
   return (
     <div className="flex flex-col items-start gap-1">
-      <ul aria-label={ROWS.unpricedList} className="flex w-full flex-col gap-1 text-[12.5px] leading-[1.45]">
+      <ul aria-label={ROWS.unpricedList} className="flex w-full flex-col gap-1 text-xs leading-[1.45]">
         {(all ? unpriced : unpriced.slice(0, UNPRICED_SHOWN)).map((row) => (
           <li key={row.position_item_id} className="[overflow-wrap:anywhere]">
             <span className="line-clamp-2" title={row.title}>
@@ -381,7 +381,7 @@ function PriceOptions({ kind, estimate, choice, onPick }: Omit<BodyProps, "vat">
 
   return (
     <>
-      <p className="text-[12.5px] leading-[1.45] text-fg-secondary">
+      <p className="text-xs leading-[1.45] text-fg-secondary">
         {rows ? ROWS.priceIntro(unpriced, totalMissing ? null : missing) : COPY.priceIntro(unpriced)}
       </p>
       {listed && <UnpricedList unpriced={unpriced} />}
@@ -406,7 +406,7 @@ function PriceOptions({ kind, estimate, choice, onPick }: Omit<BodyProps, "vat">
         </Option>
       </RadioGroup>
       {(totalMissing || excluded || noVolume) && (
-        <p className="text-[12.5px] text-warning-text dark:text-warning">
+        <p className="text-xs text-warning-text dark:text-warning">
           {totalMissing
             ? SECTION_KIND_COPY.totalMissing
             : noVolume
@@ -417,7 +417,7 @@ function PriceOptions({ kind, estimate, choice, onPick }: Omit<BodyProps, "vat">
       {(listed ? [] : unpriced).map(
         (row) =>
           row.comment !== null && (
-            <p key={row.position_item_id} className="text-[12.5px] text-fg-secondary">
+            <p key={row.position_item_id} className="text-xs text-fg-secondary">
               {unpriced.length === 1 ? COPY.comment(row.comment) : sectionUnpricedComment(row.title, row.comment)}
             </p>
           )
@@ -564,7 +564,7 @@ export function SectionConfirmDialog({
           <DialogTitle className="text-base font-semibold">
             {subject === "volume" ? COPY.volumeTitle(kindName) : COPY.priceTitle(kindName)}
           </DialogTitle>
-          <DialogDescription className="text-[13px] text-fg-secondary">
+          <DialogDescription className="text-sm text-fg-secondary">
             {estimate === undefined
               ? query.isError
                 ? (apiErrorDetail(query.error) ?? SECTION_KIND_COPY.loadFailed)
@@ -573,16 +573,16 @@ export function SectionConfirmDialog({
           </DialogDescription>
         </div>
         {changed && !query.isError && (
-          <p role="status" className="text-[13px] text-warning-text dark:text-warning">
+          <p role="status" className="text-sm text-warning-text dark:text-warning">
             {COPY.changed}
           </p>
         )}
         {estimate !== undefined && query.isError && (
-          <p role="alert" className="text-[13px] text-danger-text">
+          <p role="alert" className="text-sm text-danger-text">
             {apiErrorDetail(query.error) ?? SECTION_KIND_COPY.loadFailed}
           </p>
         )}
-        {refused !== null && <p className="text-[13px]">{refused}</p>}
+        {refused !== null && <p className="text-sm">{refused}</p>}
         {ready &&
           (subject === "volume" ? (
             <VolumeOptions
@@ -602,9 +602,9 @@ export function SectionConfirmDialog({
           ) : (
             <PriceOptions kind={data.kind} estimate={estimate} choice={choice} onPick={pickChoice} />
           ))}
-        {ready && byRows(estimate) && <p className="text-[12.5px] leading-[1.45] text-fg-secondary">{pricesNote}.</p>}
+        {ready && byRows(estimate) && <p className="text-xs leading-[1.45] text-fg-secondary">{pricesNote}.</p>}
         {failure !== null && (
-          <p role="alert" className="text-[13px] text-danger-text">
+          <p role="alert" className="text-sm text-danger-text">
             {apiErrorCode(failure) === "volume_first"
               ? ROWS.volumeFirst
               : (apiErrorDetail(failure) ?? SECTION_KIND_COPY.writeFailed)}

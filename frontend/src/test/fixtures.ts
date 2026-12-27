@@ -2911,6 +2911,8 @@ function ourPriceCell(perSqm: MoneyPair | null): OurPriceCell {
   return {
     per_sqm: perSqm,
     whole: perSqm === null ? null : pair("500000.00", "610000.00"),
+    amount: perSqm === null ? null : pair("550000000.00", "671000000.00"),
+    whole_pct: perSqm === null ? null : "22.2",
     unit_mismatch_lines: 0,
     ours_class_per_sqm: perSqm === null ? null : OUR_PRICE_FORK,
   };
@@ -2952,9 +2954,15 @@ export function ourPriceRoundFixture(
   const cell = (perSqm: MoneyPair | null): OurPriceCell => ({
     per_sqm: perSqm,
     whole: perSqm === null ? null : pairAt("500000.00", "610000.00", singleRate),
+    amount: perSqm === null ? null : pairAt("550000000.00", "671000000.00", singleRate),
+    whole_pct: perSqm === null ? null : "22.2",
     unit_mismatch_lines: 0,
     ours_class_per_sqm: perSqm === null ? null : fork,
   });
+  const forkWhole: OurPriceFork = {
+    min: pairAt("450000000.00", "549000000.00", singleRate),
+    max: pairAt("650000000.00", "793000000.00", singleRate),
+  };
   const cells = [
     { offer_id: 7001, ...cell(perSqmA) },
     { offer_id: 7002, ...cell(null) },
@@ -2994,6 +3002,11 @@ export function ourPriceRoundFixture(
       per_sqm: [{ contract_id: 101, net: "100000", shown: singleRate === null ? null : pairAt("100000", "", singleRate).shown }],
     },
     ...(opts.withInflation ? { inflation: ourPriceInflation() } : {}),
+    ours_class: {
+      per_sqm: pairAt("100000", "122000", singleRate),
+      whole: pairAt("500000000.00", "610000000.00", singleRate),
+      contracts: 1,
+    },
     participants: [
       {
         offer_id: 7001,
@@ -3005,6 +3018,8 @@ export function ourPriceRoundFixture(
         per_sqm_reason: null,
         class_median_pct: "10.0",
         class_median_per_sqm: pairAt("100000", "122000", singleRate),
+        class_median_whole: pairAt("500000000.00", "610000000.00", singleRate),
+        to_class_median: pairAt("50000000.00", "61000000.00", singleRate),
         ours_with_contractor: 1,
         sent_files_count: 0,
         totals: ourPriceTotals(),
@@ -3019,6 +3034,8 @@ export function ourPriceRoundFixture(
         per_sqm_reason: null,
         class_median_pct: null,
         class_median_per_sqm: null,
+        class_median_whole: null,
+        to_class_median: null,
         ours_with_contractor: 0,
         sent_files_count: 0,
         totals: null,
@@ -3033,6 +3050,8 @@ export function ourPriceRoundFixture(
         per_sqm_reason: "unknown_vat_base",
         class_median_pct: null,
         class_median_per_sqm: null,
+        class_median_whole: null,
+        to_class_median: null,
         ours_with_contractor: 0,
         sent_files_count: 0,
         totals: null,
@@ -3045,6 +3064,7 @@ export function ourPriceRoundFixture(
         title: "Статья 1",
         sort_order: 1,
         ours_class_per_sqm: fork,
+        ours_class_whole: forkWhole,
         cells,
       },
     ],
@@ -3054,6 +3074,7 @@ export function ourPriceRoundFixture(
       title: "Итого на м² объекта",
       sort_order: null,
       ours_class_per_sqm: fork,
+      ours_class_whole: forkWhole,
       cells,
     },
   };
@@ -3093,7 +3114,7 @@ export function volumePartFixture(overrides: Partial<VolumePart> = {}): VolumePa
 export function ourPriceVolumeOfferFixture(overrides: Partial<VolumeVerdict> = {}): OurPriceOffer {
   const base = ourPriceOfferFixture();
   const verdict = volumeVerdictFixture(overrides);
-  const cell = { whole: null, ours_class_per_sqm: null, volume_verdict: verdict };
+  const cell = { whole: null, whole_pct: null, ours_class_per_sqm: null, volume_verdict: verdict };
   return {
     ...base,
     tender: { ...base.tender, price_basis: "volume" },
@@ -3103,6 +3124,8 @@ export function ourPriceVolumeOfferFixture(overrides: Partial<VolumeVerdict> = {
         ...base.participants[0],
         class_median_pct: null,
         class_median_per_sqm: null,
+        class_median_whole: null,
+        to_class_median: null,
         totals: { ...(base.participants[0].totals as OurPriceTotals), kp_total: pair("190000000.00", "231800000.00") },
         volume_verdict: verdict,
         volume_parts: [
@@ -3320,6 +3343,8 @@ export function ourPriceOfferFixture(
   const cell: OurPriceCell = {
     per_sqm: first.per_sqm,
     whole: first.whole,
+    amount: first.amount,
+    whole_pct: first.whole_pct,
     unit_mismatch_lines: first.unit_mismatch_lines,
     ours_class_per_sqm: first.ours_class_per_sqm,
   };
@@ -3333,6 +3358,14 @@ export function ourPriceOfferFixture(
     available_work_types: round.available_work_types,
     ...(round.inflation ? { inflation: round.inflation } : {}),
     participants: [round.participants[0]],
+    round_offers: round.participants.map((participant, index) => ({
+      offer_id: participant.offer_id,
+      no: index + 1,
+      contractor: participant.contractor,
+      state: participant.state,
+      vat_rate: participant.vat_rate,
+      kp_total: participant.totals?.kp_total ?? null,
+    })),
     articles: [
       {
         work_category_id: 11,
@@ -3926,6 +3959,7 @@ export function ourPriceLineViewFixture(
         threshold_met: true,
       },
     }),
+    to_target: { kind: "lowest", pct: "20.0", unit: pair("200", "244"), total: pair("20000.00", "24400.00") },
     group_lines: [],
     contracts: [
       {
@@ -4271,6 +4305,9 @@ export function panelPosition(overrides: Partial<Position> = {}): Position {
   return { vatMode: "net", singleRate: null, seriesId: null, adjust: false, ...overrides };
 }
 
+/** `position_item_id` раздела предпросмотра. */
+export const KP_FILE_SECTION_ID = 990001;
+
 /** Предпросмотр: глава, строка со своим комментарием, строка в разборе, строка без цены. */
 export function kpFilePreviewFixture(opts: { withInflation?: boolean } = {}): KpFilePreview {
   const withInflation = opts.withInflation ?? true;
@@ -4307,13 +4344,17 @@ export function kpFilePreviewFixture(opts: { withInflation?: boolean } = {}): Kp
       inflation_series: withInflation ? "Ряд А" : null,
       inflation_target_month: withInflation ? "2026-03" : null,
       target_month: "2026-03",
+      stage_no: 3,
+      vat_rate: "22",
+      kp_total: "58500.00",
     },
     columns,
     rows: [
-      { kind: "section", number: "1", title: "Раздел 1" },
+      { kind: "section", number: "1", title: "Раздел 1", position_item_id: KP_FILE_SECTION_ID, chapter_item_id: null },
       {
         kind: "line",
         position_item_id: OUR_PRICE_LINE_ID,
+        chapter_item_id: KP_FILE_SECTION_ID,
         number: "1.1",
         title: "Работа 1",
         unit: "м2",
@@ -4331,6 +4372,7 @@ export function kpFilePreviewFixture(opts: { withInflation?: boolean } = {}): Kp
       {
         kind: "line",
         position_item_id: OUR_PRICE_LINE_ID + 1,
+        chapter_item_id: KP_FILE_SECTION_ID,
         number: "1.2",
         title: "Работа 2",
         unit: "шт",

@@ -196,7 +196,7 @@ export default function WorkPricesListPage() {
 
   return (
     <div className="container-wide flex flex-col gap-4 py-8">
-      <PageHeader title={PAGE_TITLE} subtitle={PAGE_SUBTITLE} serif />
+      <PageHeader title={PAGE_TITLE} subtitle={PAGE_SUBTITLE} />
 
       {controlsReady ? (
         <PriceControls

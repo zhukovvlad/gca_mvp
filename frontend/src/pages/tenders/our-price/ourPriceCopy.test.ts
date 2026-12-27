@@ -63,7 +63,7 @@ describe("подзаголовки экранов", () => {
   const parts = { heldOn: "2026-03-10", objectTitle: "Объект Т", area: "79692.37", rateClass: "2" };
 
   it("площадь — с разрядами и запятой, не сырая строка API", () => {
-    expect(roundSubtitle(parts)).toBe("10.03.2026 · объект Объект Т · 79 692,37 м² · класс 2");
+    expect(roundSubtitle(parts)).toBe("10.03.2026, объект Объект Т, 79 692,37 м², класс 2");
   });
 
   it("площадь с длинной дробью — не длиннее двух знаков, половина вверх", () => {
@@ -199,11 +199,11 @@ describe("тексты панели строки: сборная строка, �
     expect(text).toContain("«Тип конструкции»");
   });
 
-  it("«ещё N аналога из M»: склонение по N", () => {
-    expect(analogsMore(1, 6)).toBe("ещё 1 аналог из 6");
-    expect(analogsMore(3, 8)).toBe("ещё 3 аналога из 8");
-    expect(analogsMore(5, 10)).toBe("ещё 5 аналогов из 10");
-    expect(analogsMore(11, 16)).toBe("ещё 11 аналогов из 16");
+  it("«Ещё N аналога»: склонение по N", () => {
+    expect(analogsMore(1)).toBe("Ещё 1 аналог");
+    expect(analogsMore(3)).toBe("Ещё 3 аналога");
+    expect(analogsMore(5)).toBe("Ещё 5 аналогов");
+    expect(analogsMore(11)).toBe("Ещё 11 аналогов");
   });
 
   it("подписи карточек цели и «тот же договор, что …»", () => {
@@ -214,7 +214,7 @@ describe("тексты панели строки: сборная строка, �
   });
 
   it("источник числа в файл: четыре формулировки", () => {
-    expect(EXPORT_SOURCE.target("самая низкая")).toBe("наша расценка · цель: самая низкая");
+    expect(EXPORT_SOURCE.target("самая низкая")).toBe("цель: самая низкая");
     expect(EXPORT_SOURCE.agreedOverTarget).toBe("договорились · перекрывает цель");
     expect(EXPORT_SOURCE.agreedManual).toBe("договорились · вписано вручную");
     expect(EXPORT_SOURCE.nothing).toBe("в файл ничего не идёт");
@@ -656,8 +656,6 @@ describe("А14: sideText", () => {
 describe("А13: BREAKDOWN_COPY дословно", () => {
   it("заголовки, части, группы, подписи, плашки, действия, «что делать»", () => {
     const c = BREAKDOWN_COPY;
-    expect(c.stripTitle).toBe("Что система сравнила и что нет");
-    expect(c.stripTotal("1 000 ₽")).toBe("Сумма КП 1 000 ₽");
     expect(c.parts).toEqual({
       compared: "Система сравнила",
       cannot: "Пока не умеет сравнить",
@@ -673,29 +671,21 @@ describe("А13: BREAKDOWN_COPY дословно", () => {
     expect(c.shareOfTile(0.05)).toBe("<0,1 % плитки");
     expect(c.listSuffix).toEqual({ flat: "по убыванию суммы", tree: "по семьям, сначала дорогие" });
     expect(c.columns).toEqual({ title: "Наименование", unit: "Ед.", quantity: "Кол-во", total: "Сумма" });
-    expect(c.caption).toEqual({ prefix: "= ", join: " + " });
     expect(c.noVariantLabel).toBe("—");
-    expect(c.groupsShort).toEqual({
-      waiting: "ждёт разбора",
-      catalog: "каталог",
-      contractor: "подрядчик",
-      object: "данные объекта",
-      no_analog: "аналога нет",
-    });
     expect(c.groupsTitle).toBe("Почему не с чем сравнить");
     expect(c.groups).toEqual({
       waiting: "Ждёт разбора в каталоге",
       catalog: "Каталог может поправить",
       contractor: "Вопрос подрядчику",
       object: "Данные объекта",
-      no_analog: "Аналога честно нет",
+      no_analog: "Аналога нет",
     });
     expect(c.mover).toEqual({
-      waiting: "Сдвигает: администратор каталога",
-      catalog: "Сдвигает: администратор каталога",
-      contractor: "Сдвигает: менеджер тендера",
-      object: "Сдвигает: заполнение карточки объекта",
-      no_analog: "Никто сейчас: нужен новый договор",
+      waiting: "Решает: администратор каталога",
+      catalog: "Решает: администратор каталога",
+      contractor: "Решает: менеджер тендера",
+      object: "Решает: тот, кто заполняет карточку объекта",
+      no_analog: "Решает: никто, нужен новый договор",
     });
     expect(c.plaque).toEqual({
       zero_total: "Доли не показываются: сумма КП равна нулю.",

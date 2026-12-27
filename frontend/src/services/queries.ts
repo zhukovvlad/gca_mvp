@@ -934,6 +934,11 @@ export function useImportJob(jobId: number | undefined, ownerRef?: ImportJobOwne
           // какой `workCategoryId`) сейчас выбраны на экране.
           qc.invalidateQueries({ queryKey: qk.tenders.stageSummaryForTender(ownerRef.tenderId) });
           qc.invalidateQueries({ queryKey: qk.tenders.stagePositionsForTender(ownerRef.tenderId) });
+          // Разбор одного КП держит суммы всех участников этапа: замена сметы соседа
+          // меняет и его, а `staleTime` ещё минуту отдавал бы прежние. Этап из задания
+          // здесь не важен — ключи префиксные.
+          qc.invalidateQueries({ queryKey: qk.tenders.ourPriceAll });
+          qc.invalidateQueries({ queryKey: qk.tenders.kpFilePreviewsAll });
         }
       }
       return job;
@@ -1593,6 +1598,9 @@ function invalidateAfterRoundOverride(qc: ReturnType<typeof useQueryClient>, ten
   // Тот же факт, что у сметного разноса (`useSetCategoryOverride`):
   // `membership_state` контекста зависит от статьи строки раунда.
   qc.invalidateQueries({ queryKey: qk.semanticContexts.all });
+  // От статьи строки зависят суммы статей «КП против нашей цены» и файла подрядчику.
+  qc.invalidateQueries({ queryKey: qk.tenders.ourPriceAll });
+  qc.invalidateQueries({ queryKey: qk.tenders.kpFilePreviewsAll });
 }
 
 export function useSetRoundCategoryOverride() {
@@ -3534,14 +3542,24 @@ function useKpDecision<V>(
   return useMutation({
     mutationKey: kpDecisionMutationKey(tenderId, roundId, offerId),
     mutationFn: call,
-    onSuccess: () => invalidateAfterDecision(qc, tenderId, roundId, offerId),
+    // Без сети — отказ сразу: запись на паузе не завершается, а окно ухода от строки ждёт её исхода.
+    networkMode: "always",
+    onSuccess: (_, variables) => {
+      (variables as Written).onWritten?.();
+      return invalidateAfterDecision(qc, tenderId, roundId, offerId);
+    },
     onError: (error) => {
       if (!isFieldRefusal(error)) toastApiError(error);
     },
   });
 }
 
-interface PutAgreedInput {
+/** Запись принята сервером, а прежние цифры ещё на экране: перезапрос не начат. */
+interface Written {
+  onWritten?: () => void;
+}
+
+interface PutAgreedInput extends Written {
   positionItemId: number;
   /** Цена строкой, как ввёл человек: на клиенте её не разбирают. */
   value: Decimal;
@@ -3555,7 +3573,7 @@ export function usePutAgreed(tenderId: number, roundId: number, offerId: number)
 }
 
 export function useDeleteAgreed(tenderId: number, roundId: number, offerId: number) {
-  return useKpDecision(tenderId, roundId, offerId, ({ positionItemId }: { positionItemId: number }) =>
+  return useKpDecision(tenderId, roundId, offerId, ({ positionItemId }: { positionItemId: number } & Written) =>
     tendersApi.deleteAgreed(tenderId, roundId, offerId, positionItemId)
   );
 }
@@ -3565,13 +3583,13 @@ export function usePutComment(tenderId: number, roundId: number, offerId: number
     tenderId,
     roundId,
     offerId,
-    ({ positionItemId, text }: { positionItemId: number; text: string }) =>
+    ({ positionItemId, text }: { positionItemId: number; text: string } & Written) =>
       tendersApi.putComment(tenderId, roundId, offerId, positionItemId, { text })
   );
 }
 
 export function useDeleteComment(tenderId: number, roundId: number, offerId: number) {
-  return useKpDecision(tenderId, roundId, offerId, ({ positionItemId }: { positionItemId: number }) =>
+  return useKpDecision(tenderId, roundId, offerId, ({ positionItemId }: { positionItemId: number } & Written) =>
     tendersApi.deleteComment(tenderId, roundId, offerId, positionItemId)
   );
 }

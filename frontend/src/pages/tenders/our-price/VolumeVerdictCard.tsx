@@ -3,7 +3,7 @@ import { compareDecimalStrings } from "@/lib/decimal";
 import { cn } from "@/lib/utils";
 import type { Decimal, MoneyPair, OurPriceOffer, VolumePart } from "@/types/domain";
 
-import { absDecimal, formatMoney, pick, type VatView } from "./money";
+import { absDecimal, formatPrice, pick, type VatView } from "./money";
 import {
   EMPTY_REASON_LABEL,
   emptyReasonOf,
@@ -15,19 +15,21 @@ import {
   VOLUME_HEADLINE,
   VOLUME_LEAD,
   VOLUME_NO_SHARE,
-  VOLUME_NOTE_PER_SQM_LEAD,
-  VOLUME_NOTE_PER_SQM_TAIL,
   VOLUME_NOTE_PRICES,
   VOLUME_PAIR,
   VOLUME_PART_LOW,
   VOLUME_PARTS_LOW_TITLE,
   VOLUME_PARTS_TITLE,
+  VOLUME_PER_SQM_REFERENCE,
+  VERDICT_SUM_LABEL,
   volumeCorrections,
   volumePartContracts,
   volumeRestCaption,
   volumeRestTitle,
   volumeSingleContract,
 } from "./ourPriceCopy";
+import { BigSum } from "./BigSum";
+import { BIG_NUMBER } from "./offerTableModel";
 import { TwoBar } from "./SectionKindRow";
 import { formatCompact, formatWholeSigned, pctDigits, pctSign, SIGN_TEXT_CLASS, signMark } from "./verdictModel";
 import { coverageText, hasCorrections, volumeVerdictKind } from "./volumeVerdictModel";
@@ -38,7 +40,7 @@ export interface VolumeVerdictCardProps {
 }
 
 const DASH = "—";
-const REASON = "max-w-[24ch] pb-1.5 text-[26px] leading-tight font-medium tracking-[-0.01em] text-fg-secondary";
+const REASON = "max-w-[34ch] text-md text-fg-secondary";
 
 /** Наибольшая по модулю разница частей — масштаб полос. */
 function partsScale(parts: VolumePart[]): Decimal | null {
@@ -67,11 +69,11 @@ function PartRow({ part, vat, scale }: { part: VolumePart; vat: VatView; scale: 
   return (
     <li
       data-testid={`volume-part-${key}`}
-      className="grid grid-cols-[minmax(0,1.5fr)_minmax(70px,1fr)_64px_92px] items-center gap-3 border-t border-border-subtle py-1.5 text-[13px] max-sm:grid-cols-[minmax(0,1fr)_56px_84px]"
+      className="grid grid-cols-[minmax(0,1.5fr)_minmax(70px,1fr)_72px_112px] items-center gap-3 border-t border-border-subtle py-1.5 max-sm:grid-cols-[minmax(0,1fr)_56px_84px]"
     >
       <span className="min-w-0">
         {part.kind_id === null ? volumeRestTitle(part.title, part.lines) : part.title}
-        <small className="block text-[11.5px] text-fg-tertiary tabular-nums">{caption}</small>
+        <small className="block text-sm text-fg-secondary">{caption}</small>
       </span>
       <span className="min-w-0 max-sm:hidden [&>div]:w-full [&>div]:max-w-[150px]">
         <TwoBar
@@ -114,8 +116,8 @@ function Figure({
   const value = pick(pair, vat);
   return (
     <div>
-      <span className="block text-xs text-fg-secondary">{label}</span>
-      <span data-testid={testId} className={cn("text-[22px] font-semibold tracking-[-0.01em] tabular-nums", className)}>
+      <span className="block text-fg-secondary">{label}</span>
+      <span data-testid={testId} className={cn("text-lg font-medium", className)}>
         {value === null ? DASH : format(value)}
       </span>
     </div>
@@ -148,22 +150,13 @@ export function VolumeVerdictCard({ offer, vat }: VolumeVerdictCardProps) {
     const sign = pctSign(pct);
     main = (
       <>
-        <span
-          data-testid="verdict-pct"
-          data-sign={sign}
-          className={cn(
-            "text-[96px] leading-[0.9] font-semibold tracking-[-0.035em] tabular-nums max-sm:text-[64px]",
-            SIGN_TEXT_CLASS[sign]
-          )}
-        >
+        <span className="text-fg-secondary">{VOLUME_HEADLINE[kind]}</span>
+        <span data-testid="verdict-pct" data-sign={sign} className={cn(BIG_NUMBER, SIGN_TEXT_CLASS[sign])}>
           {signMark(sign)}
           {pctDigits(pct)}
-          <span className="ml-1 text-[60px] tracking-[-0.01em] max-sm:text-[40px]">%</span>
+          <span className="ml-1 text-[0.5em] tracking-normal">%</span>
         </span>
-        <span className="flex flex-col gap-0.5 pb-1.5">
-          <strong className="text-lg font-semibold">{VOLUME_HEADLINE[kind]}</strong>
-          <span className="text-[13px] text-fg-secondary">{VOLUME_BASE}</span>
-        </span>
+        <span className="text-fg-secondary">{VOLUME_BASE}</span>
       </>
     );
   } else {
@@ -186,14 +179,25 @@ export function VolumeVerdictCard({ offer, vat }: VolumeVerdictCardProps) {
       role="region"
       aria-label={VERDICT_LABEL}
       data-testid="verdict-card"
-      className="gap-[22px] rounded-2xl border border-border-subtle bg-surface px-7 pt-[26px] pb-6 ring-0 max-sm:min-w-0 max-sm:px-4"
+      className="gap-3 rounded-md border border-border-subtle bg-surface px-[22px] py-4 ring-0 max-sm:min-w-0 max-sm:px-4"
     >
-      <p className="m-0 text-[13px] text-fg-secondary">{VOLUME_LEAD}</p>
-      <div data-testid="verdict-main" className="flex min-h-[100px] flex-wrap items-end gap-5 max-sm:min-h-0 max-sm:gap-x-4 max-sm:gap-y-2.5">
-        {main}
+      <p className="m-0 text-fg-secondary">{VOLUME_LEAD}</p>
+      <div className="flex flex-wrap items-center gap-x-11 gap-y-3">
+        <div className="grid gap-0.5">
+          <span className="text-fg-secondary">{VERDICT_SUM_LABEL}</span>
+          <BigSum testId="verdict-kp" value={total} />
+          {perSqm !== null && (
+            <span className="text-fg-secondary">
+              {formatPrice(perSqm)} {VOLUME_PER_SQM_REFERENCE}
+            </span>
+          )}
+        </div>
+        <div data-testid="verdict-main" className="grid gap-0.5">
+          {main}
+        </div>
       </div>
       {verdict !== null && compared && (
-        <div data-testid="volume-pair" className="flex flex-wrap gap-x-8 gap-y-3 border-t border-border-subtle pt-[18px]">
+        <div data-testid="volume-pair" className="flex flex-wrap gap-x-8 gap-y-3 border-t border-border-subtle pt-3">
           <Figure testId="volume-kp" label={VOLUME_PAIR.kp} pair={verdict.amount} vat={vat} />
           <Figure testId="volume-ours" label={VOLUME_PAIR.ours} pair={verdict.ours} vat={vat} className="text-fg-secondary" />
           <Figure
@@ -207,13 +211,13 @@ export function VolumeVerdictCard({ offer, vat }: VolumeVerdictCardProps) {
         </div>
       )}
       {verdict !== null && (
-        <p data-testid="volume-coverage" className="m-0 text-[13px] text-fg-secondary">
+        <p data-testid="volume-coverage" className="m-0 text-fg-secondary">
           {verdict.coverage_pct === null ? (
             VOLUME_NO_SHARE
           ) : (
             <>
               {VOLUME_COVERAGE_LEAD}{" "}
-              <b className="font-semibold text-fg tabular-nums">{coverageText(verdict.coverage_pct, verdict.amount)}</b>{" "}
+              <b className="font-semibold text-fg">{coverageText(verdict.coverage_pct, verdict.amount)}</b>{" "}
               {VOLUME_COVERAGE_TAIL}
             </>
           )}
@@ -223,7 +227,7 @@ export function VolumeVerdictCard({ offer, vat }: VolumeVerdictCardProps) {
       )}
       {compared && parts.length > 0 && (
         <div data-testid="volume-parts">
-          <p className="mb-1 text-xs text-fg-tertiary">{kind === "low" ? VOLUME_PARTS_LOW_TITLE : VOLUME_PARTS_TITLE}</p>
+          <p className="mb-1 text-fg-secondary">{kind === "low" ? VOLUME_PARTS_LOW_TITLE : VOLUME_PARTS_TITLE}</p>
           <ul className="m-0 list-none p-0">
             {parts.map((part) => (
               <PartRow key={part.kind_id ?? "rest"} part={part} vat={vat} scale={partsScale(parts)} />
@@ -231,15 +235,9 @@ export function VolumeVerdictCard({ offer, vat }: VolumeVerdictCardProps) {
           </ul>
         </div>
       )}
-      {verdict !== null && (
-        <p data-testid="verdict-note" className="m-0 mt-auto max-w-[64ch] text-[13px] text-fg-secondary">
-          {compared && `${VOLUME_NOTE_PRICES} `}
-          {perSqm !== null && (
-            <>
-              {VOLUME_NOTE_PER_SQM_LEAD} <span className="whitespace-nowrap tabular-nums">{formatMoney(perSqm)}</span>{" "}
-              {VOLUME_NOTE_PER_SQM_TAIL}
-            </>
-          )}
+      {verdict !== null && compared && (
+        <p data-testid="verdict-note" className="m-0 max-w-[64ch] text-sm text-fg-secondary">
+          {VOLUME_NOTE_PRICES}
         </p>
       )}
     </Card>

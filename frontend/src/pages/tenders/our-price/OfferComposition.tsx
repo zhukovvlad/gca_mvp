@@ -1,6 +1,8 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
-import { ChevronDown, ListFilter } from "lucide-react";
+import { useEffect, useRef } from "react";
 
+import { CompositionStrip, type CompositionPart } from "@/components/ui-domain/CompositionStrip";
+import { compositionToneClass, type CompositionTone } from "@/components/ui-domain/compositionTones";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { compareDecimalStrings } from "@/lib/decimal";
 import { cn } from "@/lib/utils";
@@ -12,31 +14,35 @@ import {
   shareOf,
   stripParts,
   stripShareMode,
-  type BreakdownGroup,
+  type GroupKey,
   type ReasonKey,
-  type StripPart,
   type StripPartKey,
 } from "./breakdownModel";
-import { GROUP_BG, HATCH_OUTSIDE, HATCH_UNITS, widthPct } from "./breakdownUi";
-import { absDecimal, pick, type VatView } from "./money";
+import { absDecimal, formatMoney, formatShort, pick, type VatView } from "./money";
 import { matchesFilter, type OfferFilter } from "./offerFilter";
 import {
   BREAKDOWN_COPY,
   COMPOSITION_COMPARED_NOTE,
   COMPOSITION_FILTER_ON,
-  COMPOSITION_STRIP_LABEL,
   COMPOSITION_TITLE,
-  compositionTotal,
-  FILTER_HINT,
-  FILTER_LABEL,
-  freshestCoverageNote,
-  linesCount,
   comparedSectionsCaption,
+  FILTER_HINT,
+  formatShareNumber,
+  freshestCoverageNote,
+  LEGEND_OUTSIDE,
+  legendShare,
+  linesCount,
+  rowsLabel,
+  TILE_ALL_CAPTION,
+  TILE_BY_SECTIONS,
+  TILE_HINT,
+  TILE_LABEL,
+  tileNoPrice,
   VOLUME_COMPOSITION_NOTE,
   VOLUME_CORRECTIONS_NOTE,
   VOLUME_CORRECTIONS_ROW,
-  WHY_CTA_CLOSED,
-  WHY_CTA_OPEN,
+  WHY_HIDE_LABEL,
+  WHY_OPEN_LABEL,
   whyCtaSummary,
 } from "./ourPriceCopy";
 import { formatCompact, formatWholeSigned } from "./verdictModel";
@@ -49,40 +55,44 @@ export interface OfferCompositionProps {
   vat: VatView;
   filter: OfferFilter;
   onFilter: (f: OfferFilter) => void;
-  /** Плашка «Разобрать по причинам»: открывает разбор, а открытый — сворачивает. */
+  /** «Почему не с чем сравнить»: открывает разбор, а открытый — сворачивает. */
   onOpenWhy: () => void;
   whyOpen: boolean;
-  /** Подсветка групп разбора («Пока не умеет сравнить»); без обработчика действие — открытие разбора. */
+  /** Подсветка групп разбора, которые двигает не подрядчик; без обработчика действие — открытие разбора. */
   highlight?: boolean;
   onHighlight?: () => void;
-  /** «Спросить подрядчика»: первая причина группы «Вопрос подрядчику». */
+  /** Часть «вопрос подрядчику»: первая причина этой группы. */
   onAsk?: (reason: ReasonKey) => void;
 }
 
-type FilterTile = Exclude<OfferFilter, "all">;
+type Tile = OfferFilter;
 
-const ZERO: MoneyPair = { net: "0", shown: "0" };
+const TILES: Tile[] = ["all", "above_lowest", "above_freshest", "below_lowest", "unit_mismatch", "not_comparable"];
 
-/** Сумма «ниже»: сервер отдаёт её отрицательной; знак «−» стоит у любой ненулевой, нуль — «0 ₽». */
-function belowText(value: string): string {
-  return compareDecimalStrings(value, "0") === 0 ? formatWholeSigned(value) : formatWholeSigned(`-${absDecimal(value)}`);
-}
+/** Тон части полосы: часть разбора либо группа причин. */
+const PART_TONE: Record<"compared" | "unit_mismatch" | "outside" | GroupKey, CompositionTone> = {
+  compared: "our",
+  unit_mismatch: "hatch",
+  waiting: "catalog-wait",
+  catalog: "group-catalog",
+  contractor: "group-contractor",
+  object: "object-data",
+  no_analog: "muted",
+  outside: "group-outside",
+};
 
-const PART_GRID = "grid w-full grid-cols-[16px_minmax(0,1fr)_120px] items-baseline gap-x-2.5 rounded-md p-2 text-left text-[13px]";
-const KID_GRID =
-  "grid w-full grid-cols-[minmax(0,1fr)_auto_108px] items-baseline gap-x-2.5 rounded-md px-2 py-1.5 text-left text-[13px] max-sm:grid-cols-[minmax(0,1fr)_auto]";
-const FILTER_BUTTON =
-  "relative cursor-pointer border-0 bg-transparent text-inherit transition-colors hover:bg-surface-hover aria-pressed:bg-surface-sunken aria-pressed:shadow-[inset_0_0_0_1px_var(--border-strong)]";
-
-function Swatch({ className, style }: { className?: string; style?: CSSProperties }) {
-  return <span aria-hidden="true" style={style} className={cn("inline-block size-2.5 flex-none self-center rounded-[3px]", className)} />;
+interface Part {
+  key: keyof typeof PART_TONE;
+  testId: string;
+  label: string;
+  amount: MoneyPair;
+  lines: number | null;
+  onClick?: () => void;
 }
 
 /**
- * «Из чего состоит КП» (дизайн §4.3): полоса долей суммы КП и те же части строками с суммой, числом строк и
- * пояснением; три строки «КП выше самых низких / выше самых свежих / ниже самой низкой», «Разные единицы» и
- * «Не с чем сравнить» — фильтры строк (повторный щелчок снимает). Суммы — строки ответа, «млн / млрд» —
- * сдвигом запятой по строке; сумма групп плашки — точное `addPairs`. Деньги на клиенте не считаются.
+ * «Из чего состоит КП»: полоса долей суммы КП, шесть плиток-отборов строк (повторный щелчок снимает) и подписи
+ * долей. Суммы — строки ответа, «млн / млрд» — сдвигом запятой по строке; деньги на клиенте не считаются.
  */
 export function OfferComposition({
   offer,
@@ -98,25 +108,17 @@ export function OfferComposition({
   const totals = offer.participants[0].totals;
   const groups = totals === null ? [] : breakdownGroups(totals);
   const kp = totals?.kp_total ?? null;
-  const parts = totals !== null && kp !== null ? stripParts(totals, groups) : [];
-  const mode = kp === null ? null : stripShareMode(kp, parts, groups);
-  const shares = mode === null || mode.kind === "shares";
+  const strip = totals !== null && kp !== null ? stripParts(totals, groups) : [];
+  const mode = kp === null ? null : stripShareMode(kp, strip, groups);
   const byVolume = offer.tender.price_basis === "volume";
   const verdict = byVolume ? (offer.participants[0].volume_verdict ?? null) : null;
   // Корректировки со знаком минус: ни полосы, ни процентов, суммы частей печатаются как обычно.
   const corrections = verdict !== null && hasCorrections(verdict) ? verdict.negative : null;
-  const partOf = (key: StripPartKey): StripPart | undefined => parts.find((p) => p.key === key);
+  const shared = mode?.kind === "shares" && corrections === null;
 
   const count = (key: OfferFilter) => offer.lines.filter((line) => matchesFilter(line, key)).length;
-  const text = (pair: MoneyPair | null): string => {
-    const value = pick(pair, vat);
-    if (value === null) return "—";
-    return shares || corrections !== null ? formatCompact(value) : formatWholeSigned(value);
-  };
-  const share = (pair: MoneyPair | null): string =>
-    shares && corrections === null && kp !== null && pair !== null ? `${BREAKDOWN_COPY.shareOfKp(shareOf(pair, kp))} · ` : "";
 
-  // Возврат фокуса: разбор закрыт «Свернуть» — кнопка исчезла вместе с ним, фокус уходит на плашку.
+  // Возврат фокуса: разбор закрыт «Свернуть» — кнопка исчезла вместе с ним, фокус уходит на кнопку разбора.
   const whyButton = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(whyOpen);
   useEffect(() => {
@@ -124,13 +126,84 @@ export function OfferComposition({
     wasOpen.current = whyOpen;
   }, [whyOpen]);
 
-  const amountOf = (key: FilterTile): MoneyPair | null => {
+  const askGroup = groups.find((g) => g.key === "contractor");
+  const pickAsk = () => {
+    if (askGroup === undefined || onAsk === undefined) return onOpenWhy();
+    onAsk(askGroup.reasons[0].key);
+  };
+  const toggleHighlight = onHighlight ?? onOpenWhy;
+
+  const stripPart = (key: StripPartKey) => strip.find((p) => p.key === key);
+  const parts: Part[] = [];
+  const addStripPart = (key: "compared" | "unit_mismatch" | "outside", label: string) => {
+    const found = stripPart(key);
+    if (found === undefined) return;
+    parts.push({ key, testId: `part-${key}`, label, amount: found.amount, lines: found.lines });
+  };
+  addStripPart("compared", BREAKDOWN_COPY.parts.compared);
+  addStripPart("unit_mismatch", BREAKDOWN_COPY.parts.unit_mismatch);
+  for (const group of groups) {
+    const ask = group.key === "contractor";
+    parts.push({
+      key: group.key,
+      testId: ask ? "part-ask" : `part-${group.key}`,
+      label: BREAKDOWN_COPY.groups[group.key],
+      amount: group.amount,
+      lines: group.lines,
+      onClick: ask ? pickAsk : toggleHighlight,
+    });
+  }
+  addStripPart("outside", LEGEND_OUTSIDE);
+  const visibleParts = parts.filter((part) => part.lines === null || part.lines > 0 || part.key === "compared");
+
+  const percentOf = (amount: MoneyPair): string | null =>
+    shared && kp !== null ? formatShareNumber(shareOf(amount, kp)) : null;
+
+  const bar: CompositionPart[] = visibleParts.map((part) => ({
+    key: part.key,
+    share: kp === null ? 0 : shareOf(part.amount, kp),
+    tone: PART_TONE[part.key],
+    label: part.label,
+    clickable: part.onClick !== undefined,
+  }));
+
+  const amountText = (pair: MoneyPair): string => {
+    const value = pick(pair, vat);
+    return value === null ? "—" : formatCompact(value);
+  };
+
+  // Списком (без долей) суммы печатаются со знаком: по нему видно, какая часть отрицательна.
+  const listText = (pair: MoneyPair): string => {
+    const value = pick(pair, vat);
+    if (value === null) return "—";
+    return corrections === null ? formatWholeSigned(value) : formatCompact(value);
+  };
+
+  /** Что под названием части во всплывающей подписи: сумма и строки, у сравнённой — как она посчитана. */
+  const partTitle = (part: Part): string => {
+    const lines = part.lines === null ? null : linesCount(part.lines);
+    const sections = totals?.compared_sections ?? 0;
+    const note =
+      part.key === "compared"
+        ? [
+            sections > 0 ? `и ${comparedSectionsCaption(sections)}.` : null,
+            byVolume ? VOLUME_COMPOSITION_NOTE : COMPOSITION_COMPARED_NOTE,
+          ]
+            .filter((item) => item !== null)
+            .join(" ")
+        : null;
+    return [amountText(part.amount), lines, note].filter((item) => item !== null).join(" · ");
+  };
+
+  const tileAmount = (tile: Tile): MoneyPair | null => {
     if (totals === null) return null;
-    switch (key) {
+    switch (tile) {
+      case "all":
+        return totals.kp_total;
       case "above_lowest":
         return totals.over_lowest;
       case "above_freshest":
-        // `null` при пустом покрытии: «—», а не ноль (спека лестницы аналогов §2.12).
+        // `null` при пустом покрытии: «нет суммы», а не ноль.
         return totals.over_freshest;
       case "below_lowest":
         return totals.below;
@@ -141,319 +214,175 @@ export function OfferComposition({
     }
   };
 
-  const filterText = (key: FilterTile): string => {
-    const value = pick(amountOf(key), vat);
-    if (value === null) return "—";
-    if (key === "above_lowest" || key === "above_freshest") return formatWholeSigned(value);
-    if (key === "below_lowest") return belowText(value);
-    return text(amountOf(key));
+  const tileText = (tile: Tile): { text: string; title?: string } => {
+    const value = pick(tileAmount(tile), vat);
+    if (value === null) return { text: "—" };
+    // «Ниже» сервер отдаёт отрицательной суммой; знак «−» стоит у любой ненулевой.
+    const signed =
+      tile === "below_lowest" && compareDecimalStrings(value, "0") !== 0 ? `-${absDecimal(value)}` : value;
+    const plus = tile === "above_lowest" || tile === "above_freshest" || tile === "below_lowest";
+    return {
+      text: `${formatShort(signed, { plus, sum: tile === "all" })} ₽`,
+      title: plus ? formatWholeSigned(signed) : formatMoney(signed),
+    };
   };
 
-  // Не вложенные компоненты, а функции: у вложенного компонента на каждый рендер новая идентичность, и фокус терялся бы.
-  const filterKid = (id: "above_lowest" | "above_freshest" | "below_lowest") => {
+  const noPrice = count("all") === 0 ? 0 : offer.lines.filter((line) => line.state === "no_price").length;
+
+  const tile = (id: Tile) => {
     const pressed = filter === id;
     const n = count(id);
+    const amount = tileText(id);
     const cover = id === "above_freshest" && totals !== null ? freshestCoverageNote(totals) : null;
-    const meta = [linesCount(n), FILTER_HINT[id]].filter((part): part is string => part !== undefined);
+    const hint = id === "below_lowest" || id === "unit_mismatch" ? TILE_HINT[id] : null;
+    // Строк нет, а сумма есть: её дали разделы.
+    const value = pick(tileAmount(id), vat);
+    const bySections =
+      (id === "above_lowest" || id === "above_freshest" || id === "below_lowest") &&
+      n === 0 &&
+      value !== null &&
+      compareDecimalStrings(value, "0") !== 0;
+    const caption =
+      id === "all"
+        ? TILE_ALL_CAPTION
+        : [bySections ? TILE_BY_SECTIONS : rowsLabel(n), hint, id === "not_comparable" && noPrice > 0 ? tileNoPrice(noPrice) : null]
+            .filter((item) => item !== null)
+            .join(", ");
     return (
-      <button
+      <Button
         key={id}
         type="button"
+        variant="ghost"
         data-testid={`tile-${id}`}
         data-count={n}
         aria-pressed={pressed}
-        onClick={() => onFilter(pressed ? "all" : id)}
-        className={cn(KID_GRID, FILTER_BUTTON)}
+        title={id === "all" ? undefined : FILTER_HINT[id]}
+        onClick={() => onFilter(pressed && id !== "all" ? "all" : id)}
+        className="grid h-auto min-w-0 cursor-pointer content-start justify-start justify-items-start gap-0 rounded-sm border border-transparent px-2.5 py-1.5 text-left text-base font-normal whitespace-normal hover:bg-surface-hover aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:hover:bg-accent-soft dark:hover:bg-surface-hover dark:aria-pressed:hover:bg-accent-soft"
       >
-        <span className="font-medium">
-          {FILTER_LABEL[id]}
-          {pressed && <PressedMark />}
-        </span>
-        <span className="col-start-2 row-start-1 text-right text-xs text-fg-secondary max-sm:col-start-1 max-sm:row-start-2 max-sm:col-span-2 max-sm:text-left">
-          {meta.join(" · ")}
+        <span>{TILE_LABEL[id]}</span>
+        <b
+          className={cn(
+            "text-[19px] font-medium whitespace-nowrap",
+            (id === "above_lowest" || id === "above_freshest") && "text-delta-up",
+            id === "below_lowest" && "text-delta-down"
+          )}
+          title={amount.title}
+        >
+          {amount.text}
+        </b>
+        <span className="text-sm leading-[1.35] text-fg-secondary">
+          {caption}
           {cover !== null && (
             <>
-              {" · "}
+              {", "}
               <span data-testid="freshest-coverage">{cover}</span>
             </>
           )}
+          {pressed && id !== "all" && <span className="sr-only">, {COMPOSITION_FILTER_ON}</span>}
         </span>
-        <span
-          className={cn(
-            "col-start-3 row-start-1 text-right font-semibold tabular-nums max-sm:col-start-2",
-            id === "below_lowest" ? "text-delta-down" : "text-delta-up"
-          )}
-        >
-          {filterText(id)}
-        </span>
-      </button>
+      </Button>
     );
   };
 
-  const filterPart = (id: "unit_mismatch" | "not_comparable", swatch: ReactNode) => {
-    const pressed = filter === id;
-    const n = count(id);
-    const pair = amountOf(id);
-    const meta = `${share(pair)}${linesCount(n)} · ${FILTER_HINT[id]}`;
-    return (
-      <button
-        key={id}
-        type="button"
-        data-testid={`tile-${id}`}
-        data-count={n}
-        aria-pressed={pressed}
-        onClick={() => onFilter(pressed ? "all" : id)}
-        className={cn(PART_GRID, FILTER_BUTTON)}
-      >
-        {swatch}
-        <span className="font-medium">
-          {FILTER_LABEL[id]}
-          {pressed && <PressedMark />}
-        </span>
-        <span className="text-right font-semibold tabular-nums">{filterText(id)}</span>
-        <span className="col-span-2 col-start-2 text-xs leading-[1.4] text-fg-secondary">{meta}</span>
-      </button>
-    );
-  };
+  const whyAmount = (pair: MoneyPair | undefined): string | null => (pair === undefined ? null : amountText(pair));
+  const moveCatalog = groups.filter((g) => g.key === "waiting" || g.key === "catalog");
+  const whyTitle =
+    totals === null
+      ? undefined
+      : whyCtaSummary({
+          catalog: amountText(moveCatalog.reduce<MoneyPair>((sum, g) => addPairs(sum, g.amount), { net: "0", shown: "0" })),
+          ask: whyAmount(askGroup?.amount),
+          object: whyAmount(groups.find((g) => g.key === "object")?.amount),
+        });
 
-  const cannotGroups: BreakdownGroup[] = groups.filter((g) => g.key !== "contractor");
-  const askGroup = groups.find((g) => g.key === "contractor");
-  const cannot = partOf("cannot");
-  const ask = partOf("ask");
-  const outside = partOf("outside");
-  const moveCatalog = groups
-    .filter((g) => g.key === "waiting" || g.key === "catalog")
-    .reduce<MoneyPair>((sum, g) => addPairs(sum, g.amount), ZERO);
-  const objectGroup = groups.find((g) => g.key === "object");
-  const compared = partOf("compared");
-  const comparedPair = compared?.amount ?? totals?.comparable_amount ?? null;
-  const comparedLines = totals?.comparable_lines ?? 0;
-
-  const pickAsk = () => {
-    if (askGroup === undefined) return onOpenWhy();
-    if (onAsk !== undefined) onAsk(askGroup.reasons[0].key);
-    else onOpenWhy();
-  };
-  const toggleHighlight = onHighlight ?? onOpenWhy;
-
-  const whyAmount = (pair: MoneyPair): string => {
-    const value = pick(pair, vat);
-    return value === null ? "—" : formatCompact(value);
-  };
+  const swatch = (part: Part) => (
+    <i
+      aria-hidden="true"
+      className={cn("mr-1.5 inline-block h-3 w-[18px] flex-none rounded-[2px] align-[-1px]", compositionToneClass(PART_TONE[part.key]))}
+    />
+  );
 
   return (
     <Card
       role="region"
       aria-label={COMPOSITION_TITLE}
       data-testid="composition"
-      className="gap-3.5 rounded-2xl border border-border-subtle bg-surface px-6 pt-[22px] pb-[18px] ring-0 max-sm:min-w-0 max-sm:px-4"
+      className="gap-0 rounded-md border border-border-subtle bg-surface px-[22px] py-3.5 ring-0 max-sm:min-w-0 max-sm:px-4"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 className="text-[15px] font-semibold leading-[1.35]">{COMPOSITION_TITLE}</h2>
-        <span data-testid="strip-total" className="text-xs text-fg-secondary tabular-nums">
-          {kp === null ? "Сумма КП —" : compositionTotal(text(kp), offer.lines.length)}
-        </span>
-      </div>
-
       {kp !== null && mode !== null && corrections === null && (
         <div data-testid="breakdown-strip" className="space-y-2">
           {mode.kind === "list" && (
-            <p data-testid="strip-plaque" className="rounded-md bg-warning-soft px-3 py-2 text-[13px] text-warning-text">
+            <p data-testid="strip-plaque" className="rounded-md bg-warning-soft px-3 py-2 text-warning-text">
               {BREAKDOWN_COPY.plaque[mode.why]}
             </p>
           )}
           {mode.kind === "shares" && (
-            <div
-              data-testid="strip-bar"
-              role="img"
-              aria-label={COMPOSITION_STRIP_LABEL}
-              className="flex h-3.5 gap-0.5 overflow-hidden rounded bg-track"
-            >
-              {parts.map((part) => {
-                const style = { width: widthPct(shareOf(part.amount, kp)) };
-                // Сегмент нулевой ширины не виден — в порядок Tab не входит; действие остаётся у строки части.
-                const tabIndex = style.width === "0%" ? -1 : undefined;
-                const label = BREAKDOWN_COPY.parts[part.key];
-                if (part.key === "cannot") {
-                  return (
-                    <button
-                      key={part.key}
-                      type="button"
-                      data-testid="seg-cannot"
-                      tabIndex={tabIndex}
-                      aria-pressed={highlight}
-                      aria-label={label}
-                      title={label}
-                      style={style}
-                      onClick={toggleHighlight}
-                      className={cn("flex h-full min-w-0 cursor-pointer gap-px", highlight && "outline-2 -outline-offset-2 outline-fg")}
-                    >
-                      {cannotGroups.map((group) => (
-                        <i
-                          key={group.key}
-                          data-testid={`sub-${group.key}`}
-                          title={BREAKDOWN_COPY.groups[group.key]}
-                          style={{ width: widthPct(cannot === undefined ? 0 : shareOf(group.amount, cannot.amount)) }}
-                          className={cn("block h-full", GROUP_BG[group.key])}
-                        />
-                      ))}
-                    </button>
-                  );
-                }
-                if (part.key === "ask") {
-                  return (
-                    <button
-                      key={part.key}
-                      type="button"
-                      data-testid="seg-ask"
-                      tabIndex={tabIndex}
-                      aria-label={label}
-                      title={label}
-                      style={style}
-                      onClick={pickAsk}
-                      className="h-full min-w-0 cursor-pointer bg-mark-contractor"
-                    />
-                  );
-                }
-                return (
-                  <span
-                    key={part.key}
-                    data-testid={`seg-${part.key}`}
-                    title={label}
-                    style={style}
-                    className={cn(
-                      "block h-full min-w-0",
-                      part.key === "compared" && "bg-accent",
-                      part.key === "unit_mismatch" && HATCH_UNITS,
-                      part.key === "outside" && HATCH_OUTSIDE
-                    )}
-                  />
-                );
-              })}
-            </div>
+            <CompositionStrip
+              parts={bar}
+              selected={highlight ? "catalog" : null}
+              onSelect={(key) => parts.find((part) => part.key === key)?.onClick?.()}
+            />
           )}
         </div>
       )}
 
-      <div className="flex flex-col [&>*+*]:border-t [&>*+*]:border-border-subtle">
-        <div data-testid="part-compared" className={PART_GRID}>
-          <Swatch className="bg-accent" />
-          <span className="font-medium">{BREAKDOWN_COPY.parts.compared}</span>
-          <span className="text-right font-semibold tabular-nums">{text(comparedPair)}</span>
-          <span className="col-span-2 col-start-2 text-xs leading-[1.4] text-fg-secondary">
-            {share(comparedPair)}
-            {totals !== null ? `${linesCount(comparedLines)} ` : ""}
-            {(totals?.compared_sections ?? 0) > 0 && `и ${comparedSectionsCaption(totals?.compared_sections ?? 0)}. `}
-            {byVolume ? VOLUME_COMPOSITION_NOTE : COMPOSITION_COMPARED_NOTE}
-          </span>
-        </div>
-        <div className="mb-1 ml-[26px] flex flex-col gap-0.5 !border-t-0">
-          {filterKid("above_lowest")}
-          {filterKid("above_freshest")}
-          {filterKid("below_lowest")}
-        </div>
-        {filterPart("unit_mismatch", <Swatch className="bg-neutral-soft" style={{ backgroundImage: HATCH_PREVIEW_UNITS }} />)}
-        {filterPart("not_comparable", <Swatch className="bg-fg-muted" />)}
-        {cannot !== undefined && ask !== undefined && (
-          <div className="mb-1 ml-[26px] flex flex-col !border-t-0">
-            <button
-              type="button"
-              data-testid="part-cannot"
-              aria-pressed={highlight}
-              onClick={toggleHighlight}
-              className={cn(PART_GRID, FILTER_BUTTON, "py-[5px] pl-2")}
-            >
-              <Swatch className="bg-[linear-gradient(90deg,var(--catalog-wait)_0_33%,var(--warning)_33%_66%,var(--text-muted)_66%)]" />
-              <span>{BREAKDOWN_COPY.parts.cannot}</span>
-              <span className="text-right font-medium tabular-nums">{text(cannot.amount)}</span>
-              <span className="col-span-2 col-start-2 text-xs leading-[1.4] text-fg-secondary">
-                {share(cannot.amount)}
-                {linesCount(cannot.lines ?? 0)}{" "}
-                <span data-testid="cannot-caption" className="text-fg-tertiary">
-                  {BREAKDOWN_COPY.caption.prefix}
-                  {cannotGroups.map((group, index) => (
-                    <span key={group.key}>
-                      {index > 0 && BREAKDOWN_COPY.caption.join}
-                      <i className={cn("mr-1 inline-block size-2 rounded-[3px]", GROUP_BG[group.key])} aria-hidden="true" />
-                      {BREAKDOWN_COPY.groupsShort[group.key]}
-                    </span>
-                  ))}
-                </span>
+      <div className="-mx-2.5 mt-3 grid grid-cols-6 gap-2 max-lg:grid-cols-3 max-sm:grid-cols-2">{TILES.map(tile)}</div>
+
+      <div className="mt-2.5 flex items-center justify-between gap-x-4 gap-y-2 max-sm:flex-wrap border-t border-border-subtle pt-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1.5 text-sm text-fg-secondary">
+          {visibleParts.map((part) => {
+            const share = percentOf(part.amount);
+            const content = (
+              <>
+                {swatch(part)}
+                {legendShare(part.label, share === null ? null : `${share} %`)}
+                {!shared && ` — ${listText(part.amount)}`}
+              </>
+            );
+            return part.onClick === undefined ? (
+              <span key={part.key} data-testid={part.testId} title={partTitle(part)}>
+                {content}
               </span>
-            </button>
-            <button type="button" data-testid="part-ask" onClick={pickAsk} className={cn(PART_GRID, FILTER_BUTTON, "py-[5px] pl-2")}>
-              <Swatch className="bg-mark-contractor" />
-              <span>{BREAKDOWN_COPY.parts.ask}</span>
-              <span className="text-right font-medium tabular-nums">{text(ask.amount)}</span>
-              <span className="col-span-2 col-start-2 text-xs leading-[1.4] text-fg-secondary">
-                {share(ask.amount)}
-                {linesCount(ask.lines ?? 0)}
-              </span>
-            </button>
-          </div>
-        )}
+            ) : (
+              <button
+                key={part.key}
+                type="button"
+                data-testid={part.testId}
+                title={partTitle(part)}
+                onClick={part.onClick}
+                className="cursor-pointer border-0 bg-transparent p-0 text-left text-inherit hover:underline"
+              >
+                {content}
+              </button>
+            );
+          })}
+          {corrections !== null && (
+            <span data-testid="part-corrections" title={VOLUME_CORRECTIONS_NOTE}>
+              <i aria-hidden="true" className="mr-1.5 inline-block h-3 w-[18px] rounded-[2px] bg-delta-down align-[-1px]" />
+              {VOLUME_CORRECTIONS_ROW} —{" "}
+              {pick(corrections, vat) === null ? "—" : formatWholeSigned(pick(corrections, vat) as string)}
+              {". "}
+              {VOLUME_CORRECTIONS_NOTE}
+            </span>
+          )}
+        </div>
         {totals !== null && groups.length > 0 && (
-          <button
+          <Button
             ref={whyButton}
             type="button"
+            variant="outline"
             data-testid="why-cta"
             aria-expanded={whyOpen}
             aria-controls={whyOpen ? "why-block" : undefined}
+            title={whyTitle}
             onClick={onOpenWhy}
-            className="!border-t-0 my-1.5 ml-[26px] flex w-[calc(100%-26px)] cursor-pointer items-center gap-3 rounded-md border border-info-border bg-info-soft p-[10px_12px] text-left text-[13px] text-info-text transition-colors hover:border-info aria-expanded:bg-surface"
+            className="flex-none cursor-pointer bg-surface hover:bg-surface-hover dark:bg-surface dark:hover:bg-surface-hover"
           >
-            <span className="grid size-7 flex-none place-items-center rounded-full bg-surface text-info">
-              <ListFilter className="size-[15px]" aria-hidden="true" />
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-px">
-              <b className="font-semibold">{whyOpen ? WHY_CTA_OPEN : WHY_CTA_CLOSED}</b>
-              <span data-testid="why-cta-sums" className="text-xs text-fg-secondary">
-                {whyCtaSummary({
-                  catalog: whyAmount(moveCatalog),
-                  ask: askGroup === undefined ? null : whyAmount(askGroup.amount),
-                  object: objectGroup === undefined ? null : whyAmount(objectGroup.amount),
-                })}
-              </span>
-            </span>
-            <ChevronDown className={cn("size-3 flex-none transition-transform", whyOpen && "rotate-180")} aria-hidden="true" />
-          </button>
-        )}
-        {outside !== undefined && (
-          <div data-testid="part-outside" className={PART_GRID}>
-            <Swatch className="bg-neutral-soft" style={{ backgroundImage: HATCH_PREVIEW_OUTSIDE }} />
-            <span className="font-medium">{BREAKDOWN_COPY.parts.outside}</span>
-            <span className="text-right font-semibold tabular-nums">{text(outside.amount)}</span>
-            <span className="col-span-2 col-start-2 text-xs leading-[1.4] text-fg-secondary">
-              {kp !== null && shares && corrections === null ? BREAKDOWN_COPY.shareOfKp(shareOf(outside.amount, kp)) : ""}
-            </span>
-          </div>
-        )}
-        {corrections !== null && (
-          <div data-testid="part-corrections" className={PART_GRID}>
-            <Swatch className="bg-delta-down" />
-            <span className="font-medium">{VOLUME_CORRECTIONS_ROW}</span>
-            <span className="text-right font-semibold tabular-nums">
-              {pick(corrections, vat) === null ? "—" : formatWholeSigned(pick(corrections, vat) as string)}
-            </span>
-            <span className="col-span-2 col-start-2 text-xs leading-[1.4] text-fg-secondary">
-              {VOLUME_CORRECTIONS_NOTE}
-            </span>
-          </div>
+            {whyOpen ? WHY_HIDE_LABEL : WHY_OPEN_LABEL}
+          </Button>
         )}
       </div>
     </Card>
-  );
-}
-
-const HATCH_PREVIEW_UNITS =
-  "repeating-linear-gradient(45deg, var(--neutral-border) 0 4px, var(--neutral-soft) 4px 8px)";
-const HATCH_PREVIEW_OUTSIDE =
-  "repeating-linear-gradient(-45deg, var(--neutral-dot) 0 1px, var(--neutral-soft) 1px 5px)";
-
-function PressedMark() {
-  return (
-    <span className="ml-2 rounded-full border border-border-default px-1.5 text-[11px] font-medium text-fg-secondary">
-      {COMPOSITION_FILTER_ON}
-    </span>
   );
 }

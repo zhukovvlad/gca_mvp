@@ -589,3 +589,22 @@ def test_by_area_there_is_no_verdict_anywhere(member_client, db_session, factori
 
     for body in bodies:
         assert not {"volume_verdict", "volume_parts"} & set(_keys(body))
+
+
+def test_by_volume_there_are_amounts_but_no_sums_to_the_class(member_client, db_session, stage):
+    scene = Lines(stage, db_session)
+
+    round_ = scene.round_view(member_client)
+    offer = scene.offer_view(member_client)
+
+    assert round_["ours_class"] is None
+    assert round_["total"]["ours_class_whole"] is None
+    for view in (_participant(round_, scene.part), offer["participants"][0]):
+        assert view["class_median_whole"] is None
+        assert view["to_class_median"] is None
+    cell = _cell(round_["total"], scene.part)
+    # сумма сметы вместе с дополнительными работами: 1200 + 500 - 50 + 100 + 50
+    assert D(cell["amount"]["net"]) == D("1800")
+    assert cell["amount"] == _participant(round_, scene.part)["totals"]["kp_total"]
+    assert cell["whole_pct"] is None
+    assert offer["total"]["amount"] == cell["amount"]

@@ -20,7 +20,12 @@ import { qk } from "@/services/queryKeys";
 import { createTestQueryClient, renderWithProviders, spyOnDownload } from "@/test/utils";
 
 import KpFilePage from "./KpFilePage";
-import { KP_FILE_DOWNLOAD_LABEL, KP_FILE_SENT_TITLE, KP_FILE_TITLE } from "./ourPriceCopy";
+import {
+  KP_FILE_DOWNLOAD_LABEL,
+  KP_FILE_FILTER_LABEL,
+  KP_FILE_SENT_TITLE,
+  KP_FILE_TITLE,
+} from "./ourPriceCopy";
 
 const BASE = "/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId";
 const PREVIEW_PATH = `${BASE}/export-preview`;
@@ -75,10 +80,10 @@ afterEach(() => {
 });
 
 describe("KpFilePage: загрузка и вид", () => {
-  it("корень страницы несёт container-page; заголовок, таблица и список отправленных", async () => {
+  it("корень страницы несёт container-wide; заголовок, таблица и список отправленных", async () => {
     const { container } = renderPage();
     await loaded();
-    expect(container.querySelector(".container-page")).not.toBeNull();
+    expect(container.querySelector(".container-wide")).not.toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: KP_FILE_TITLE })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: KP_FILE_SENT_TITLE })).toBeInTheDocument();
     expect(await screen.findByTestId("sent-file-12")).toBeInTheDocument();
@@ -187,6 +192,26 @@ describe("KpFilePage: загрузка и вид", () => {
   });
 });
 
+describe("KpFilePage: шапка экрана", () => {
+  it("подзаголовок называет КП и этап; крошка этапа несёт положение блока; пилюля — ставку КП", async () => {
+    renderPage("?series=5");
+    await loaded();
+    expect(screen.getByText(/^КП «Подрядчик А», Этап 3 от 10\.03\.2026\./)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Этап 3: все участники" })).toHaveAttribute(
+      "href",
+      `/tenders/${OUR_PRICE_TENDER_ID}/rounds/${OUR_PRICE_ROUND_ID}/our-price?series=5`
+    );
+    expect(screen.getByTestId("pill-vat")).toHaveTextContent(/С НДС 22\s%, ставка КП/);
+  });
+
+  it("список отправленных стоит в карточке итогов над таблицей", async () => {
+    renderPage();
+    await loaded();
+    const file = await screen.findByTestId("sent-file-12");
+    expect(file.compareDocumentPosition(screen.getByTestId("kp-file-table")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 describe("KpFilePage: отказ ИПЦ", () => {
   it("второй запрос без ряда, баннер своей ветки, таблица на номинальных цифрах", async () => {
     refuseSeries();
@@ -257,6 +282,28 @@ describe("KpFilePage: выгрузка", () => {
     await waitFor(() => expect(downloadButton()).toBeEnabled());
     await user.click(downloadButton());
     expect(await screen.findByText(/У КП неизвестна база НДС/)).toBeInTheDocument();
+  });
+});
+
+describe("KpFilePage: выгрузка при отборах", () => {
+  it("«Скачать xlsx» шлёт один и тот же запрос при каждом отборе", async () => {
+    const download = spyOnDownload();
+    try {
+      const user = userEvent.setup();
+      renderPage("?inflation=5");
+      await loaded();
+      const labels = [KP_FILE_FILTER_LABEL.all, KP_FILE_FILTER_LABEL.ours, KP_FILE_FILTER_LABEL.comment];
+      for (const [index, name] of labels.entries()) {
+        await user.click(screen.getByRole("button", { name }));
+        await waitFor(() => expect(downloadButton()).toBeEnabled());
+        await user.click(downloadButton());
+        await waitFor(() => expect(ofKind("export")).toHaveLength(index + 1));
+      }
+      const sent = ofKind("export").map((r) => [r.method, r.url, JSON.stringify(r.body)].join(" "));
+      expect(new Set(sent).size).toBe(1);
+    } finally {
+      download.restore();
+    }
   });
 });
 
@@ -361,10 +408,14 @@ describe("KpFilePage: правка комментария и «Скачать xl
 
 describe("KpFilePage: блок параметров цен (A4.7, A4.9)", () => {
   const vatBtn = (name: string) => screen.getByRole("button", { name });
+  const openPill = (user: ReturnType<typeof userEvent.setup>, pill: "pill-vat" | "pill-inflation") =>
+    user.click(screen.getByTestId(pill));
 
   it("A4.7: «Своя ставка» нажата, «Единая» и «Без НДС» недоступны с подсказкой, адрес не переписан", async () => {
+    const user = userEvent.setup();
     renderPage("?vat_mode=net&single_rate=20");
     await loaded();
+    await openPill(user, "pill-vat");
     expect(vatBtn("Своя ставка")).toHaveAttribute("aria-pressed", "true");
     expect(vatBtn("Единая")).toBeDisabled();
     expect(vatBtn("Без НДС")).toBeDisabled();
@@ -389,6 +440,7 @@ describe("KpFilePage: блок параметров цен (A4.7, A4.9)", () => 
     const user = userEvent.setup();
     renderPage();
     await loaded();
+    await openPill(user, "pill-inflation");
     expect(screen.getByLabelText("В ценах")).toHaveValue("2026-03");
     expect(screen.getByLabelText("В ценах")).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Привести" }));
@@ -396,10 +448,12 @@ describe("KpFilePage: блок параметров цен (A4.7, A4.9)", () => 
   });
 
   it("A4.9: после отказа ИПЦ месяц остаётся из шапки", async () => {
+    const user = userEvent.setup();
     refuseSeries();
     renderPage("?inflation=5");
     await loaded();
     await screen.findByTestId("inflation-refusal");
+    await openPill(user, "pill-inflation");
     expect(screen.getByLabelText("В ценах")).toHaveValue("2026-03");
   });
 });

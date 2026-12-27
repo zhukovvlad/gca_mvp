@@ -256,7 +256,7 @@ def test_kp_file_rows_keep_input_order_with_sections_and_lines():
         [result(position_item_id=11), result(position_item_id=12)],
     )
     assert [type(r) for r in rows] == [FileSection, FileLine, FileLine, FileSection]
-    assert rows[0] == FileSection(number="1", title="Раздел")
+    assert rows[0] == FileSection(number="1", title="Раздел", position_item_id=10)
     assert [r.position_item_id for r in rows if isinstance(r, FileLine)] == [11, 12]
     assert rows[3].title == "Второй"
 
@@ -938,7 +938,7 @@ def test_kp_file_comment_inputs_pass_the_inflation_label():
 @pytest.mark.parametrize("bad", ["=1+1", "+7", "-5", "@x"])
 def test_kp_file_text_cells_get_the_apostrophe_in_rows_and_sections(bad):
     rows = build([chapter(10, bad, bad), line(number=bad, title=bad, unit_text=bad)], [result()])
-    assert rows[0] == FileSection(number="'" + bad, title="'" + bad)
+    assert rows[0] == FileSection(number="'" + bad, title="'" + bad, position_item_id=10)
     row = rows[1]
     assert (row.number, row.title, row.unit) == ("'" + bad,) * 3
 
@@ -1362,3 +1362,22 @@ def test_kp_file_line_comment_inputs_requires_the_excluded_flag():
     with pytest.raises(TypeError):
         line_comment_inputs(line(unit_price=D(120)), result(), **values)
     assert line_comment_inputs(line(unit_price=D(120)), result(), target_excluded=False, **values) is not None
+
+
+# --- связь с разделом и подписи экрана ------------------------------------------------------
+
+
+def test_kp_file_rows_carry_the_section_id_of_each_section_and_line():
+    top = replace(chapter(10, "1", "Раздел"), chapter_item_id=None)
+    nested = replace(chapter(11, "1.1", "Подраздел"), chapter_item_id=10)
+    rows = build(
+        [top, nested, line(position_item_id=12, chapter_item_id=11), line(position_item_id=13)],
+        [result(position_item_id=12), result(position_item_id=13)],
+    )
+    assert [(r.position_item_id, r.chapter_item_id) for r in rows] == [(10, None), (11, 10), (12, 11), (13, None)]
+
+
+def test_kp_file_header_names_the_stage_the_vat_rate_and_the_kp_total():
+    ctx = context(kp_vat_base=D(20), kp_total=D("1234.50"))
+    header = build_header(ctx, [])
+    assert (header.stage_no, header.vat_rate, header.kp_total) == (3, D(20), D("1234.50"))

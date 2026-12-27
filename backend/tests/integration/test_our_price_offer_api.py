@@ -17,6 +17,7 @@ from decimal import Decimal
 import pytest
 import sqlalchemy as sa
 
+import crud.our_price as our_price
 from crud.stage_summary import pct_str
 from models import ContextMember, FamilyParameter, LumpSumOverride, PositionItem, SemanticJob, UnitOfMeasure
 from tests import comparison_fixtures as fx
@@ -104,7 +105,7 @@ LINE_KEYS = {
 PANEL_KEYS = {
     "line", "group_lines", "contracts", "analogs", "excluded", "reference_zones", "reference_links", "parts_reference",
     "vat_dropped", "comment", "analog_columns", "zone_chain", "rule",
-    "single_rate", "tender_work_type", "available_work_types", "other_types",
+    "single_rate", "tender_work_type", "available_work_types", "other_types", "to_target",
 }
 TOLERANCE = D("1e-20")
 
@@ -151,8 +152,9 @@ def _pair(pair: dict | None) -> tuple[Decimal, Decimal | None] | None:
 
 
 def _breakdown_part(line: dict) -> dict:
-    """Строка панели без `file_ours`: это поле есть только у панели, строки разбора его не несут."""
-    return {key: value for key, value in line.items() if key not in {"file_ours", "article"}}
+    """Строка панели без полей, которые есть только у панели: строки разбора их не несут."""
+    panel_only = {"file_ours", "article", "to_freshest_pct", "to_contractor_pct"}
+    return {key: value for key, value in line.items() if key not in panel_only}
 
 
 def _line_of(body: dict, item) -> dict:
@@ -371,6 +373,7 @@ class TestOfferHeader:
             "progress",
             "history",
             "participants",
+            "round_offers",
             "articles",
             "total",
             "categories",
@@ -401,6 +404,43 @@ class TestOfferHeader:
         assert _dec(body["history"]["shown_rate"]) == D("20")
         (row,) = body["history"]["per_sqm"]
         assert (_dec(row["net"]), _dec(row["shown"])) == (D("1"), D("1.2"))
+
+    def test_each_history_point_carries_the_contract_on_this_area_and_the_percent_of_kp(self, member_client, stage):
+        stage.history(D("100"))
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("20"))
+        stage.kp(part, D("144"))
+
+        body = _ok(member_client, stage.tender, rnd, part)
+
+        (row,) = body["history"]["per_sqm"]
+        area = D(str(stage.tender.object.area_total_sp))
+        assert _pair(row["whole"]) == (D(row["net"]) * area, D(row["shown"]) * area)
+        kp = D(body["participants"][0]["per_sqm"]["net"])
+        assert abs(D(row["kp_pct"]) - (kp / D(row["net"]) - 1) * 100) < D("0.01")
+
+    def test_history_points_follow_the_single_rate(self, member_client, stage):
+        stage.history(D("100"))
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("20"))
+        stage.kp(part, D("144"))
+
+        plain = _ok(member_client, stage.tender, rnd, part)["history"]["per_sqm"][0]
+        single = _ok(member_client, stage.tender, rnd, part, single_rate="10")["history"]["per_sqm"][0]
+
+        assert D(single["whole"]["shown"]) == D(single["whole"]["net"]) * D("1.1")
+        assert (single["whole"]["net"], single["kp_pct"]) == (plain["whole"]["net"], plain["kp_pct"])
+
+    def test_without_an_area_history_points_have_no_sum_and_no_percent(self, world, db_session, factories, member_client):
+        stage = Stage(world, db_session, factories, area=None)
+        stage.history(D("100"))
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("20"))
+        stage.kp(part, D("144"))
+
+        (row,) = _ok(member_client, stage.tender, rnd, part)["history"]["per_sqm"]
+
+        assert (row["whole"], row["kp_pct"]) == (None, None)
 
     def test_participant_with_an_unknown_base_has_no_shown_rate(self, member_client, stage):
         stage.history(D("100"))
@@ -2425,3 +2465,253 @@ class TestFileTargetAndSentFiles:
         counts = {p["offer_id"]: p["sent_files_count"] for p in body["participants"]}
         assert counts == {with_files.offer.id: 2, without.offer.id: 0}
         assert {p["state"] for p in body["participants"]} == {"no_estimate"}
+
+
+# ---------------------------------------------------------------------------
+#  Участники этапа в разборе одного КП
+# ---------------------------------------------------------------------------
+
+
+def _four_neighbours(stage_):
+    """Этап: два посчитанных участника, участник без сметы и участник без базы НДС."""
+    stage_.history(D("100"))
+    rnd = stage_.round()
+    parts = {
+        "b": stage_.participant(rnd, "Подрядчик Б", vat=D("22")),
+        "none": stage_.participant(rnd, "Подрядчик В", estimate=False),
+        "a": stage_.participant(rnd, "Подрядчик А", vat=D("20")),
+        "unknown": stage_.participant(rnd, "Подрядчик Г", vat=None),
+    }
+    stage_.kp(parts["a"], D("144"))
+    stage_.kp(parts["b"], D("183"))
+    stage_.kp(parts["b"], D("61"), cat="R2")
+    stage_.kp(parts["unknown"], D("144"))
+    return rnd, parts
+
+
+def _neighbour(body: dict, part) -> dict:
+    (found,) = (n for n in body["round_offers"] if n["offer_id"] == part.offer.id)
+    return found
+
+
+class TestRoundOffers:
+    def test_every_participant_in_the_order_and_numbers_of_the_stage(self, member_client, stage):
+        rnd, parts = _four_neighbours(stage)
+
+        body = _ok(member_client, stage.tender, rnd, parts["b"])
+        stage_body = _round_ok(member_client, stage.tender, rnd)
+
+        assert [(n["no"], n["offer_id"]) for n in body["round_offers"]] == [
+            (index, p["offer_id"]) for index, p in enumerate(stage_body["participants"], start=1)
+        ]
+        assert [n["offer_id"] for n in body["round_offers"]] == [
+            parts[key].offer.id for key in ("a", "b", "none", "unknown")
+        ]
+        assert [n["contractor"] for n in body["round_offers"]] == [
+            p["contractor"] for p in stage_body["participants"]
+        ]
+
+    @pytest.mark.parametrize("params", [{}, {"single_rate": "10"}], ids=["own-rates", "single-rate"])
+    def test_the_sum_of_a_neighbour_is_its_own_kp_total(self, member_client, stage, params):
+        rnd, parts = _four_neighbours(stage)
+
+        body = _ok(member_client, stage.tender, rnd, parts["a"], **params)
+        stage_body = _round_ok(member_client, stage.tender, rnd, **params)
+        own = _ok(member_client, stage.tender, rnd, parts["b"], **params)
+
+        for key in ("a", "b"):
+            on_stage = _participant(stage_body, parts[key])["totals"]["kp_total"]
+            assert _neighbour(body, parts[key])["kp_total"] == on_stage
+        assert _neighbour(body, parts["b"])["kp_total"] == own["participants"][0]["totals"]["kp_total"]
+        assert D(_neighbour(body, parts["b"])["kp_total"]["net"]) == D("2000")
+
+    @pytest.mark.parametrize("params", [{}, {"single_rate": "10"}], ids=["own-rates", "single-rate"])
+    def test_the_three_states(self, member_client, stage, params):
+        rnd, parts = _four_neighbours(stage)
+
+        body = _ok(member_client, stage.tender, rnd, parts["a"], **params)
+
+        ok, empty, unknown = (_neighbour(body, parts[k]) for k in ("b", "none", "unknown"))
+        assert (ok["state"], D(ok["vat_rate"])) == ("ok", D("22"))
+        assert ok["kp_total"] is not None
+        assert (empty["state"], empty["vat_rate"], empty["kp_total"]) == ("no_estimate", None, None)
+        assert (unknown["state"], unknown["vat_rate"], unknown["kp_total"]) == ("unknown_vat_base", None, None)
+
+    def test_neighbours_stay_out_of_the_breakdown(self, member_client, stage):
+        rnd, parts = _four_neighbours(stage)
+
+        body = _ok(member_client, stage.tender, rnd, parts["a"])
+
+        assert [p["offer_id"] for p in body["participants"]] == [parts["a"].offer.id]
+        assert body["progress"]["lines_total"] == 1
+        assert [a["work_category_id"] for a in body["articles"]] == [stage.cats["R"].id]
+        assert len(body["lines"]) == 1
+
+    @pytest.mark.parametrize("with_kind", [False, True], ids=["without-work-type", "with-work-type"])
+    def test_the_query_count_is_the_same_for_two_and_seven(
+        self, member_client, stage, db_session, factories, with_kind
+    ):
+        if with_kind:
+            stage.tender.work_type_id = factories.WorkTypeFactory.create().id
+            db_session.flush()
+        rnd, parts = _vat_stage(stage, [D("20"), D("22")])
+        with count_statements(db_session) as two:
+            assert _get(member_client, stage.tender, rnd, parts[0]).status_code == 200
+
+        for index in range(5):
+            extra = stage.participant(rnd, f"Подрядчик {index}Я", vat=D("22"))
+            stage.kp(extra, D("144"))
+            stage.kp(extra, D("120"), cat="R2")
+        with count_statements(db_session) as seven:
+            body = _ok(member_client, stage.tender, rnd, parts[0])
+
+        assert len(body["round_offers"]) == 7
+        assert len(two) == len(seven)
+
+    @pytest.mark.parametrize("with_kind", [False, True], ids=["without-work-type", "with-work-type"])
+    def test_neighbours_are_loaded_only_for_their_totals(
+        self, stage, db_session, factories, monkeypatch, with_kind
+    ):
+        if with_kind:
+            stage.tender.work_type_id = factories.WorkTypeFactory.create().id
+            db_session.flush()
+        rnd, parts = _four_neighbours(stage)
+        own, round_ids = parts["a"].estimate.id, {parts[k].estimate.id for k in ("a", "b", "unknown")}
+        seen: dict[str, list] = {}
+
+        def spy(name, argument):
+            real = getattr(our_price, name)
+
+            def wrapped(*args, **kwargs):
+                seen.setdefault(name, []).append(argument(args, kwargs))
+                return real(*args, **kwargs)
+
+            monkeypatch.setattr(our_price, name, wrapped)
+
+        spy("kp_vat_bases", lambda args, kwargs: set(args[1]))
+        spy("category_rows", lambda args, kwargs: set(args[1]))
+        spy("load_kp_lines", lambda args, kwargs: list(args[1]))
+        spy("load_decisions", lambda args, kwargs: list(args[1]))
+        spy("build_section_scene", lambda args, kwargs: set(kwargs["round_estimates"]))
+
+        scene = our_price._scene_for(db_session, stage.tender.id, rnd.id, parts["a"].offer.id, inflation_series_id=None)
+
+        assert seen["kp_vat_bases"] == [round_ids]
+        (summed,) = seen["category_rows"]
+        assert round_ids <= summed
+        assert seen["load_kp_lines"] == [[own]]
+        assert seen["load_decisions"] == [[own]]
+        assert [p.offer_id for p in scene.participants] == [parts["a"].offer.id]
+        assert scene.kp_ids == [own]
+        assert len(scene.round_offers) == 4
+        assert seen.get("build_section_scene", []) == ([round_ids] if with_kind else [])
+
+    def test_the_scene_of_the_stage_has_no_neighbours(self, stage, db_session):
+        rnd, _ = _four_neighbours(stage)
+
+        scene = our_price._scene_for(db_session, stage.tender.id, rnd.id, None, inflation_series_id=None)
+
+        assert not scene.round_offers
+        assert len(scene.participants) == 4
+
+
+# ---------------------------------------------------------------------------
+#  Вывод к цели у системы
+# ---------------------------------------------------------------------------
+
+
+def _bare_system_scene(stage_, totals=(30000, 90000)):
+    """Две системные строки без цены за единицу и без количества; история — ₽/м² 100 и 140."""
+    for total in (100000, 140000):
+        _history(stage_, D("1"), total=D(total), kind="SYSTEM")
+    rnd = stage_.round()
+    part = stage_.participant(rnd, "Подрядчик А", vat=D("0"))
+    items = []
+    for total in totals:
+        item = _put(stage_, part.proposal, "R", D("1"), total=D(total), kind="SYSTEM")
+        item.unit_cost_total = None
+        item.quantity = None
+        item.suggested_quantity = None
+        items.append(item)
+    stage_.db.flush()
+    return rnd, part, items
+
+
+def _target_of(panel: dict) -> tuple | None:
+    found = panel["to_target"]
+    if found is None:
+        return None
+    total = None if found["total"] is None else D(found["total"]["net"])
+    return found["kind"], D(found["unit"]["net"]), found["pct"], total
+
+
+class TestSystemToTarget:
+    def test_a_group_without_price_and_quantity_has_a_conclusion(self, member_client, stage):
+        rnd, part, items = _bare_system_scene(stage)
+
+        panels = [_panel(member_client, stage.tender, rnd, part, item) for item in items]
+
+        assert [_target_of(p) for p in panels] == [
+            ("lowest", D("20"), "20.0", D("5000")),
+            ("lowest", D("20"), "20.0", D("15000")),
+        ]
+        for panel in panels:
+            assert panel["line"]["kp"]["unit_price"] is None
+            assert panel["line"]["file_ours"] is None
+
+    def test_price_and_quantity_add_the_file_price_and_keep_the_conclusion(self, member_client, stage):
+        rnd, part, items = _system_scene(stage)
+
+        panels = [_panel(member_client, stage.tender, rnd, part, item) for item in items]
+
+        assert [_target_of(p) for p in panels] == [
+            ("lowest", D("20"), "20.0", D("5000")),
+            ("lowest", D("20"), "20.0", D("15000")),
+        ]
+        assert all(panel["line"]["file_ours"] is not None for panel in panels)
+
+    def test_one_line_is_the_whole_difference(self, member_client, stage):
+        rnd, part, items = _bare_system_scene(stage, totals=(120000,))
+
+        panel = _panel(member_client, stage.tender, rnd, part, items[0])
+
+        assert _target_of(panel) == ("lowest", D("20"), "20.0", D("20000"))
+
+    def test_an_incomparable_unit_has_no_conclusion(self, member_client, stage):
+        rnd, part, items = _bare_system_scene(stage, totals=(90_000_000,))
+
+        panel = _panel(member_client, stage.tender, rnd, part, items[0])
+
+        assert panel["line"]["state"] == "unit_mismatch"
+        assert panel["to_target"] is None
+
+    def test_an_unknown_vat_base_has_no_conclusion(self, member_client, stage, db_session):
+        rnd, part, items = _bare_system_scene(stage)
+        part.proposal.vat_rate = None
+        db_session.flush()
+
+        assert _panel(member_client, stage.tender, rnd, part, items[0])["to_target"] is None
+
+    def test_the_single_rate_moves_the_conclusion_and_not_the_percent(self, member_client, stage):
+        rnd, part, items = _bare_system_scene(stage)
+
+        panel = _panel(member_client, stage.tender, rnd, part, items[0], single_rate="10")
+
+        found = panel["to_target"]
+        assert (D(found["unit"]["shown"]), found["pct"], D(found["total"]["shown"])) == (D("22"), "20.0", D("5500"))
+
+    def test_the_rung_preview_moves_the_conclusion_and_not_the_saved_answer(self, member_client, stage):
+        v2 = _second_variant(stage)
+        for total, extra in ((100000, {}), (140000, {}), (60000, {"variant": v2})):
+            _history(stage, D("1"), total=D(total), kind="SYSTEM", **extra)
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
+        item = _put(stage, part.proposal, "R", D("1"), total=D("120000"), kind="SYSTEM")
+
+        before = _panel(member_client, stage.tender, rnd, part, item)
+        preview = _panel(member_client, stage.tender, rnd, part, item, level="f", scope="cls")
+        after = _panel(member_client, stage.tender, rnd, part, item)
+
+        assert _target_of(before) == ("lowest", D("20"), "20.0", D("20000"))
+        assert _target_of(preview) == ("lowest", D("60"), "100.0", D("60000"))
+        assert after == before

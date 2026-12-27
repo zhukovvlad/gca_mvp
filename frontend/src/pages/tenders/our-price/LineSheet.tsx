@@ -6,7 +6,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useIsMutating } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
@@ -16,15 +17,11 @@ import { familyHistoryHref } from "@/pages/work-prices/familyHref";
 import { Skeleton } from "@/components/ui-domain/Skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AnalogRail } from "@/components/ui-domain/AnalogRail";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { roundDecimal } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   apiErrorDetail,
@@ -51,10 +48,10 @@ import { AnalogsTable } from "./AnalogsTable";
 import { ExcludedAnalogs } from "./ExcludedAnalogs";
 import { movedOnText } from "./excludedModel";
 import { LineWhere } from "./LineWhere";
-import { FamilyLabel, ParamsList } from "./OfferMarks";
-import { PanelScale } from "./PanelScale";
+import { FamilyLabel } from "./OfferMarks";
 import { PanelVerdict } from "./PanelVerdict";
 import { PartsReference } from "./PartsReference";
+import { RailTag } from "./RailTag";
 import { ReferencePanel } from "./ReferenceBlocks";
 import { ReferenceTargetCard, TargetCards } from "./TargetCards";
 import { targetAnalogId, type TargetStrategy } from "./targetSelection";
@@ -67,13 +64,17 @@ import {
   type Position,
   type ShownPrices,
 } from "./ourPriceScreen";
-import { PARAMS_COPY, paramText, paramWarn, tableNote } from "./paramsCopy";
+import { PARAMS_COPY } from "./paramsCopy";
 import { WorkParamsSection } from "./WorkParamsSection";
 
 import {
   comparedKpPrice,
   comparedUnit,
+  cellPriceTitle,
+  formatCellPrice,
   formatMoney,
+  formatQuantity,
+  formatShort,
   formatUnitPrice,
   pick,
   priceUnitLabel,
@@ -85,6 +86,8 @@ import {
   contractNumber,
   contractsShort,
   EXCLUDED_NO_COMPARE,
+  EXPORT_LOAD_ERROR,
+  EXPORT_RETRY_LABEL,
   CONTRACT_LOWER_BOUND,
   COMPOSITE_NO_TARGET,
   CONTRACT_WITH_CONTRACTOR,
@@ -101,7 +104,6 @@ import {
   NO_ZONE_COMPARE_ADMIN_TAIL,
   NO_ZONE_COMPARE_NO_CHAIN,
   PANEL_BASIS_LEAD,
-  PANEL_CLOSE_LABEL,
   PANEL_PREVIEW_COMPACT,
   panelFootLine,
   KP_NOT_ADJUSTED_NOTE,
@@ -120,6 +122,13 @@ import {
   SHEET_DESCRIPTION,
   SHEET_ERROR_LABEL,
   SHEET_FIELD,
+  CONTRACTS_RAIL_LABEL,
+  PANEL_KP_STATION,
+  PANEL_RUNG_LEAD,
+  panelRungPreview,
+  panelRungPreviewFile,
+  SHEET_WHERE_FAMILY,
+  SHEET_WHERE_ESTIMATE,
   FAMILY_HISTORY_LINK,
   SHEET_SECTION,
   SHEET_TITLE,
@@ -139,6 +148,7 @@ import {
   markFormLabel,
   nearestWhy,
   OTHER_TYPES_COPY,
+  otherTypeLabel,
   workRungLabel as rungLabelOf,
   sectionSheetNote,
 } from "./ourPriceCopy";
@@ -148,6 +158,7 @@ import { LumpBlock } from "./LumpBlock";
 import { LineZoneBlock, type PanelAnswer } from "./LineZoneBlock";
 import { RecalcOverlay } from "./RecalcOverlay";
 import { RungSaveBar } from "./RungSaveBar";
+import type { LineDrafts } from "./useLineDrafts";
 
 export interface LineSheetProps {
   tenderId: number;
@@ -169,14 +180,32 @@ export interface LineSheetProps {
   onClose: () => void;
   /** Разделы разбора: по ним называется раздел сравнённой строки. */
   sectionRows?: SectionRowView[];
+  /** Участник: номер и название его станции на линии договоров. */
+  participant?: { no: number; title: string };
   /**
-   * Куда вернуть фокус при закрытии (решение плана 10): кнопка открытия строки, с которой панель открыта, либо
-   * запасная точка страницы. Уходит в `finalFocus` попапа; без него фокус возвращает сам Base UI.
+   * Куда вернуть фокус при закрытии: кнопка открытия строки, с которой панель открыта, либо ближайшая
+   * показанная строка. Без него фокус возвращает сам Base UI.
    */
   returnFocus?: () => HTMLElement | null;
+  /** Черновики и запись открытой строки: живут у страницы, переживают смену вида панели. */
+  drafts: LineDrafts;
 }
 
-type Rung = { level: RungLevel; scope: RungScope };
+export type Rung = { level: RungLevel; scope: RungScope };
+
+/**
+ * Просмотр открытой строки: ступень, своё правило и подключённые виды. Живёт над вместилищем панели, поэтому
+ * смена ширины его не сбрасывает; смена строки — сбрасывает.
+ */
+export interface LineViewState {
+  rung: Rung | null;
+  setRung: (rung: Rung | null) => void;
+  /** Id снятых главных параметров; `null` - правило каталога. В адрес не пишется. */
+  ignore: number[] | null;
+  setIgnore: (ignore: number[] | null) => void;
+  extraTypes: WorkTypeKey[];
+  setExtraTypes: (types: WorkTypeKey[]) => void;
+}
 
 /** Название раздела вида среди строк разбора; `null` — разбор его не прислал. */
 function sectionTitle(rows: SectionRowView[] | undefined, kindId: number): string | null {
@@ -197,55 +226,45 @@ const ARROW_STEP: Partial<Record<string, 1 | -1>> = {
 const sameRung = (a: Rung | null, b: Rung | null) =>
   a !== null && b !== null && a.level === b.level && a.scope === b.scope;
 
-/**
- * Панель строки КП (спека 4а §2.12, дизайн 3.5): цены, лестница ступеней, договоры выбранной
- * ступени, выпавшие из-за базы НДС, плашка про единицы учёта и последним разделом «Для
- * выгрузки» (спека 4б §2.14). Выбор ступени — предпросмотр в самой панели: цифры страницы
- * разбора он не трогает (4а §2.5); сохранить его, вернуть авто, вписать «Договорились» и
- * комментарий может только `admin`, остальные видят те же значения без полей. Сохранение идёт
- * под серым слоем: старые цифры видны, пока не придут новые.
- */
-export function LineSheet({
-  positionItemId,
-  onClose,
-  returnFocus,
-  ...rest
-}: LineSheetProps) {
-  return (
-    <Sheet
-      open={positionItemId !== null}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      {/* Ширина — тем же вариантным префиксом, что у базового Sheet: простой `sm:max-w-*` его не побеждает. */}
-      <SheetContent
-        data-testid="line-sheet"
-        side="right"
-        showCloseButton={false}
-        finalFocus={
-          returnFocus === undefined ? undefined : () => returnFocus() ?? true
-        }
-        className="gap-0 data-[side=right]:w-full overflow-y-auto bg-surface p-0 data-[side=right]:sm:max-w-[680px]"
-      >
-        {positionItemId !== null && (
-          <LineSheetBody
-            key={positionItemId}
-            positionItemId={positionItemId}
-            {...rest}
-          />
-        )}
-      </SheetContent>
-    </Sheet>
-  );
+const rungName = (r: Rung) => `${RUNG_LEVEL_LABEL[r.level]} · ${RUNG_SCOPE_LABEL[r.scope]}`;
+
+/** Цена действующей цели из полей ответа — только для показа рядом с ценой КП. */
+function targetPriceOf(data: OurPriceLineView, vat: VatView): Decimal | null {
+  const { line, to_target: target } = data;
+  if (target === null) return null;
+  switch (target.kind) {
+    case "lowest":
+      return pick(line.lowest?.value ?? null, vat);
+    case "freshest":
+      return pick(line.freshest?.value ?? null, vat);
+    case "contractor":
+      return pick(line.contractor?.value ?? null, vat);
+    case "analog":
+      return pick(data.analogs.find((a) => a.analog_id === line.choice?.analog_id)?.price ?? null, vat);
+    case "reference": {
+      const row = line.choice?.reference ?? null;
+      return row === null ? null : pick(row.kp_unit_price ?? row.price, vat);
+    }
+  }
 }
 
-type BodyProps = Omit<LineSheetProps, "positionItemId" | "onClose"> & {
+export type LineBodyProps = Omit<LineSheetProps, "positionItemId" | "onClose" | "returnFocus"> & {
   positionItemId: number;
+  view: LineViewState;
+  /** Место в неподвижной шапке панели: тело пишет туда наименование и сжатый вывод. */
+  headSlot: HTMLElement | null;
+  /** Прокручиваемое вместилище: сжатый вывод появляется и при его прокрутке, и при прокрутке окна. */
+  scrollRoot: HTMLElement | null;
+  headingId: string;
 };
 
-/** Живёт, пока открыта одна строка: выбор ступени пропадает вместе с телом при смене строки. */
-function LineSheetBody({
+/**
+ * Содержимое панели строки КП: вывод, договоры и КП, цель, файл подрядчику, подбор, поиск шире и справка.
+ * Выбор ступени и своё правило — предпросмотр: цифры страницы разбора он не трогает; сохранять ступень,
+ * вписывать «Договорились» и комментарий может только `admin`, остальные видят те же значения без полей.
+ * Сохранение идёт под серым слоем: старые цифры видны, пока не придут новые.
+ */
+export function LineBody({
   tenderId,
   roundId,
   offerId,
@@ -255,13 +274,14 @@ function LineSheetBody({
   vatRate,
   canResolve = false,
   sectionRows,
-}: BodyProps) {
-  const [rung, setRung] = useState<Rung | null>(null);
-  // Правило пользователя (спека А12 §5 п. 3): id снятых главных параметров; `null` - правило каталога.
-  // Живёт с телом панели (смена строки и закрытие сбрасывают его), в адрес не пишется.
-  const [ignore, setIgnore] = useState<number[] | null>(null);
-  // Подключённые виды договоров (спека «Цены работ» §8.5): уходят в `extra_work_types` запроса панели.
-  const [extraTypes, setExtraTypes] = useState<WorkTypeKey[]>([]);
+  participant,
+  drafts,
+  view,
+  headSlot,
+  scrollRoot,
+  headingId,
+}: LineBodyProps) {
+  const { rung, setRung, ignore, setIgnore, extraTypes, setExtraTypes } = view;
   const { data: currentUser } = useCurrentUser();
   const canEdit = currentUser?.role === "admin";
   const saving =
@@ -327,105 +347,106 @@ function LineSheetBody({
     // Набор каталога - обычный запрос: ключ и ответ те же, что без правила.
     setIgnore(sameAsCatalog ? null : [...next].sort((a, b) => a - b));
   };
-  // Строка на действующей ступени: у неё ручная ступень, лестница и метка «авто» / «ручная».
-  const baseLine = autoRead.data?.response.line ?? null;
+  // Ответ действующей ступени: у него ручная ступень, метка «авто» / «ручная» и то, что уйдёт в файл. Только того же
+  // ряда и ставки, что показанные цифры; просмотр за него не выдаётся.
+  const auto = autoRead.data;
+  const effective =
+    auto !== undefined &&
+    shown !== undefined &&
+    auto.sent.singleRate === shown.rate &&
+    auto.sent.seriesId === shown.seriesId
+      ? auto.response
+      : null;
+  const baseLine = effective?.line ?? null;
 
-  // Закреплённая шапка: пока блок вывода виден, в ней одно наименование; ушёл за верх — к нему добавляется сжатый
-  // вывод (решение плана 7). Наблюдатель смотрит на блок вывода, а не на прокрутку.
+  // Сжатый вывод появляется, когда блок вывода ушёл из виду. Наблюдателей два: вместилище прокручивается само,
+  // а колонка рядом с таблицей уходит ещё и вместе с окном.
   const slotRef = useRef<HTMLDivElement>(null);
   const [stuck, setStuck] = useState(false);
   const hasData = data !== undefined && shown !== undefined;
   useEffect(() => {
     const slot = slotRef.current;
-    if (
-      !hasData ||
-      slot === null ||
-      typeof IntersectionObserver === "undefined"
-    )
-      return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry === undefined) return;
-        setStuck(
-          !entry.isIntersecting &&
-            entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0),
-        );
-      },
-      { rootMargin: "-64px 0px 0px 0px" },
-    );
-    observer.observe(slot);
-    return () => observer.disconnect();
-  }, [hasData]);
+    if (!hasData || slot === null || typeof IntersectionObserver === "undefined") return;
+    const above = new Set<Element | null>();
+    const roots = scrollRoot === null ? [null] : [null, scrollRoot];
+    const observers = roots.map((root) => {
+      const observer = new IntersectionObserver(
+        ([entry]) => {
+          if (entry === undefined) return;
+          if (!entry.isIntersecting && entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0)) above.add(root);
+          else above.delete(root);
+          setStuck(above.size > 0);
+        },
+        { root, rootMargin: "-64px 0px 0px 0px" }
+      );
+      observer.observe(slot);
+      return observer;
+    });
+    return () => observers.forEach((observer) => observer.disconnect());
+  }, [hasData, scrollRoot]);
 
   const preview = data?.rule?.preview ?? null;
   const vat = shown === undefined ? "net" : vatViewOf(shown);
-  const compact =
-    data === undefined ? null : preview !== null || ignore !== null ? (
-      PANEL_PREVIEW_COMPACT
-    ) : data.line.to_lowest_pct !== null ? (
-      <PanelVerdict line={data.line} vat={vat} compact />
-    ) : (
-      lineStateLabel(data.line)
-    );
+  // Просмотр другой ступени: подпись идёт за числами показанного ответа, а не за нажатой кнопкой.
+  const effectiveRung = baseLine?.rung ?? null;
+  const shownRung = data?.line.rung ?? null;
+  const rungPreview =
+    ignore === null && effectiveRung !== null && shownRung !== null && !sameRung(shownRung, effectiveRung)
+      ? { viewed: rungName(shownRung), effective: rungName(effectiveRung) }
+      : null;
+  let compact: ReactNode = null;
+  if (data !== undefined) {
+    compact =
+      preview !== null || ignore !== null ? (
+        PANEL_PREVIEW_COMPACT
+      ) : (
+        <>
+          {rungPreview !== null && `${panelRungPreview(rungPreview.viewed)} · `}
+          {data.to_target !== null ? (
+            <PanelVerdict
+              line={data.line}
+              target={data.to_target}
+              vat={vat}
+              compact
+              targetPrice={targetPriceOf(data, vat)}
+            />
+          ) : (
+            lineStateLabel(data.line)
+          )}
+        </>
+      );
+  }
+  const article = data?.line.article ?? null;
 
   return (
     <>
-      <div
-        data-testid="sheet-stick"
-        data-stuck={stuck || undefined}
-        className={cn(
-          "sticky top-0 z-[6] flex items-start justify-between gap-4 border-b border-transparent bg-surface px-7 pt-[22px] transition-[padding,border-color,box-shadow] duration-[180ms] motion-reduce:transition-none",
-          stuck &&
-            "border-border py-2.5 shadow-[0_8px_14px_-12px_rgba(0,0,0,.35)]",
-        )}
-      >
-        <div className="min-w-0">
-          <SheetTitle
-            className={cn(
-              "font-sans text-lg leading-[1.35] font-semibold tracking-[-0.005em] text-fg",
-              stuck && "line-clamp-1 text-[15px]",
+      {headSlot !== null &&
+        createPortal(
+          <div data-testid="sheet-stick" data-stuck={stuck || undefined}>
+            <h2 id={headingId} className="text-lg leading-[1.25] font-semibold text-fg [overflow-wrap:anywhere]">
+              {data === undefined ? SHEET_TITLE : data.line.title}
+            </h2>
+            {article !== null && (
+              <span className="block text-sm text-fg-secondary">
+                {article.code === null ? "" : `${article.code} `}
+                {article.title}
+              </span>
             )}
-          >
-            {data === undefined ? SHEET_TITLE : data.line.title}
-          </SheetTitle>
-          {stuck && compact !== null && (
-            <p
-              data-testid="sheet-stick-verdict"
-              aria-hidden="true"
-              className="mt-0.5 text-[12.5px] text-fg-secondary"
-            >
-              {compact}
-            </p>
-          )}
-        </div>
-        <SheetClose
-          render={
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              aria-label={PANEL_CLOSE_LABEL}
-              className={cn(
-                "size-8 flex-none text-fg-secondary",
-                stuck && "size-7",
-              )}
-            />
-          }
-        >
-          <X aria-hidden="true" />
-        </SheetClose>
-      </div>
+            {stuck && compact !== null && (
+              <p data-testid="sheet-stick-verdict" aria-hidden="true" className="mt-1.5 text-sm text-fg-secondary">
+                {compact}
+              </p>
+            )}
+          </div>,
+          headSlot
+        )}
       {data === undefined && (
-        <header className="px-7 pt-1.5 pb-4">
-          <SheetDescription className="text-[13px] leading-[1.45] text-fg-secondary">
-            {SHEET_DESCRIPTION}
-          </SheetDescription>
-        </header>
+        <p className="px-[18px] py-3 text-sm leading-[1.45] text-fg-secondary">{SHEET_DESCRIPTION}</p>
       )}
       {data === undefined && query.failure !== null && ignore === null && (
         <div
           role="alert"
-          className="mx-7 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning-text"
+          className="mx-[18px] rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning-text"
         >
           {SHEET_ERROR_LABEL}
         </div>
@@ -435,7 +456,7 @@ function LineSheetBody({
         <div
           role="alert"
           data-testid="rule-refusal"
-          className="mx-7 space-y-2 rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg"
+          className="mx-[18px] space-y-2 rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-sm leading-normal text-fg"
         >
           <p>{apiErrorDetail(query.failure) ?? SHEET_ERROR_LABEL}</p>
           <Button type="button" variant="outline" size="sm" onClick={resetRule}>
@@ -444,7 +465,7 @@ function LineSheetBody({
         </div>
       )}
       {data === undefined && query.failure === null && (
-        <div className="space-y-2 px-7">
+        <div className="space-y-2 px-[18px] pb-4">
           <Skeleton className="h-4 w-[80%]" />
           <Skeleton className="h-4 w-full" />
           <Skeleton className="h-4 w-[60%]" />
@@ -459,7 +480,7 @@ function LineSheetBody({
             <p
               role="note"
               data-testid="sheet-section-note"
-              className="mx-7 mt-3 rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg-secondary"
+              className="mx-[18px] mt-3 rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-sm leading-normal text-fg-secondary"
             >
               {sectionSheetNote(sectionTitle(sectionRows, data.line.section.kind_id))}
             </p>
@@ -469,7 +490,12 @@ function LineSheetBody({
             roundId={roundId}
             offerId={offerId}
             data={data}
-            baseLine={baseLine}
+            effective={effective}
+            effectiveAt={autoRead.dataUpdatedAt}
+            effectiveFailed={autoRead.failure !== null}
+            onRetryEffective={() => void autoRead.refetch()}
+            rungPreview={rungPreview}
+            participant={participant}
             shown={shown}
             position={position}
             savedSingleRate={savedSingleRate}
@@ -488,6 +514,7 @@ function LineSheetBody({
             extraTypes={extraTypes}
             onExtraTypes={setExtraTypes}
             slotRef={slotRef}
+            drafts={drafts}
           />
         </RecalcOverlay>
       )}
@@ -495,27 +522,27 @@ function LineSheetBody({
   );
 }
 
-/** Плашка просмотра правила пользователя (спека А12 §5 п. 4): нейтральная, не предупреждение. */
+/** Плашка просмотра правила пользователя: нейтральная, не предупреждение; стоит вместо вывода и пока ответ идёт. */
 function RulePreviewBanner({
   preview,
   onReset,
 }: {
-  preview: LineRulePreview;
+  preview: LineRulePreview | null;
   onReset: () => void;
 }) {
   return (
     <div
       role="note"
       data-testid="rule-preview-banner"
-      className="grid min-h-[124px] gap-1.5 rounded-lg border border-dashed border-border-strong bg-surface-sunken px-[18px] py-3.5 text-[13.5px]"
+      className="grid min-h-[124px] gap-1.5 rounded-lg border border-dashed border-border-strong bg-surface-sunken px-[18px] py-3.5 text-sm"
     >
-      <p className="text-[15px] font-semibold">
+      <p className="text-md font-semibold">
         {PARAMS_COPY.rule.previewTitle}
       </p>
-      {preview.ignored.length > 0 && (
+      {preview !== null && preview.ignored.length > 0 && (
         <p>{PARAMS_COPY.rule.ignoredLine(preview.ignored)}</p>
       )}
-      {preview.required_by_user.length > 0 && (
+      {preview !== null && preview.required_by_user.length > 0 && (
         <p>{PARAMS_COPY.rule.requiredLine(preview.required_by_user)}</p>
       )}
       <p className="text-fg-secondary">{PARAMS_COPY.rule.previewTail}</p>
@@ -533,8 +560,13 @@ interface PanelContentProps {
   roundId: number;
   offerId: number;
   data: OurPriceLineView;
-  /** Строка на действующей ступени; `null`, пока её ответ не пришёл. */
-  baseLine: OurPriceLine | null;
+  rungPreview: { viewed: string; effective: string } | null;
+  participant: { no: number; title: string } | undefined;
+  /** Ответ действующей ступени; `null`, пока его нет. */
+  effective: OurPriceLineView | null;
+  effectiveAt: number;
+  effectiveFailed: boolean;
+  onRetryEffective: () => void;
   /** Показанные цифры: режим, единая ставка и ряд ответа, чьи цифры на экране (подписи и ссылки — по ним). */
   shown: ShownPrices;
   /** Положение экрана: из него берётся выбранный ряд для возврата из сметы. */
@@ -557,6 +589,7 @@ interface PanelContentProps {
   onExtraTypes: (types: WorkTypeKey[]) => void;
   /** Блок вывода: за ним следит наблюдатель закреплённой шапки. */
   slotRef: RefObject<HTMLDivElement | null>;
+  drafts: LineDrafts;
 }
 
 function PanelContent({
@@ -564,7 +597,12 @@ function PanelContent({
   roundId,
   offerId,
   data,
-  baseLine,
+  rungPreview,
+  participant,
+  effective,
+  effectiveAt,
+  effectiveFailed,
+  onRetryEffective,
   shown,
   position,
   savedSingleRate,
@@ -580,8 +618,10 @@ function PanelContent({
   extraTypes,
   onExtraTypes,
   slotRef,
+  drafts,
 }: PanelContentProps) {
   const { line } = data;
+  const baseLine = effective?.line ?? null;
   const display = usePriceDisplayUrl();
   // Цифры панели — в поле пары показанного кадра; ряд цели и поиска — ряд показанного ответа (при отказе — номинал).
   const vat = vatViewOf(shown);
@@ -621,21 +661,15 @@ function PanelContent({
     line.work_rung === null &&
     line.no_history_reason !== "excluded" &&
     line.no_history_reason !== "composite";
+  // Место КП среди договоров видно на линии: у сравнимой строки подпись положения не повторяет его, а под
+  // плашкой правила читалась бы как вывод.
+  const positionOnly = line.state === "comparable" && (ruleMode || data.to_target !== null);
   const stateNode =
-    stateText !== null && line.state !== "lump_sum" ? (
+    stateText !== null && line.state !== "lump_sum" && !positionOnly ? (
       <span data-testid="sheet-state">
         <LineStateText line={line} label={stateText} canResolve={canResolve} />
       </span>
     ) : undefined;
-  const articleLine =
-    line.article === null || line.article === undefined
-      ? null
-      : `${line.article.code === null ? "" : `${line.article.code} `}${line.article.title}`;
-  const zoneCaption =
-    line.kind === "work" && line.zone !== null ? ZONE_CAPTION[line.zone] : null;
-  const where = [articleLine, zoneCaption]
-    .filter((part): part is string => part !== null)
-    .join(" · ");
   const inflation = shown.inflation;
   // «Вся история семьи» (спека «Цены работ» §8.5): только у строки с семьёй, не в просмотре правила.
   const historyHref =
@@ -646,112 +680,109 @@ function PanelContent({
           carried: display.carry(new URLSearchParams(), shown.rate),
         })
       : null;
+  const kpNet = comparedKpPrice(line, "net");
+  const kpPrice = comparedKpPrice(line, vat);
+  const kpStation =
+    kpNet === null || kpPrice === null
+      ? null
+      : {
+          net: kpNet,
+          no: participant?.no,
+          node: (
+            <div
+              data-testid="rail-kp-row"
+              className="ml-1 flex items-start justify-between gap-2.5 rounded-sm bg-key px-1.5 py-2 font-semibold"
+            >
+              <span className="min-w-0">{PANEL_KP_STATION(participant?.title ?? null)}</span>
+              <b className="flex-none whitespace-nowrap tabular-nums" title={cellPriceTitle(kpPrice)}>
+                {formatCellPrice(kpPrice)}
+              </b>
+            </div>
+          ),
+        };
+  const showWhere =
+    line.kind === "work" || (line.article ?? null) !== null || line.chapter_path.length > 0;
   return (
     <div>
-      <header
-        data-testid="sheet-head"
-        className="grid gap-4 px-7 pt-1.5 pb-[18px]"
-      >
-        <div>
-          <SheetDescription className="text-[13px] leading-[1.45] text-fg-secondary">
-            {line.family === null ? (
-              SHEET_DESCRIPTION
-            ) : (
-              <FamilyLabel name={line.family} />
-            )}
-          </SheetDescription>
-          {historyHref !== null && (
-            <Link
-              to={historyHref}
-              data-testid="sheet-family-history"
-              className="mt-1.5 inline-block text-[13px] text-accent-text underline underline-offset-[3px] dark:text-accent"
-            >
-              {FAMILY_HISTORY_LINK}
-            </Link>
+      <header data-testid="sheet-head" className="grid gap-3.5 px-[18px] py-[15px]">
+        <div ref={slotRef} data-testid="panel-verdict-slot" className="grid gap-3">
+          {rungPreview !== null && !ruleMode && (
+            <div data-testid="panel-rung-preview" role="note" className="text-sm text-fg-secondary">
+              <b className="block font-semibold text-fg">{panelRungPreview(rungPreview.viewed)}</b>
+              {panelRungPreviewFile(rungPreview.effective)}
+            </div>
           )}
-          {line.params.length > 0 && (
-            <ParamsList
-              params={line.params.map((param) => ({
-                name: param.name,
-                value: paramText(param),
-                released: paramWarn(param),
-                note: tableNote(param, line.params_basis) ?? undefined,
-              }))}
-            />
-          )}
-          {where !== "" && (
-            <p className="mt-2 text-[12.5px] text-fg-tertiary">{where}</p>
-          )}
-        </div>
-        <div
-          ref={slotRef}
-          data-testid="panel-verdict-slot"
-          className="grid gap-4"
-        >
-          {preview !== null ? (
+          {ruleMode ? (
             <>
               <RulePreviewBanner preview={preview} onReset={onResetRule} />
-              {stateNode !== undefined && (
-                <p className="text-sm text-fg-secondary">{stateNode}</p>
-              )}
+              {stateNode !== undefined && <p className="text-sm text-fg-secondary">{stateNode}</p>}
             </>
-          ) : ruleMode ? (
-            stateNode !== undefined && (
-              <p className="text-sm text-fg-secondary">{stateNode}</p>
-            )
           ) : line.state === "lump_sum" ? null : (
-            <PanelVerdict
-              line={line}
-              vat={vat}
-              compact={false}
-              state={stateNode}
-            />
+            <PanelVerdict line={line} target={data.to_target} vat={vat} compact={false} state={stateNode} />
           )}
         </div>
-        <Prices
-          line={line}
-          vat={vat}
-          vatRate={labelRate}
-          single={shown.view === "single"}
-          inflation={inflation}
-        />
+        <Figures line={line} vat={vat} />
       </header>
       {line.kind === "work" &&
         line.no_history_reason === "no_zone_match" &&
         line.family !== null && (
-          <div className="px-7 pb-5">
+          <div className="px-[18px] pb-4">
             <p
               data-testid="zone-required-note"
-              className="rounded-md border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg"
+              className="rounded-md border border-border-subtle bg-surface-sunken px-3 py-2 text-sm leading-normal text-fg"
             >
               {zoneRequiredNote(line.family)}
             </p>
           </div>
         )}
       <UnitWarn line={line} vat={vat} />
-      {/* У работы секция есть всегда: блок «Зона места» стоит в ней и без статьи и пути. */}
-      {(line.kind === "work" ||
-        (line.article ?? null) !== null ||
-        line.chapter_path.length > 0) && (
-        <Section title={SHEET_SECTION.where} testId="sheet-where">
-          <LineWhere article={line.article} chapterPath={line.chapter_path} />
-          {line.kind === "work" && (
-            <LineZoneBlock
-              chain={data.zone_chain}
-              canEdit={canAct}
-              answer={answer}
+      <Comparison
+        tenderId={tenderId}
+        roundId={roundId}
+        offerId={offerId}
+        seriesId={seriesId}
+        data={data}
+        vat={vat}
+        vatRate={labelRate}
+        single={shown.view === "single"}
+        inflation={inflation}
+        canEdit={canEdit}
+        ruleMode={ruleMode}
+        previewing={previewing}
+        noAnalogsInPreview={noAnalogsInPreview}
+        openHref={openHref}
+        kpStation={kpStation}
+      />
+      {!ruleMode && (
+        <Section title={SHEET_SECTION.export} testId="sheet-export">
+          {effective !== null ? (
+            <ExportBlock
+              tenderId={tenderId}
+              roundId={roundId}
+              offerId={offerId}
+              line={effective.line}
+              comment={effective.comment}
+              readAt={effectiveAt}
+              canEdit={canEdit}
+              vatView={vat}
+              vatRate={vatRate}
+              drafts={drafts}
             />
+          ) : effectiveFailed ? (
+            <div role="alert" className="grid justify-items-start gap-2 text-sm text-warning-text">
+              <p>{EXPORT_LOAD_ERROR}</p>
+              <Button type="button" variant="outline" size="sm" onClick={onRetryEffective}>
+                {EXPORT_RETRY_LABEL}
+              </Button>
+            </div>
+          ) : (
+            <div data-testid="export-loading" className="space-y-2">
+              <Skeleton className="h-4 w-[80%]" />
+              <Skeleton className="h-9 w-full" />
+            </div>
           )}
         </Section>
       )}
-      <WorkParamsSection
-        params={line.params}
-        basis={line.params_basis}
-        kind={line.kind}
-        rule={data.rule}
-        ignored={ignored ?? undefined}
-        onToggle={onToggleParam}
-      />
       {line.rungs.length > 0 && (
         <Ladder
           line={line}
@@ -773,164 +804,31 @@ function PanelContent({
           }
         />
       )}
-      {line.rungs.length === 0 && (baseLine ?? line).manual_rung !== null && (
+      {line.rungs.length === 0 && baseLine !== null && baseLine.manual_rung !== null && (
         // Ступень сохранена, а лестницы нет (вариант сняли): без этой плашки причина и «Вернуть авто» пропали бы.
-        <Block>
+        <div className="border-t border-border-subtle px-[18px] py-[15px]">
           <RungSaveBar
             tenderId={tenderId}
             roundId={roundId}
             offerId={offerId}
-            line={baseLine ?? line}
+            line={baseLine}
             previewRung={null}
             canEdit={canEdit}
             onSaved={() => onRung(null)}
           />
-        </Block>
+        </div>
       )}
-      <PanelScale
-        line={line}
-        analogs={data.analogs}
-        contracts={data.contracts}
-        vat={vat}
+      <WorkParamsSection
+        params={line.params}
+        basis={line.params_basis}
+        kind={line.kind}
+        rule={data.rule}
+        ignored={ignored ?? undefined}
+        onToggle={onToggleParam}
       />
-      {line.kind === "work" && line.state === "no_zone" && (
-        <Section title={SHEET_SECTION.comparison} testId="sheet-comparison">
-          <p
-            data-testid="no-zone-compare"
-            className="text-sm text-fg-secondary"
-          >
-            {line.family !== null && zoneRequiredNoZonePrefix(line.family)}
-            {data.zone_chain === null
-              ? NO_ZONE_COMPARE_NO_CHAIN
-              : `${NO_ZONE_COMPARE}${canEdit ? NO_ZONE_COMPARE_ADMIN_TAIL : ""}`}
-          </p>
-        </Section>
-      )}
-      {line.kind === "work" && line.no_history_reason === "composite" && (
-        <Section title={SHEET_SECTION.comparison} testId="sheet-comparison">
-          {previewing ? (
-            <p
-              data-testid="preview-no-analogs"
-              className="rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg"
-            >
-              {PREVIEW_NO_ANALOGS_COMPOSITE}
-            </p>
-          ) : (
-            <p
-              data-testid="composite-no-target"
-              className="rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg"
-            >
-              {COMPOSITE_NO_TARGET(line.composite_parameter?.name ?? null)}
-            </p>
-          )}
-        </Section>
-      )}
-      {noAnalogsInPreview && (
-        <Section title={SHEET_SECTION.comparison} testId="sheet-comparison">
-          <p
-            data-testid="preview-no-analogs"
-            className="rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg"
-          >
-            {PREVIEW_NO_ANALOGS}
-          </p>
-        </Section>
-      )}
-      {line.kind === "work" && line.no_history_reason === "excluded" && (
-        <Section title={SHEET_SECTION.comparison} testId="sheet-comparison">
-          <p
-            data-testid="excluded-no-compare"
-            className="rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg"
-          >
-            {EXCLUDED_NO_COMPARE}
-          </p>
-          <ExcludedAnalogs
-            items={data.excluded}
-            workRung={null}
-            vat={vat}
-            canEdit={canAct}
-            ids={{
-              tenderId,
-              roundId,
-              offerId,
-              kpItemId: line.position_item_id,
-            }}
-            family={line.family}
-            openHref={openHref}
-          />
-        </Section>
-      )}
-      {line.state === "lump_sum" && line.lump !== null && (
-        <Section title={SHEET_SECTION.comparison} testId="sheet-comparison">
-          <div className="flex flex-wrap items-center gap-1.5 text-sm">
-            <Badge variant="secondary">{LINE_STATE_LABEL.lump_sum}</Badge>
-            <span className="text-fg-secondary">{LUMP_COMPARISON_NOTE}</span>
-          </div>
-          <p
-            data-testid="lump-why"
-            className="rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg"
-          >
-            {lumpWhy(line.lump, vat, labelRate)}
-          </p>
-          {!ruleMode && <LumpBlock line={line} canEdit={canEdit} vat={vat} />}
-        </Section>
-      )}
-      {line.kind === "work" &&
-        !ruleMode &&
-        line.choice?.kind === "reference" && (
-          <Block>
-            <ReferenceTarget
-              tenderId={tenderId}
-              roundId={roundId}
-              offerId={offerId}
-              line={line}
-              vat={vat}
-              canEdit={canEdit}
-            />
-          </Block>
-        )}
-      {line.kind === "work" && line.work_rung !== null && (
-        <WorkComparison
-          tenderId={tenderId}
-          roundId={roundId}
-          offerId={offerId}
-          seriesId={seriesId}
-          line={line}
-          data={data}
-          vat={vat}
-          canEdit={canEdit}
-          readOnly={ruleMode}
-          openHref={openHref}
-        />
-      )}
-      {line.kind === "work" && !ruleMode && (
-        <OtherWorkTypes
-          data={data}
-          line={line}
-          vat={vat}
-          selected={extraTypes}
-          onChange={onExtraTypes}
-        />
-      )}
-      {/* У строки со ступенью блок поправки стоит в «Сравнении» сразу под карточками (макет, состояние 3). */}
-      {!ruleMode &&
-        line.state !== "lump_sum" &&
-        line.lump !== null &&
-        !(line.kind === "work" && line.work_rung !== null) && (
-          <Block>
-            <LumpBlock line={line} canEdit={canEdit} vat={vat} />
-          </Block>
-        )}
-      {!ruleMode && data.parts_reference.length > 0 && (
-        <Section title={SHEET_SECTION.parts} testId="sheet-parts">
-          <PartsReference
-            groups={data.parts_reference}
-            vat={vat}
-            unit={line.unit}
-          />
-        </Section>
-      )}
       {!ruleMode && (
         <ReferencePanel
+          wider={<OtherWorkTypes data={data} line={line} vat={vat} selected={extraTypes} onChange={onExtraTypes} />}
           tenderId={tenderId}
           roundId={roundId}
           offerId={offerId}
@@ -945,42 +843,46 @@ function PanelContent({
       {!ruleMode && data.group_lines.length > 0 && (
         <Family line={line} groupLines={data.group_lines} vat={vat} />
       )}
-      {data.contracts.length > 0 && (
-        <Contracts contracts={data.contracts} vat={vat} />
+      {showWhere && (
+        <Details
+          title={SHEET_SECTION.where}
+          testId="sheet-where"
+          // Зону строке без неё назначают здесь: раздел раскрыт сразу.
+          defaultOpen={line.state === "no_zone" || line.no_history_reason === "no_zone_match"}
+        >
+          {line.family !== null && (
+            <div data-testid="sheet-where-family">
+              <span className="block text-sm text-fg-secondary">{SHEET_WHERE_FAMILY}</span>
+              <FamilyLabel name={line.family} />
+              {historyHref !== null && (
+                <Link
+                  to={historyHref}
+                  data-testid="sheet-family-history"
+                  className="ml-2 text-sm font-medium underline underline-offset-2"
+                >
+                  {FAMILY_HISTORY_LINK}
+                </Link>
+              )}
+            </div>
+          )}
+          {((line.article ?? null) !== null || line.chapter_path.length > 0) && (
+            <div>
+              <span className="block text-sm text-fg-secondary">{SHEET_WHERE_ESTIMATE}</span>
+              <LineWhere article={line.article} chapterPath={line.chapter_path} />
+            </div>
+          )}
+          {line.kind === "work" && <LineZoneBlock chain={data.zone_chain} canEdit={canAct} answer={answer} />}
+        </Details>
       )}
-      {data.vat_dropped.length > 0 && (
-        <Section title={SHEET_SECTION.vatDropped} testId="sheet-vat-dropped">
-          <ul className="space-y-1 text-sm">
-            {data.vat_dropped.map((c) => (
-              <li
-                key={c.contract_id}
-                data-testid={`vat-dropped-${c.contract_id}`}
-                className="text-fg-secondary"
-              >
-                {c.object_title} · {c.year} · {contractNumber(c.number)} —{" "}
-                <span className="text-warning-text">{VAT_DROPPED_NOTE}</span>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
-      {!ruleMode && (
-        <Section title={SHEET_SECTION.export} testId="sheet-export">
-          <ExportBlock
-            tenderId={tenderId}
-            roundId={roundId}
-            offerId={offerId}
-            line={baseLine ?? line}
-            comment={data.comment}
-            canEdit={canEdit}
-            vatView={vat}
-            vatRate={vatRate}
-          />
-        </Section>
+      {/* У строки-комплекта поправка стоит в сравнении, рядом с объяснением. */}
+      {!ruleMode && line.state !== "lump_sum" && line.lump !== null && (
+        <Details title={SHEET_SECTION.lump} testId="sheet-lump">
+          <LumpBlock line={line} canEdit={canEdit} vat={vat} />
+        </Details>
       )}
       <footer
         data-testid="sheet-foot"
-        className="flex flex-wrap justify-between gap-x-4 gap-y-1.5 border-t border-border-subtle px-7 pt-4 pb-[22px] text-[12.5px] text-fg-secondary"
+        className="flex flex-wrap justify-between gap-x-4 gap-y-1.5 border-t border-border-subtle px-[18px] py-[15px] text-xs text-fg-secondary"
       >
         <span>{panelFootLine(line.position_item_id)}</span>
         <span data-testid="panel-foot-prices">
@@ -993,32 +895,64 @@ function PanelContent({
   );
 }
 
-/** Раздел панели (макет `.sec`): отступы 28 × 20, линия сверху, заголовок 15 px. */
+/** Раздел панели (макет `.psec`): отступы 15 × 18, линия сверху, заголовок 16 px. */
 function Section({
   title,
+  aside,
   testId,
   children,
 }: {
   title: string;
+  aside?: ReactNode;
   testId?: string;
   children: ReactNode;
 }) {
   return (
     <section
       data-testid={testId}
-      className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border-subtle px-7 py-5"
+      className="grid grid-cols-[minmax(0,1fr)] gap-2.5 border-t border-border-subtle px-[18px] py-[15px]"
     >
-      <h4 className="text-[15px] leading-[1.35] font-semibold text-fg">
-        {title}
-      </h4>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h3 className="text-base leading-[1.35] font-semibold text-fg">{title}</h3>
+        {aside}
+      </div>
       {children}
     </section>
   );
 }
 
-/** Блок без своего заголовка внутри панели: те же поля, что у раздела, без линии. */
-function Block({ children }: { children: ReactNode }) {
-  return <div className="px-7 pb-5">{children}</div>;
+/** Свёрнутый раздел справки: содержимое смонтировано всегда, чтобы открытое в нём окно не терялось. */
+function Details({
+  title,
+  testId,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  testId: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      data-testid={testId}
+      className="border-t border-border-subtle px-[18px] py-[15px]"
+    >
+      <h3 className="text-base leading-[1.35] font-semibold text-fg">
+        <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 text-left">
+          <Chevron aria-hidden="true" className="size-4 flex-none" />
+          {title}
+        </CollapsibleTrigger>
+      </h3>
+      <CollapsibleContent keepMounted>
+        <div className="grid gap-3 pt-2.5">{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
 }
 
 /** Подпись приведения без слова «Цены» впереди: «приведены к марту 2026 по ряду «Ряд А»». */
@@ -1027,191 +961,90 @@ function inflationTail(inflation: OurPriceInflation | null): string {
   return inflation.sentence.replace(/\.$/, "").replace(/^Цены\s+/, "");
 }
 
-/**
- * Цифры шапки (макет `figures`): подпись цен — режим НДС и приведение, цена КП, сумма строки у системы, объём и
- * «Самая низкая (справкой)». Приведение называет ряд ПОКАЗАННОГО ответа (`frame.data.inflation`), а не страницы:
- * пока новый ответ не пришёл, подпись и цифры принадлежат одному ряду (спека §2.3).
- */
-function Prices({
-  line,
-  vat,
-  vatRate,
-  single = false,
-  inflation,
-}: {
-  line: OurPriceLine;
-  vat: VatView;
-  /** Ставка подписи: единая ставка показанного ответа, иначе ставка КП. */
-  vatRate: Decimal | null;
-  single?: boolean;
-  inflation: OurPriceInflation | null;
-}) {
-  const unitPrice = comparedKpPrice(line, vat);
-  const priceUnit = comparedUnit(line);
-  const system = line.kind === "system";
+/** Три цифры под выводом: сумма в КП, цена КП и объём. */
+function Figures({ line, vat }: { line: OurPriceLine; vat: VatView }) {
+  const price = comparedKpPrice(line, vat);
   const total = pick(line.kp.total, vat);
-  const ours = line.lowest === null ? null : pick(line.lowest.value, vat);
   const unit = line.unit === null ? "" : ` ${line.unit}`;
+  const label = "text-sm text-fg-secondary";
+  const value = "m-0 text-base font-semibold whitespace-nowrap tabular-nums";
   return (
-    <section data-testid="sheet-prices" className="grid gap-2.5">
-      <h4 className="sr-only">{SHEET_SECTION.prices}</h4>
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12.5px] text-fg-secondary">
-        <p data-testid="sheet-basis">
-          {PANEL_BASIS_LEAD}{" "}
-          <b className="font-medium text-fg">
-            {priceBasisLabel(vat, vatRate, single)}
-          </b>
-          ,{" "}
-          <span data-testid="panel-inflation-caption">
-            {inflationTail(inflation)}
-          </span>
-        </p>
-        {inflation !== null && <span>{KP_NOT_ADJUSTED_NOTE}</span>}
+    <dl data-testid="sheet-prices" className="m-0 flex flex-wrap justify-between gap-2.5">
+      <div className="grid">
+        <dt className={label}>{SHEET_FIELD.kpTotal}</dt>
+        <dd data-testid="sheet-kp-total" className={value} title={total === null ? undefined : formatMoney(total)}>
+          {total === null ? DASH : `${formatShort(total, { sum: true })} ₽`}
+        </dd>
       </div>
-      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-5 gap-y-3 [&>div]:grid [&>div]:content-start [&>div]:gap-0.5">
-        <div>
-          <dt className="text-[12.5px] text-fg-secondary">
-            {SHEET_FIELD.kpPrice}
-          </dt>
-          <dd
-            data-testid="sheet-kp-price"
-            className="m-0 text-[15px] font-semibold tabular-nums"
-          >
-            {unitPrice === null ? (
-              DASH
-            ) : (
-              <>
-                {formatUnitPrice(unitPrice)}{" "}
-                <span className="text-[13px] font-normal text-fg-secondary">
-                  {priceUnit}
-                </span>
-              </>
-            )}
-          </dd>
-        </div>
-        {system && (
-          <div>
-            <dt className="text-[12.5px] text-fg-secondary">
-              {SHEET_FIELD.kpTotal}
-            </dt>
-            <dd
-              data-testid="sheet-kp-total"
-              className="m-0 text-[15px] font-semibold tabular-nums"
-            >
-              {total === null ? DASH : formatMoney(total)}
-            </dd>
-          </div>
-        )}
-        <div>
-          <dt className="text-[12.5px] text-fg-secondary">
-            {SHEET_FIELD.quantity}
-          </dt>
-          <dd
-            data-testid="sheet-quantity"
-            className="m-0 text-[15px] font-semibold tabular-nums"
-          >
-            {line.quantity === null
-              ? DASH
-              : `${formatMoney(line.quantity, "")}${unit}`}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-[12.5px] text-fg-secondary">
-            {SHEET_FIELD.ours}
-          </dt>
-          <dd
-            data-testid="sheet-ours"
-            className="m-0 text-[15px] font-semibold tabular-nums"
-          >
-            {ours === null ? (
-              DASH
-            ) : (
-              <>
-                {formatUnitPrice(ours)}{" "}
-                <span className="text-[13px] font-normal text-fg-secondary">
-                  {priceUnit}
-                </span>
-              </>
-            )}
-            {line.lowest?.from_all_classes === true && (
-              <span className="ml-1.5 text-xs font-medium text-fg-secondary">
-                {ALL_CLASSES_LABEL}
-              </span>
-            )}
-          </dd>
-        </div>
-      </dl>
-    </section>
+      <div className="grid">
+        <dt className={label}>{SHEET_FIELD.kpPrice}</dt>
+        <dd data-testid="sheet-kp-price" className={value} title={price === null ? undefined : cellPriceTitle(price)}>
+          {price === null ? DASH : `${formatCellPrice(price)} ${comparedUnit(line)}`}
+        </dd>
+      </div>
+      <div className="grid text-right">
+        <dt className={label}>{SHEET_FIELD.quantity}</dt>
+        <dd data-testid="sheet-quantity" className={value}>
+          {line.quantity === null ? DASH : `${formatQuantity(roundDecimal(line.quantity, 2))}${unit}`}
+        </dd>
+      </div>
+    </dl>
   );
 }
 
-/** Карточка справочной цели: «вернуть самую низкую» — прежнее снятие выбора (`DELETE …/target`). */
-function ReferenceTarget({
-  tenderId,
-  roundId,
-  offerId,
-  line,
-  vat,
-  canEdit,
-}: {
-  tenderId: number;
-  roundId: number;
-  offerId: number;
-  line: OurPriceLine;
-  vat: VatView;
-  canEdit: boolean;
-}) {
-  const del = useDeleteTarget(tenderId, roundId, offerId);
-  return (
-    <ReferenceTargetCard
-      line={line}
-      vat={vat}
-      canEdit={canEdit}
-      busy={del.isPending}
-      onReset={() => del.mutate({ positionItemId: line.position_item_id })}
-    />
-  );
-}
-
-interface WorkComparisonProps {
+interface ComparisonProps {
   tenderId: number;
   roundId: number;
   offerId: number;
   seriesId: number | null;
-  line: OurPriceLine;
   data: OurPriceLineView;
   vat: VatView;
+  /** Ставка подписи цен и признак единой ставки. */
+  vatRate: Decimal | null;
+  single: boolean;
+  inflation: OurPriceInflation | null;
   canEdit: boolean;
-  /** Просмотр правила: кнопок цели, «комплект» и «не аналог» нет, поправка скрыта (спека А12 §5 п. 6). */
-  readOnly?: boolean;
-  /** Адрес «Открыть в смете» для карточек аналогов и исключённых. */
+  /** Своё правило (пришло или ещё грузится): ничего не пишется. */
+  ruleMode: boolean;
+  previewing: boolean;
+  noAnalogsInPreview: boolean;
+  /** Адрес «Открыть в смете» для станций и исключённых. */
   openHref: (contractId: number, analogId: number) => string;
+  kpStation: { net: Decimal; node: ReactNode; no?: number } | null;
 }
 
+const NOTE_CLASS =
+  "rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-sm leading-normal text-fg";
+
 /**
- * «Сравнение» строки-работы (спека лестницы аналогов §2.20): подпись ступени и зона, две
- * карточки цифр и справка аналогов. «Сделать целью» — у `admin` и только у сравнимой строки:
+ * «Наши договоры и КП» и «С какой ценой торговаться». «Сделать целью» — у `admin` и только у сравнимой строки:
  * сервер отвечает `422 target_not_applicable` на выбор у остальных.
  */
-function WorkComparison({
+function Comparison({
   tenderId,
   roundId,
   offerId,
   seriesId,
-  line,
   data,
   vat,
+  vatRate,
+  single,
+  inflation,
   canEdit: canEditRaw,
-  readOnly = false,
+  ruleMode,
+  previewing,
+  noAnalogsInPreview,
   openHref,
-}: WorkComparisonProps) {
-  const canEdit = canEditRaw && !readOnly;
+  kpStation,
+}: ComparisonProps) {
+  const { line } = data;
+  const canEdit = canEditRaw && !ruleMode;
   const put = usePutTarget(tenderId, roundId, offerId, seriesId);
   const del = useDeleteTarget(tenderId, roundId, offerId);
-  const rungNo = line.work_rung;
-  if (rungNo === null) return null;
-  const scope = rungNo.zone_scope;
-  const scopeMark = zoneScopeMark(scope);
+  const work = line.kind === "work";
+  const rungNo = work ? line.work_rung : null;
+  const scope = rungNo?.zone_scope;
+  const scopeMark = scope === undefined ? null : zoneScopeMark(scope);
   const scopeWhy =
     scope === "any"
       ? ANY_ZONE_WHY
@@ -1219,106 +1052,242 @@ function WorkComparison({
         ? otherZonesWhy(line.zone, data.analogs)
         : null;
   const contracts = new Set(data.analogs.map((a) => a.contract_id)).size;
-  const nearest = nearestWhy(rungNo.nearest);
+  const nearest = rungNo === null ? null : nearestWhy(rungNo.nearest);
+  const movedOn = rungNo === null ? null : movedOnText(data.excluded, rungNo);
   const choice = line.choice;
   const pinnedAnalogId =
-    choice !== null && choice.active && choice.kind === "analog"
-      ? choice.analog_id
-      : null;
+    choice !== null && choice.active && choice.kind === "analog" ? choice.analog_id : null;
   const canChoose = canEdit && line.state === "comparable";
   const ids = { tenderId, roundId, offerId, kpItemId: line.position_item_id };
-  const movedOn = movedOnText(data.excluded, rungNo);
   // Карточка шлёт вид стратегии, а не аналог: «самая низкая» — снять выбор, остальные — PUT с видом.
   const choose = (strategy: TargetStrategy) => {
-    if (strategy === "lowest")
-      del.mutate({ positionItemId: line.position_item_id });
+    if (strategy === "lowest") del.mutate({ positionItemId: line.position_item_id });
     else put.mutate({ positionItemId: line.position_item_id, kind: strategy });
   };
+  const excluded = work && line.no_history_reason === "excluded";
+  const reference = work && !ruleMode && choice?.kind === "reference";
+  const unit = comparedUnit(line);
   return (
-    <Section title={SHEET_SECTION.comparison} testId="sheet-comparison">
-      <div className="flex flex-wrap items-center gap-1.5 text-sm">
-        <Badge variant="secondary">{workRungLabel(rungNo)}</Badge>
-        {scopeMark !== null && <Badge variant="secondary">{scopeMark}</Badge>}
-        <span className="text-fg-secondary">
-          {analogsInContracts(line.analogs_count, contracts)}
-          {line.zone !== null && (
-            <>
-              {" · "}
-              <span data-testid="sheet-zone">{ZONE_CAPTION[line.zone]}</span>
-            </>
-          )}
-        </span>
-      </div>
-      {scopeWhy !== null && (
-        <p
-          data-testid="zone-scope-why"
-          className="rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg"
-        >
-          {scopeWhy}
-        </p>
-      )}
-      {nearest !== null && (
-        <p
-          data-testid="nearest-why"
-          className="rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg"
-        >
-          {nearest}
-        </p>
-      )}
-      {movedOn !== null && (
-        <p
-          data-testid="excluded-moved-on"
-          className="rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2 text-[13px] leading-normal text-fg"
-        >
-          {movedOn}
-        </p>
-      )}
-      <TargetCards
-        line={line}
-        analogs={data.analogs}
-        vat={vat}
-        canEdit={canEdit}
-        busy={put.isPending || del.isPending}
-        onChoose={choose}
-      />
-      {!readOnly && line.lump !== null && (
-        <LumpBlock line={line} canEdit={canEdit} vat={vat} />
-      )}
-      <h4 className="pt-1 text-xs font-semibold uppercase tracking-wide text-fg-secondary">
-        {SHEET_SECTION.analogs}
-      </h4>
-      <AnalogsTable
-        analogs={data.analogs}
-        vat={vat}
-        canChoose={canChoose}
-        canLump={canEdit}
-        targetAnalogId={targetAnalogId(line)}
-        pinnedAnalogId={pinnedAnalogId}
-        contractorAnalogId={line.contractor?.analog_id ?? null}
-        busy={put.isPending || del.isPending}
-        columns={data.analog_columns}
-        zoneScope={scope}
-        ids={ids}
-        formLabel={markFormLabel(line.title, line.unit)}
-        openHref={openHref}
-        onChoose={(analogId) =>
-          put.mutate({
-            positionItemId: line.position_item_id,
-            kind: "analog",
-            analogId,
-          })
+    <>
+      <Section
+        title={SHEET_SECTION.comparison}
+        testId="sheet-comparison"
+        aside={
+          <span data-testid="sheet-basis" className="text-sm text-fg-secondary">
+            {unit === null || unit === "" ? "" : `${unit}, `}
+            {priceBasisLabel(vat, vatRate, single)}
+            {line.lowest?.from_all_classes === true && <span data-testid="sheet-all-classes">{` · ${ALL_CLASSES_LABEL}`}</span>}
+          </span>
         }
+      >
+        {inflation !== null && (
+          <p className="text-sm text-fg-secondary">
+            <span data-testid="panel-inflation-caption">{inflationTail(inflation)}</span>. {KP_NOT_ADJUSTED_NOTE}
+          </p>
+        )}
+        {rungNo !== null && (
+          <p className="text-sm text-fg-secondary">
+            {analogsInContracts(line.analogs_count, contracts)}. {PANEL_RUNG_LEAD} {workRungLabel(rungNo)}
+            {scopeMark !== null && `, ${scopeMark}`}
+            {line.zone !== null && (
+              <>
+                {" · "}
+                <span data-testid="sheet-zone">{ZONE_CAPTION[line.zone]}</span>
+              </>
+            )}
+          </p>
+        )}
+        {scopeWhy !== null && (
+          <p data-testid="zone-scope-why" className={NOTE_CLASS}>
+            {scopeWhy}
+          </p>
+        )}
+        {nearest !== null && (
+          <p data-testid="nearest-why" className={NOTE_CLASS}>
+            {nearest}
+          </p>
+        )}
+        {movedOn !== null && (
+          <p data-testid="excluded-moved-on" className={NOTE_CLASS}>
+            {movedOn}
+          </p>
+        )}
+        {work && line.state === "no_zone" && (
+          <p data-testid="no-zone-compare" className="text-sm text-fg-secondary">
+            {line.family !== null && zoneRequiredNoZonePrefix(line.family)}
+            {data.zone_chain === null
+              ? NO_ZONE_COMPARE_NO_CHAIN
+              : `${NO_ZONE_COMPARE}${canEditRaw ? NO_ZONE_COMPARE_ADMIN_TAIL : ""}`}
+          </p>
+        )}
+        {work && line.no_history_reason === "composite" && (
+          <p data-testid={previewing ? "preview-no-analogs" : "composite-no-target"} className={NOTE_CLASS}>
+            {previewing
+              ? PREVIEW_NO_ANALOGS_COMPOSITE
+              : COMPOSITE_NO_TARGET(line.composite_parameter?.name ?? null)}
+          </p>
+        )}
+        {noAnalogsInPreview && (
+          <p data-testid="preview-no-analogs" className={NOTE_CLASS}>
+            {PREVIEW_NO_ANALOGS}
+          </p>
+        )}
+        {excluded && (
+          <p data-testid="excluded-no-compare" className={NOTE_CLASS}>
+            {EXCLUDED_NO_COMPARE}
+          </p>
+        )}
+        {line.state === "lump_sum" && line.lump !== null && (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5 text-sm">
+              <Badge variant="secondary">{LINE_STATE_LABEL.lump_sum}</Badge>
+              <span className="text-fg-secondary">{LUMP_COMPARISON_NOTE}</span>
+            </div>
+            <p data-testid="lump-why" className={NOTE_CLASS}>
+              {lumpWhy(line.lump, vat, vatRate)}
+            </p>
+            {!ruleMode && <LumpBlock line={line} canEdit={canEditRaw} vat={vat} />}
+          </>
+        )}
+        {rungNo !== null && (
+          <AnalogsTable
+            analogs={data.analogs}
+            vat={vat}
+            canChoose={canChoose}
+            canLump={canEdit}
+            targetAnalogId={targetAnalogId(line)}
+            pinnedAnalogId={pinnedAnalogId}
+            contractorAnalogId={line.contractor?.analog_id ?? null}
+            busy={put.isPending || del.isPending}
+            columns={data.analog_columns}
+            zoneScope={rungNo.zone_scope}
+            ids={ids}
+            formLabel={markFormLabel(line.title, line.unit)}
+            openHref={openHref}
+            kp={kpStation}
+            onChoose={(analogId) =>
+              put.mutate({ positionItemId: line.position_item_id, kind: "analog", analogId })
+            }
+          />
+        )}
+        {(data.contracts.length > 0 || (rungNo === null && kpStation !== null)) && (
+          <ContractRail contracts={data.contracts} vat={vat} kp={rungNo === null ? kpStation : null} />
+        )}
+        {(rungNo !== null || excluded) && (
+          <ExcludedAnalogs
+            items={data.excluded}
+            workRung={rungNo}
+            vat={vat}
+            canEdit={canEdit}
+            ids={ids}
+            family={line.family}
+            openHref={openHref}
+          />
+        )}
+        {!ruleMode && data.parts_reference.length > 0 && (
+          <div data-testid="sheet-parts" className="grid gap-2">
+            <h4 className="text-sm font-semibold">{SHEET_SECTION.parts}</h4>
+            <PartsReference groups={data.parts_reference} vat={vat} unit={line.unit} />
+          </div>
+        )}
+        {data.vat_dropped.length > 0 && (
+          <div data-testid="sheet-vat-dropped" className="grid gap-2">
+            <h4 className="text-sm font-semibold">{SHEET_SECTION.vatDropped}</h4>
+            <ul className="space-y-1 text-sm">
+              {data.vat_dropped.map((c) => (
+                <li key={c.contract_id} data-testid={`vat-dropped-${c.contract_id}`} className="text-fg-secondary">
+                  {c.object_title} · {c.year} · {contractNumber(c.number)} —{" "}
+                  <span className="text-warning-text">{VAT_DROPPED_NOTE}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Section>
+      {(rungNo !== null || reference) && (
+        <Section title={SHEET_SECTION.target} testId="sheet-target">
+          {rungNo !== null && (
+            <TargetCards
+              line={line}
+              analogs={data.analogs}
+              vat={vat}
+              canEdit={canEdit}
+              busy={put.isPending || del.isPending}
+              onChoose={choose}
+            />
+          )}
+          {reference && (
+            <ReferenceTargetCard
+              line={line}
+              vat={vat}
+              canEdit={canEditRaw}
+              busy={del.isPending}
+              onReset={() => del.mutate({ positionItemId: line.position_item_id })}
+            />
+          )}
+        </Section>
+      )}
+    </>
+  );
+}
+
+/** Договоры ступени системы: станции по ставке за м² объекта, КП — цена группы на той же линии. */
+function ContractRail({
+  contracts,
+  vat,
+  kp,
+}: {
+  contracts: OurPriceLineView["contracts"];
+  vat: VatView;
+  kp: { net: Decimal; node: ReactNode; no?: number } | null;
+}) {
+  return (
+    <div data-testid="sheet-contracts">
+      <AnalogRail
+        text={CONTRACTS_RAIL_LABEL}
+        kp={kp}
+        stations={contracts.map((c) => {
+          const rate = pick(c.rate, vat);
+          return {
+            id: c.contract_id,
+            net: c.rate.net ?? "0",
+            target: c.is_lower_bound,
+            node: (
+              <div
+                data-testid={`contract-${c.contract_id}`}
+                data-lower-bound={String(c.is_lower_bound)}
+                className="flex items-start justify-between gap-2.5 py-2 pr-[34px] pl-1.5"
+              >
+                <span className="min-w-0">
+                  <b className="font-semibold">{c.object_title}</b>{" "}
+                  <span className="text-fg-secondary">
+                    · {c.year} · {c.rate_class.title}
+                  </span>
+                  <span className="block text-sm text-fg-secondary">
+                    {contractNumber(c.number)} · {c.contractor_title}
+                  </span>
+                  {(c.is_lower_bound || c.with_this_contractor) && (
+                    <span className="mt-0.5 flex flex-wrap gap-1">
+                      {c.is_lower_bound && <RailTag>{CONTRACT_LOWER_BOUND}</RailTag>}
+                      {c.with_this_contractor && <RailTag>{CONTRACT_WITH_CONTRACTOR}</RailTag>}
+                    </span>
+                  )}
+                  {c.ratio !== null && (
+                    <span className="block text-sm text-warning-text">{ratioNote(c.ratio)}</span>
+                  )}
+                </span>
+                <b
+                  className="flex-none font-semibold whitespace-nowrap tabular-nums"
+                  title={rate === null ? undefined : cellPriceTitle(rate)}
+                >
+                  {rate === null ? DASH : formatCellPrice(rate)}
+                </b>
+              </div>
+            ),
+          };
+        })}
       />
-      <ExcludedAnalogs
-        items={data.excluded}
-        workRung={rungNo}
-        vat={vat}
-        canEdit={canEdit}
-        ids={ids}
-        family={line.family}
-        openHref={openHref}
-      />
-    </Section>
+    </div>
   );
 }
 
@@ -1350,7 +1319,8 @@ function OtherWorkTypes({
   const available = data.available_work_types;
   const tenderType = data.tender_work_type;
   return (
-    <Section title={OTHER_TYPES_COPY.title} testId="sheet-other-types">
+    <div data-testid="sheet-other-types" className="grid gap-2.5">
+      <p className="text-sm text-fg-secondary">{OTHER_TYPES_COPY.hint}</p>
       {available.length === 0 ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <Toggle
@@ -1391,14 +1361,14 @@ function OtherWorkTypes({
                 data-testid={`other-type-toggle-${typeToken(key)}`}
                 className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
               >
-                {`${typeLabel(item.work_type)} · ${item.contracts}`}
+                {otherTypeLabel(typeLabel(item.work_type), item.contracts)}
               </ToggleGroupItem>
             );
           })}
         </ToggleGroup>
       )}
       {tenderType === null && (
-        <p data-testid="tender-without-type" className="text-[13px] text-fg-secondary">
+        <p data-testid="tender-without-type" className="text-sm text-fg-secondary">
           {OTHER_TYPES_COPY.tenderWithoutType}
         </p>
       )}
@@ -1410,7 +1380,7 @@ function OtherWorkTypes({
           vat={vat}
         />
       ))}
-    </Section>
+    </div>
   );
 }
 
@@ -1494,7 +1464,7 @@ function Ladder({
   };
 
   return (
-    <Section title={SHEET_SECTION.ladder}>
+    <Section title={SHEET_SECTION.ladder} testId="sheet-ladder">
       <div
         role="radiogroup"
         aria-label={SHEET_SECTION.ladder}
@@ -1577,7 +1547,7 @@ function Family({
               key={member.position_item_id}
               data-testid={`group-line-${member.position_item_id}`}
               className={cn(
-                "flex items-start justify-between gap-3 rounded-md border border-border-subtle px-3 py-2 text-[13.5px]",
+                "flex items-start justify-between gap-3 rounded-md border border-border-subtle px-3 py-2 text-sm",
                 member.position_item_id === line.position_item_id &&
                   "border-info-border bg-info-soft",
               )}
@@ -1603,73 +1573,16 @@ function Family({
   );
 }
 
-function Contracts({
-  contracts,
-  vat,
-}: {
-  contracts: OurPriceLineView["contracts"];
-  vat: VatView;
-}) {
-  return (
-    <Section title={SHEET_SECTION.contracts} testId="sheet-contracts">
-      <ul className="space-y-1">
-        {contracts.map((c) => {
-          const rate = pick(c.rate, vat);
-          return (
-            <li
-              key={c.contract_id}
-              data-testid={`contract-${c.contract_id}`}
-              data-lower-bound={String(c.is_lower_bound)}
-              className={cn(
-                "flex items-start justify-between gap-3 rounded-md border border-border-subtle px-3 py-2 text-[13.5px]",
-                c.is_lower_bound && "border-info-border bg-info-soft",
-                c.ratio !== null && "border-warning-border bg-warning-soft",
-              )}
-            >
-              <span>
-                {c.object_title} · {c.year} · {c.rate_class.title}
-                <span className="block text-xs text-fg-secondary">
-                  {contractNumber(c.number)} · {c.contractor_title}
-                </span>
-                {(c.is_lower_bound || c.with_this_contractor) && (
-                  <span className="mt-0.5 flex flex-wrap gap-1">
-                    {c.is_lower_bound && (
-                      <Badge variant="outline">{CONTRACT_LOWER_BOUND}</Badge>
-                    )}
-                    {c.with_this_contractor && (
-                      <Badge variant="secondary">
-                        {CONTRACT_WITH_CONTRACTOR}
-                      </Badge>
-                    )}
-                  </span>
-                )}
-                {c.ratio !== null && (
-                  <span className="block text-xs text-warning-text">
-                    {ratioNote(c.ratio)}
-                  </span>
-                )}
-              </span>
-              <span className="tabular-nums">
-                {rate === null ? DASH : formatUnitPrice(rate)}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </Section>
-  );
-}
-
 function UnitWarn({ line, vat }: { line: OurPriceLine; vat: VatView }) {
   const mismatch = line.unit_mismatch;
   if (mismatch === null) return null;
   const median = line.range === null ? null : pick(line.range.median, vat);
   return (
-    <div className="px-7 pb-5">
+    <div className="px-[18px] pb-4">
       <div
         role="note"
         data-testid="unit-warn"
-        className="space-y-1 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-[13px] leading-normal text-warning-text"
+        className="space-y-1 rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-sm leading-normal text-warning-text"
       >
         <p className="font-semibold">{UNIT_WARN_TITLE}</p>
         {mismatch.kp_ratio !== null && (

@@ -1,12 +1,12 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "@fontsource/cormorant-garamond/400.css";
-@import "@fontsource/cormorant-garamond/500.css";
-@import "@fontsource-variable/inter";
+@import "@fontsource/fira-sans/400.css";
+@import "@fontsource/fira-sans/500.css";
+@import "@fontsource/fira-sans/600.css";
 
 /* ============================================================================
    GCA — Design Tokens
-   Источник: kpi-tenders-react (через udp-tenders). Спокойный, плотный язык продукта.
+   Облик «Схема метро»: значения — из макета `docs/superpowers/design/2026-12-26-metro-redesign/tokens.css`.
    Иерархия — через бордеры и подложки, не через тени. Цвет несёт смысл.
 ============================================================================ */
 
@@ -14,41 +14,41 @@
 
 :root,
 [data-theme="light"] {
-  --bg-page:           #F4F2EC;
-  --bg-surface:        #FFFFFF;
-  --bg-surface-sunken: #F7F6F2;
-  --bg-surface-hover:  #FAFAF7;
-  --bg-section-header: #FAFAF7;
+  --bg-page:           #EEF0F4;
+  --bg-surface:        #FBFCFD;
+  --bg-surface-sunken: #F1F3F7;
+  --bg-surface-hover:  #E9EDF4;
+  --bg-section-header: #F6F7FA;
 
-  --text-primary:      #1F2128;
-  --text-secondary:    #5A5D66;
-  --text-tertiary:     #6E6B64;
-  --text-muted:        #B5B2A8;
+  --text-primary:      #2B3550;
+  --text-secondary:    #566180;
+  --text-tertiary:     #5E6884;
+  --text-muted:        #A3ADC0;
 
-  --border-subtle:     rgba(0, 0, 0, 0.08);
-  --border-default:    rgba(0, 0, 0, 0.14);
-  --border-strong:     rgba(0, 0, 0, 0.22);
+  --border-subtle:     #E1E5EC;
+  --border-default:    #BCC5D5;
+  --border-strong:     #98A4BA;
 
-  --accent-primary:        #5F8568;
-  --accent-primary-hover:  #4F7256;
-  --accent-primary-soft:   #E8F0EA;
-  --accent-primary-border: #C9D9CD;
-  --accent-primary-text:   #3D5443;
+  --accent-primary:        #5672AB;
+  --accent-primary-hover:  #46619A;
+  --accent-primary-soft:   #E3E9F5;
+  --accent-primary-border: #C3CDE2;
+  --accent-primary-text:   #3D5485;
 
-  --action-primary:        #2D3A30;
-  --action-primary-hover:  #1F2A23;
-  --action-primary-text:   #F7F6F2;
+  --action-primary:        #46619A;
+  --action-primary-hover:  #3D5485;
+  --action-primary-text:   #FBFCFD;
 
-  --warning:               #B5642E;
-  --warning-strong:        #A33D1F;
-  --warning-soft:          #FAF1E1;
-  --warning-border:        #E8C8A8;
-  --warning-text:          #6B3915;
+  --warning:               #7C5722;
+  --warning-strong:        #7C5722;
+  --warning-soft:          #F8F1E3;
+  --warning-border:        #E6D3AE;
+  --warning-text:          #7C5722;
 
-  --neutral-soft:          #EFEEE6;
-  --neutral-border:        #D8D4C8;
-  --neutral-text:          #5F5E5A;
-  --neutral-dot:           #888780;
+  --neutral-soft:          #F1F3F7;
+  --neutral-border:        #BCC5D5;
+  --neutral-text:          #566180;
+  --neutral-dot:           #A3ADC0;
 
   --danger:                #C44545;
   --danger-soft:           #F9E7E7;
@@ -107,15 +107,15 @@
   --object-data-soft:   #F3F0DA;
   --suspect-twin:       #A8327A;
   --suspect-twin-soft:  #F8E4EF;
-  --catalog-wait:       #3C7BC0;
-  --delta-up:        #A8531F;
-  --delta-up-bar:    #D07A45;
-  --delta-up-soft:   #FBEEE4;
-  --delta-down:      #2F6590;
-  --delta-down-bar:  #5A8AB5;
-  --delta-down-soft: #E4EEF6;
-  --track:           #EFEEE6;
-  --dot-other:       #BDB9AE;
+  --catalog-wait:       #6BA3B2;
+  --delta-up:        #A5403F;
+  --delta-up-bar:    #C77370;
+  --delta-up-soft:   #F5E6E4;
+  --delta-down:      #2F6C7C;
+  --delta-down-bar:  #5A9DAD;
+  --delta-down-soft: #DBEAED;
+  --track:           #F1F3F7;
+  --dot-other:       #BCC5D5;
 
   /* Части раздела в составе по семьям (макет главного объёма статьи); шестой тон — «остальное». */
   --part-1: #5F8568;
@@ -142,46 +142,75 @@
   --work-deemph: #CFCBC0;
   --outlier-ring: #E0457B;
   --outlier-ring-on-plate: #FF8FB5;
-  --tab-idle:    #E9E6DC;
-  --tab-hover:   #F1EFE8;
+  --tab-idle:    #E1E5EC;
+  --tab-hover:   #E9EDF4;
+
+  /* Схема метро: шапка; `--our` — линия договоров и станции (значение акцента, смысл другой); заливки
+     ячеек; участники этапа `--kp-N` с цветом цифры `--kp-on` (восьмой повторяет первый, поэтому номер
+     обязателен везде, где есть цвет); «дешевле всех»; части состава КП. */
+  --nav:                  #465E8C;
+  --nav-fg:               #F7F9FC;
+  --nav-fg-secondary:     #E3E9F4;
+  --nav-avatar:           #E8EDF6;
+  --nav-avatar-fg:        #3D5485;
+  --our:                  #5672AB;
+  --heat-up-1:            #F9F2F1;
+  --heat-up-2:            #F5E6E4;
+  --heat-up-3:            #EFD5D2;
+  --heat-down-1:          #EFF5F6;
+  --heat-down-2:          #DBEAED;
+  --line-track:           #D3DAE6;
+  --kp-1:                 #8C6496;
+  --kp-2:                 #A26335;
+  --kp-3:                 #3F7F5C;
+  --kp-4:                 #7F6650;
+  --kp-5:                 #9C3F6E;
+  --kp-6:                 #6F7420;
+  --kp-7:                 #5A6472;
+  --kp-on:                #FFFFFF;
+  --key:                  #E3E9F5;
+  --key-fg:               #3D5485;
+  --group-catalog:        #D0B066;
+  --group-contractor:     #94A1CC;
+  --group-outside:        #CBD2DE;
 }
 
 [data-theme="dark"] {
-  --bg-page:           #1A1D24;
-  --bg-surface:        #232730;
-  --bg-surface-sunken: #1F232B;
-  --bg-surface-hover:  #262B35;
-  --bg-section-header: #1C1F26;
+  --bg-page:           #181C26;
+  --bg-surface:        #20252F;
+  --bg-surface-sunken: #262C38;
+  --bg-surface-hover:  #2D3442;
+  --bg-section-header: #232833;
 
-  --text-primary:      #EDEAE0;
-  --text-secondary:    #B5B2A8;
-  --text-tertiary:     #9C998F;
-  --text-muted:        #6E6B65;
+  --text-primary:      #D3D9E5;
+  --text-secondary:    #A3ADC2;
+  --text-tertiary:     #9BA5BB;
+  --text-muted:        #75809A;
 
-  --border-subtle:     #2D323D;
-  --border-default:    #3A4148;
-  --border-strong:     #4A525C;
+  --border-subtle:     #313847;
+  --border-default:    #4C566A;
+  --border-strong:     #667188;
 
-  --accent-primary:        #8FAB91;
-  --accent-primary-hover:  #A0BCA2;
-  --accent-primary-soft:   #2A352D;
-  --accent-primary-border: #3A4A3D;
-  --accent-primary-text:   #B8C4BB;
+  --accent-primary:        #8AA2D4;
+  --accent-primary-hover:  #A9BBE0;
+  --accent-primary-soft:   #303B54;
+  --accent-primary-border: #4C566A;
+  --accent-primary-text:   #D3DCEE;
 
-  --action-primary:        #B8C4BB;
-  --action-primary-hover:  #C9D4CC;
-  --action-primary-text:   #1A1D24;
+  --action-primary:        #A9BBE0;
+  --action-primary-hover:  #C5CFE2;
+  --action-primary-text:   #1D2433;
 
-  --warning:               #D49A6E;
-  --warning-strong:        #E8B080;
-  --warning-soft:          #353027;
-  --warning-border:        #4A3D2E;
-  --warning-text:          #D49A6E;
+  --warning:               #D3B27A;
+  --warning-strong:        #D3B27A;
+  --warning-soft:          #343025;
+  --warning-border:        #55492F;
+  --warning-text:          #D3B27A;
 
-  --neutral-soft:          #2A2D33;
-  --neutral-border:        #353944;
-  --neutral-text:          #B5B2A8;
-  --neutral-dot:           #8E8B82;
+  --neutral-soft:          #262C38;
+  --neutral-border:        #4C566A;
+  --neutral-text:          #A3ADC2;
+  --neutral-dot:           #75809A;
 
   --danger:                #E07878;
   --danger-soft:           #3A2929;
@@ -225,15 +254,15 @@
   --object-data-soft:   #33321F;
   --suspect-twin:       #DA6FA8;
   --suspect-twin-soft:  #3A2734;
-  --catalog-wait:       #3E9AD6;
-  --delta-up:        #E8A070;
-  --delta-up-bar:    #D08A5A;
-  --delta-up-soft:   #3A2F26;
-  --delta-down:      #7FB0D8;
-  --delta-down-bar:  #6E9CC4;
-  --delta-down-soft: #26313C;
-  --track:           #2A2D33;
-  --dot-other:       #626670;
+  --catalog-wait:       #6FA9B8;
+  --delta-up:        #E3A09D;
+  --delta-up-bar:    #C27672;
+  --delta-up-soft:   #382C34;
+  --delta-down:      #8DC0CC;
+  --delta-down-bar:  #5F9FAF;
+  --delta-down-soft: #263C46;
+  --track:           #262C38;
+  --dot-other:       #4C566A;
 
   --part-1: #8FAB91;
   --part-2: #4F6A55;
@@ -255,31 +284,80 @@
   --work-deemph: #4A4F58;
   --outlier-ring: #F06A95;
   --outlier-ring-on-plate: #FF8FB5;
-  --tab-idle:    #1E2129;
-  --tab-hover:   #262A33;
+  --tab-idle:    #313847;
+  --tab-hover:   #2D3442;
 
+  /* Схема метро — тёмная половина пар (см. светлые значения выше). */
+  --nav:                  #28324A;
+  --nav-fg:               #DDE3EE;
+  --nav-fg-secondary:     #B4BED2;
+  --nav-avatar:           #C5CFE2;
+  --nav-avatar-fg:        #28324A;
+  --our:                  #8AA2D4;
+  --heat-up-1:            #2A2830;
+  --heat-up-2:            #382C34;
+  --heat-up-3:            #4A3339;
+  --heat-down-1:          #232E38;
+  --heat-down-2:          #263C46;
+  --line-track:           #3D475A;
+  --kp-1:                 #BC9BC6;
+  --kp-2:                 #D09E78;
+  --kp-3:                 #7DB596;
+  --kp-4:                 #BCA189;
+  --kp-5:                 #D985AE;
+  --kp-6:                 #C3C46E;
+  --kp-7:                 #A7B4BC;
+  --kp-on:                #181C26;
+  --key:                  #34405C;
+  --key-fg:               #D3DCEE;
+  --group-catalog:        #C4A766;
+  --group-contractor:     #8E9AC6;
+  --group-outside:        #515C73;
 }
 
 :root {
-  --radius-sm:   4px;
-  --radius-md:   8px;
-  --radius-lg:   12px;
-  --radius-xl:   16px;
+  --radius-sm:   3px;
+  --radius-md:   4px;
+  --radius-lg:   6px;
+  --radius-xl:   8px;
   --radius-full: 9999px;
 
-  --font-sans:  "Inter Variable", -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-serif: "Cormorant Garamond", "Source Serif Pro", Georgia, serif;
+  --font-sans:  "Fira Sans", -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono:  Consolas, Menlo, monospace;
 
-  --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.08);
-  --shadow-modal:   0 12px 32px rgba(0, 0, 0, 0.16);
-  --shadow-focus:   0 0 0 3px rgba(95, 133, 104, 0.25);
+  --shadow-popover: 0 8px 24px rgba(43, 53, 80, 0.14);
+  --shadow-modal:   0 8px 24px rgba(43, 53, 80, 0.14);
+  --shadow-focus:   0 0 0 3px rgba(91, 124, 192, 0.25);
 }
 
 /* Тени тёмной темы — после общего :root: у селекторов равная специфичность, решает порядок. */
 [data-theme="dark"] {
-  --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.4);
-  --shadow-modal:   0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-modal:   0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-focus:   0 0 0 3px rgba(143, 168, 218, 0.25);
+}
+
+/* Шкала размеров — не `inline`: классы ссылаются на переменные, и область вроде `.kp-screen` может их
+   переопределить. */
+@theme {
+  --text-2xs: 11px;
+  --text-2xs--line-height: 1.4;
+  --text-xs:  12px;
+  --text-xs--line-height: 1.4;
+  --text-sm:  13px;
+  --text-sm--line-height: 1.5;
+  --text-base: 14px;
+  --text-base--line-height: 1.6;
+  --text-md:  15px;
+  --text-md--line-height: 1.5;
+  --text-lg:  18px;
+  --text-lg--line-height: 1.4;
+  --text-xl:  22px;
+  --text-xl--line-height: 1.3;
+  --text-2xl: 26px;
+  --text-2xl--line-height: 1.2;
+  --text-3xl: 27px;
+  --text-3xl--line-height: 1.2;
 }
 
 @theme inline {
@@ -360,6 +438,31 @@
   --color-suspect-twin: var(--suspect-twin);
   --color-suspect-twin-soft: var(--suspect-twin-soft);
   --color-catalog-wait: var(--catalog-wait);
+  --color-nav:                     var(--nav);
+  --color-nav-fg:                  var(--nav-fg);
+  --color-nav-fg-secondary:        var(--nav-fg-secondary);
+  --color-nav-avatar:              var(--nav-avatar);
+  --color-nav-avatar-fg:           var(--nav-avatar-fg);
+  --color-our:                     var(--our);
+  --color-heat-up-1:               var(--heat-up-1);
+  --color-heat-up-2:               var(--heat-up-2);
+  --color-heat-up-3:               var(--heat-up-3);
+  --color-heat-down-1:             var(--heat-down-1);
+  --color-heat-down-2:             var(--heat-down-2);
+  --color-line-track:              var(--line-track);
+  --color-kp-1:                    var(--kp-1);
+  --color-kp-2:                    var(--kp-2);
+  --color-kp-3:                    var(--kp-3);
+  --color-kp-4:                    var(--kp-4);
+  --color-kp-5:                    var(--kp-5);
+  --color-kp-6:                    var(--kp-6);
+  --color-kp-7:                    var(--kp-7);
+  --color-kp-on:                   var(--kp-on);
+  --color-key:                     var(--key);
+  --color-key-fg:                  var(--key-fg);
+  --color-group-catalog:           var(--group-catalog);
+  --color-group-contractor:        var(--group-contractor);
+  --color-group-outside:           var(--group-outside);
 
   /* shadcn-совместимые алиасы — поддержать готовые примитивы из ui/ */
   --color-background:           var(--bg-page);
@@ -390,33 +493,13 @@
   --color-sidebar-ring:         var(--accent-primary);
 
   --font-sans:    var(--font-sans);
-  --font-serif:   var(--font-serif);
   --font-mono:    var(--font-mono);
   --font-heading: var(--font-sans);
 
-  --text-2xs: 11px;
-  --text-2xs--line-height: 1.4;
-  --text-xs:  12px;
-  --text-xs--line-height: 1.4;
-  --text-sm:  13px;
-  --text-sm--line-height: 1.5;
-  --text-base: 14px;
-  --text-base--line-height: 1.6;
-  --text-md:  15px;
-  --text-md--line-height: 1.5;
-  --text-lg:  18px;
-  --text-lg--line-height: 1.4;
-  --text-xl:  22px;
-  --text-xl--line-height: 1.3;
-  --text-2xl: 26px;
-  --text-2xl--line-height: 1.2;
-  --text-3xl: 28px;
-  --text-3xl--line-height: 1.2;
-
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
   --radius-2xl: 20px;
   --radius-3xl: 24px;
   --radius-full: 9999px;
@@ -424,6 +507,25 @@
   --shadow-popover: var(--shadow-popover);
   --shadow-modal:   var(--shadow-modal);
   --shadow-focus:   var(--shadow-focus);
+}
+
+/* Экраны «КП против нашей цены»: строки плотнее остального приложения, а на широком мониторе шрифт крупнее. */
+.kp-screen {
+  --text-2xs--line-height: 1.45;
+  --text-xs--line-height: 1.45;
+  --text-sm--line-height: 1.45;
+  --text-base--line-height: 1.45;
+  --text-md--line-height: 1.45;
+  font-size: var(--text-base);
+  line-height: 1.45;
+}
+
+@media (min-width: 1700px) {
+  .kp-screen {
+    --text-xs: 13px;
+    --text-sm: 14px;
+    --text-base: 15px;
+  }
 }
 
 @keyframes indeterminate {
@@ -463,12 +565,19 @@
     font-size: 14px;
     line-height: 1.6;
     font-weight: 400;
+    /* Без табличного режима цифры Fira Sans разной ширины, и столбцы чисел расходятся. */
+    font-variant-numeric: tabular-nums lining-nums;
   }
 
   h1, h2, h3, h4, h5, h6 {
     font-weight: 500;
     line-height: 1.2;
     color: var(--color-fg);
+  }
+
+  h1 {
+    font-weight: 600;
+    letter-spacing: -0.01em;
   }
 
   ::selection {
@@ -538,6 +647,14 @@
     outline: 2px solid var(--accent-primary);
     outline-offset: 2px;
     box-shadow: var(--shadow-focus);
+  }
+}
+
+/* Фокус на тёмной шапке: кольцо акцента на `--nav` почти не видно. */
+@utility nav-focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--nav-fg);
+    outline-offset: 2px;
   }
 }
 
@@ -688,8 +805,7 @@
   }
 }
 
-/* Плита цены «Цен работ» — единственное тёмное место страницы. Фон — цвет основного действия
-   продукта (`--action-primary`, в тёмной теме приглушённый `--plate`); внутри переопределены переменные
+/* Плита цены «Цен работ» — тёмный блок на странице. Фон — собственный тон `--plate`; внутри переопределены переменные
    цвета, так что вложенные компоненты и графики не меняются. */
 .work-plate {
   --bg-surface: var(--plate);

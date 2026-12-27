@@ -1,151 +1,111 @@
 import type { ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
-import type { OurPriceLine } from "@/types/domain";
+import type { Decimal, OurPriceLine, ToTarget } from "@/types/domain";
 
-import { formatMoney, formatSigned, pick, type VatView } from "./money";
+import { comparedKpPrice, formatCellPrice, formatPct, formatShort, pick, type VatView } from "./money";
 import {
-  PANEL_DIFF_LEAD,
   PANEL_DIFF_SYSTEM_UNIT,
+  PANEL_TARGET_NAME,
   PANEL_VERDICT_LABEL,
-  PANEL_VERDICT_COMPACT_TEXT,
-  PANEL_VERDICT_TEXT,
-  panelDiffUnit,
-  panelDiffVolume,
+  PANEL_VERDICT_LEAD,
+  PANEL_VERDICT_TO_TARGET,
+  panelToLowest,
+  panelUnitDiff,
+  panelVolumeDiff,
 } from "./ourPriceCopy";
-import { pctDigits, pctSign, signMark, type PctSign } from "./verdictModel";
+import { verdictOf } from "./verdictModel";
 
 export interface PanelVerdictProps {
   line: OurPriceLine;
+  /** Вывод к действующей цели из ответа; `null` — цели нет, и ни процента, ни рублей не пишется. */
+  target: ToTarget | null;
   vat: VatView;
-  /** Сжатый вывод для закреплённой шапки: одна строка «+8,2 % КП выше нашей самой низкой цены · сумма». */
+  /** Одна строка для закреплённой шапки. */
   compact: boolean;
-  /**
-   * Подпись состояния строки (`sheet-state`): у сравнимой строки стоит нижней строкой вывода («в нашей вилке»),
-   * у несравнимой — самим выводом, как «Похоже на комплект» в макете.
-   */
+  /** Подпись состояния строки: под выводом, а без цели — вместо него. */
   state?: ReactNode;
+  /** Цена цели из полей ответа — для сжатой строки «цена КП против цены цели». */
+  targetPrice?: Decimal | null;
 }
 
-type Tone = "up" | "down" | "eq";
-
-const TONE_OF_SIGN: Record<PctSign, Tone> = { 1: "up", [-1]: "down", 0: "eq" };
+const toneText = (tone: "up" | "down" | null) =>
+  tone === "up" ? "text-delta-up" : tone === "down" ? "text-delta-down" : undefined;
 
 /**
- * Вывод панели (дизайн §4.4, макет `.verdict`): крупный процент к нашей самой низкой цене, фраза и три цифры.
- * Процент — строка ответа `to_lowest_pct`; знак и тон решает сравнение с нулём, а не первый символ: `"0.0"` и
- * `"-0.0"` — «0,0 %» без знака и цвета, «КП на уровне нашей самой низкой цены» (спека §2.5). Сумма и разница за
- * единицу — готовые пары сервера в показанном виде; арифметики над деньгами нет. Процента нет (строка не
- * сравнима, самой низкой нет) — нейтральный вывод с состоянием строки.
+ * Вывод панели: процент к выбранной цели с её названием и суммой на весь объём; цель не самая низкая —
+ * второй строкой процент к самой низкой. Числа — строки и пары ответа, арифметики над деньгами нет.
  */
-export function PanelVerdict({ line, vat, compact, state }: PanelVerdictProps) {
-  const pct = line.to_lowest_pct;
-  const sign = pct === null ? null : pctSign(pct);
-  const tone: Tone | null = sign === null ? null : TONE_OF_SIGN[sign];
-  const total = pick(line.to_lowest, vat);
+export function PanelVerdict({ line, target, vat, compact, state, targetPrice = null }: PanelVerdictProps) {
+  const total = target === null ? null : pick(target.total, vat);
+  const verdict = verdictOf(target?.pct ?? null, total);
+  const unit = line.kind === "system" ? PANEL_DIFF_SYSTEM_UNIT : line.unit;
 
   if (compact) {
-    if (pct === null || sign === null || tone === null) return null;
+    if (target === null) return null;
+    const price = comparedKpPrice(line, vat);
     return (
       <span data-testid="panel-verdict-compact">
-        <b className={cn("font-[650]", tone === "up" && "text-delta-up", tone === "down" && "text-delta-down")}>
-          {signMark(sign)}
-          {pctDigits(pct)}
-          {" "}%
-        </b>{" "}
-        {PANEL_VERDICT_COMPACT_TEXT[tone]}
-        {total !== null && sign !== 0 && (
-          <>
-            {" · "}
-            <span className="tabular-nums">{formatSigned(total)}</span>
-          </>
+        <b className={cn("font-semibold whitespace-nowrap", toneText(verdict.tone))}>{formatPct(target.pct)}</b>{" "}
+        {PANEL_VERDICT_TO_TARGET}
+        {price !== null && targetPrice !== null && (
+          <span className="tabular-nums">
+            {`, ${formatCellPrice(price)} против ${formatCellPrice(targetPrice)} ₽${unit === null ? "" : `/${unit}`}`}
+          </span>
         )}
       </span>
     );
   }
 
-  if (pct === null || sign === null || tone === null) {
+  if (target === null) {
     return (
-      <section
-        aria-label={PANEL_VERDICT_LABEL}
-        data-testid="panel-verdict"
-        data-tone="neutral"
-        className="grid min-h-[124px] gap-2 rounded-lg border border-border bg-surface-sunken px-[18px] pt-4 pb-3.5"
-      >
-        {state !== undefined && <div className="text-xl leading-tight font-semibold first-letter:uppercase">{state}</div>}
-        <p className="text-[13px] text-fg-secondary">
-          {PANEL_DIFF_LEAD}{" "}
-          <b className="font-semibold text-fg">
-            {total === null ? "—" : formatSigned(total)}
-          </b>
-        </p>
+      <section aria-label={PANEL_VERDICT_LABEL} data-testid="panel-verdict" data-tone="neutral">
+        <div className="text-xl leading-tight font-semibold first-letter:uppercase">{state}</div>
       </section>
     );
   }
 
-  const unitDiff = pick(line.to_lowest_unit, vat);
-  const system = line.kind === "system";
-  const volume = system || line.quantity === null ? null : formatMoney(line.quantity, "");
-  const unitWord = system ? PANEL_DIFF_SYSTEM_UNIT : line.unit;
+  const unitDiff = pick(target.unit, vat);
+  const perUnit =
+    unitDiff === null || unit === null ? null : panelUnitDiff(formatShort(unitDiff, { plus: true }), unit);
+  // Разница за единицу — в подсказке суммы; без суммы на объём (нет веса строки) она и есть подпись.
+  const volume = total === null ? null : panelVolumeDiff(formatShort(total, { plus: true }));
+  const sign = verdict.sign;
   return (
     <section
       aria-label={PANEL_VERDICT_LABEL}
       data-testid="panel-verdict"
-      data-tone={tone}
-      className={cn(
-        "grid min-h-[124px] gap-2 rounded-lg border px-[18px] pt-4 pb-3.5",
-        tone === "up" && "border-delta-up/30 bg-delta-up-soft",
-        tone === "down" && "border-delta-down/30 bg-delta-down-soft",
-        tone === "eq" && "border-border bg-surface-sunken"
-      )}
+      data-tone={sign > 0 ? "up" : sign < 0 ? "down" : "eq"}
     >
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span
+      <div className="flex items-center gap-4">
+        <b
           data-testid="panel-verdict-pct"
           className={cn(
-            "text-[34px] leading-[1.05] font-[650] tracking-[-0.02em] tabular-nums",
-            tone === "up" && "text-delta-up",
-            tone === "down" && "text-delta-down"
+            "flex-none text-[42px] leading-[1.05] font-medium tracking-[-0.025em] whitespace-nowrap",
+            toneText(verdict.tone)
           )}
         >
-          {signMark(sign)}
-          {pctDigits(pct)}
-          {" "}%
-        </span>
-        <span className="text-[15px] font-medium">{PANEL_VERDICT_TEXT[tone]}</span>
-      </div>
-      <p className="text-[13px] text-fg-secondary">
-        {PANEL_DIFF_LEAD}{" "}
-        <b
-          data-testid="sheet-to-ours"
-          className={cn(
-            "font-semibold tabular-nums text-fg",
-            tone === "up" && "text-delta-up",
-            tone === "down" && "text-delta-down"
-          )}
-        >
-          {total === null ? "—" : formatSigned(total)}
+          {formatPct(target.pct)}
         </b>
-        {volume !== null && ` ${panelDiffVolume(volume, line.unit)}`}
-        {unitDiff !== null && unitWord !== null && (
-          <>
-            {" · "}
-            <b
-              className={cn(
-                "font-semibold tabular-nums text-fg",
-                tone === "up" && "text-delta-up",
-                tone === "down" && "text-delta-down"
-              )}
+        <span className="min-w-0">
+          {PANEL_VERDICT_LEAD[sign > 0 ? "up" : sign < 0 ? "down" : "eq"]}: <b className="font-semibold">{PANEL_TARGET_NAME[target.kind]}</b>
+          {(volume ?? perUnit) !== null && (
+            <span
+              data-testid="sheet-to-ours"
+              title={volume === null ? undefined : (perUnit ?? undefined)}
+              className="block text-sm text-fg-secondary"
             >
-              {formatSigned(unitDiff)}
-            </b>{" "}
-            {panelDiffUnit(unitWord)}
-          </>
-        )}
-      </p>
-      {state !== undefined && (
-        <div className="flex items-center gap-2 border-t border-fg/10 pt-2 text-[13px] text-fg">{state}</div>
+              {volume ?? perUnit}
+            </span>
+          )}
+        </span>
+      </div>
+      {target.kind !== "lowest" && line.to_lowest_pct !== null && (
+        <p data-testid="panel-verdict-lowest" className="mt-1 text-sm text-fg-secondary">
+          {panelToLowest(formatPct(line.to_lowest_pct))}
+        </p>
       )}
+      {state !== undefined && <div className="mt-2 text-sm">{state}</div>}
     </section>
   );
 }

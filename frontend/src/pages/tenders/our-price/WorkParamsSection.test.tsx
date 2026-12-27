@@ -31,14 +31,14 @@ describe("WorkParamsSection: состав раздела", () => {
     expect(screen.queryByRole("heading", { name: "Параметры при подборе" })).not.toBeInTheDocument();
   });
 
-  it("заголовок «Параметры при подборе» и четыре колонки «Параметр | В строке КП | Должен совпасть | У аналогов»", () => {
+  it("заголовок «Параметры при подборе» и три колонки; «У аналогов» — строкой под значением строки", () => {
     renderSection([ourPriceParamFixture()]);
     const section = screen.getByTestId("sheet-work-params");
     expect(within(section).getByRole("heading", { name: "Параметры при подборе" })).toBeInTheDocument();
     const headers = within(section)
       .getAllByRole("columnheader")
       .map((h) => h.textContent);
-    expect(headers).toEqual(["Параметр", "В строке КП", "Должен совпасть", "У аналогов"]);
+    expect(headers).toEqual(["Параметр", "В строке КПУ аналогов", "Должен совпасть"]);
     // Таблица прокручивается в себе: узкая панель не растягивает страницу.
     expect(screen.getByTestId("work-params-scroll").className).toContain("overflow-x-auto");
   });
@@ -51,15 +51,13 @@ describe("WorkParamsSection: состав раздела", () => {
     const [a, b] = rows();
     expect(within(a).getAllByRole("cell").map((c) => c.textContent)).toEqual([
       "Параметр Аиз наименования",
-      "значение А",
+      "значение АУ аналогов: совпал",
       "",
-      "совпал",
     ]);
     expect(within(b).getAllByRole("cell").map((c) => c.textContent)).toEqual([
       "Параметр Бзадано вручную",
-      "значение Б",
+      "значение БУ аналогов: нужен такой же набор",
       "",
-      "нужен такой же набор",
     ]);
   });
 
@@ -82,8 +80,8 @@ describe("WorkParamsSection: состав раздела", () => {
       ourPriceParamFixture({ name: "Марка", match: "matched" }),
     ]);
     const [near, matched] = rows();
-    expect(within(near).getAllByRole("cell")[3]).toHaveTextContent("ближайшее: B40");
-    expect(within(matched).getAllByRole("cell")[3]).toHaveTextContent("совпал");
+    expect(within(near).getByTestId("work-param-match")).toHaveTextContent("ближайшее: B40");
+    expect(within(matched).getByTestId("work-param-match")).toHaveTextContent("совпал");
   });
 
   it("отпускаемый главный при rung: «совпал — отпускается, только когда точных нет»; неотпускаемый — «совпал»", () => {
@@ -95,8 +93,8 @@ describe("WorkParamsSection: состав раздела", () => {
       { basis: "rung" }
     );
     const [released, plain] = rows();
-    expect(within(released).getAllByRole("cell")[3]).toHaveTextContent("совпал — отпускается, только когда точных нет");
-    expect(within(plain).getAllByRole("cell")[3]).toHaveTextContent(/^совпал$/);
+    expect(within(released).getByTestId("work-param-match")).toHaveTextContent("совпал — отпускается, только когда точных нет");
+    expect(within(plain).getByTestId("work-param-match")).toHaveTextContent(/^У аналогов: совпал$/);
   });
 
   it("значение — по общим текстам: не уточнено, расходится по разделам, прежнее", () => {
@@ -107,7 +105,7 @@ describe("WorkParamsSection: состав раздела", () => {
     ]);
     const [none, conflict, stale] = rows();
     expect(within(none).getAllByRole("cell")[1]).toHaveTextContent("не уточнено");
-    expect(within(none).getAllByRole("cell")[3]).toHaveTextContent("—");
+    expect(within(none).getByTestId("work-param-match")).toHaveTextContent("—");
     expect(within(conflict).getAllByRole("cell")[1]).toHaveTextContent("расходится по разделам");
     expect(within(stale).getAllByRole("cell")[1]).toHaveTextContent("W6 — прежнее");
     expect(within(stale).getAllByRole("cell")[0]).toHaveTextContent("в каталоге уже: «W8»");
@@ -128,7 +126,7 @@ describe("WorkParamsSection: основание подбора", () => {
   it("rung: заголовок без пояснения каталога, «не учитывается»", () => {
     renderSection([ourPriceParamFixture({ match: "ignored" })], { basis: "rung" });
     expect(screen.getByRole("columnheader", { name: /У аналогов/ })).not.toHaveTextContent("настройка каталога");
-    expect(within(rows()[0]).getAllByRole("cell")[3]).toHaveTextContent(/^не учитывается$/);
+    expect(within(rows()[0]).getByTestId("work-param-match")).toHaveTextContent(/^У аналогов: не учитывается$/);
   });
 
   it("catalog: в заголовке «(аналогов нет — настройка каталога)», «можно не учитывать»", () => {
@@ -136,7 +134,7 @@ describe("WorkParamsSection: основание подбора", () => {
     expect(screen.getByRole("columnheader", { name: /У аналогов/ })).toHaveTextContent(
       "(аналогов нет — настройка каталога)"
     );
-    expect(within(rows()[0]).getAllByRole("cell")[3]).toHaveTextContent(/^можно не учитывать$/);
+    expect(within(rows()[0]).getByTestId("work-param-match")).toHaveTextContent(/^У аналогов: можно не учитывать$/);
   });
 
   it("catalog: подсказка — отдельным блоком под заголовком «У аналогов»", () => {
@@ -149,7 +147,7 @@ describe("WorkParamsSection: основание подбора", () => {
 
   it("basis = null (система без ступени): правил нет, «—», пояснения каталога нет", () => {
     renderSection([ourPriceParamFixture({ match: null })], { basis: null, kind: "system" });
-    expect(within(rows()[0]).getAllByRole("cell")[3]).toHaveTextContent(/^—$/);
+    expect(within(rows()[0]).getByTestId("work-param-match")).toHaveTextContent(/^У аналогов: —$/);
     expect(screen.getByRole("columnheader", { name: /У аналогов/ })).not.toHaveTextContent("настройка каталога");
   });
 });
@@ -170,7 +168,7 @@ describe("WorkParamsSection: подсказка и примечание", () => 
   it("обязательный параметр с точными аналогами: «У аналогов» называет итог — «совпал», требование — галочка", () => {
     renderSection([ourPriceParamFixture({ name: "Класс", role: "main", match: "required" })], { basis: "rung" });
     const row = rows()[0];
-    expect(within(row).getAllByRole("cell")[3]).toHaveTextContent(/^совпал$/);
+    expect(within(row).getByTestId("work-param-match")).toHaveTextContent(/^У аналогов: совпал$/);
     expect(row).not.toHaveTextContent("должен совпасть");
     // Правила нет — галочка недоступна и стоит в положении каталога.
     const box = within(row).getByRole("checkbox", { name: "Класс: должен совпасть — настройка каталога" });
@@ -231,7 +229,7 @@ describe("WorkParamsSection: галочка «Должен совпасть» (�
     expect(box(a)).toHaveAttribute("aria-checked", "true");
     expect(box(b)).toHaveAttribute("aria-checked", "false");
     expect(within(c).queryByRole("checkbox")).not.toBeInTheDocument();
-    expect(within(c).getByText("не учитывается")).toBeInTheDocument();
+    expect(within(c).getByTestId("work-param-match")).toHaveTextContent("не учитывается");
   });
 
   it("снять галочку вызывает onToggle(id, true), поставить — onToggle(id, false)", async () => {

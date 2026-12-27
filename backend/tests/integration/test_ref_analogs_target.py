@@ -1149,11 +1149,13 @@ def test_ref_analogs_target_changes_no_offer_total_or_line_figure_of_a_comparabl
 
     def figures(panel: dict) -> dict:
         return {
-            **{key: value for key, value in panel.items() if key not in ("line", "comment")},
+            **{key: value for key, value in panel.items() if key not in ("line", "comment", "to_target")},
             "line": {k: v for k, v in panel["line"].items() if k not in (*_TARGET_FIELDS, "file_ours")},
         }
 
     assert figures(panel_after) == figures(panel_before)
+    # вывод к цели, наоборот, идёт к действующей цели
+    assert (panel_before["to_target"]["kind"], panel_after["to_target"]["kind"]) == ("lowest", "reference")
 
 
 def test_ref_analogs_target_changes_nothing_in_the_panel_figures_of_a_row_without_analogs(admin_client, stage) -> None:
@@ -1167,11 +1169,13 @@ def test_ref_analogs_target_changes_nothing_in_the_panel_figures_of_a_row_withou
 
     def figures(panel: dict) -> dict:
         return {
-            **{key: value for key, value in panel.items() if key not in ("line", "comment")},
+            **{key: value for key, value in panel.items() if key not in ("line", "comment", "to_target")},
             "line": {k: v for k, v in panel["line"].items() if k not in (*_TARGET_FIELDS, "file_ours")},
         }
 
     assert figures(after) == figures(before)
+    assert before["to_target"] is None
+    assert after["to_target"]["kind"] == "reference"
 
 
 # ---------------------------------------------------------------------------

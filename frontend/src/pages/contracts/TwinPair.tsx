@@ -30,7 +30,7 @@ function Card({ row, caption, mine }: { row: NeighborRow; caption: string; mine:
         <b className="tabular-nums text-lg whitespace-nowrap">{formatMoney(row.unit_price, "")}</b> ₽ за{" "}
         <span
           data-testid="twin-unit"
-          className="border-b-2 border-suspect-twin px-0.5 text-base font-bold text-suspect-twin"
+          className="border-b-2 border-suspect-twin px-0.5 text-base font-semibold text-suspect-twin"
         >
           {row.unit ?? "—"}
         </span>

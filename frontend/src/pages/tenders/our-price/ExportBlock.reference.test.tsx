@@ -15,11 +15,11 @@ import {
 import { renderWithProviders } from "@/test/utils";
 import type { OurPriceLine, TargetChoice } from "@/types/domain";
 
-import { ExportBlock } from "./ExportBlock";
+import { ExportBlockWithDrafts } from "./exportBlockHarness";
 
 function renderBlock(choice: TargetChoice, opts: { line?: Partial<OurPriceLine>; vatView?: "net" | "shown" } = {}) {
   return renderWithProviders(
-    <ExportBlock
+    <ExportBlockWithDrafts
       tenderId={OUR_PRICE_TENDER_ID}
       roundId={OUR_PRICE_ROUND_ID}
       offerId={OUR_PRICE_OFFER_ID}
@@ -42,7 +42,7 @@ function renderBlock(choice: TargetChoice, opts: { line?: Partial<OurPriceLine>;
 describe("блок «В файл подрядчику»: справочная цель", () => {
   it("подпись источника — происхождение справочной цели", () => {
     renderBlock(referenceChoiceFixture({ origin: "zone" }));
-    expect(screen.getByTestId("export-source")).toHaveTextContent("наша расценка · цель: справочная · другая зона");
+    expect(screen.getByTestId("export-source")).toHaveTextContent("цель: справочная · другая зона");
   });
 
   it("источник: договор, путь разделов, цитата номинала и единица договора", () => {
@@ -120,7 +120,7 @@ describe("блок «В файл подрядчику»: справочная ц
 
   it("обычная цель источника справочной цели не имеет", () => {
     renderWithProviders(
-      <ExportBlock
+      <ExportBlockWithDrafts
         tenderId={OUR_PRICE_TENDER_ID}
         roundId={OUR_PRICE_ROUND_ID}
         offerId={OUR_PRICE_OFFER_ID}

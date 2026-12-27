@@ -102,7 +102,6 @@ export default function StandardsPage() {
   return (
     <div className="container-page py-8">
       <PageHeader
-        serif
         title="Справочники"
         subtitle="Нормативы расценок, классы объектов, виды работ, картинки объектов и индексы инфляции"
       />

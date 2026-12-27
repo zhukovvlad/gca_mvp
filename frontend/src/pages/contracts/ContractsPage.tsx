@@ -310,7 +310,6 @@ export default function ContractsPage() {
   return (
     <div className="container-page py-8">
       <PageHeader
-        serif
         title="Договоры"
         subtitle={
           data ? `Всего: ${data.total}` : "Договоры генподряда, объекты и загруженные сметы"

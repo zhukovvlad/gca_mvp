@@ -2,7 +2,6 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import type { ReactNode } from "react";
-import { Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import { Table, TableBody } from "@/components/ui/table";
@@ -42,7 +41,7 @@ function renderRow(row: SectionKindView, role: "admin" | "member" = "admin") {
   );
   const { unmount } = render(
     wrap(
-      <SectionKindRow row={row} vat="net" scale="20000000" workerOn open={false} onToggle={vi.fn()} onConfirm={onConfirm}>
+      <SectionKindRow row={row} vat="net" workerOn open={false} onToggle={vi.fn()} onConfirm={onConfirm}>
         <div />
       </SectionKindRow>
     )
@@ -52,6 +51,8 @@ function renderRow(row: SectionKindView, role: "admin" | "member" = "admin") {
 
 const cell = (name: "persqm" | "fork" | "pct" | "above" | "below" | "none") =>
   text(screen.getByTestId(`art-${name}-kind:7`));
+
+const contracts = () => text(screen.getByTestId("section-contracts-kind:7"));
 
 const noRate = (id: number, title: string): SectionUnpriced => ({
   position_item_id: id,
@@ -127,15 +128,16 @@ describe("раздел «сумма строк»: случаи макета", ()
     expect(text(row)).toContain("19 400 м³ бетона — сумма объёмов строк");
     expect(text(row)).not.toContain("по описанию");
     expect(cell("persqm")).toBe("41 200₽/м³ бетона");
-    expect(cell("fork")).toBe("36 900 – 44 100медиана 39 800по 3 договорам класса «Класс 2»");
+    expect(cell("fork")).toBe("39 800медиана");
+    expect(contracts()).toBe("по 3 договорам класса «Класс 2», от 36 900 до 44 100");
     expect(cell("pct")).toBe("+3,5 %");
     expect(row).not.toHaveTextContent(NOT_COMPARED);
   });
 
   it.each(["other_class", "any"] as const)("договоры всех классов (%s) подписаны «все классы»", (scope) => {
     renderRow(rowsSectionFixture({ history: sectionHistoryFixture({ scope }, 5) }));
-    expect(cell("fork")).toContain("по 5 договорам, все классы");
-    expect(cell("fork")).not.toContain("другой класс");
+    expect(contracts()).toContain("по 5 договорам, все классы");
+    expect(contracts()).not.toContain("другой класс");
   });
 
   it("комплекты: доля стоимости, кнопка и объём у других участников", () => {
@@ -145,8 +147,8 @@ describe("раздел «сумма строк»: случаи макета", ()
     expect(text(row)).toContain("у других участников 19 400 м³");
     expect(text(row)).toContain(NOT_COMPARED);
     expect(text(row)).not.toContain("в итогах — строки");
-    expect(cell("persqm")).toBe("—");
-    expect(cell("pct")).toBe("—");
+    expect(cell("persqm")).toBe("нет");
+    expect(cell("pct")).toBe("");
   });
 
   it("чужая семья: кубы строк без семьи, без суммы сверки", () => {
@@ -190,7 +192,7 @@ describe("раздел «сумма строк»: случаи макета", ()
     expect(screen.getByRole("button", { name: "Указать, где цена" })).toBeInTheDocument();
     expect(text(row)).toContain("16 200 м³ бетона — сумма объёмов строк");
     expect(text(row)).toContain(NOT_COMPARED);
-    expect(cell("persqm")).toBe("—");
+    expect(cell("persqm")).toBe("нет");
   });
 
   it("недостача без других участников — без хвоста про них", () => {
@@ -211,15 +213,15 @@ describe("раздел «сумма строк»: случаи макета", ()
     const { row } = renderRow(lost());
     expect(text(row)).toContain("⚠ проверьте состав цены: нет суммы у „Перекрытия подземные“");
     expect(text(row)).not.toContain("не хватает");
-    expect(cell("pct")).toBe("—");
+    expect(cell("pct")).toBe("");
   });
 
-  it("нет истории: прочерк и чего не хватает", () => {
+  it("нет истории: «нет» и чего не хватает", () => {
     const { row } = renderRow(noHistory());
-    expect(cell("fork")).toBe("—нужны договоры двух объектов");
+    expect(cell("fork")).toBe("нетнужны договоры двух объектов");
     expect(text(row)).toContain(NOT_COMPARED);
     expect(cell("persqm")).toBe("41 200₽/м³ бетона");
-    expect(cell("pct")).toBe("—");
+    expect(cell("pct")).toBe("");
   });
 
   it.each([
@@ -242,7 +244,7 @@ describe("раздел «сумма строк»: случаи макета", ()
     renderRow(make());
     expect(cell("above")).toBe("+9,80 млн");
     expect(cell("below")).toBe("−4,20 млн");
-    expect(cell("none")).toBe("640,10 млн");
+    expect(cell("none")).toBe("640 млн");
   });
 });
 
@@ -287,8 +289,8 @@ describe("раздел «сумма строк»: решения админис�
       })
     );
     expect(text(row)).toContain("17 000 м³ бетона — своё число");
-    expect(cell("persqm")).toBe("—");
-    expect(cell("pct")).toBe("—");
+    expect(cell("persqm")).toBe("нет");
+    expect(cell("pct")).toBe("");
     expect(screen.getByRole("button", { name: "Изменить объём" })).toHaveTextContent("Изменить");
     expect(screen.getByRole("button", { name: "Изменить место цены" })).toHaveTextContent("Изменить");
   });
@@ -303,30 +305,29 @@ describe("раздел «сумма строк»: решения админис�
 function renderPage(offer: OurPriceOffer, search = "?article=4", role: "admin" | "member" = "admin") {
   server.use(http.get(OFFER_PATH, () => HttpResponse.json(offer)));
   return renderWithProviders(
-    <Routes>
-      <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
-    </Routes>,
-    { initialRoute: ROUTE + search, initialUser: { id: 1, email: "u@example.com", role } }
+    <></>,
+    {
+      routes: [{ path: "/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId", element: <OurPriceOfferPage /> }], initialRoute: ROUTE + search, initialUser: { id: 1, email: "u@example.com", role } }
   );
 }
 
 const loaded = () => screen.findByTestId("verdict-card");
 const openSection = (key: string) => userEvent.click(screen.getByTestId(`section-toggle-${key}`));
-const openLines = () => userEvent.click(screen.getByTestId("section-lines-toggle"));
 
 describe("разбор генподряда с разделами «сумма строк»", () => {
   it("пометка над таблицей говорит о торге по строкам", async () => {
     renderPage(ourPriceRowsOfferFixture());
-    expect(await screen.findByText("раздел сравнивается целиком за свой объём; торг идёт по строкам")).toBeVisible();
-    expect(screen.queryByText(/что не сравнить — по строкам/)).toBeNull();
+    await loaded();
+    const heading = screen.getByRole("heading", { name: "Где дороже и где ниже" });
+    expect(heading).toHaveAttribute("title", "раздел сравнивается целиком за свой объём; торг идёт по строкам");
   });
 
   it("колонки за единицу вместо «Статья целиком»", async () => {
     renderPage(ourPriceRowsOfferFixture());
     await loaded();
     const heads = screen.getAllByRole("columnheader").map(text);
-    expect(heads).toContain("КП за единицу");
-    expect(heads).toContain("К медиане договоров");
+    expect(heads.join("|")).toContain("За единицу");
+    expect(heads).toEqual(expect.arrayContaining(["КП", "Наша цена", "Разница"].map((name) => expect.stringContaining(name))));
     expect(heads).not.toContain("Статья целиком, ₽");
   });
 
@@ -360,7 +361,6 @@ describe("разбор генподряда с разделами «сумма �
     expect(text(details)).toContain(
       "Раздел отвечает, дорог ли бетон в целом. Торг идёт по строкам: их суммы стоят в «Дороже расценки» и «Ниже платили»."
     );
-    await openLines();
     expect(screen.getByTestId("line-1")).toBeInTheDocument();
     expect(screen.getByTestId("line-2")).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("для справки");
@@ -405,13 +405,13 @@ describe("разбор генподряда с разделами «сумма �
     const rows = within(screen.getByTestId("section-structures")).getAllByRole("row");
     const cells = (row: HTMLElement) => [...row.children].map((el) => text(el as HTMLElement));
     expect(rows.map(cells)).toEqual([
-      ["Вид конструкции", "Объём, м³", "Доля стоимости", "КП, ₽/м³", "Наши договоры, ₽/м³", "Отклонение"],
-      ["Фундаментная плита", "9 100", "38 %", "33 000", "31 800", "+3,8 %"],
-      ["Стены", "9 100", "38 %", "33 000", "31 800", "−2,7 %"],
-      ["Остальное: рампы, лестницы", "—", "38 %", "—", "не с чем сравнить", "—"],
+      ["Вид конструкции", "Объём, м³", "Доля стоимости", "КП, ₽/м³", "Наши договоры, ₽/м³", "наша цена → КП", "Разница"],
+      ["Фундаментная плита", "9 100", "38 %", "33 000", "31 8008 договоров", "", "+3,8 %"],
+      ["Стены", "9 100", "38 %", "33 000", "31 8008 договоров", "", "−2,7 %"],
+      ["Остальное: рампы, лестницы", "—", "38 %", "—", "не с чем сравнить", "", ""],
     ]);
-    expect(rows[1].children[5]).toHaveClass("text-delta-up");
-    expect(rows[2].children[5]).toHaveClass("text-delta-down");
+    expect(rows[1].children[6]).toHaveClass("text-delta-up");
+    expect(rows[2].children[6]).toHaveClass("text-delta-down");
     expect(within(rows[1]).getByTitle("медиана по 8 договорам")).toBeInTheDocument();
   });
 
@@ -473,7 +473,6 @@ describe("разбор генподряда с разделами «сумма �
     renderPage(ourPriceSectionOfferFixture(), "?article=11");
     await loaded();
     await openSection("kind:1");
-    await openLines();
     const details = text(screen.getByTestId("section-details-kind:1"));
     expect(details).toContain("Отклонения по строкам — для справки");
     expect(details).not.toContain("дорог ли бетон");
@@ -520,7 +519,6 @@ describe("разбор генподряда с разделами «сумма �
     const view = renderPage(offer);
     await loaded();
     await openSection("kind:7");
-    await openLines();
     const first = await lineMarkup();
     view.unmount();
     const without = { ...offer };
@@ -563,9 +561,9 @@ describe("«Почему не с чем сравнить»: часть сумм�
   it("строка «Из них …» при сумме больше нуля; сумма блока прежняя", () => {
     const { block, summary } = renderBreakdown({ lines: 2, amount: pair("640100000.00") });
     expect(text(block)).toContain(
-      "Из них 640,10 млн ₽ — железобетон, который сравнён разделом целиком, за м³ бетона."
+      "Из них 640 млн ₽ — железобетон, который сравнён разделом целиком, за м³ бетона."
     );
-    expect(summary).toContain("900,00 млн ₽");
+    expect(summary).toContain("900 млн ₽");
   });
 
   it.each([
@@ -575,6 +573,6 @@ describe("«Почему не с чем сравнить»: часть сумм�
   ] as const)("%s — строки нет", (_name, covered) => {
     const { block, summary } = renderBreakdown(covered);
     expect(text(block)).not.toContain("Из них");
-    expect(summary).toContain("900,00 млн ₽");
+    expect(summary).toContain("900 млн ₽");
   });
 });

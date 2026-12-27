@@ -6,11 +6,10 @@ import { Breadcrumbs } from "@/components/ui-domain/Breadcrumbs";
 import { EmptyState } from "@/components/ui-domain/EmptyState";
 import { Skeleton } from "@/components/ui-domain/Skeleton";
 import { buttonVariants } from "@/components/ui/button";
-import { compareDecimalStrings } from "@/lib/decimal";
 import { useCurrentUser } from "@/hooks/useAuth";
 import { apiErrorDetail, useOurPriceRound } from "@/services/queries";
 import { qk } from "@/services/queryKeys";
-import type { Decimal, OurPriceRound } from "@/types/domain";
+import type { OurPriceRound } from "@/types/domain";
 
 import { ArticlesMatrix } from "./ArticlesMatrix";
 import { CatalogProgressAlert } from "./CatalogProgressAlert";
@@ -25,6 +24,7 @@ import {
   HINT_NO_BASES,
   inflationCaptionOf,
   NO_INFLATION_CAPTION,
+  participantsCount,
   RECALC_LABEL,
   roundSubtitle,
   roundTitle,
@@ -37,25 +37,14 @@ import {
   useTenderPriceUrl,
   vatViewOf,
 } from "./ourPriceScreen";
-import { ParticipantCard } from "./ParticipantCard";
+import { ParticipantsTable } from "./ParticipantsTable";
 import { PriceControls } from "./PriceControls";
 import { RecalcOverlay } from "./RecalcOverlay";
-import { pctSign } from "./verdictModel";
-
-/** Минимальный ₽/м² среди участников по нетто: числа сравниваются как десятичные строки. */
-function cheapestNet(participants: OurPriceRound["participants"], byVolume: boolean): Decimal | null {
-  return participants.reduce<Decimal | null>((best, p) => {
-    const net = p.per_sqm?.net ?? null;
-    // При оценке по объёмам неположительная сумма печатается прочерком и «дешевле всех» не бывает.
-    if (net === null || (byVolume && pctSign(net) <= 0)) return best;
-    return best === null || compareDecimalStrings(net, best) === -1 ? net : best;
-  }, null);
-}
 
 /**
- * Экран этапа «Против нашей цены» (спека 4а §2.13): карточки участников и таблица
- * «статьи × участники». Положение блока управления — в адресе: `vat_mode`, `single_rate`,
- * `series`, `inflation=adjust` (спека tender-controls §3.1). Цифры и подписи — по показанному
+ * Экран этапа «Против нашей цены»: таблица участников и таблица «Статьи и участники».
+ * Положение блока управления — в адресе: `vat_mode`, `single_rate`, `series`,
+ * `inflation=adjust`, вид таблицы статей — `unit=sum`. Цифры и подписи — по показанному
  * ответу, а не по адресу. Отказ приведения не роняет экран: показываются номинальные цифры
  * второго запроса и баннер отказа.
  */
@@ -91,7 +80,7 @@ export default function OurPriceRoundPage() {
   if (failure !== null) {
     const status = isAxiosError(failure) ? failure.response?.status : undefined;
     return (
-      <div className="container-page py-8">
+      <div className="container-wide py-8">
         <EmptyState title={ERROR_TITLE} description={errorLabel(status, screen.position.adjust, apiErrorDetail(failure))} action={backLink} />
       </div>
     );
@@ -99,7 +88,7 @@ export default function OurPriceRoundPage() {
 
   if (frame === undefined) {
     return (
-      <div className="container-page py-8">
+      <div className="container-wide py-8">
         <Skeleton className="h-96" />
       </div>
     );
@@ -112,18 +101,17 @@ export default function OurPriceRoundPage() {
   const inflationCaption =
     shown.inflation === null ? NO_INFLATION_CAPTION : inflationCaptionOf(shown.inflation.sentence);
   const byVolume = tender.price_basis === "volume";
-  const best = cheapestNet(participants, byVolume);
 
-  const subtitle = roundSubtitle({
+  const subtitle = `${roundSubtitle({
     heldOn: round.held_on,
     objectTitle: tender.object.title,
     area: tender.object.area_total_sp,
     rateClass: byVolume ? null : tender.rate_class.title,
     workType: byVolume ? data.tender_work_type?.title : null,
-  });
+  })}, ${participantsCount(participants.length)}`;
 
   return (
-    <div className="container-page space-y-4 py-8">
+    <div className="kp-screen container-wide pt-3.5 pb-12">
       <Breadcrumbs
         items={[
           { label: BREADCRUMB_TENDERS, to: "/tenders" },
@@ -131,14 +119,19 @@ export default function OurPriceRoundPage() {
           { label: BREADCRUMB_OUR_PRICE },
         ]}
       />
-      <div data-testid="round-header" className="space-y-4">
+      <div data-testid="round-header" className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 pt-1 pb-3.5">
         <div className="min-w-0">
-          <h1 className="font-serif text-3xl font-medium tracking-tight text-fg">
-            {roundTitle(round.stage_no, participants.length)}
-          </h1>
-          <p className="mt-1 text-sm text-fg-secondary">{subtitle}</p>
+          <h1 className="text-3xl font-semibold text-fg">{roundTitle(round.stage_no)}</h1>
+          <p className="mt-[3px] text-base text-fg-secondary">{subtitle}</p>
         </div>
         <PriceControls
+          variant="menus"
+          align="end"
+          // «Без НДС» в номинале уже названо на пилюлях.
+          captionHidden={shown.view === "net" && shown.seriesId === null && !shown.refused}
+          inflationRefused={shown.refused}
+          adjustedMonth={shown.inflation?.target_month ?? null}
+          shown={{ vatMode: shown.view, singleRate: shown.rate, adjusted: shown.seriesId !== null }}
           position={screen.position}
           rateOptions={data.vat_options.rates}
           unavailable={frame.unavailable}
@@ -157,43 +150,44 @@ export default function OurPriceRoundPage() {
         />
       </div>
 
-      <InflationRefusalSection
-        refusalCode={refusalCode}
-        error={screen.primary.error}
-        seriesId={screen.position.seriesId}
-        canEdit={currentUser?.role === "admin"}
-        // Ряд мог измениться: отказ и цифры этого этапа перезапрашиваются (все ставки).
-        onSeriesEdited={() =>
-          qc.invalidateQueries({ queryKey: qk.tenders.ourPriceRoundAllSeries(tenderId, roundId) })
-        }
-      />
+      <div className="space-y-4">
+        <InflationRefusalSection
+          refusalCode={refusalCode}
+          error={screen.primary.error}
+          seriesId={screen.position.seriesId}
+          canEdit={currentUser?.role === "admin"}
+          // Ряд мог измениться: отказ и цифры этого этапа перезапрашиваются (все ставки).
+          onSeriesEdited={() =>
+            qc.invalidateQueries({ queryKey: qk.tenders.ourPriceRoundAllSeries(tenderId, roundId) })
+          }
+        />
 
-      <CatalogProgressAlert progress={data.progress} />
+        <CatalogProgressAlert progress={data.progress} />
 
-      <RecalcOverlay active={screen.recalculating || writingSections} label={RECALC_LABEL}>
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-            {participants.map((participant) => (
-              <ParticipantCard
-                key={participant.offer_id}
-                participant={participant}
-                view={view}
-                singleRate={singleRate}
-                priceBasis={tender.price_basis}
-                cheapest={
-                  best !== null &&
-                  participant.per_sqm !== null &&
-                  compareDecimalStrings(participant.per_sqm.net, best) === 0
-                }
-                href={participant.estimate_id === null ? null : offerHref(participant.offer_id, null)}
-                tenderId={tenderId}
-                roundId={roundId}
-              />
-            ))}
+        <RecalcOverlay active={screen.recalculating || writingSections} label={RECALC_LABEL}>
+          <div className="space-y-4">
+            <ParticipantsTable
+              round={data}
+              view={view}
+              singleRate={singleRate}
+              offerHref={(offerId) => offerHref(offerId, null)}
+              onNet={() => url.setVatMode("net")}
+              onSingle={() => {
+                const rate = screen.position.singleRate ?? data.vat_options.preselected;
+                if (rate !== null) url.setSingleRate(rate);
+              }}
+            />
+            <ArticlesMatrix
+              round={data}
+              view={view}
+              singleRate={singleRate}
+              offerHref={offerHref}
+              unit={url.unit}
+              onUnit={url.setUnit}
+            />
           </div>
-          <ArticlesMatrix round={data} view={view} singleRate={singleRate} offerHref={offerHref} />
-        </div>
-      </RecalcOverlay>
+        </RecalcOverlay>
+      </div>
     </div>
   );
 }

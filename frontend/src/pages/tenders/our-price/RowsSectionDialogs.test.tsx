@@ -1,7 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -464,10 +463,9 @@ function renderPage(offer: () => OurPriceOffer, role: "admin" | "member" = "admi
     http.get("/api/v1/tenders/:id", () => new HttpResponse(null, { status: 404 }))
   );
   renderWithProviders(
-    <Routes>
-      <Route path="/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId" element={<OurPriceOfferPage />} />
-    </Routes>,
+    <></>,
     {
+      routes: [{ path: "/tenders/:tenderId/rounds/:roundId/our-price/offers/:offerId", element: <OurPriceOfferPage /> }],
       initialRoute: `/tenders/${OUR_PRICE_TENDER_ID}/rounds/${OUR_PRICE_ROUND_ID}/our-price/offers/${OUR_PRICE_OFFER_ID}?article=4${query}`,
       initialUser: { id: 1, email: "u@example.test", role },
     }
@@ -714,6 +712,6 @@ describe("окно вида раздела «сумма строк»", () => {
       await userEvent.click(within(smeta(9002)).getByRole("button", { name: "Не в разделе" }));
     });
     await waitFor(() => expect(page.requests.count).toBeGreaterThan(before));
-    await waitFor(() => expect(screen.getByTestId("art-fork-kind:7")).toHaveTextContent("по 2 договорам"));
+    await waitFor(() => expect(text(screen.getByTestId("section-row-kind:7"))).toContain("по 2 договорам"));
   });
 });

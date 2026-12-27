@@ -535,3 +535,30 @@ def test_stage_cache_api_panel_of_a_real_line_after_the_offer_is_a_hit(api, stag
     caches.off()
     assert fetch(api, sc, names={"panel"}) == panel
 
+
+
+def test_stage_cache_api_the_sum_of_a_neighbour_is_fresh_after_its_estimate_is_written(
+    api, stage, world, caches, builds, db_session
+) -> None:
+    sc = work_sc(stage, world)
+    second = stage.participant(sc.rnd, "Подрядчик Б", vat=D("20"))
+    stage.kp(second, D("150"))
+    db_session.flush()
+    caches.on()
+
+    def neighbour() -> dict:
+        response = api.get(sc.offer_url)
+        assert response.status_code == 200, response.text
+        (found,) = (n for n in response.json()["round_offers"] if n["offer_id"] == second.offer.id)
+        return found
+
+    before = neighbour()
+    warm_builds = builds.n
+    assert neighbour() == before
+    assert builds.n == warm_builds  # попадание
+
+    response = api.patch(f"/api/v1/estimates/{second.estimate.id}/vat", json={"base_override": "22"})
+    assert response.status_code == 200, response.text
+
+    assert neighbour()["kp_total"] != before["kp_total"]
+    assert builds.n == warm_builds + 1

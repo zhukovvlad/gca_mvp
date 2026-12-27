@@ -127,7 +127,7 @@ function ChainZoneBlock({ chain, canEdit, answer }: { chain: ZoneChainInfo; canE
                   <button
                     type="button"
                     aria-label={ZONE_HINT_LABEL}
-                    className="inline-flex size-[15px] cursor-help items-center justify-center rounded-full border border-fg-secondary text-[10px] font-semibold text-fg-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex size-[15px] cursor-help items-center justify-center rounded-full border border-fg-secondary text-2xs font-semibold text-fg-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     ?
                   </button>

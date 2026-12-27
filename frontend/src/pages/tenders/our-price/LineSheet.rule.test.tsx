@@ -22,7 +22,8 @@ import { server } from "@/test/server";
 import { renderWithProviders, waitForDialogFocus } from "@/test/utils";
 import type { LineRule, OurPriceLine, OurPriceLineView } from "@/types/domain";
 
-import { LineSheet, type LineSheetProps } from "./LineSheet";
+import { SHEET_SECTION } from "./ourPriceCopy";
+import { LineSheet, type HarnessProps as LineSheetProps } from "./linePanelHarness";
 
 /**
  * Переключатель правила подбора в панели строки (спека А12 §5, критерий 11): состояние правила
@@ -136,6 +137,13 @@ function renderSheet(props: Partial<LineSheetProps> = {}, user: typeof ADMIN | t
   return renderWithProviders(<LineSheet {...baseProps} {...props} />, { initialUser: user });
 }
 
+/** Зона и место строки — в свёрнутой справке. */
+async function openWhere() {
+  const where = await screen.findByTestId("sheet-where");
+  const toggle = within(where).getByRole("button", { name: SHEET_SECTION.where });
+  if (toggle.getAttribute("aria-expanded") === "false") await userEvent.click(toggle);
+}
+
 const rowOf = async (name: string) => {
   const section = await screen.findByTestId("sheet-work-params");
   const row = within(section)
@@ -161,7 +169,7 @@ describe("переключатели правила подбора", () => {
     expect(toggle(load)).toHaveAttribute("aria-checked", "false");
     expect(toggle(glass)).not.toHaveAttribute("aria-disabled", "true");
     expect(within(color).queryByRole("checkbox")).not.toBeInTheDocument();
-    expect(within(color).getByText("не учитывается")).toBeInTheDocument();
+    expect(within(color).getByTestId("work-param-match")).toHaveTextContent("не учитывается");
     expect(screen.queryByTestId(BANNER)).not.toBeInTheDocument();
   });
 
@@ -171,7 +179,7 @@ describe("переключатели правила подбора", () => {
     const glass = await rowOf("Тип остекления/заполнения");
     expect(toggle(glass)).toHaveAttribute("aria-disabled", "true");
     expect(toggle(glass)).toHaveAttribute("aria-checked", "true");
-    expect(within(glass).getByText("совпал")).toBeInTheDocument();
+    expect(within(glass).getByTestId("work-param-match")).toHaveTextContent("совпал");
   });
 
   it("обычный пользователь тоже видит переключатели и получает просмотр", async () => {
@@ -343,6 +351,7 @@ describe("просмотр: что скрыто и что не меняется"
     expect(screen.getByTestId("sheet-reference-search")).toBeInTheDocument();
     expect(within(screen.getByTestId("figure-freshest")).getByRole("button")).toBeInTheDocument();
     expect(screen.getByTestId("analog-menu-8001")).toBeInTheDocument();
+    await openWhere();
     expect(screen.getByRole("button", { name: "Подземная" })).toBeInTheDocument();
     expect(screen.getByTestId("lump-block")).toBeInTheDocument();
   });
@@ -374,6 +383,7 @@ describe("просмотр: что скрыто и что не меняется"
     serve({ normal: withBlocks, preview: previewWithBlocks });
     renderSheet();
     const block = () => screen.getByTestId("sheet-where");
+    await openWhere();
     await screen.findByRole("button", { name: "Подземная" });
     expect(within(block()).getByRole("button", { name: "Подземная" })).toBeInTheDocument();
     await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
@@ -453,7 +463,8 @@ describe("запись закрыта, пока грузится просмот�
     await waitForDialogFocus();
     await userEvent.click(toggle(row));
     await waitFor(() => expect(asked.some((u) => ignoreOf(u) !== null)).toBe(true));
-    expect(screen.queryByTestId(BANNER)).not.toBeInTheDocument();
+    // Плашка правила стоит вместо вывода уже на время загрузки.
+    expect(screen.getByTestId(BANNER)).toBeInTheDocument();
     const spy = watchWrites();
     try {
       expect(await focusLowestAndEnter()).toBe(false);
@@ -550,10 +561,10 @@ describe("просмотр: «не аналог» и поправка без с�
       },
     });
     renderSheet();
-    expect(await screen.findByRole("button", { name: SNYAT })).toBeInTheDocument();
+    expect(await screen.findByTitle(SNYAT)).toBeInTheDocument();
     await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
-    await waitFor(() => expect(screen.queryByRole("button", { name: SNYAT })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByTitle(SNYAT)).not.toBeInTheDocument());
     expect(screen.getByTestId("excluded-mark-9001")).toBeInTheDocument();
   });
 
@@ -570,13 +581,13 @@ describe("просмотр: «не аналог» и поправка без с�
       await screen.findByTestId("excluded-9001");
     };
     await openList();
-    expect(screen.getByRole("button", { name: SNYAT })).toBeInTheDocument();
+    expect(screen.getByTitle(SNYAT)).toBeInTheDocument();
     await userEvent.click(toggle(await rowOf("Тип остекления/заполнения")));
     await screen.findByTestId(BANNER);
     await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).not.toBeInTheDocument());
     await openList();
     expect(screen.getByTestId("excluded-mark-9001")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: SNYAT })).not.toBeInTheDocument();
+    expect(screen.queryByTitle(SNYAT)).not.toBeInTheDocument();
   });
 
   it("поправка строки без ступени: в обычном ответе блок есть, в просмотре скрыт", async () => {

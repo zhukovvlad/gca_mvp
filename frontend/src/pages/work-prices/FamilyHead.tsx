@@ -33,7 +33,7 @@ export function FamilyHead({ card, listHref }: { card: WorkPriceFamilyResponse; 
       </nav>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-serif text-[40px] leading-[1.1] font-medium tracking-[-0.005em] text-fg">{card.family.title}</h1>
+          <h1 className="text-3xl font-semibold text-fg">{card.family.title}</h1>
           <p data-testid="family-sub" className="mt-1.5 text-[13px] text-fg-secondary">
             {unit !== null && <>₽ за {unit} · </>}
             {refs.length} {contractsWord(refs.length)} на {objects} {objectsWord(objects)}, {contractors}{" "}

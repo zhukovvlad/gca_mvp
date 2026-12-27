@@ -19,6 +19,7 @@ import sqlalchemy as sa
 
 from crud.stage_summary import build_stage_summary
 from models import EstimateAdditionalWork, SemanticJob, WorkCategory
+from money.vat import quantize_money
 from tests import comparison_fixtures as fx
 from tests.integration.test_our_price_load import World, _categories
 from tests.integration.test_our_price_signal import _job, _pause
@@ -489,6 +490,8 @@ class TestParticipants:
             "offer_id": offer.id,
             "per_sqm": None,
             "whole": None,
+            "amount": None,
+            "whole_pct": None,
             "unit_mismatch_lines": 0,
             "ours_class_per_sqm": None,
         }
@@ -1442,3 +1445,216 @@ class TestSpecNamesTheContract:
         flat = " ".join(section.split())
         assert "`waiting_admin` — строки, у которых нет варианта, нет `in_progress`" in flat
         assert "Этап без смет — три нуля" in flat
+
+
+# ---------------------------------------------------------------------------
+#  Суммы к медиане класса, вилка на площадь, сумма и процент ячейки
+# ---------------------------------------------------------------------------
+
+
+def _money(net: str, shown: str | None = None) -> tuple[Decimal, Decimal | None]:
+    return D(net), None if shown is None else D(shown)
+
+
+def _sum_of(pair: dict | None) -> tuple[Decimal, Decimal | None] | None:
+    return None if pair is None else (D(pair["net"]), _dec(pair["shown"]))
+
+
+def _fork_of(fork: dict | None) -> tuple | None:
+    return None if fork is None else (_sum_of(fork["min"]), _sum_of(fork["max"]))
+
+
+def _stage_of(stage_, *history, price="168", vat=D("20")):
+    """Договоры истории по ценам `history` (площадь и объём дают ₽/м² = цена / 100) и один участник."""
+    for cost in history:
+        stage_.history(D(cost))
+    rnd = stage_.round()
+    part = stage_.participant(rnd, "Подрядчик А", vat=vat)
+    stage_.kp(part, D(price))
+    return rnd, part
+
+
+class TestClassSums:
+    def test_one_contract_gives_the_median_on_area_and_the_difference(self, member_client, stage):
+        rnd, part = _stage_of(stage, "100")
+
+        body = _ok(member_client, stage.tender, rnd)
+
+        view = _participant(body, part)
+        assert _sum_of(view["class_median_whole"]) == _money("1000", "1200")
+        assert _sum_of(view["to_class_median"]) == _money("400", "480")
+        assert body["ours_class"]["contracts"] == 1
+        assert D(body["ours_class"]["per_sqm"]["net"]) == D("1")
+        assert _sum_of(body["ours_class"]["whole"]) == _money("1000", "1200")
+
+    def test_even_number_of_contracts_takes_the_mean_of_the_middle_two(self, member_client, stage):
+        rnd, part = _stage_of(stage, "100", "140")
+
+        body = _ok(member_client, stage.tender, rnd)
+
+        assert _sum_of(_participant(body, part)["class_median_whole"]) == _money("1200", "1440")
+        assert _sum_of(_participant(body, part)["to_class_median"]) == _money("200", "240")
+        assert body["ours_class"]["contracts"] == 2
+        assert D(body["ours_class"]["per_sqm"]["net"]) == D("1.2")
+
+    def test_a_non_positive_median_has_no_percent_but_keeps_the_sums(self, member_client, stage):
+        rnd, part = _stage_of(stage, "-100")
+
+        view = _participant(_ok(member_client, stage.tender, rnd), part)
+
+        assert view["class_median_pct"] is None
+        assert _sum_of(view["class_median_whole"]) == _money("-1000", "-1200")
+        assert _sum_of(view["to_class_median"]) == _money("2400", "2880")
+
+    def test_without_contracts_of_the_class_there_is_nothing(self, member_client, stage, factories):
+        other = factories.RateClassFactory.create(title="Класс У")
+        stage.history(D("100"), rate_class=other)
+        rnd = stage.round()
+        part = stage.participant(rnd, "Подрядчик А")
+        stage.kp(part, D("168"))
+
+        body = _ok(member_client, stage.tender, rnd)
+
+        view = _participant(body, part)
+        assert view["class_median_whole"] is None
+        assert view["to_class_median"] is None
+        assert body["ours_class"] is None
+        assert body["total"]["ours_class_whole"] is None
+        assert _article(body, stage, "R")["ours_class_whole"] is None
+
+    def test_without_area_only_the_sums_on_area_are_empty(self, member_client, world, db_session, factories):
+        stage_ = Stage(world, db_session, factories, area=None)
+        rnd, part = _stage_of(stage_, "100", price="168")
+
+        body = _ok(member_client, stage_.tender, rnd)
+
+        view = _participant(body, part)
+        assert view["class_median_per_sqm"] is not None
+        assert view["class_median_whole"] is None
+        assert view["to_class_median"] is None
+        assert body["ours_class"]["whole"] is None
+        assert body["ours_class"]["per_sqm"] is not None
+        assert body["ours_class"]["contracts"] == 1
+        for row in (body["total"], _article(body, stage_, "R")):
+            assert row["ours_class_per_sqm"] is not None
+            assert row["ours_class_whole"] is None
+            cell = _cell(row, part)
+            assert _sum_of(cell["amount"]) == _money("1400", "1680")
+            assert cell["per_sqm"] is None
+            assert cell["whole"] is None
+            assert cell["whole_pct"] is None
+
+    @pytest.mark.parametrize(
+        ("price", "pct", "difference"), [("168", "16.7", "200"), ("96", "-33.3", "-400")], ids=["above", "below"]
+    )
+    def test_the_difference_has_the_sign_of_the_percent(self, member_client, stage, price, pct, difference):
+        rnd, part = _stage_of(stage, "100", "140", price=price)
+
+        view = _participant(_ok(member_client, stage.tender, rnd), part)
+
+        assert view["class_median_pct"] == pct
+        assert D(view["to_class_median"]["net"]) == D(difference)
+
+    def test_the_median_on_area_is_adjusted_by_the_series(self, member_client, stage, db_session):
+        _dated_history(stage)
+        rnd = stage.round(held_on=dt.date(2026, 8, 10))
+        part = stage.participant(rnd, "Подрядчик А", vat=D("0"))
+        stage.kp(part, D("120"))
+        series_id = fx.series_with_years(db_session, SERIES_NAME, FULL_YEARS)
+
+        body = _ok(member_client, stage.tender, rnd, inflation_series_id=series_id)
+
+        view = _participant(body, part)
+        adjusted = D("1000") * FACTOR_FEB_2025
+        assert D(view["class_median_whole"]["net"]) == quantize_money(adjusted) != D("1000")
+        assert D(view["to_class_median"]["net"]) == quantize_money(D("1200") - adjusted)
+        assert D(body["ours_class"]["whole"]["net"]) == quantize_money(adjusted)
+
+    @pytest.mark.parametrize(
+        ("bases", "params", "shown", "own"),
+        [
+            (("20", "20"), {}, ("1.44", "1440"), ("1440", "1440")),
+            (("20", "22"), {}, (None, None), ("1440", "1464")),
+            (("20", "22"), {"single_rate": "10"}, ("1.32", "1320"), ("1320", "1320")),
+        ],
+        ids=["same-rates", "different-rates", "single-rate"],
+    )
+    def test_ours_class_is_in_the_history_rate_and_the_card_in_its_own(
+        self, member_client, stage, bases, params, shown, own
+    ):
+        stage.history(D("100"))
+        stage.history(D("140"))
+        rnd = stage.round()
+        parts = []
+        for name, base in zip(("Подрядчик А", "Подрядчик Б"), bases, strict=True):
+            parts.append(stage.participant(rnd, name, vat=D(base)))
+            stage.kp(parts[-1], D("168"))
+
+        body = _ok(member_client, stage.tender, rnd, **params)
+
+        assert _dec(body["ours_class"]["per_sqm"]["shown"]) == (None if shown[0] is None else D(shown[0]))
+        assert _dec(body["ours_class"]["whole"]["shown"]) == (None if shown[1] is None else D(shown[1]))
+        cards = tuple(D(_participant(body, p)["class_median_whole"]["shown"]) for p in parts)
+        assert cards == (D(own[0]), D(own[1]))
+
+    @pytest.mark.parametrize(
+        ("bases", "params", "low", "high"),
+        [
+            (("20",), {}, "1200", "1680"),
+            (("20", "22"), {}, None, None),
+            (("20", "22"), {"single_rate": "10"}, "1100", "1540"),
+        ],
+        ids=["one-rate", "different-rates", "single-rate"],
+    )
+    def test_the_fork_on_area_has_the_form_and_rate_of_the_fork(
+        self, member_client, stage, bases, params, low, high
+    ):
+        stage.history(D("100"))
+        stage.history(D("140"))
+        rnd = stage.round()
+        for index, base in enumerate(bases):
+            part = stage.participant(rnd, f"Подрядчик {index}", vat=D(base))
+            stage.kp(part, D("168"))
+
+        body = _ok(member_client, stage.tender, rnd, **params)
+
+        expected = (_money("1000", low), _money("1400", high))
+        assert _fork_of(body["total"]["ours_class_whole"]) == expected
+        assert _fork_of(_article(body, stage, "R")["ours_class_whole"]) == expected
+
+    def test_the_cell_amount_is_the_sum_of_the_article_and_of_the_estimate(self, member_client, stage):
+        rnd, part = _stage_of(stage, "100")
+        stage.kp(part, D("60"), cat="R2")
+
+        body = _ok(member_client, stage.tender, rnd)
+
+        assert _sum_of(_cell(_article(body, stage, "R"), part)["amount"]) == _money("1400", "1680")
+        assert _sum_of(_cell(_article(body, stage, "R2"), part)["amount"]) == _money("500", "600")
+        assert _sum_of(_cell(body["total"], part)["amount"]) == _money("1900", "2280")
+
+    def test_a_cancelled_article_has_no_amount_and_a_negative_one_keeps_it(self, member_client, stage):
+        rnd, part = _stage_of(stage, "100")
+        stage.kp(part, D("60"), cat="R2")
+        stage.kp(part, D("-60"), cat="R2")
+
+        cancelled = _ok(member_client, stage.tender, rnd)
+        stage.kp(part, D("-60"), cat="R2")
+        negative = _ok(member_client, stage.tender, rnd)
+
+        cell = _cell(_article(cancelled, stage, "R2"), part)
+        assert cell["amount"] is None
+        assert cell["per_sqm"] is None
+        assert _sum_of(_cell(_article(negative, stage, "R2"), part)["amount"]) == _money("-500", "-600")
+
+    @pytest.mark.parametrize(
+        ("history", "price", "pct"),
+        [("100", "168", "40.0"), ("100", "96", "-20.0"), ("-100", "168", None), ("100", "-168", None)],
+        ids=["above", "below", "non-positive-minimum", "negative-kp"],
+    )
+    def test_the_cell_percent_is_to_the_lower_bound(self, member_client, stage, history, price, pct):
+        rnd, part = _stage_of(stage, history, price=price)
+
+        body = _ok(member_client, stage.tender, rnd)
+
+        assert _cell(body["total"], part)["whole_pct"] == pct
+        assert _cell(_article(body, stage, "R"), part)["whole_pct"] == pct

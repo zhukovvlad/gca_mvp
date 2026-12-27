@@ -10,7 +10,7 @@ import { NotComparableBreakdown } from "./NotComparableBreakdown";
 import { useWhyState } from "./breakdownUi";
 import { OfferComposition } from "./OfferComposition";
 import type { OfferFilter } from "./offerFilter";
-import { BREAKDOWN_COPY, COMPOSITION_TITLE } from "./ourPriceCopy";
+import { BREAKDOWN_COPY, COMPOSITION_TITLE, LEGEND_OUTSIDE } from "./ourPriceCopy";
 import type { VatView } from "./money";
 
 /** Пара денег: «в ставке КП» — нетто × 1,2, чтобы переключение вида меняло суммы. */
@@ -148,6 +148,8 @@ function renderBlock(
 }
 
 const widthOf = (testId: string): number => parseFloat((screen.getByTestId(testId) as HTMLElement).style.width);
+/** Отрезок полосы состава: его ширина — вес во flex, в процентах суммы КП. */
+const shareWidth = (testId: string): number => parseFloat((screen.getByTestId(testId) as HTMLElement).style.flexGrow);
 
 /** Ни у одного элемента нет отрицательной ширины и `NaN` в стиле. */
 function expectSaneWidths(root: HTMLElement) {
@@ -179,25 +181,23 @@ describe("NotComparableBreakdown", () => {
     expect(screen.queryByTestId("breakdown")).toBeNull();
   });
 
-  it("полоса: ширины частей — доли суммы КП, подсегменты внутри «пока не умеет», подписи долей", () => {
+  it("полоса: ширины частей — доли суммы КП, каждая группа причин своей частью, подписи долей", () => {
     renderBlock(offerOf(typicalTotals()));
-    expect(screen.getByText(COMPOSITION_TITLE)).toBeInTheDocument();
-    expect(screen.getByTestId("strip-total")).toHaveTextContent(/Сумма КП\s+10\s?000,00/);
-    expect(widthOf("seg-compared")).toBeCloseTo(50);
-    expect(widthOf("seg-cannot")).toBeCloseTo(30);
-    expect(widthOf("seg-ask")).toBeCloseTo(10);
-    expect(widthOf("seg-unit_mismatch")).toBeCloseTo(5);
-    expect(widthOf("seg-outside")).toBeCloseTo(5);
-    // Внутри «пока не умеет» — подсегменты своих групп: ждёт 2/3, каталог 1/3.
-    expect(widthOf("sub-waiting")).toBeCloseTo(66.667, 2);
-    expect(widthOf("sub-catalog")).toBeCloseTo(33.333, 2);
-    expect(screen.getByTestId("part-compared")).toHaveTextContent(BREAKDOWN_COPY.shareOfKp(50).replace(" ", " "));
-    expect(screen.getByTestId("part-outside")).toHaveTextContent(BREAKDOWN_COPY.parts.outside);
+    expect(screen.getByRole("region", { name: COMPOSITION_TITLE })).toBeInTheDocument();
+    expect(screen.getByTestId("tile-all")).toHaveTextContent(/10,0\s?тыс/);
+    expect(shareWidth("seg-compared")).toBeCloseTo(50);
+    expect(shareWidth("seg-waiting")).toBeCloseTo(20);
+    expect(shareWidth("seg-catalog")).toBeCloseTo(10);
+    expect(shareWidth("seg-contractor")).toBeCloseTo(10);
+    expect(shareWidth("seg-unit_mismatch")).toBeCloseTo(5);
+    expect(shareWidth("seg-outside")).toBeCloseTo(5);
+    expect(screen.getByTestId("part-compared")).toHaveTextContent("50,0 %");
+    expect(screen.getByTestId("part-outside")).toHaveTextContent(LEGEND_OUTSIDE);
     expect(screen.queryByTestId("strip-plaque")).toBeNull();
     expectSaneWidths(screen.getByTestId("breakdown"));
   });
 
-  it("подпись под «пока не умеет»: «= » и короткие названия групп, что есть; доли с запятой и «<0,1»", () => {
+  it("подписи долей: части названы своими группами; доли с запятой и «<0,1»", () => {
     renderBlock(
       offerOf(
         totalsOf({
@@ -212,15 +212,16 @@ describe("NotComparableBreakdown", () => {
         })
       )
     );
-    expect(screen.getByTestId("cannot-caption")).toHaveTextContent(
-      "= ждёт разбора + каталог + данные объекта + аналога нет"
-    );
+    for (const key of ["waiting", "catalog", "object", "no_analog"] as const) {
+      expect(screen.getByTestId(`part-${key}`)).toHaveTextContent(BREAKDOWN_COPY.groups[key]);
+    }
+    expect(screen.getByTestId("part-object")).toHaveTextContent("<0,1 %");
     expect(screen.getByTestId("group-waiting")).toHaveTextContent("33,3 % плитки");
     expect(screen.getByTestId("reason-no_area")).toHaveTextContent("<0,1 %");
-    expect(screen.getByTestId("part-compared")).toHaveTextContent("3,3 % суммы КП");
+    expect(screen.getByTestId("part-compared")).toHaveTextContent("3,3 %");
   });
 
-  it("тона групп: «Данные объекта» — object-data, «Ждёт разбора» — catalog-wait; каталог и подрядчик — прежние", () => {
+  it("тона групп: «Данные объекта» — object-data, «Ждёт разбора» — catalog-wait, каталог и подрядчик — тона групп", () => {
     renderBlock(
       offerOf(
         totalsOf({
@@ -237,12 +238,12 @@ describe("NotComparableBreakdown", () => {
     );
     expect(screen.getByTestId("group-bar-object")).toHaveClass("bg-object-data");
     expect(screen.getByTestId("group-bar-waiting")).toHaveClass("bg-catalog-wait");
-    expect(screen.getByTestId("group-bar-waiting").className).not.toContain("bg-info");
-    expect(screen.getByTestId("group-bar-object").className).not.toContain("mark-freshest");
-    expect(screen.getByTestId("group-bar-catalog")).toHaveClass("bg-warning");
-    expect(screen.getByTestId("group-bar-contractor")).toHaveClass("bg-mark-contractor");
-    expect(screen.getByTestId("sub-object")).toHaveClass("bg-object-data");
-    expect(screen.getByTestId("sub-waiting")).toHaveClass("bg-catalog-wait");
+    expect(screen.getByTestId("group-bar-catalog")).toHaveClass("bg-group-catalog");
+    expect(screen.getByTestId("group-bar-contractor")).toHaveClass("bg-group-contractor");
+    expect(screen.getByTestId("seg-object")).toHaveClass("bg-object-data");
+    expect(screen.getByTestId("seg-waiting")).toHaveClass("bg-catalog-wait");
+    expect(screen.getByTestId("seg-catalog")).toHaveClass("bg-group-catalog");
+    expect(screen.getByTestId("seg-contractor")).toHaveClass("bg-group-contractor");
   });
 
   it("часть «вне строк» есть, только если доп. работы не ноль", () => {
@@ -252,11 +253,11 @@ describe("NotComparableBreakdown", () => {
     expect(screen.getByTestId("part-compared")).toBeInTheDocument();
   });
 
-  it("kp_total = null: ни полосы, ни частей «пока не умеет» и «спросить», группы есть", () => {
+  it("kp_total = null: ни полосы, ни долей, группы и их суммы есть", () => {
     renderBlock(offerOf(totalsOf({ kp: null, compared: "100.00", reasons: { in_progress: [1, "50.00"] } })));
     expect(screen.queryByTestId("breakdown-strip")).toBeNull();
-    expect(screen.queryByTestId("part-cannot")).toBeNull();
-    expect(screen.queryByTestId("part-ask")).toBeNull();
+    expect(screen.queryByTestId("strip-bar")).toBeNull();
+    expect(screen.getByTestId("part-waiting")).not.toHaveTextContent("%");
     expect(screen.getByTestId("group-waiting")).toBeInTheDocument();
   });
 
@@ -276,8 +277,8 @@ describe("NotComparableBreakdown", () => {
     expectSaneWidths(screen.getByTestId("breakdown"));
   });
 
-  it("отрицательная группа внутри «пока не умеет» при положительных частях — список без долей", () => {
-    // Сравнила 1000, ждёт +2000, каталог −1000: подсегменты дали бы 200 % и −100 %.
+  it("отрицательная группа при положительных частях — список без долей", () => {
+    // Сравнила 1000, ждёт +2000, каталог −1000: доли были бы 200 % и −100 %.
     renderBlock(
       offerOf(
         totalsOf({
@@ -289,7 +290,8 @@ describe("NotComparableBreakdown", () => {
     );
     expect(screen.queryByTestId("strip-bar")).toBeNull();
     expect(screen.getByTestId("strip-plaque")).toHaveTextContent(BREAKDOWN_COPY.plaque.negative);
-    expect(screen.getByTestId("part-cannot")).toHaveTextContent("+1");
+    expect(screen.getByTestId("part-waiting")).toHaveTextContent("+2");
+    expect(screen.getByTestId("part-catalog")).toHaveTextContent("−1");
     expectSaneWidths(screen.getByTestId("breakdown"));
   });
 
@@ -307,7 +309,7 @@ describe("NotComparableBreakdown", () => {
     expect(screen.queryByTestId("group-bar-contractor")).toBeNull();
     expect(screen.queryByTestId("group-bar-waiting")).toBeNull();
     expect(screen.getByTestId("groups-plaque")).toHaveTextContent(BREAKDOWN_COPY.plaque.negative);
-    expect(screen.getByTestId("reason-no_price")).toHaveTextContent("−150,00");
+    expect(screen.getByTestId("reason-no_price")).toHaveTextContent("−150 ₽");
     expect(screen.getByTestId("reason-lump_sum")).not.toHaveTextContent("%");
     expectSaneWidths(screen.getByTestId("breakdown"));
   });
@@ -325,14 +327,16 @@ describe("NotComparableBreakdown", () => {
     );
     fireEvent.click(screen.getByTestId("reason-no_price"));
     const sub = screen.getByTestId("reason-list").querySelector("p") as HTMLElement;
-    expect(sub).toHaveTextContent("−150,00");
-    expect(sub).not.toHaveTextContent("-150,00");
+    expect(sub).toHaveTextContent("−150 ₽");
+    expect(sub).not.toHaveTextContent("-150 ₽");
   });
 
   it("сегмент нулевой ширины не берёт Tab; ненулевой — берёт", () => {
-    renderBlock(offerOf(totalsOf({ kp: "1000.00", compared: "500.00", reasons: { in_progress: [1, "500.00"] } })));
-    expect(screen.getByTestId("seg-ask")).toHaveAttribute("tabindex", "-1");
-    expect(screen.getByTestId("seg-cannot")).not.toHaveAttribute("tabindex");
+    renderBlock(
+      offerOf(totalsOf({ kp: "1000.00", compared: "500.00", reasons: { in_progress: [1, "500.00"], lump_sum: [1, "0.00"] } }))
+    );
+    expect(screen.getByTestId("seg-contractor")).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByTestId("seg-waiting")).not.toHaveAttribute("tabindex");
   });
 
   it("плитка не положительна: у групп плашка про плитку без долей", () => {
@@ -362,32 +366,32 @@ describe("NotComparableBreakdown", () => {
     expect(screen.queryByTestId("reason-in_progress")).toBeInTheDocument();
   });
 
-  it("«спросить подрядчика» выбирает lump_sum, без него — no_price; «пока не умеет» подсвечивает четыре группы и не трогает выбор", () => {
+  it("«спросить подрядчика» выбирает lump_sum, без него — no_price; части не подрядчика подсвечивают остальные группы и не трогают выбор", () => {
     const { unmount } = renderBlock(offerOf(typicalTotals()));
-    fireEvent.click(screen.getByTestId("seg-ask"));
+    fireEvent.click(screen.getByTestId("seg-contractor"));
     expect(screen.getByTestId("reason-lump_sum")).toHaveAttribute("aria-pressed", "true");
     // Подсветка у «ask» сама группы не включает.
     expect(screen.getByTestId("group-waiting")).toHaveAttribute("data-highlighted", "false");
 
-    fireEvent.click(screen.getByTestId("seg-cannot"));
+    fireEvent.click(screen.getByTestId("seg-waiting"));
     expect(screen.getByTestId("group-waiting")).toHaveAttribute("data-highlighted", "true");
     expect(screen.getByTestId("group-catalog")).toHaveAttribute("data-highlighted", "true");
     expect(screen.getByTestId("group-contractor")).toHaveAttribute("data-highlighted", "false");
     expect(screen.getByTestId("reason-lump_sum")).toHaveAttribute("aria-pressed", "true");
 
     // Повторное нажатие подсветку снимает.
-    fireEvent.click(screen.getByTestId("seg-cannot"));
+    fireEvent.click(screen.getByTestId("seg-waiting"));
     expect(screen.getByTestId("group-waiting")).toHaveAttribute("data-highlighted", "false");
     unmount();
 
     renderBlock(offerOf(totalsOf({ kp: "1000.00", compared: "500.00", reasons: { no_price: [1, "300.00"] } })));
-    fireEvent.click(screen.getByTestId("seg-ask"));
+    fireEvent.click(screen.getByTestId("seg-contractor"));
     expect(screen.getByTestId("reason-no_price")).toHaveAttribute("aria-pressed", "true");
   });
 
   it("нажатие причины снимает подсветку, повторное нажатие снимает выбор", () => {
     renderBlock(offerOf(typicalTotals()));
-    fireEvent.click(screen.getByTestId("seg-cannot"));
+    fireEvent.click(screen.getByTestId("seg-waiting"));
     expect(screen.getByTestId("group-waiting")).toHaveAttribute("data-highlighted", "true");
     fireEvent.click(screen.getByTestId("reason-in_progress"));
     expect(screen.getByTestId("group-waiting")).toHaveAttribute("data-highlighted", "false");
@@ -398,7 +402,7 @@ describe("NotComparableBreakdown", () => {
     expect(screen.queryByTestId("reason-list")).toBeNull();
   });
 
-  it("режим списка частей: те же действия у карточек частей", () => {
+  it("режим списка частей: те же действия у подписей частей", () => {
     renderBlock(
       offerOf(
         totalsOf({
@@ -408,10 +412,10 @@ describe("NotComparableBreakdown", () => {
         })
       )
     );
-    expect(screen.queryByTestId("seg-ask")).toBeNull();
+    expect(screen.queryByTestId("seg-contractor")).toBeNull();
     fireEvent.click(screen.getByTestId("part-ask"));
     expect(screen.getByTestId("reason-lump_sum")).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByTestId("part-cannot"));
+    fireEvent.click(screen.getByTestId("part-waiting"));
     expect(screen.getByTestId("group-waiting")).toHaveAttribute("data-highlighted", "true");
     expect(screen.getByTestId("reason-lump_sum")).toHaveAttribute("aria-pressed", "true");
     // «Спросить подрядчика» снимает подсветку (§4.3), выбор остаётся на lump_sum.
@@ -467,8 +471,8 @@ describe("NotComparableBreakdown", () => {
     expect(screen.queryByTestId(/^bline-/)).toBeNull();
     expect(screen.queryByTestId(/^variant-/)).toBeNull();
     expect(screen.getByTestId("family-none")).toHaveTextContent(BREAKDOWN_COPY.nodes.noFamily);
-    expect(screen.getByTestId("family-11")).toHaveTextContent("1 100,00");
-    expect(screen.getByTestId("family-12")).toHaveTextContent("50,00");
+    expect(screen.getByTestId("family-11")).toHaveTextContent("1,10 тыс ₽");
+    expect(screen.getByTestId("family-12")).toHaveTextContent("50 ₽");
 
     fireEvent.click(screen.getByTestId("family-11"));
     const variant = screen.getByTestId("variant-11-101");
@@ -515,7 +519,7 @@ describe("NotComparableBreakdown", () => {
     fireEvent.click(screen.getByTestId("reason-no_history:no_zone_match"));
     expect(screen.getByTestId("family-11")).toHaveTextContent("Семья варианта 11");
     expect(screen.getByTestId("family-11")).not.toHaveTextContent("Семья контекста 12");
-    expect(screen.getByTestId("family-11")).toHaveTextContent("500,00");
+    expect(screen.getByTestId("family-11")).toHaveTextContent("500 ₽");
     fireEvent.click(screen.getByTestId("family-12"));
     expect(screen.getByTestId("variant-12-none")).toHaveTextContent(BREAKDOWN_COPY.nodes.noVariant);
   });
@@ -569,16 +573,16 @@ describe("NotComparableBreakdown", () => {
     // Без этого все пары × 1,2 и доли по `shown` совпали бы с долями по `net` — тест не отличил бы одно от другого.
     const offer = offerOf({ ...typicalTotals(), unit_mismatch_amount: { net: "500.00", shown: "500.00" } });
     const { update } = renderBlock(offer, { vat: "net" });
-    const ids = ["seg-compared", "seg-cannot", "seg-ask", "seg-unit_mismatch", "sub-waiting"];
-    const widthsBefore = ids.map(widthOf);
-    const amountBefore = screen.getByTestId("part-compared").textContent;
+    const ids = ["seg-compared", "seg-waiting", "seg-contractor", "seg-unit_mismatch"];
+    const widthsBefore = ids.map(shareWidth);
+    const amountBefore = screen.getByTestId("part-compared").title;
     const groupBefore = screen.getByTestId("group-waiting").textContent;
     update(offer, "shown");
-    expect(ids.map(widthOf)).toEqual(widthsBefore);
-    expect(widthOf("seg-unit_mismatch")).toBeCloseTo(5);
-    expect(screen.getByTestId("tile-unit_mismatch")).toHaveTextContent("5,0 % суммы КП");
-    expect(screen.getByTestId("part-compared").textContent).not.toBe(amountBefore);
-    expect(screen.getByTestId("part-compared")).toHaveTextContent("6 000,00");
+    expect(ids.map(shareWidth)).toEqual(widthsBefore);
+    expect(shareWidth("seg-unit_mismatch")).toBeCloseTo(5);
+    expect(screen.getByTestId("part-unit_mismatch")).toHaveTextContent("5,0 %");
+    expect(screen.getByTestId("part-compared").title).not.toBe(amountBefore);
+    expect(screen.getByTestId("part-compared").title.replace(/\s/g, " ")).toContain("6 000,00 ₽");
     expect(screen.getByTestId("group-waiting").textContent).not.toBe(groupBefore);
   });
 
@@ -682,7 +686,7 @@ describe("NotComparableBreakdown", () => {
     renderBlock(offerOf(totals));
     const reason = screen.getByTestId("reason-unknown_vat_base");
     expect(within(screen.getByTestId("group-contractor")).getByTestId("reason-unknown_vat_base")).toBe(reason);
-    expect(reason).toHaveTextContent("4 стр.");
+    expect(reason).toHaveTextContent("4 строки");
     expect(reason).toHaveTextContent("—");
   });
 });
