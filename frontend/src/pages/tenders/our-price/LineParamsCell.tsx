@@ -4,11 +4,9 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { LineParam, ParamsBasis } from "@/types/domain";
 
+import { VISIBLE_PARAMS } from "./lineCells";
 import { FamilyLabel, ParamsList } from "./OfferMarks";
 import { PARAMS_COPY, paramText, paramWarn, tableNote } from "./paramsCopy";
-
-/** Сколько параметров видно до «подробнее» (спека параметров варианта §2.7). */
-const VISIBLE_PARAMS = 3;
 
 export interface LineParamsCellProps {
   family: string | null;

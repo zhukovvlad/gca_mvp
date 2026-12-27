@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 
-import { dirtyFields, leavesLine, type DraftField } from "./lineDrafts";
+import { leavesLine, type DraftField } from "./lineDrafts";
 import {
   SAVING_LABEL,
   UNSAVED_DISCARD_LABEL,
@@ -39,6 +39,8 @@ export function UnsavedLineDialog({
   const waitingRef = useRef(false);
   const doneRef = useRef<Blocker | null>(null);
   const refusedRef = useRef(false);
+  // Уход, который дождался записи и остался из-за правки.
+  const awaitedRef = useRef<Blocker | null>(null);
   const focusAfterCloseRef = useRef<DraftField | null>(null);
   const mountedRef = useRef(true);
   const [waiting, setWaiting] = useState(false);
@@ -62,7 +64,7 @@ export function UnsavedLineDialog({
     };
   }, []);
 
-  const dirty = dirtyFields(drafts.draft);
+  const dirty = drafts.unsaved;
   const hasEdits = dirty.length > 0;
   useEffect(() => {
     if (!hasEdits) return;
@@ -98,12 +100,20 @@ export function UnsavedLineDialog({
     } else if (!drafts.isDirty()) {
       doneRef.current = target;
       target.proceed();
+    } else {
+      awaitedRef.current = target;
     }
   }
 
   // Уход, пока поле сохраняет своя кнопка: ждём тот же запрос, второго не шлём.
   useEffect(() => {
-    if (open && drafts.isSaving()) void leaveAfter(blocker, drafts.settled);
+    if (!open) return;
+    if (drafts.isSaving()) void leaveAfter(blocker, drafts.settled);
+    // Чтение после записи может дойти до блока позже её исхода («К шаблону»): правки не осталось — уходим.
+    else if (awaitedRef.current === blocker && !drafts.isDirty() && !stale(blocker) && blocker.state === "blocked") {
+      doneRef.current = blocker;
+      blocker.proceed();
+    }
   });
 
   const saving = waiting || drafts.saving;

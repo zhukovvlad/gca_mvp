@@ -1,8 +1,8 @@
 import type { Location } from "react-router-dom";
 
-import type { AgreedBasis, Decimal, MoneyPair } from "@/types/domain";
+import type { AgreedBasis, Decimal } from "@/types/domain";
 
-import { formatMoney, pick } from "./money";
+import { formatMoney } from "./money";
 
 /** Несохранённое в открытой строке: набранное и то, с чем оно сравнивается. */
 export interface LineDraft {
@@ -10,7 +10,16 @@ export interface LineDraft {
   /** Текст «Договорились» и база НДС, в которой он набран (фиксируется при первом изменении поля). */
   agreed: { text: string; basis: AgreedBasis } | null;
   comment: string | null;
-  saved: { agreed: MoneyPair | null; comment: string };
+  saved: SavedDecisions;
+}
+
+/**
+ * Сохранённое, с чем сравнивается набранное. Сразу после записи известно только отправленное: у
+ * «Договорились» — число в одной базе НДС, у комментария «К шаблону» — ничего (`null`).
+ */
+export interface SavedDecisions {
+  agreed: { net: Decimal | null; shown: Decimal | null } | null;
+  comment: string | null;
 }
 
 export type DraftField = "agreed" | "comment";
@@ -31,7 +40,7 @@ export function dirtyFields(draft: LineDraft | null): DraftField[] {
   const { agreed, comment, saved } = draft;
   if (agreed !== null) {
     // Сравнение — в базе черновика, а не текущего режима: переключение режима черновик не трогает.
-    const price = pick(saved.agreed, agreed.basis);
+    const price = saved.agreed?.[agreed.basis] ?? null;
     const savedText = price === null ? "" : inputText(price);
     // Пустое поле у строки без решения — не правка: удалять нечего.
     if (agreed.text !== savedText && !(normalizeInput(agreed.text) === "" && saved.agreed === null)) {

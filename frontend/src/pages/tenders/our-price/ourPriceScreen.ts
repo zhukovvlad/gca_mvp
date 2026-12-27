@@ -540,6 +540,9 @@ export function usePanelRead<R>(
   return {
     /** Ответ источника; заглушка прошлого ключа тоже. */
     data: source.data,
+    /** Когда `data` получены. */
+    dataUpdatedAt: source.dataUpdatedAt,
+    refetch: source.refetch,
     isPlaceholderData: source.isPlaceholderData,
     isFetching: source.isFetching,
     refused,

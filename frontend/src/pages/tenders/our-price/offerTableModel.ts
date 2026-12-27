@@ -11,7 +11,10 @@ import { type SortDir, type SortState, compareNullable } from "./sorting";
 /** Колонок в таблице «Где дороже и где ниже»: по ним растягиваются строки-разделители. */
 export const COLUMNS = 9;
 
-export type SortKey = "work" | "sum" | "kp" | "ours" | "to_ours" | "above" | "below" | "none";
+/** Сортировки из меню у заголовка «Работа»: своих столбцов у них нет. */
+export const MENU_SORT_KEYS = ["unit", "quantity", "fork"] as const;
+export type MenuSortKey = (typeof MENU_SORT_KEYS)[number];
+export type SortKey = "work" | "sum" | "kp" | "ours" | "to_ours" | "above" | "below" | "none" | MenuSortKey;
 
 const PAD = "px-[9px] py-[7px] max-[1340px]:px-1.5";
 /** Числовая ячейка; у «Ниже» и «Не сравнено» ещё `.opt`: их можно спрятать, когда рядом встанет панель. */
@@ -82,6 +85,10 @@ function decimalOf(line: OurPriceLine, key: SortKey, vat: VatView): Decimal | nu
     }
     case "none":
       return noneValue(line, vat);
+    case "quantity":
+      return line.quantity;
+    case "fork":
+      return pick(line.range?.min ?? null, vat);
     default:
       return null;
   }
@@ -89,6 +96,7 @@ function decimalOf(line: OurPriceLine, key: SortKey, vat: VatView): Decimal | nu
 
 export function compareLines(a: OurPriceLine, b: OurPriceLine, sort: SortState<SortKey>, vat: VatView): number {
   if (sort.key === "work") return compareText(a.title, b.title, sort.dir);
+  if (sort.key === "unit") return compareText(a.unit, b.unit, sort.dir);
   return compareNullable(decimalOf(a, sort.key, vat), decimalOf(b, sort.key, vat), sort.dir);
 }
 

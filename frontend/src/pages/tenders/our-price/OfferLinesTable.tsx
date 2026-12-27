@@ -3,41 +3,17 @@ import { AlertTriangle, Pencil } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
-import { compareDecimalStrings } from "@/lib/decimal";
-import { roundDecimal } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { OurPriceLine } from "@/types/domain";
 
+import { lineCells } from "./lineCells";
+import { absDecimal, formatMoney, formatSigned, type VatView } from "./money";
 import {
-  absDecimal,
-  comparedKpPrice,
-  comparedUnit,
-  formatCellPrice,
-  formatMoney,
-  formatQuantity,
-  formatShort,
-  formatSigned,
-  formatUnitPrice,
-  pick,
-  type VatView,
-} from "./money";
-import {
-  agreedCaption,
-  ALL_CLASSES_LABEL,
-  contractsShort,
   EMPTY_LINES_LABEL,
   FLAT_LIST_NOTE,
-  forkRange,
-  lineStateLabel,
-  lumpCaption,
-  RUNG_LEVEL_LABEL,
-  RUNG_MANUAL_INACTIVE_TAG,
-  RUNG_MANUAL_TAG,
   SECTION_REFERENCE_COLUMN,
   TABLE_PRICE_LOWEST,
-  TARGET_MARK,
   TREE_RESTORE_LABEL,
-  workRungCaption,
 } from "./ourPriceCopy";
 import { LineParamsCell } from "./LineParamsCell";
 import { LineStateMark } from "./LineStateText";
@@ -45,9 +21,6 @@ import { ContextTag, FamilyLabel, PricePosition, ReasonTag, SourceMark, TargetMa
 import { Missing, OfferTableHead, Pct, Track, WideRow } from "./offerTableUi";
 import { nextSort, type SortState } from "./sorting";
 import {
-  aboveValue,
-  belowValue,
-  noneValue,
   COLUMNS,
   DEFAULT_SORT,
   GROUP_EDGE,
@@ -91,31 +64,13 @@ export interface OfferLinesTableProps {
   referenceIds?: ReadonlySet<number>;
 }
 
-/** Подпись ступени «вариант · Класс 2 · 3 дог.» кусками; у строки без ступени пусто. */
-function rungParts(line: OurPriceLine, rateClass: string): string[] {
-  // Работа на лестнице аналогов: ступень и число аналогов, класс объекта в подписи не нужен.
-  if (line.work_rung !== null) {
-    const caption = workRungCaption(line);
-    return caption === null ? [] : caption.split(" · ");
-  }
-  const rung = line.rung;
-  if (rung === null) return [];
-  const contracts = line.rungs.find((r) => r.level === rung.level && r.scope === rung.scope)?.contracts;
-  return [
-    RUNG_LEVEL_LABEL[rung.level],
-    rung.scope === "cls" ? rateClass : ALL_CLASSES_LABEL,
-    contracts === undefined ? null : contractsShort(contracts),
-  ].filter((part): part is string => part !== null);
-}
-
 /** Метка ручной ступени у подписи: действующая — «ручная», сохранённая, но не действующая — «ручная не действует». */
-function manualMark(line: OurPriceLine): ReactNode {
-  const manual = line.manual_rung;
-  if (manual === null) return null;
-  return manual.active ? (
-    <SourceMark icon={<Pencil />} text={RUNG_MANUAL_TAG} />
+function manualMark(line: OurPriceLine, text: string | null): ReactNode {
+  if (text === null) return null;
+  return line.manual_rung?.active ? (
+    <SourceMark icon={<Pencil />} text={text} />
   ) : (
-    <ReasonTag tone="cat" icon={<AlertTriangle />} text={RUNG_MANUAL_INACTIVE_TAG} />
+    <ReasonTag tone="cat" icon={<AlertTriangle />} text={text} />
   );
 }
 
@@ -154,29 +109,11 @@ export const LineRow = memo(function LineRow({
   sizer = false,
 }: LineRowProps) {
   const id = line.position_item_id;
-  const noPrice = line.state === "no_price";
-  // Строка без цены: «0» из ответа — не цена, суммы у неё нет.
-  const total = noPrice ? null : pick(line.kp.total, vat);
-  const price = noPrice ? null : comparedKpPrice(line, vat);
-  const lowest = pick(line.lowest?.value ?? null, vat);
-  const targetMark = line.target_kind === null ? undefined : TARGET_MARK[line.target_kind];
-  // Нет показанной цены (база НДС неизвестна) — метки нет, а не прочерк: решение от вида не зависит.
-  const agreed = line.agreed === null ? null : pick(line.agreed, vat);
-  const diff = pick(line.to_lowest, vat);
-  const comparable = line.state === "comparable";
-  const pct = comparable ? line.to_lowest_pct : null;
-  const label = lineStateLabel(line);
-  const rung = rungParts(line, rateClass);
-  const manual = manualMark(line);
-  const min = pick(line.range?.min ?? null, vat);
-  const max = pick(line.range?.max ?? null, vat);
-  const fork =
-    min !== null && max !== null && compareDecimalStrings(min, max) !== 0
-      ? forkRange(formatCellPrice(min), formatCellPrice(max))
-      : null;
-  const above = aboveValue(line, vat);
-  const below = belowValue(line, vat);
-  const none = noPrice ? null : noneValue(line, vat);
+  const cells = lineCells(line, vat, rateClass);
+  const { noPrice, comparable, pct, agreed, diff, label, rung, fork } = cells;
+  const { total, price, lowest, above, below, none } = cells.values;
+  const { targetMark } = cells;
+  const manual = manualMark(line, cells.manualMark);
   const muted = reference ? "text-fg-tertiary" : undefined;
   const open = useIsOpenLine(id);
   const current = open && !sizer;
@@ -211,12 +148,7 @@ export const LineRow = memo(function LineRow({
             </span>
           )}
           <span className={SUB}>
-            {line.quantity !== null && (
-              <span data-testid={tid("qty")}>
-                {formatQuantity(roundDecimal(line.quantity, 2))}
-                {line.unit === null ? "" : ` ${line.unit}`}
-              </span>
-            )}
+            {cells.quantity !== null && <span data-testid={tid("qty")}>{cells.quantity}</span>}
             {line.quantity !== null && line.family !== null && " · "}
             {line.family !== null && (
               <span data-testid={sizer ? undefined : "params-family"}>
@@ -228,15 +160,15 @@ export const LineRow = memo(function LineRow({
         </div>
       </TableCell>
       <TableCell role="cell" data-testid={tid("sum")} className={cn(NUM_CELL, "font-medium")}>
-        {total === null ? <Missing /> : <span title={formatMoney(total)}>{formatShort(total)}</span>}
+        {total === null ? <Missing /> : <span title={formatMoney(total)}>{cells.total}</span>}
       </TableCell>
       <TableCell role="cell" data-testid={tid("kp")} className={NUM_CELL}>
         {price === null ? (
           <Missing />
         ) : (
           <>
-            <span title={formatMoney(price)}>{formatCellPrice(price)}</span>
-            <span className={SUB}>{comparedUnit(line)}</span>
+            <span title={formatMoney(price)}>{cells.price}</span>
+            <span className={SUB}>{cells.priceUnit}</span>
           </>
         )}
       </TableCell>
@@ -245,22 +177,22 @@ export const LineRow = memo(function LineRow({
           <Missing />
         ) : (
           <>
-            <span title={formatMoney(lowest)}>{formatCellPrice(lowest)}</span>
-            {line.kind === "system" && <span className={SUB}>{comparedUnit(line)}</span>}
+            <span title={formatMoney(lowest)}>{cells.lowest}</span>
+            {line.kind === "system" && <span className={SUB}>{cells.lowestUnit}</span>}
             <span className={SUB}>{TABLE_PRICE_LOWEST}</span>
           </>
         )}
-        {(targetMark !== undefined || line.lowest?.from_all_classes === true || agreed !== null) && (
+        {(targetMark !== null || cells.allClasses !== null || agreed !== null) && (
           <span className="mt-1 flex flex-col items-end gap-1">
-            {targetMark !== undefined && (
+            {targetMark !== null && (
               <span data-testid={tid("target-mark")}>
                 <TargetMark kind={line.target_kind === null ? "target" : (TARGET_KIND[line.target_kind] ?? "target")} label={targetMark} />
               </span>
             )}
-            {line.lowest?.from_all_classes === true && <ContextTag text={ALL_CLASSES_LABEL} />}
+            {cells.allClasses !== null && <ContextTag text={cells.allClasses} />}
             {agreed !== null && (
               <span data-testid={tid("agreed")}>
-                <TargetMark kind="contractor" label={agreedCaption(formatUnitPrice(agreed))} />
+                <TargetMark kind="contractor" label={cells.agreedMark ?? undefined} />
               </span>
             )}
           </span>
@@ -292,7 +224,6 @@ export const LineRow = memo(function LineRow({
           {fork !== null && (
             <span data-testid={tid("fork")} className={cn(SUB, "leading-[1.35]")}>
               {fork}
-              {line.kind === "system" && ` ${comparedUnit(line)}`}
             </span>
           )}
           {comparable && label !== null && line.position !== null && (
@@ -300,9 +231,9 @@ export const LineRow = memo(function LineRow({
               <PricePosition position={line.position === "in" ? "inside" : line.position} label={label} />
             </span>
           )}
-          {line.state === "lump_sum" && line.lump !== null && (
+          {cells.lumpCaption !== null && (
             <span data-testid={tid("lump-caption")} className={cn(SUB, "leading-[1.35]")}>
-              {lumpCaption(line.lump)}
+              {cells.lumpCaption}
             </span>
           )}
         </Track>
@@ -316,19 +247,19 @@ export const LineRow = memo(function LineRow({
         {pct !== null ? (
           <Pct pct={pct} neutral={reference} />
         ) : diff === null ? null : (
-          <span className="text-fg-tertiary">{formatShort(diff, { plus: true })}</span>
+          <span className="text-fg-tertiary">{cells.toOurs}</span>
         )}
       </TableCell>
       <TableCell role="cell" data-testid={tid("above")} className={cn(NUM_CELL, GROUP_EDGE, muted ?? "text-delta-up")}>
-        {above !== null && <span title={formatSigned(above)}>{formatShort(above, { plus: true })}</span>}
+        {above !== null && <span title={formatSigned(above)}>{cells.above}</span>}
       </TableCell>
       <TableCell role="cell" data-testid={tid("below")} className={cn(OPT_CELL, muted ?? "text-delta-down")}>
         {below !== null && (
-          <span title={formatSigned(`-${absDecimal(below)}`)}>{formatShort(`-${absDecimal(below)}`)}</span>
+          <span title={formatSigned(`-${absDecimal(below)}`)}>{cells.below}</span>
         )}
       </TableCell>
       <TableCell role="cell" data-testid={tid("none")} className={cn(OPT_CELL, muted ?? "text-fg-secondary")}>
-        {none !== null && <span title={formatMoney(none)}>{formatShort(none)}</span>}
+        {none !== null && <span title={formatMoney(none)}>{cells.none}</span>}
       </TableCell>
     </TableRow>
   );

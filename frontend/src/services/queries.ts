@@ -3544,14 +3544,22 @@ function useKpDecision<V>(
     mutationFn: call,
     // Без сети — отказ сразу: запись на паузе не завершается, а окно ухода от строки ждёт её исхода.
     networkMode: "always",
-    onSuccess: () => invalidateAfterDecision(qc, tenderId, roundId, offerId),
+    onSuccess: (_, variables) => {
+      (variables as Written).onWritten?.();
+      return invalidateAfterDecision(qc, tenderId, roundId, offerId);
+    },
     onError: (error) => {
       if (!isFieldRefusal(error)) toastApiError(error);
     },
   });
 }
 
-interface PutAgreedInput {
+/** Запись принята сервером, а прежние цифры ещё на экране: перезапрос не начат. */
+interface Written {
+  onWritten?: () => void;
+}
+
+interface PutAgreedInput extends Written {
   positionItemId: number;
   /** Цена строкой, как ввёл человек: на клиенте её не разбирают. */
   value: Decimal;
@@ -3565,7 +3573,7 @@ export function usePutAgreed(tenderId: number, roundId: number, offerId: number)
 }
 
 export function useDeleteAgreed(tenderId: number, roundId: number, offerId: number) {
-  return useKpDecision(tenderId, roundId, offerId, ({ positionItemId }: { positionItemId: number }) =>
+  return useKpDecision(tenderId, roundId, offerId, ({ positionItemId }: { positionItemId: number } & Written) =>
     tendersApi.deleteAgreed(tenderId, roundId, offerId, positionItemId)
   );
 }
@@ -3575,13 +3583,13 @@ export function usePutComment(tenderId: number, roundId: number, offerId: number
     tenderId,
     roundId,
     offerId,
-    ({ positionItemId, text }: { positionItemId: number; text: string }) =>
+    ({ positionItemId, text }: { positionItemId: number; text: string } & Written) =>
       tendersApi.putComment(tenderId, roundId, offerId, positionItemId, { text })
   );
 }
 
 export function useDeleteComment(tenderId: number, roundId: number, offerId: number) {
-  return useKpDecision(tenderId, roundId, offerId, ({ positionItemId }: { positionItemId: number }) =>
+  return useKpDecision(tenderId, roundId, offerId, ({ positionItemId }: { positionItemId: number } & Written) =>
     tendersApi.deleteComment(tenderId, roundId, offerId, positionItemId)
   );
 }

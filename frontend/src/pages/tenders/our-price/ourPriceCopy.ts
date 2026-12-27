@@ -822,6 +822,8 @@ export function periodRu(period: string | null): string {
 /** Панель строки (спека 4а §2.12, §2.14): тексты. */
 export const SHEET_TITLE = "Строка КП";
 export const SHEET_ERROR_LABEL = "Не удалось открыть строку";
+export const EXPORT_LOAD_ERROR = "Не удалось загрузить действующую ступень: что уйдёт в файл, не показано.";
+export const EXPORT_RETRY_LABEL = "Повторить";
 export const SHEET_DESCRIPTION = "Сравнение строки КП с нашими договорами";
 export const SHEET_SECTION = {
   where: "Где строка, семья и зона",
@@ -2331,6 +2333,15 @@ export function contractsRange(count: number, fork: string | null): string {
   return [count > 0 ? contractsCount(count) : null, fork].filter((part) => part !== null).join(", ");
 }
 export const FLAT_LIST_NOTE = "Все работы одним списком, по столбцу.";
+export const SORT_MENU_LABEL = "Другие сортировки";
+export const SORT_MENU_ITEM = {
+  unit: "По единице",
+  quantity: "По объёму",
+  fork: "По нижней границе вилки",
+} as const;
+/** Подпись под заголовком «Работа»: «по объёму ↑». */
+export const sortCaption = (key: keyof typeof SORT_MENU_ITEM, dir: "asc" | "desc") =>
+  `${SORT_MENU_ITEM[key].toLowerCase()} ${dir === "asc" ? "↑" : "↓"}`;
 
 // Несохранённый текст панели строки: вопрос при уходе.
 export const UNSAVED_TITLE = "Сохранить изменения в строке?";

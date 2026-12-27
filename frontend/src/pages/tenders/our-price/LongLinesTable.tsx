@@ -102,7 +102,10 @@ export const LongLinesTable = memo(function LongLinesTable({
 }: LongLinesTableProps) {
   const headRef = useRef<HTMLTableElement>(null);
   const [columns, setColumns] = useState<Columns | null>(null);
-  const sample = useMemo(() => widthSample(lines, props.vat, props.paths), [lines, props.vat, props.paths]);
+  const sample = useMemo(
+    () => widthSample(lines, props.vat, props.rateClass, props.paths),
+    [lines, props.vat, props.rateClass, props.paths]
+  );
   const batches = useMemo(() => {
     const out: OurPriceLine[][] = [];
     for (let from = 0; from < lines.length; from += BATCH) out.push(lines.slice(from, from + BATCH));

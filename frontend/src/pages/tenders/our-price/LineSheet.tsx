@@ -86,6 +86,8 @@ import {
   contractNumber,
   contractsShort,
   EXCLUDED_NO_COMPARE,
+  EXPORT_LOAD_ERROR,
+  EXPORT_RETRY_LABEL,
   CONTRACT_LOWER_BOUND,
   COMPOSITE_NO_TARGET,
   CONTRACT_WITH_CONTRACTOR,
@@ -345,8 +347,17 @@ export function LineBody({
     // Набор каталога - обычный запрос: ключ и ответ те же, что без правила.
     setIgnore(sameAsCatalog ? null : [...next].sort((a, b) => a - b));
   };
-  // Строка на действующей ступени: у неё ручная ступень, лестница и метка «авто» / «ручная».
-  const baseLine = autoRead.data?.response.line ?? null;
+  // Ответ действующей ступени: у него ручная ступень, метка «авто» / «ручная» и то, что уйдёт в файл. Только того же
+  // ряда и ставки, что показанные цифры; просмотр за него не выдаётся.
+  const auto = autoRead.data;
+  const effective =
+    auto !== undefined &&
+    shown !== undefined &&
+    auto.sent.singleRate === shown.rate &&
+    auto.sent.seriesId === shown.seriesId
+      ? auto.response
+      : null;
+  const baseLine = effective?.line ?? null;
 
   // Сжатый вывод появляется, когда блок вывода ушёл из виду. Наблюдателей два: вместилище прокручивается само,
   // а колонка рядом с таблицей уходит ещё и вместе с окном.
@@ -479,9 +490,10 @@ export function LineBody({
             roundId={roundId}
             offerId={offerId}
             data={data}
-            baseLine={baseLine}
-            // Комментарий идёт в файл по действующей ступени, а не по просматриваемой.
-            comment={autoRead.data?.response.comment ?? data.comment}
+            effective={effective}
+            effectiveAt={autoRead.dataUpdatedAt}
+            effectiveFailed={autoRead.failure !== null}
+            onRetryEffective={() => void autoRead.refetch()}
             rungPreview={rungPreview}
             participant={participant}
             shown={shown}
@@ -548,11 +560,13 @@ interface PanelContentProps {
   roundId: number;
   offerId: number;
   data: OurPriceLineView;
-  comment: OurPriceLineView["comment"];
   rungPreview: { viewed: string; effective: string } | null;
   participant: { no: number; title: string } | undefined;
-  /** Строка на действующей ступени; `null`, пока её ответ не пришёл. */
-  baseLine: OurPriceLine | null;
+  /** Ответ действующей ступени; `null`, пока его нет. */
+  effective: OurPriceLineView | null;
+  effectiveAt: number;
+  effectiveFailed: boolean;
+  onRetryEffective: () => void;
   /** Показанные цифры: режим, единая ставка и ряд ответа, чьи цифры на экране (подписи и ссылки — по ним). */
   shown: ShownPrices;
   /** Положение экрана: из него берётся выбранный ряд для возврата из сметы. */
@@ -583,10 +597,12 @@ function PanelContent({
   roundId,
   offerId,
   data,
-  comment,
   rungPreview,
   participant,
-  baseLine,
+  effective,
+  effectiveAt,
+  effectiveFailed,
+  onRetryEffective,
   shown,
   position,
   savedSingleRate,
@@ -605,6 +621,7 @@ function PanelContent({
   drafts,
 }: PanelContentProps) {
   const { line } = data;
+  const baseLine = effective?.line ?? null;
   const display = usePriceDisplayUrl();
   // Цифры панели — в поле пары показанного кадра; ряд цели и поиска — ряд показанного ответа (при отказе — номинал).
   const vat = vatViewOf(shown);
@@ -738,17 +755,32 @@ function PanelContent({
       />
       {!ruleMode && (
         <Section title={SHEET_SECTION.export} testId="sheet-export">
-          <ExportBlock
-            tenderId={tenderId}
-            roundId={roundId}
-            offerId={offerId}
-            line={baseLine ?? line}
-            comment={comment}
-            canEdit={canEdit}
-            vatView={vat}
-            vatRate={vatRate}
-            drafts={drafts}
-          />
+          {effective !== null ? (
+            <ExportBlock
+              tenderId={tenderId}
+              roundId={roundId}
+              offerId={offerId}
+              line={effective.line}
+              comment={effective.comment}
+              readAt={effectiveAt}
+              canEdit={canEdit}
+              vatView={vat}
+              vatRate={vatRate}
+              drafts={drafts}
+            />
+          ) : effectiveFailed ? (
+            <div role="alert" className="grid justify-items-start gap-2 text-sm text-warning-text">
+              <p>{EXPORT_LOAD_ERROR}</p>
+              <Button type="button" variant="outline" size="sm" onClick={onRetryEffective}>
+                {EXPORT_RETRY_LABEL}
+              </Button>
+            </div>
+          ) : (
+            <div data-testid="export-loading" className="space-y-2">
+              <Skeleton className="h-4 w-[80%]" />
+              <Skeleton className="h-9 w-full" />
+            </div>
+          )}
         </Section>
       )}
       {line.rungs.length > 0 && (
@@ -772,14 +804,14 @@ function PanelContent({
           }
         />
       )}
-      {line.rungs.length === 0 && (baseLine ?? line).manual_rung !== null && (
+      {line.rungs.length === 0 && baseLine !== null && baseLine.manual_rung !== null && (
         // Ступень сохранена, а лестницы нет (вариант сняли): без этой плашки причина и «Вернуть авто» пропали бы.
         <div className="border-t border-border-subtle px-[18px] py-[15px]">
           <RungSaveBar
             tenderId={tenderId}
             roundId={roundId}
             offerId={offerId}
-            line={baseLine ?? line}
+            line={baseLine}
             previewRung={null}
             canEdit={canEdit}
             onSaved={() => onRung(null)}

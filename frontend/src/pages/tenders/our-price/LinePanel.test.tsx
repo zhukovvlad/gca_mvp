@@ -393,3 +393,74 @@ describe("LinePanel: сжатый вывод", () => {
     expect(await screen.findByTestId("sheet-stick-verdict")).toHaveTextContent("к цели");
   });
 });
+
+describe("«В файл подрядчику» при просмотре ступени", () => {
+  /** Ответы действующей ступени и просмотра различаются ценой и комментарием. */
+  function serveRungs(effective: () => Promise<Response | null> | Response | null) {
+    server.use(
+      http.get(LINE_PATH, async ({ request }) => {
+        const search = new URL(request.url).searchParams;
+        const preview = search.has("level");
+        if (!preview && search.has("single_rate")) {
+          const own = await effective();
+          if (own !== null) return own;
+        }
+        const view = systemView(search);
+        return HttpResponse.json({
+          ...view,
+          line: { ...view.line, file_ours: preview ? { net: "777", shown: "777" } : { net: "111", shown: "111" } },
+          comment: { kind: "custom", text: preview ? "из просмотра" : "действующий", template_text: null },
+        });
+      })
+    );
+  }
+
+  /** Включить просмотр ступени и сменить ставку: у действующей и у просмотра новые запросы. */
+  async function previewThenChangeRate(effective: () => Promise<Response | null> | Response | null) {
+    serveRungs(effective);
+    const view = render();
+    await loaded();
+    await userEvent.click(await screen.findByTestId("rung-v-all"));
+    await screen.findByTestId("panel-rung-preview");
+    const draft = within(panel()).getByRole("textbox", { name: /Комментарий/ });
+    fireEvent.change(draft, { target: { value: "черновик" } });
+    view.rerender(<LineSheet {...props} position={panelPosition({ vatMode: "single", singleRate: "20" })} />);
+  }
+
+  const section = () => screen.getByTestId("sheet-export");
+  const noFields = () => {
+    expect(within(section()).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(within(section()).queryByTestId("comment-save")).not.toBeInTheDocument();
+    expect(within(section()).queryByTestId("agreed-save")).not.toBeInTheDocument();
+    expect(section()).not.toHaveTextContent("777");
+    expect(section()).not.toHaveTextContent("из просмотра");
+  };
+
+  it("действующая ступень с ошибкой: ни цены, ни комментария просмотра; «Повторить» возвращает блок", async () => {
+    let fail = true;
+    await previewThenChangeRate(() => (fail ? HttpResponse.json({ detail: "сбой" }, { status: 500 }) : null));
+    const retry = await within(section()).findByRole("button", { name: "Повторить" });
+    noFields();
+    fail = false;
+    fireEvent.click(retry);
+    expect(await within(section()).findByRole("textbox", { name: /Комментарий/ })).toHaveValue("черновик");
+    expect(section()).toHaveTextContent("111");
+    expect(section()).not.toHaveTextContent("777");
+  });
+
+  it("действующая ступень ещё грузится: скелет вместо цены и полей", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previewThenChangeRate(async () => {
+      await gate;
+      return null;
+    });
+    await waitFor(() => expect(within(section()).getByTestId("export-loading")).toBeInTheDocument());
+    noFields();
+    await act(async () => release());
+    expect(await within(section()).findByRole("textbox", { name: /Комментарий/ })).toHaveValue("черновик");
+    expect(section()).toHaveTextContent("111");
+  });
+});

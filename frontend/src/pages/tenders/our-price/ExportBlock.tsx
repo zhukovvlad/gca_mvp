@@ -39,6 +39,8 @@ export interface ExportBlockProps {
   offerId: number;
   line: OurPriceLine;
   comment: OurPriceLineView["comment"];
+  /** Когда получены `line` и `comment`: чтение старше записи не возвращает прежнее сохранённое. */
+  readAt: number;
   /** Правка решений — только `admin`; у остальных те же значения без полей и кнопок. */
   canEdit: boolean;
   /** `shown` — «Своя ставка» и «Единая» (блок всё равно в ставке КП), `net` — «Без НДС». */
@@ -77,6 +79,7 @@ function targetLabel(line: OurPriceLine): string {
 export function ExportBlock({
   line,
   comment,
+  readAt,
   canEdit,
   vatView,
   vatRate,
@@ -100,7 +103,7 @@ export function ExportBlock({
   const agreedText = draft?.agreed?.text ?? agreedSaved;
   const commentSaved = comment.text ?? "";
   const commentText = draft?.comment ?? commentSaved;
-  const saved = { agreed: line.export_agreed, comment: commentSaved };
+  const saved = drafts.known({ agreed: line.export_agreed, comment: commentSaved }, readAt);
   const dirty = dirtyFields(draft === null ? null : { ...draft, saved });
   const agreedDirty = dirty.includes("agreed");
   const commentDirty = dirty.includes("comment");
@@ -109,9 +112,13 @@ export function ExportBlock({
   const tag = commentTag(comment);
 
   const { sync, focusField, focusDone } = drafts;
+  const hasAgreed = saved.agreed !== null;
+  const savedNet = saved.agreed?.net ?? null;
+  const savedShown = saved.agreed?.shown ?? null;
   useEffect(() => {
-    sync(positionItemId, { agreed: line.export_agreed, comment: commentSaved });
-  }, [sync, positionItemId, line.export_agreed, commentSaved]);
+    const agreed = hasAgreed ? { net: savedNet, shown: savedShown } : null;
+    sync(positionItemId, { agreed, comment: saved.comment });
+  }, [sync, positionItemId, hasAgreed, savedNet, savedShown, saved.comment]);
 
   const agreedRef = useRef<HTMLInputElement>(null);
   const commentRef = useRef<HTMLTextAreaElement>(null);

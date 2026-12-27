@@ -10,19 +10,30 @@ import {
 } from "@/services/queries";
 import type { AgreedBasis } from "@/types/domain";
 
-import { DRAFT_FIELDS, dirtyFields, normalizeInput, type DraftField, type LineDraft } from "./lineDrafts";
+import {
+  DRAFT_FIELDS,
+  dirtyFields,
+  normalizeInput,
+  type DraftField,
+  type LineDraft,
+  type SavedDecisions,
+} from "./lineDrafts";
 
 interface Store {
   draft: LineDraft | null;
   errors: Partial<Record<DraftField, string>>;
   busy: Partial<Record<DraftField, boolean>>;
+  /** Запись отправлена, а принята ли — ещё неизвестно: что ляжет в базу, сказать нельзя. */
+  unconfirmed: Partial<Record<DraftField, boolean>>;
   /** Сколько раз сервер отказал по этой строке: по росту числа открывают вид, где поле видно. */
   refusals: number;
   /** Поле, на которое надо поставить фокус, когда оно окажется на экране. */
   focusField: DraftField | null;
+  /** Принятые сервером записи: чтения, полученные раньше `at`, их ещё не знают. */
+  written: { [F in DraftField]?: { value: SavedDecisions[F]; at: number } };
 }
 
-const EMPTY: Store = { draft: null, errors: {}, busy: {}, refusals: 0, focusField: null };
+const EMPTY: Store = { draft: null, errors: {}, busy: {}, unconfirmed: {}, refusals: 0, focusField: null, written: {} };
 
 const without = <V,>(record: Partial<Record<DraftField, V>>, field: DraftField) => {
   const rest = { ...record };
@@ -35,6 +46,12 @@ function dropField(draft: LineDraft | null, field: DraftField): LineDraft | null
   if (draft === null) return null;
   const next = { ...draft, [field]: null };
   return next.agreed === null && next.comment === null ? null : next;
+}
+
+/** Поля с правкой и те, чья запись при набранном черновике ещё не подтверждена. */
+function unsavedFields({ draft, unconfirmed }: Store): DraftField[] {
+  const dirty = dirtyFields(draft);
+  return DRAFT_FIELDS.filter((field) => dirty.includes(field) || (draft?.[field] != null && unconfirmed[field] === true));
 }
 
 const sameSaved = (a: LineDraft["saved"], b: LineDraft["saved"]) =>
@@ -89,7 +106,9 @@ export function useLineDrafts(tenderId: number, roundId: number, offerId: number
     const settle = (change: (value: Store) => Store) => {
       if (!current()) return;
       delete runningRef.current[field];
-      patch((value) => change({ ...value, busy: without(value.busy, field) }));
+      patch((value) =>
+        change({ ...value, busy: without(value.busy, field), unconfirmed: without(value.unconfirmed, field) })
+      );
     };
     const result = request.then(
       () => {
@@ -109,8 +128,26 @@ export function useLineDrafts(tenderId: number, roundId: number, offerId: number
       }
     );
     runningRef.current[field] = result;
-    patch((value) => ({ ...value, busy: { ...value.busy, [field]: true } }));
+    patch((value) => ({
+      ...value,
+      busy: { ...value.busy, [field]: true },
+      unconfirmed: { ...value.unconfirmed, [field]: true },
+    }));
     return result;
+  }
+
+  /** Отклик на принятую запись: снимком становится отправленное, пока чтение не расскажет больше. */
+  function wrote<F extends DraftField>(field: F, value: SavedDecisions[F]): () => void {
+    const startedIn = epochRef.current;
+    return () => {
+      if (!mountedRef.current || epochRef.current !== startedIn) return;
+      patch((now) => ({
+        ...now,
+        unconfirmed: without(now.unconfirmed, field),
+        written: { ...now.written, [field]: { value, at: Date.now() } },
+        draft: now.draft && { ...now.draft, saved: { ...now.draft.saved, [field]: value } },
+      }));
+    };
   }
 
   function saveField(field: DraftField): Promise<boolean> {
@@ -124,15 +161,21 @@ export function useLineDrafts(tenderId: number, roundId: number, offerId: number
       const value = normalizeInput(agreed.text);
       const request =
         value === ""
-          ? deleteAgreed.mutateAsync({ positionItemId: id })
-          : putAgreed.mutateAsync({ positionItemId: id, value, basis: agreed.basis });
+          ? deleteAgreed.mutateAsync({ positionItemId: id, onWritten: wrote("agreed", null) })
+          : putAgreed.mutateAsync({
+              positionItemId: id,
+              value,
+              basis: agreed.basis,
+              onWritten: wrote("agreed", { net: null, shown: null, [agreed.basis]: value }),
+            });
       // Набранное после отправки остаётся черновиком.
       return track(field, request, (now) =>
         now.draft?.agreed?.text === agreed.text ? { ...now, draft: dropField(now.draft, field) } : now
       );
     }
     const text = comment ?? "";
-    return track(field, putComment.mutateAsync({ positionItemId: id, text }), (now) =>
+    const request = putComment.mutateAsync({ positionItemId: id, text, onWritten: wrote("comment", text) });
+    return track(field, request, (now) =>
       now.draft?.comment === text ? { ...now, draft: dropField(now.draft, field) } : now
     );
   }
@@ -162,7 +205,8 @@ export function useLineDrafts(tenderId: number, roundId: number, offerId: number
   function toTemplate(id: number) {
     if (runningRef.current.comment !== undefined) return;
     const atClick = storeRef.current.draft?.comment ?? null;
-    void track("comment", deleteComment.mutateAsync({ positionItemId: id }), (now) =>
+    const request = deleteComment.mutateAsync({ positionItemId: id, onWritten: wrote("comment", null) });
+    void track("comment", request, (now) =>
       // Набранное после щелчка остаётся черновиком, как и после «Сохранить».
       (now.draft?.comment ?? null) === atClick ? { ...now, draft: dropField(now.draft, "comment") } : now
     );
@@ -176,7 +220,7 @@ export function useLineDrafts(tenderId: number, roundId: number, offerId: number
     });
   }
 
-  const isDirty = useCallback(() => dirtyFields(storeRef.current.draft).length > 0, []);
+  const isDirty = useCallback(() => unsavedFields(storeRef.current).length > 0, []);
   const isSaving = useCallback(() => Object.keys(runningRef.current).length > 0, []);
 
   const discard = useCallback(() => patch((value) => ({ ...value, draft: null, errors: {} })), [patch]);
@@ -191,11 +235,22 @@ export function useLineDrafts(tenderId: number, roundId: number, offerId: number
     [patch]
   );
 
+  /** Сохранённое по прочитанному в `readAt`: чтение старше записи заменяется записанным. */
+  const known = (read: SavedDecisions, readAt: number): SavedDecisions => {
+    const { agreed, comment } = store.written;
+    return {
+      agreed: agreed !== undefined && readAt < agreed.at ? agreed.value : read.agreed,
+      comment: comment !== undefined && readAt < comment.at ? comment.value : read.comment,
+    };
+  };
+
   const requestFocus = useCallback((field: DraftField) => patch((value) => ({ ...value, focusField: field })), [patch]);
   const focusDone = useCallback(() => patch((value) => ({ ...value, focusField: null })), [patch]);
 
   return {
     draft: store.draft,
+    unsaved: unsavedFields(store),
+    known,
     errors: store.errors,
     busy: store.busy,
     saving: Object.keys(store.busy).length > 0,

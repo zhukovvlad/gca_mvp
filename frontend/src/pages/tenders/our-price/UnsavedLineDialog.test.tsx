@@ -41,11 +41,23 @@ let server_: {
   sent: { method: string; decision: Decision; line: number; body: unknown }[];
   outcome: Record<Decision, Outcome>;
   gates: Partial<Record<Decision, Promise<void>>>;
+  /** Задержка и сбой чтения панели; комментарий, который шаблон ставит при удалении своего. */
+  read: Promise<void> | null;
+  readFails: boolean;
+  template: string;
 };
 
 function hold(decision: Decision) {
   let release!: () => void;
   server_.gates[decision] = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return () => act(async () => release());
+}
+
+function holdRead() {
+  let release!: () => void;
+  server_.read = new Promise<void>((resolve) => {
     release = resolve;
   });
   return () => act(async () => release());
@@ -66,7 +78,7 @@ function offer(): OurPriceOffer {
 }
 
 beforeEach(() => {
-  server_ = { agreed: {}, comment: {}, sent: [], outcome: { agreed: "ok", comment: "ok" }, gates: {} };
+  server_ = { agreed: {}, comment: {}, sent: [], outcome: { agreed: "ok", comment: "ok" }, gates: {}, read: null, readFails: false, template: "" };
   const decide = async ({ request, params }: { request: Request; params: Record<string, unknown> }) => {
     const decision = params.decision as Decision;
     const line = Number(params.positionItemId);
@@ -80,19 +92,22 @@ beforeEach(() => {
       const code = decision === "agreed" ? "invalid_agreed" : "comment_too_long";
       return HttpResponse.json({ detail: { code, message: `Отказ: ${decision}` } }, { status: 422 });
     }
-    if (decision === "comment") server_.comment[line] = body?.text ?? "";
+    if (decision === "comment") server_.comment[line] = body?.text ?? server_.template;
     else server_.agreed[line] = body === null ? null : pair(`${body.value}.00`, `${body.value}.00`);
     return new HttpResponse(null, { status: 204 });
   };
   server.use(
     http.get(OFFER_PATH, () => HttpResponse.json(offer())),
-    http.get(LINE_PATH, ({ request, params }) => {
+    http.get(LINE_PATH, async ({ request, params }) => {
+      await server_.read;
+      const ignored = new URL(request.url).searchParams.has("ignore");
+      if (server_.readFails && !ignored) return HttpResponse.json({ detail: "Сбой чтения" }, { status: 500 });
       const id = Number(params.positionItemId);
       const view = ourPriceLineViewFixture();
-      const ignored = new URL(request.url).searchParams.has("ignore");
+      const color = { parameter_id: 1, name: "Цвет", role: "main" as const, value_kind: "text" as const, unit: null };
       return HttpResponse.json({
         ...view,
-        line: { ...view.line, position_item_id: id, title: `Работа ${id}`, export_agreed: server_.agreed[id] ?? null },
+        line: { ...view.line, params: [{ ...color, value: "серый", match: ignored ? "ignored" : "required", releasable: true }], position_item_id: id, title: `Работа ${id}`, export_agreed: server_.agreed[id] ?? null },
         comment: { kind: "custom", text: server_.comment[id] ?? "", template_text: null },
         rule: {
           catalog_ignored: [],
@@ -750,5 +765,189 @@ describe("вопрос о несохранённом при панели-кол�
     await waitFor(() => expect(address()).toContain("line=5002"));
     await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 100))));
     expect(row(5002)).toHaveFocus();
+  });
+});
+
+describe("уход во время записи", () => {
+  const FIELDS = [
+    {
+      name: "agreed" as const,
+      field: () => agreed(),
+      title: "«Договорились»",
+      save: "agreed-save",
+      seed: () => (server_.agreed[5001] = pair("100.00", "100.00")),
+      a: "100.00",
+      b: "200",
+      written: "200",
+    },
+    {
+      name: "comment" as const,
+      field: () => comment(),
+      title: "комментарий",
+      save: "comment-save",
+      seed: () => (server_.comment[5001] = "А"),
+      a: "А",
+      b: "Б",
+      written: "Б",
+    },
+  ];
+  const another = () => fireEvent.click(screen.getByTestId("line-5002"));
+
+  async function sendB(f: (typeof FIELDS)[number]) {
+    f.seed();
+    await open();
+    await waitFor(() => expect(f.field()).toHaveValue(f.a));
+    const release = hold(f.name);
+    type(f.field(), f.b);
+    fireEvent.click(screen.getByTestId(f.save));
+    await waitFor(() => expect(server_.sent).toHaveLength(1));
+    return release;
+  }
+
+  it.each(FIELDS)("$title: вернули старый текст до ухода — уход держится, после записи окно спрашивает", async (f) => {
+    const release = await sendB(f);
+    type(f.field(), f.a);
+    another();
+    await screen.findByRole("alertdialog");
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(`Не сохранены: ${f.title}.`);
+    expect(address()).toBe(OPEN);
+    await release();
+    await waitFor(() => expect(saveAndGo()).toBeEnabled());
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(`Не сохранены: ${f.title}.`);
+    expect(address()).toBe(OPEN);
+    fireEvent.click(saveAndGo());
+    await waitFor(() => expect(address()).toContain("line=5002"));
+    expect(server_.sent).toHaveLength(2);
+  });
+
+  it.each(FIELDS)("$title: вернули старый текст при открытом окне — окно остаётся", async (f) => {
+    const release = await sendB(f);
+    another();
+    await screen.findByRole("alertdialog");
+    type(f.field(), f.a);
+    await release();
+    await waitFor(() => expect(saveAndGo()).toBeEnabled());
+    expect(address()).toBe(OPEN);
+  });
+
+  it.each(FIELDS)("$title: отказ сервера снимок не меняет — старый текст снова не правка", async (f) => {
+    server_.outcome[f.name] = "fail";
+    const release = await sendB(f);
+    type(f.field(), f.a);
+    another();
+    await screen.findByRole("alertdialog");
+    await release();
+    await gone();
+    expect(address()).toBe(OPEN);
+    another();
+    await waitFor(() => expect(address()).toContain("line=5002"));
+    expect(dialog()).not.toBeInTheDocument();
+  });
+
+  it.each(FIELDS)("$title: старый ответ панели после записи не возвращает прежний снимок", async (f) => {
+    const release = await sendB(f);
+    type(f.field(), f.a);
+    const read = holdRead();
+    server_.readFails = true;
+    another();
+    await screen.findByRole("alertdialog");
+    await release();
+    // Запись принята, новое чтение ещё идёт: на экране прежние данные.
+    expect(address()).toBe(OPEN);
+    await read();
+    await waitFor(() => expect(screen.getByTestId(f.save)).toBeEnabled());
+    expect(dialog()).toBeInTheDocument();
+    expect(address()).toBe(OPEN);
+    fireEvent.click(inDialog("Остаться"));
+    await gone();
+    // Блок снят и смонтирован заново на тех же старых данных.
+    const checkbox = () => within(screen.getByTestId("line-sheet")).getByRole("checkbox");
+    fireEvent.click(checkbox());
+    await screen.findByTestId("rule-preview-banner");
+    expect(screen.queryByTestId("export-block")).not.toBeInTheDocument();
+    fireEvent.click(checkbox());
+    await screen.findByTestId("export-block");
+    expect(screen.getByTestId(f.save)).toBeEnabled();
+    another();
+    await screen.findByRole("alertdialog");
+  });
+
+  it.each(FIELDS)("$title: ничего не осталось — уход продолжается сам", async (f) => {
+    const release = await sendB(f);
+    another();
+    await screen.findByRole("alertdialog");
+    await release();
+    await waitFor(() => expect(address()).toContain("line=5002"));
+    await gone();
+  });
+
+  it("удаление решения записывает «пусто»: возвращённое число остаётся правкой", async () => {
+    server_.agreed[5001] = pair("100.00", "100.00");
+    await open();
+    await waitFor(() => expect(agreed()).toHaveValue("100.00"));
+    const release = hold("agreed");
+    type(agreed(), "");
+    fireEvent.click(screen.getByTestId("agreed-save"));
+    await waitFor(() => expect(server_.sent).toHaveLength(1));
+    type(agreed(), "100.00");
+    another();
+    await screen.findByRole("alertdialog");
+    await release();
+    await waitFor(() => expect(saveAndGo()).toBeEnabled());
+    expect(address()).toBe(OPEN);
+  });
+
+  async function toTemplate() {
+    server_.comment[5001] = "А";
+    server_.template = "Шаблон";
+    await open();
+    await waitFor(() => expect(comment()).toHaveValue("А"));
+    const release = hold("comment");
+    fireEvent.click(screen.getByRole("button", { name: COMMENT_TO_TEMPLATE }));
+    await waitFor(() => expect(server_.sent).toHaveLength(1));
+    return release;
+  }
+
+  it("«К шаблону»: набранное при неизвестном шаблоне — правка", async () => {
+    const release = await toTemplate();
+    type(comment(), "другое");
+    type(comment(), "А");
+    server_.readFails = true;
+    another();
+    await screen.findByRole("alertdialog");
+    await release();
+    await waitFor(() => expect(saveAndGo()).toBeEnabled());
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Не сохранены: комментарий.");
+    expect(address()).toBe(OPEN);
+  });
+
+  it("«К шаблону»: набранное совпало с прочитанным шаблоном — не правка", async () => {
+    const release = await toTemplate();
+    type(comment(), "Шаблон");
+    another();
+    await screen.findByRole("alertdialog");
+    await release();
+    await waitFor(() => expect(address()).toContain("line=5002"));
+  });
+
+  it("«К шаблону» без набранного уход не держит", async () => {
+    await toTemplate();
+    another();
+    await waitFor(() => expect(address()).toContain("line=5002"));
+    expect(dialog()).not.toBeInTheDocument();
+  });
+
+  it("вопрос браузера при закрытии вкладки — и при записи с возвращённым текстом", async () => {
+    const release = await sendB(FIELDS[1]);
+    type(comment(), "А");
+    const unload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(unload()).toBe(true);
+    await release();
+    await waitFor(() => expect(screen.getByTestId("comment-save")).toBeEnabled());
+    expect(unload()).toBe(true);
   });
 });

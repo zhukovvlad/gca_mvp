@@ -1,7 +1,15 @@
 import type { ReactNode } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, ArrowUpDown } from "lucide-react";
 
 import { DiffTrack } from "@/components/ui-domain/DiffTrack";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import type { Decimal } from "@/types/domain";
@@ -9,6 +17,9 @@ import type { Decimal } from "@/types/domain";
 import { formatMoney, formatPct, formatShort } from "./money";
 import {
   otherUnitsCaption,
+  SORT_MENU_ITEM,
+  SORT_MENU_LABEL,
+  sortCaption,
   TABLE_COLUMN,
   TABLE_GROUP_DIFFERENCE,
   TABLE_GROUP_UNIT,
@@ -18,7 +29,7 @@ import {
 import { SortHead } from "./SortHead";
 import { ariaSort, type SortState } from "./sorting";
 import { verdictOf } from "./verdictModel";
-import { COLUMNS, GROUP_EDGE, type SortKey, toneClass } from "./offerTableModel";
+import { COLUMNS, GROUP_EDGE, MENU_SORT_KEYS, type SortKey, toneClass } from "./offerTableModel";
 
 export function Missing() {
   return <span className="text-fg-tertiary">{TABLE_NONE}</span>;
@@ -87,7 +98,14 @@ export function OfferTableHead({
 }) {
   // Без выбранной колонки стрелки нет: порядок дерева не совпадает ни с одной.
   const shown: SortState<SortKey | null> = sort ?? { key: null, dir: "desc" };
-  const column = (key: SortKey, label: string, className?: string, align: "left" | "right" = "right") => (
+  const menuSort = MENU_SORT_KEYS.find((key) => key === shown.key);
+  const column = (
+    key: SortKey,
+    label: string,
+    className?: string,
+    align: "left" | "right" = "right",
+    after?: ReactNode
+  ) => (
     <TableHead role="columnheader" key={key} aria-sort={ariaSort(shown, key)} className={cn(HEAD, align === "left" && "text-left", className)}>
       <SortHead
         label={label}
@@ -97,6 +115,7 @@ export function OfferTableHead({
         align={align}
         className="h-auto cursor-pointer gap-1 rounded-sm px-0 py-0 text-sm font-medium whitespace-normal hover:bg-transparent hover:text-fg hover:underline dark:hover:bg-transparent"
       />
+      {after}
     </TableHead>
   );
   const group = "h-auto border-b-0 px-[9px] pt-[7px] pb-0 text-sm font-semibold whitespace-normal text-fg max-[1340px]:px-1.5";
@@ -114,7 +133,45 @@ export function OfferTableHead({
         <TableHead role="columnheader" className={cn(group, "opt")} />
       </TableRow>
       <TableRow role="row" className="hover:bg-transparent">
-        {column("work", TABLE_COLUMN.work, undefined, "left")}
+        {column(
+          "work",
+          TABLE_COLUMN.work,
+          undefined,
+          "left",
+          <>
+            {/* Высота кнопки не больше строки заголовка: без выбранной сортировки шапка та же. */}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="ml-1 size-[18px] align-bottom text-fg-secondary"
+                    aria-label={SORT_MENU_LABEL}
+                  />
+                }
+              >
+                <ArrowUpDown aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-auto min-w-56">
+                <DropdownMenuRadioGroup value={menuSort ?? null}>
+                  {MENU_SORT_KEYS.map((key) => (
+                    // Щелчок, а не смена значения: повторный выбор того же пункта меняет направление.
+                    <DropdownMenuRadioItem key={key} value={key} closeOnClick onClick={() => onSort(key)}>
+                      {SORT_MENU_ITEM[key]}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {menuSort !== undefined && (
+              <span data-testid="sort-caption" className="block text-xs font-normal">
+                {sortCaption(menuSort, shown.dir)}
+              </span>
+            )}
+          </>
+        )}
         {column("sum", TABLE_COLUMN.sum)}
         {column("kp", TABLE_COLUMN.kp)}
         {column("ours", oursLabel)}

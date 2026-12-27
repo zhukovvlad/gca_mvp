@@ -1,4 +1,5 @@
 import { fireEvent, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { ourPriceLineFixture, ourPriceOfferFixture, ourPriceSectionOfferFixture } from "@/test/fixtures";
@@ -62,5 +63,63 @@ describe("таблица статей: длинный плоский списо�
     view.rerender(table(offer, { onOpenLine, openLine: 1201 }));
     expect(screen.getByTestId("line-1200")).not.toHaveAttribute("data-open");
     expect(screen.getByTestId("line-1201")).toHaveAttribute("data-open", "true");
+  });
+});
+
+describe("таблица статей: другие сортировки", () => {
+  const range = (min: string) => ({
+    min: { net: min, shown: min },
+    median: { net: "9000", shown: "9000" },
+    max: { net: "9000", shown: "9000" },
+  });
+  const line = (id: number, unit: string | null, quantity: string | null, min: string | null) =>
+    ourPriceLineFixture({
+      position_item_id: id,
+      article_id: 11,
+      category_id: 11,
+      title: `Работа ${id}`,
+      unit,
+      quantity,
+      range: min === null ? null : range(min),
+    });
+  // Объёмы и вилка различаются только порядком десятичных строк: «1000» меньше «200» посимвольно.
+  const offer = (): OurPriceOffer => ({
+    ...ourPriceOfferFixture(),
+    lines: [line(1, "шт", "200", "30"), line(2, null, null, null), line(3, "м2", "1000", "4"), line(4, "м3", "5", "100")],
+  });
+  const order = () => [...document.querySelectorAll("[data-line-open]")].map((b) => Number(b.getAttribute("data-line-open")));
+  const pick = async (name: string) => {
+    await userEvent.click(screen.getByRole("button", { name: "Другие сортировки" }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name }));
+  };
+  const caption = () => screen.queryByTestId("sort-caption");
+
+  it.each([
+    ["По единице", "по единице", [3, 4, 1, 2], [1, 4, 3, 2]],
+    ["По объёму", "по объёму", [4, 1, 3, 2], [3, 1, 4, 2]],
+    ["По нижней границе вилки", "по нижней границе вилки", [3, 1, 4, 2], [4, 1, 3, 2]],
+  ])("%s: сначала по возрастанию, повторно — по убыванию, пустые в конце", async (name, label, asc, desc) => {
+    renderWithProviders(table(offer()));
+    expect(caption()).toBeNull();
+    await pick(name);
+    expect(order()).toEqual(asc);
+    expect(caption()).toHaveTextContent(`${label} ↑`);
+    await userEvent.click(screen.getByRole("button", { name: "Другие сортировки" }));
+    expect(await screen.findByRole("menuitemradio", { name })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(screen.getByRole("menuitemradio", { name }));
+    expect(order()).toEqual(desc);
+    expect(caption()).toHaveTextContent(`${label} ↓`);
+    fireEvent.click(screen.getByTestId("tree-restore"));
+    expect(caption()).toBeNull();
+  });
+
+  it("нижняя граница вилки берётся в показанном режиме НДС", async () => {
+    const data = offer();
+    data.lines = data.lines.map((l) =>
+      l.position_item_id === 4 ? { ...l, range: { ...l.range!, min: { net: "100", shown: "1" } } } : l
+    );
+    renderWithProviders(table(data, { vat: "shown" }));
+    await pick("По нижней границе вилки");
+    expect(order()).toEqual([4, 3, 1, 2]);
   });
 });
