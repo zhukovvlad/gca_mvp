@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ourPriceOfferFixture } from "@/test/fixtures";
 import type { OurPriceParticipant } from "@/types/domain";
 
-import { equalToKopeck, rankCounts, rankSegments, verdictKind, pctSign } from "./verdictModel";
+import { equalToKopeck, rankCounts, rankSegments, verdictKind, pctSign, heatStep, verdictOf } from "./verdictModel";
 
 const base = ourPriceOfferFixture().participants[0];
 const participant = (patch: Partial<OurPriceParticipant>): OurPriceParticipant => ({ ...base, ...patch });
@@ -89,5 +89,39 @@ describe("rankCounts", () => {
     expect(rankSegments(rankCounts("130000", ["100000", "120000"]), 2).map((s) => s.text).join("")).toBe(
       "КП дороже всех 2 наших договоров этого вида работ"
     );
+  });
+});
+
+describe("verdictOf: слово, знак и цвет вывода", () => {
+  it.each([
+    ["обычный, дороже", "28.6", "385", {}, { word: "дороже", sign: 1, tone: "up" }],
+    ["обычный, ниже", "-5.7", "-166", {}, { word: "ниже", sign: -1, tone: "down" }],
+    ["процент округлился до нуля", "0.0", "40", {}, { word: "на уровне", sign: 0, tone: null }],
+    ["«-0.0» — тот же ноль", "-0.0", "-40", {}, { word: "на уровне", sign: 0, tone: null }],
+    ["база не положительна: процента нет", null, "3000", {}, { word: "разница", sign: 1, tone: null }],
+    ["сумма статьи в КП не больше нуля", "-105.0", "-7", { kpPositive: false }, { word: null, sign: -1, tone: null }],
+    ["сравнивать нечего", null, null, {}, { word: null, sign: 0, tone: null }],
+  ] as const)("%s", (_name, pct, amount, opts, expected) => {
+    expect(verdictOf(pct, amount, opts)).toEqual(expected);
+  });
+});
+
+describe("heatStep: ступень заливки по модулю процента к нижней границе", () => {
+  it.each([
+    ["4.9", "above", 0],
+    ["5.0", "above", 1],
+    ["24.9", "above", 1],
+    ["25.0", "above", 2],
+    ["74.9", "above", 2],
+    ["75.0", "above", 3],
+    ["-4.9", "below", 0],
+    ["-5.0", "below", 1],
+    ["-25.0", "below", 2],
+    ["-90.0", "below", 2],
+    ["90.0", "inside", 0],
+    [null, "above", 0],
+    [null, "below", 0],
+  ] as const)("%s, %s → %i", (pct, side, step) => {
+    expect(heatStep(pct, side)).toBe(step);
   });
 });

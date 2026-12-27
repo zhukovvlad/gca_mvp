@@ -88,8 +88,10 @@ export const VAT_BASE_FIELD_LABEL = "Ставка НДС, %";
 export const VAT_BASE_SAVE_LABEL = "Сохранить";
 export const VAT_BASE_SAVE_FALLBACK = "Не удалось сохранить базу НДС.";
 
-export const CHEAPEST_PER_SQM_LABEL = "дешевле всех на м²";
-export const DETAIL_LINK_LABEL = "Разобрать по строкам →";
+const PER_SQM_UNIT_TEXT = "₽/м²";
+
+export const CHEAPEST_LABEL = "дешевле всех";
+export const DETAIL_LINK_LABEL = "По строкам";
 
 /** Ставка без хвостовых нулей и с запятой: «22.00» → «22», «16.50» → «16,5». Строка, не число. */
 export function rateText(rate: Decimal): string {
@@ -134,15 +136,79 @@ export const HINT_FILE_ALWAYS_OWN = "Файл подрядчику всегда 
 export const HINT_MONTH_LOCKED = "Цены приводятся к месяцу этапа";
 export const PRICE_CONTROLS_LABEL = "Параметры цен";
 
-export const ARTICLES_TITLE = "Статьи × участники, ₽ на м² объекта";
+export const ARTICLES_TITLE = "Статьи и участники";
 export const ARTICLE_COLUMN_LABEL = "Статья";
 export const FORK_COLUMN_LABEL = "Наши договоры класса, ₽/м²";
-export const LEGEND_DEAR = "выше наших договоров";
-export const LEGEND_CHEAP = "ниже наших договоров";
-export const LEGEND_BEST = "подчёркнуто — дешевле всех участников по статье";
 export const LEGEND_MISMATCH = "⚠ — строки в разных единицах";
-export const MATRIX_HINT =
-  "Под ценой — разница с нижней границей наших договоров класса × площадь объекта. Нажмите на ячейку — откроется разбор этого участника по строкам, сразу на этой статье.";
+
+/** Колонка наших договоров таблицы статей: один договор класса — «наш договор». */
+export function oursColumnLabel(contracts: number | null): string {
+  return contracts === 1 ? "Наш договор" : "Наши договоры";
+}
+export const MATRIX_TOTAL_LABEL = "Всё КП";
+export const MATRIX_EMPTY_LABEL = "нет";
+export const MATRIX_MISMATCH_LEGEND = "строки в разных единицах";
+export const MATRIX_MISMATCH_TITLE = "Строк в разных единицах";
+export const MATRIX_CHEAPEST_LEGEND = "дешевле всех по статье";
+export const HEAT_LEGEND = [
+  { step: "up1", label: "дороже наших на 5–25 %" },
+  { step: "up2", label: "25–75 %" },
+  { step: "up3", label: "больше 75 %" },
+  { step: "down1", label: "дешевле на 5–25 %" },
+  { step: "down2", label: "больше 25 %" },
+] as const;
+export const UNIT_GROUP_LABEL = "Что показывать";
+export const UNIT_SQM_LABEL = "₽ на м²";
+export const UNIT_SUM_LABEL = "Сумма, ₽";
+
+/** Подпись таблицы статей: называет базу разницы под ценой. */
+export function matrixHint(rateClass: string, contracts: { object: string; year: number }[]): string {
+  const single = contracts.length === 1;
+  const base = single ? "нашим договором класса" : "нижней границей наших договоров класса";
+  const lead = `Под ценой разница с ${base}. Нажмите на ячейку, чтобы открыть статью в КП.`;
+  if (!single) return lead;
+  return `${lead} В классе «${rateClass}» у нас один договор: ${contracts[0].object}, ${contracts[0].year}.`;
+}
+
+/** Таблица участников этапа. */
+export const PARTICIPANT_COLUMNS = {
+  participant: "Участник",
+  sum: "Сумма КП",
+  perSqm: PER_SQM_UNIT_TEXT,
+  line: "Цена за м²: наш договор класса → КП",
+  difference: "Разница",
+  overLowest: "Дороже самых низких",
+  below: "Ниже самой низкой",
+  unitMismatch: "Разные единицы",
+  notComparable: "Не с чем сравнить",
+  verdict: "Сравнимые работы к медиане",
+  coverage: "Сравнено",
+  actions: "Действия",
+} as const;
+
+export function oursRowTitle(contracts: number): string {
+  return contracts === 1 ? "Наш договор класса" : "Медиана наших договоров класса";
+}
+export const OURS_NO_CLASS = "в классе нет наших договоров";
+export const ON_THIS_AREA = "на эту площадь";
+export function contractsCount(n: number): string {
+  return `${formatNumber(n)} ${pluralForm(n, "договор", "договора", "договоров")}`;
+}
+export function lineStationsNote(n: number): string {
+  return `Наши договоры на линии: ${formatNumber(n)}, крупная станция того же класса.`;
+}
+export function freshestCaption(amount: string): string {
+  return `к свежим ${amount}`;
+}
+export function linesWords(n: number): string {
+  return n === 0 ? "строк нет" : `${formatNumber(n)} ${pluralForm(n, "строка", "строки", "строк")}`;
+}
+export const NO_CONTRACTS_WITH_CONTRACTOR = "наших договоров с ним нет";
+export const PCT_NO_BASE = "Процента нет: медиана наших договоров класса не больше нуля.";
+export const MIXED_RATES_WARNING =
+  "Суммы участников показаны в разных ставках НДС и между собой не вычитаются.";
+export const MIXED_RATES_NET_ACTION = "Без НДС";
+export const MIXED_RATES_SINGLE_ACTION = "Единая ставка";
 
 /** Значение `?article=` для строки «Нераспределённое» (у неё нет `work_category_id`). */
 export const UNALLOCATED_ARTICLE = "unallocated";
@@ -175,7 +241,7 @@ export function linesCount(n: number): string {
 }
 
 export function contractsWithContractor(n: number): string {
-  return `у нас ${n} договор${pluralRu(n)} с ним`;
+  return `у нас с ним ${n} договор${pluralRu(n)}`;
 }
 
 export function participantsCount(n: number): string {
@@ -185,12 +251,6 @@ export function participantsCount(n: number): string {
 /** «2026-03-10» → «10.03.2026»: перестановкой частей строки, без часовых поясов. */
 export function dateRu(iso: string): string {
   return iso.split("-").reverse().join(".");
-}
-
-export function medianCaption(pct: string): string {
-  const text = pct.replace(".", ",");
-  const signed = text.startsWith("-") || /^0(,0+)?$/.test(text) ? text : `+${text}`;
-  return `${signed} % к медиане наших`;
 }
 
 export function progressCaption(done: number, total: number): string {
@@ -229,8 +289,8 @@ export function seriesFallbackLabel(raw: unknown): string {
 export const BREADCRUMB_TENDERS = "Тендеры";
 export const BREADCRUMB_OUR_PRICE = "Против нашей цены";
 
-export function roundTitle(stageNo: number, participants: number): string {
-  return `Этап ${stageNo} против нашей цены · ${participantsCount(participants)}`;
+export function roundTitle(stageNo: number): string {
+  return `Этап ${stageNo} против нашей цены`;
 }
 
 interface SubtitleParts {
@@ -243,7 +303,7 @@ interface SubtitleParts {
   workType?: string | null;
 }
 
-function subtitleOf(first: string | null, parts: SubtitleParts): string {
+function subtitleOf(first: string | null, parts: SubtitleParts, separator = " · "): string {
   return [
     first,
     `объект ${parts.objectTitle}`,
@@ -252,11 +312,11 @@ function subtitleOf(first: string | null, parts: SubtitleParts): string {
     parts.workType ? lowerFirst(parts.workType) : null,
   ]
     .filter((part): part is string => part !== null)
-    .join(" · ");
+    .join(separator);
 }
 
 export function roundSubtitle(parts: SubtitleParts): string {
-  return subtitleOf(parts.heldOn !== null ? dateRu(parts.heldOn) : null, parts);
+  return subtitleOf(parts.heldOn !== null ? dateRu(parts.heldOn) : null, parts, ", ");
 }
 
 /** Подзаголовок разбора участника: «Этап 3, 10.03.2026 · объект …». */
@@ -292,7 +352,7 @@ export const FILTER_HINT: Partial<Record<Exclude<OfferFilter, "all">, string>> =
 };
 
 export const PER_SQM_TILE_LABEL = "КП на м² объекта";
-export const PER_SQM_UNIT = "₽/м²";
+export const PER_SQM_UNIT = PER_SQM_UNIT_TEXT;
 
 /** Карточка вывода страницы участника (макет page.html: `verdict()`, `drawScale()`, `allContracts()`). */
 const NBSP = "\u00A0";
@@ -372,7 +432,7 @@ export function pillVatSingle(rate: string | null): string {
 export const PILL_INFL_REFUSED_KEY = "Приведение";
 export const PILL_INFL_REFUSED = "не выполнено";
 export const PILL_INFL_NOMINAL = "Номинал";
-export const PILL_INFL_NOMINAL_TAIL = "· без приведения";
+export const PILL_INFL_NOMINAL_TAIL = ", без приведения";
 const MONTH_DATIVE = [
   "январю",
   "февралю",
@@ -2250,8 +2310,6 @@ export const VOLUME_CARD = {
   toMedian: "сравнимые работы к медиане",
 } as const;
 export const VOLUME_PER_SQM_UNIT = "₽/м² здания";
-export const VOLUME_CHEAPEST = "дешевле всех";
-export const VOLUME_MATRIX_TITLE = "Статьи и участники";
 export const VOLUME_MATRIX_HINT =
   "Сверху — ₽ на м² здания: по этой цене участники сравниваются между собой. Под ней — отклонение сравнимых работ от медианы наших договоров на те же объёмы и доля стоимости, которую удалось сравнить; прочерк — работ с положительной стоимостью нет. Проценты участников между собой не сравнивайте: у каждого сравнена своя часть КП.";
 export const VOLUME_TOTAL_LABEL = "Итого";

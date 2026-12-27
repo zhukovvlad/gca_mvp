@@ -2,7 +2,7 @@ import { compareDecimalStrings } from "@/lib/decimal";
 import { formatDecimalMoney, roundDecimal } from "@/lib/format";
 import type { Decimal, OurPriceOffer, OurPriceParticipant } from "@/types/domain";
 
-import { absDecimal, formatMoney, pick, type VatView } from "./money";
+import { absDecimal, formatMoney, pick, shiftLeft, type VatView } from "./money";
 import { contractsOfKind, emptyReasonOf, RANK_NONE, RANK_NO_KP } from "./ourPriceCopy";
 
 const NBSP = " ";
@@ -16,6 +16,41 @@ export type PctSign = 1 | -1 | 0;
  */
 export function pctSign(text: string): PctSign {
   return compareDecimalStrings(text, "0") ?? 0;
+}
+
+export interface Verdict {
+  /** «дороже» / «ниже» / «на уровне» / «разница»; `null` — слова нет. */
+  word: string | null;
+  sign: PctSign;
+  tone: "up" | "down" | null;
+}
+
+const NO_VERDICT: Verdict = { word: null, sign: 0, tone: null };
+
+/**
+ * Слово, знак и цвет вывода по паре «процент и сумма»: одно правило для вывода КП, строки участника,
+ * ячейки и панели. `kpPositive: false` — сумма статьи в КП не больше нуля: ни процента, ни цвета.
+ */
+export function verdictOf(pct: string | null, amount: Decimal | null, opts: { kpPositive?: boolean } = {}): Verdict {
+  const amountSign = amount === null ? 0 : pctSign(amount);
+  if (opts.kpPositive === false) return { ...NO_VERDICT, sign: amountSign };
+  if (pct === null) return amount === null ? NO_VERDICT : { word: "разница", sign: amountSign, tone: null };
+  const sign = pctSign(pct);
+  if (sign === 0) return { word: "на уровне", sign, tone: null };
+  return sign > 0 ? { word: "дороже", sign, tone: "up" } : { word: "ниже", sign, tone: "down" };
+}
+
+/**
+ * Ступень заливки ячейки: только вне вилки, по модулю процента к нижней границе. Выше — от 5, 25 и 75 %,
+ * ниже — от 5 и 25 %.
+ */
+export function heatStep(wholePct: string | null, side: "above" | "below" | "inside"): 0 | 1 | 2 | 3 {
+  if (wholePct === null || side === "inside") return 0;
+  const magnitude = absDecimal(wholePct.trim());
+  const from = (limit: string) => compareDecimalStrings(magnitude, limit) !== -1;
+  if (side === "above" && from("75")) return 3;
+  if (from("25")) return 2;
+  return from("5") ? 1 : 0;
 }
 
 /**
@@ -51,15 +86,6 @@ export const SIGN_TEXT_CLASS: Record<PctSign, string> = { 1: "text-delta-up", [-
 /** Знак числа так, как его печатает карточка: плюс и минус (U+2212), ноль — без знака. */
 export function signMark(sign: PctSign): string {
   return sign > 0 ? "+" : sign < 0 ? "−" : "";
-}
-
-/** Десятичная строка, сдвинутая точкой влево на `places` знаков: делит на 10^places без числа. */
-function shiftLeft(value: Decimal, places: number): Decimal {
-  const parsed = /^(\d+)(?:\.(\d+))?$/.exec(value);
-  if (parsed === null) return value;
-  const digits = parsed[1].padStart(places + 1, "0");
-  const cut = digits.length - places;
-  return `${digits.slice(0, cut)}.${digits.slice(cut)}${parsed[2] ?? ""}`;
 }
 
 /**

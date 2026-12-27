@@ -12,12 +12,14 @@ export function SortHead<K>({
   sort,
   onSort,
   align = "left",
+  className,
 }: {
-  label: string;
+  label: React.ReactNode;
   sortKey: K;
   sort: SortState<K>;
   onSort: (key: K) => void;
   align?: "left" | "right";
+  className?: string;
 }) {
   const active = sort.key === sortKey;
   return (
@@ -25,7 +27,7 @@ export function SortHead<K>({
       type="button"
       variant="ghost"
       size="sm"
-      className={cn("h-auto px-1 py-0.5 font-medium", align === "right" && "ml-auto flex")}
+      className={cn("h-auto px-1 py-0.5 font-medium", align === "right" && "ml-auto flex", className)}
       onClick={() => onSort(sortKey)}
     >
       {label}

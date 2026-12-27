@@ -102,3 +102,60 @@ export function comparedKpPrice(line: OurPriceLine, vat: VatView): Decimal | nul
     ? pick(line.group?.kp_per_sqm ?? null, vat)
     : pick(line.kp.unit_price, vat);
 }
+
+/** Десятичная строка, сдвинутая точкой влево на `places` знаков: делит на 10^places без числа. */
+export function shiftLeft(value: Decimal, places: number): Decimal {
+  const parsed = /^(\d+)(?:\.(\d+))?$/.exec(value);
+  if (parsed === null) return value;
+  const digits = parsed[1].padStart(places + 1, "0");
+  const cut = digits.length - places;
+  return `${digits.slice(0, cut)}.${digits.slice(cut)}${parsed[2] ?? ""}`;
+}
+
+/** Модуль числа-строки с ровно `digits` знаками после запятой и разрядами неразрывным пробелом. */
+function fixed(magnitude: Decimal, digits: number): string {
+  const [whole, fraction = ""] = roundDecimal(magnitude, digits).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00A0");
+  return digits === 0 ? grouped : `${grouped},${fraction.padEnd(digits, "0")}`;
+}
+
+function signOf(value: Decimal, plus: boolean): string {
+  const sign = compareDecimalStrings(value, "0");
+  return sign === 1 ? (plus ? "+" : "") : sign === -1 ? "−" : "";
+}
+
+/** Цена за м² на экране этапа: от тысячи — целыми рублями, меньше — с копейками. */
+export function formatPrice(value: Decimal): string {
+  const magnitude = absDecimal(value.trim());
+  return `${signOf(value, false)}${fixed(magnitude, compareDecimalStrings(magnitude, "1000") === -1 ? 2 : 0)}`;
+}
+
+const TIERS = [
+  { from: "1000000000", places: 9, unit: "млрд" },
+  { from: "1000000", places: 6, unit: "млн" },
+  { from: "1000", places: 3, unit: "тыс" },
+];
+
+/**
+ * Сумма коротко, три значащие цифры: «872 млн», «46,8 млн», «3,85 млрд». `sum` — сама сумма КП:
+ * миллиарды всегда с двумя знаками. Полная величина остаётся в подсказке у числа.
+ */
+export function formatShort(value: Decimal, options: { plus?: boolean; sum?: boolean } = {}): string {
+  const magnitude = absDecimal(value.trim());
+  const mark = signOf(value, options.plus === true);
+  const tier = TIERS.find((t) => compareDecimalStrings(magnitude, t.from) !== -1);
+  if (tier === undefined) return `${mark}${fixed(magnitude, 0)}`;
+  const scaled = shiftLeft(magnitude, tier.places);
+  let digits =
+    compareDecimalStrings(scaled, "100") !== -1 ? 0 : compareDecimalStrings(scaled, "10") !== -1 ? 1 : 2;
+  if (options.sum && tier.places === 9) digits = 2;
+  return `${mark}${fixed(scaled, digits)}\u00A0${tier.unit}`;
+}
+
+/** Процент со знаком: «+28,6 %», «−5,7 %», «0,0 %»; от ста — без дробной части. */
+export function formatPct(pct: string): string {
+  const magnitude = absDecimal(pct.trim());
+  const zero = compareDecimalStrings(magnitude, "0") === 0;
+  const digits = compareDecimalStrings(magnitude, "100") === -1 ? 1 : 0;
+  return `${zero ? "" : signOf(pct, true)}${fixed(magnitude, digits)}\u00A0%`;
+}

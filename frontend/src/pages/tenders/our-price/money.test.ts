@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatBelow, formatMoney, formatQuantity, formatSigned, formatUnitPrice } from "./money";
+import { formatBelow, formatMoney, formatPct, formatPrice, formatQuantity, formatShort, formatSigned, formatUnitPrice } from "./money";
 import { SUB_KOPECK_LABEL } from "./ourPriceCopy";
 
 const plain = (text: string) => text.replace(new RegExp(String.fromCharCode(160), "g"), " ");
@@ -83,5 +83,43 @@ describe("formatQuantity", () => {
     expect(plain(formatQuantity("2"))).toBe("2");
     expect(plain(formatQuantity("1.23456"))).toBe("1,235");
     expect(plain(formatQuantity("2.000"))).toBe("2");
+  });
+});
+
+const flat = (s: string) => s.replace(/\s/g, " ");
+
+describe("числа таблиц этапа", () => {
+  it.each([
+    ["13470000000", { sum: true }, "13,47 млрд"],
+    ["10100000000", { plus: true }, "+10,1 млрд"],
+    ["10100000000", { sum: true }, "10,10 млрд"],
+    ["872000000", { plus: true }, "+872 млн"],
+    ["46800000", {}, "46,8 млн"],
+    ["-5510000", { plus: true }, "−5,51 млн"],
+    ["40000", { plus: true }, "+40,0 тыс"],
+    ["999", {}, "999"],
+    ["0", { plus: true }, "0"],
+  ] as const)("formatShort(%s)", (value, options, expected) => {
+    expect(flat(formatShort(value, options))).toBe(expected);
+  });
+
+  it.each([
+    ["143194.4", "143 194"],
+    ["1000", "1 000"],
+    ["999.996", "1 000,00"],
+    ["443.375", "443,38"],
+    ["-250", "−250,00"],
+  ])("formatPrice(%s)", (value, expected) => {
+    expect(flat(formatPrice(value))).toBe(expected);
+  });
+
+  it.each([
+    ["28.6", "+28,6 %"],
+    ["-5.7", "−5,7 %"],
+    ["0.0", "0,0 %"],
+    ["-0.0", "0,0 %"],
+    ["440.4", "+440 %"],
+  ])("formatPct(%s)", (value, expected) => {
+    expect(flat(formatPct(value))).toBe(expected);
   });
 });

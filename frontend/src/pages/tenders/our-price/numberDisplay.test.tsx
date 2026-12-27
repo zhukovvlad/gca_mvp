@@ -74,9 +74,9 @@ const text = (testId: string) => (screen.getByTestId(testId).textContent ?? "").
 
 describe("экран этапа: числа с длинной дробью", () => {
   it.each([
-    ["net", "", "110 000,79", "500 000,79"],
-    ["shown", "?vat=shown", "134 200,79", "610 000,79"],
-  ])("вид %s: ячейки, вилка, карточка и итоги — не больше двух знаков", async (_view, search, perSqm, whole) => {
+    ["net", "", "110 001", "+500 тыс"],
+    ["shown", "?vat=shown", "134 201", "+610 тыс"],
+  ])("вид %s: ячейки, вилка, таблица участников и итоги — не больше двух знаков", async (_view, search, perSqm, diff) => {
     server.use(http.get(ROUND_PATH, () => HttpResponse.json(longFractions(ourPriceRoundFixture()))));
     renderWithProviders(
       <Routes>
@@ -86,10 +86,10 @@ describe("экран этапа: числа с длинной дробью", () 
     );
     await screen.findByTestId("cell-11-7001");
     expect(text("cell-11-7001")).toContain(perSqm);
-    expect(text("card-7001")).toContain(perSqm);
+    expect(text("participant-7001")).toContain(perSqm);
     // Общая колонка при разных ставках участников — нетто (спека 4а §2.9), в любом виде.
-    expect(text("fork-11")).toContain("90 000,79 – 130 000,79");
-    expect(text("cell-11-7001")).toContain(whole);
+    expect(text("fork-11")).toContain("90 001 – 130 001");
+    expect(text("cell-11-7001")).toContain(diff);
     expectNoLongFractions();
   });
 });

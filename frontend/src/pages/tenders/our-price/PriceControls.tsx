@@ -39,6 +39,10 @@ export interface PriceControlsProps {
    * `menus` — две пилюли с меню (страница участника, решение плана 6, макет `prices()`).
    */
   variant?: "inline" | "menus";
+  /** Только `menus`: `end` — пилюли и подпись под ними прижаты к правому краю шапки экрана. */
+  align?: "start" | "end";
+  /** Только `menus`: подпись цен повторяет пилюли и остаётся только для чтения с экрана. */
+  captionHidden?: boolean;
   /** Только `menus`: приведение запрошено, но ответ отказал — пилюля так и говорит. */
   inflationRefused?: boolean;
   /** Только `menus`: месяц приведения ответа (`inflation.target_month`) для пилюли «Приведено к …». */
@@ -76,7 +80,7 @@ export interface PriceControlsProps {
 }
 
 const PILL_CLASS =
-  "inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-full border py-0 pr-[11px] pl-3 text-xs font-medium whitespace-nowrap " +
+  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-base font-medium whitespace-nowrap " +
   "aria-expanded:shadow-[var(--shadow-focus)]";
 const PILL_PLAIN =
   "border-border-default bg-surface text-fg hover:border-border-strong aria-expanded:border-border-strong";
@@ -97,6 +101,8 @@ const CHEVRON_CLASS = "size-2.5 text-fg-tertiary transition-transform in-aria-ex
  */
 export function PriceControls({
   variant = "inline",
+  align = "start",
+  captionHidden = false,
   inflationRefused = false,
   adjustedMonth = null,
   shown,
@@ -148,11 +154,18 @@ export function PriceControls({
       onChangeMonth={(month) => onMonth?.(month)}
     />
   );
+  const captionPlace =
+    variant !== "menus"
+      ? "h-5"
+      : align === "end"
+        ? // Вне потока: длинная подпись не должна расширять блок и сбрасывать пилюли под заголовок.
+          "absolute top-full right-0 mt-0.5 h-5 whitespace-nowrap"
+        : "ml-1.5 h-5 min-w-0 flex-1 basis-48";
   const captionLine = (
     <p
       data-testid="prices-caption"
       title={captionText}
-      className={cn("truncate text-[13px] leading-5 text-fg-secondary", variant === "menus" ? "ml-1.5 h-5 min-w-0 flex-1 basis-48" : "h-5")}
+      className={cn(align === "start" && "truncate", "text-[13px] leading-5 text-fg-secondary", captionPlace, captionHidden && "sr-only")}
     >
       <b className="font-medium text-fg">{caption.vat}</b> · {caption.inflation}
     </p>
@@ -172,7 +185,16 @@ export function PriceControls({
           : PILL_VAT.net;
     const tone = inflationRefused ? "refused" : pill.adjusted ? "adjusted" : "plain";
     return (
-      <div role="region" aria-label={PRICE_CONTROLS_LABEL} className="flex min-h-8 flex-wrap items-center gap-2">
+      <div
+        role="region"
+        aria-label={PRICE_CONTROLS_LABEL}
+        className={cn(
+          "flex min-h-8 flex-wrap items-center gap-2",
+          align === "end" && "relative justify-end",
+          // Место под подпись, стоящую вне потока.
+          align === "end" && !captionHidden && "mb-4"
+        )}
+      >
         <Popover>
           <PopoverTrigger className={cn(PILL_CLASS, PILL_PLAIN)} data-testid="pill-vat">
             {vatText}
@@ -203,7 +225,8 @@ export function PriceControls({
               pillInflAdjusted(adjustedMonth)
             ) : (
               <>
-                {PILL_INFL_NOMINAL} <span className="font-normal text-fg-secondary">{PILL_INFL_NOMINAL_TAIL}</span>
+                {PILL_INFL_NOMINAL}
+                <span className="-ml-1.5 font-normal text-fg-secondary">{PILL_INFL_NOMINAL_TAIL}</span>
               </>
             )}
             <ChevronDown className={CHEVRON_CLASS} aria-hidden="true" />

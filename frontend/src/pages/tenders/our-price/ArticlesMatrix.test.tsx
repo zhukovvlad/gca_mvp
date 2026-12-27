@@ -1,13 +1,14 @@
 import { fireEvent, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ArticlesMatrix } from "./ArticlesMatrix";
 import { ourPriceRoundFixture } from "@/test/fixtures";
 import { renderWithProviders } from "@/test/utils";
 import type { MoneyPair, OurPriceCell, OurPriceRound, OurPriceRoundArticle } from "@/types/domain";
 
-import { EMPTY_REASON_LABEL, VAT_MIXED_RATES_LABEL } from "./ourPriceCopy";
+import { EMPTY_REASON_LABEL, PER_SQM_REASON_LABEL, VAT_MIXED_RATES_LABEL } from "./ourPriceCopy";
 import type { VatView } from "./money";
+import type { UnitMode } from "./ourPriceScreen";
 import { ourPriceVolumeRoundFixture, volumeVerdictFixture } from "@/test/fixtures";
 import type { VolumeVerdict } from "@/types/domain";
 
@@ -18,8 +19,8 @@ function cell(perSqm: MoneyPair | null, over: Partial<OurPriceCell> = {}): OurPr
   return {
     per_sqm: perSqm,
     whole: perSqm === null ? null : pair("5000.00", "6100.00"),
-    amount: null,
-    whole_pct: null,
+    amount: perSqm,
+    whole_pct: perSqm === null ? null : "30.0",
     unit_mismatch_lines: 0,
     ours_class_per_sqm: FORK,
     ...over,
@@ -62,11 +63,16 @@ function roundWith(articles: OurPriceRoundArticle[], overrides: Partial<OurPrice
   };
 }
 
-function renderMatrix(round: OurPriceRound, view: VatView = "net") {
+function renderMatrix(
+  round: OurPriceRound,
+  view: VatView = "net",
+  extra: { unit?: UnitMode; onUnit?: (unit: UnitMode) => void } = {}
+) {
   return renderWithProviders(
     <ArticlesMatrix
       round={round}
       view={view}
+      {...extra}
       offerHref={(offerId, articleId) =>
         `/o/${offerId}${articleId === null ? "" : `?article=${articleId}`}`
       }
@@ -76,6 +82,7 @@ function renderMatrix(round: OurPriceRound, view: VatView = "net") {
 
 const rowIds = () => screen.getAllByTestId(/^row-/).map((el) => el.getAttribute("data-testid"));
 const headerButton = (name: RegExp) => screen.getByRole("button", { name });
+const flat = (node: HTMLElement) => (node.textContent ?? "").replace(/\s/g, " ");
 
 describe("ArticlesMatrix", () => {
   it("первая строка «Итого», дальше статьи по sort_order, а не по порядку ответа", () => {
@@ -101,17 +108,17 @@ describe("ArticlesMatrix", () => {
   it("net показывает нетто, shown — поле в ставке участника", () => {
     const round = roundWith([article(11, 1, [pair("110000", "134200")])]);
     const { unmount } = renderMatrix(round, "net");
-    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("110 000,00");
-    expect(screen.getByTestId("cell-11-7001")).not.toHaveTextContent("134 200,00");
+    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("110 000");
+    expect(screen.getByTestId("cell-11-7001")).not.toHaveTextContent("134 200");
     unmount();
     renderMatrix(round, "shown");
-    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200,00");
-    expect(screen.getByTestId("cell-11-7001")).not.toHaveTextContent("110 000,00");
+    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("134 200");
+    expect(screen.getByTestId("cell-11-7001")).not.toHaveTextContent("110 000");
   });
 
-  it("под ценой — сумма «статья целиком» в рублях выбранного вида", () => {
+  it("под ценой — процент к нижней границе и разница «статья целиком» выбранного вида", () => {
     renderMatrix(roundWith([article(11, 1, [pair("150", "183")])]), "shown");
-    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("6 100,00");
+    expect(flat(screen.getByTestId("cell-11-7001"))).toContain("+30,0 %, +6,10 тыс");
   });
 
   it("цвет: выше max вилки — dear, ниже min — cheap, внутри и ровно на границах — без цвета", () => {
@@ -141,20 +148,68 @@ describe("ArticlesMatrix", () => {
     expect(screen.getByTestId("cell-11-7001")).not.toHaveAttribute("data-tone");
   });
 
-  it("тона ячеек: дороже — delta-up, дешевле — delta-down, без warning и info", () => {
-    renderMatrix(roundWith([article(11, 1, [pair("200.01", "1"), pair("99.99", "1")])]));
+  it("заливка ячеек: дороже — heat-up, дешевле — heat-down, без warning и info", () => {
+    const art = article(11, 1, [pair("200.01", "1"), pair("99.99", "1")]);
+    art.cells[1] = { ...art.cells[1], whole_pct: "-30.0" };
+    renderMatrix(roundWith([art]));
     const dear = screen.getByTestId("cell-11-7001");
     const cheap = screen.getByTestId("cell-11-7002");
-    expect(dear).toHaveClass("bg-delta-up-soft", "text-delta-up");
-    expect(dear.className).not.toMatch(/warning/);
-    expect(cheap).toHaveClass("bg-delta-down-soft", "text-delta-down");
-    expect(cheap.className).not.toMatch(/info/);
+    expect(dear).toHaveClass("bg-heat-up-2");
+    expect(dear.querySelector("b")).toHaveClass("text-delta-up");
+    expect(dear.innerHTML).not.toMatch(/warning/);
+    expect(cheap).toHaveClass("bg-heat-down-2");
+    expect(cheap.innerHTML).not.toMatch(/info/);
   });
 
-  it("тона легенды совпадают с тонами ячеек", () => {
+  it.each([
+    ["4.9", undefined, undefined],
+    ["5.0", "dear", "bg-heat-up-1"],
+    ["24.9", "dear", "bg-heat-up-1"],
+    ["25.0", "dear", "bg-heat-up-2"],
+    ["75.0", "dear", "bg-heat-up-3"],
+  ])("выше вилки на %s %% — ступень заливки", (wholePct, tone, className) => {
+    const art = article(11, 1, [pair("250", "1")]);
+    art.cells[0] = { ...art.cells[0], whole_pct: wholePct };
+    renderMatrix(roundWith([art]));
+    const target = screen.getByTestId("cell-11-7001");
+    if (tone === undefined) expect(target).not.toHaveAttribute("data-tone");
+    else expect(target).toHaveClass(className as string);
+  });
+
+  it("на самой густой заливке процент и сумма — основным цветом", () => {
+    const art = article(11, 1, [pair("250", "1")]);
+    art.cells[0] = { ...art.cells[0], whole_pct: "80.0" };
+    renderMatrix(roundWith([art]));
+    const b = screen.getByTestId("cell-11-7001").querySelector("b")!;
+    expect(b).toHaveClass("text-fg");
+    expect(b).not.toHaveClass("text-delta-up");
+  });
+
+  it("внутри вилки без заливки, даже когда процент к нижней границе положителен", () => {
+    renderMatrix(roundWith([article(11, 1, [pair("150", "1")])]));
+    expect(flat(screen.getByTestId("cell-11-7001"))).toContain("+30,0 %");
+    expect(screen.getByTestId("cell-11-7001").className).not.toMatch(/bg-heat/);
+  });
+
+  it("без процента (сумма не положительна) — число как есть, без цвета и заливки", () => {
+    const art = article(11, 1, [pair("-250", "1")]);
+    art.cells[0] = { ...art.cells[0], whole_pct: null, whole: pair("-5000", "-6100") };
+    renderMatrix(roundWith([art]));
+    const target = screen.getByTestId("cell-11-7001");
+    expect(flat(target)).toContain("−250");
+    expect(flat(target)).toContain("−5,00 тыс");
+    expect(target).not.toHaveAttribute("data-tone");
+    expect(target.innerHTML).not.toMatch(/text-delta/);
+  });
+
+  it("легенда: пять ступеней теми же заливками, что у ячеек", () => {
     renderMatrix(roundWith([article(11, 1, [pair("150", "183")])]));
-    expect(screen.getByText("выше наших договоров")).toHaveClass("bg-delta-up-soft", "text-delta-up");
-    expect(screen.getByText("ниже наших договоров")).toHaveClass("bg-delta-down-soft", "text-delta-down");
+    const legend = screen.getByTestId("matrix-legend");
+    expect(flat(legend)).toContain("дороже наших на 5–25 %");
+    expect(flat(legend)).toContain("больше 75 %");
+    for (const [step, cls] of [["up1", "bg-heat-up-1"], ["up3", "bg-heat-up-3"], ["down2", "bg-heat-down-2"]]) {
+      expect(legend.querySelector(`[data-heat="${step}"]`)).toHaveClass(cls);
+    }
   });
 
   it("самая дешёвая по статье подчёркнута, остальные и пустые — нет", () => {
@@ -164,12 +219,12 @@ describe("ArticlesMatrix", () => {
     expect(screen.getByTestId("cell-11-7003")).not.toHaveAttribute("data-cheapest");
   });
 
-  it("пустая ячейка участника с КП (статьи нет) — прочерк без причины, не «дешевле всех» и не мешает отметить остальных", () => {
+  it("пустая ячейка участника с КП (статьи нет) — «нет» без причины, не «дешевле всех» и не мешает отметить остальных", () => {
     // 7002 — участник с КП; сервер отдал per_sqm = null: сумма статьи 0 или строк статьи нет
     renderMatrix(roundWith([article(11, 1, [pair("10", "1"), null])]));
     expect(screen.getByTestId("cell-11-7001")).toHaveAttribute("data-cheapest", "true");
     const empty = screen.getByTestId("cell-11-7002");
-    expect(empty).toHaveTextContent("—");
+    expect(empty).toHaveTextContent("нет");
     expect(empty).not.toHaveTextContent("0,00");
     expect(empty).not.toHaveAttribute("data-cheapest");
     expect(empty).not.toHaveAttribute("data-reason");
@@ -203,7 +258,7 @@ describe("ArticlesMatrix", () => {
         article(12, 2, [pair("150", "1")], { ours_class_per_sqm: { min: pair("80", "1"), max: pair("200", "1") } }),
       ])
     );
-    fireEvent.click(headerButton(/Наши договоры/));
+    fireEvent.click(headerButton(/Наш договор|Наши договоры/));
     expect(rowIds()).toEqual(["row-total", "row-12", "row-11"]);
     fireEvent.click(headerButton(/Статья/));
     expect(rowIds()).toEqual(["row-total", "row-11", "row-12"]);
@@ -217,7 +272,7 @@ describe("ArticlesMatrix", () => {
       ])
     );
     // Сначала уводим сортировку на другую колонку, чтобы клики по «Статье» шли из явного состояния.
-    fireEvent.click(headerButton(/Наши договоры/));
+    fireEvent.click(headerButton(/Наш договор|Наши договоры/));
     fireEvent.click(headerButton(/Статья/));
     expect(rowIds()).toEqual(["row-total", "row-11", "row-12"]);
     fireEvent.click(headerButton(/Статья/));
@@ -256,8 +311,9 @@ describe("ArticlesMatrix", () => {
     const withMismatch = article(11, 1, [pair("150", "1"), pair("160", "1")]);
     withMismatch.cells[0] = { ...withMismatch.cells[0], unit_mismatch_lines: 3 };
     renderMatrix(roundWith([withMismatch]));
-    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("⚠ 3");
-    expect(screen.getByTestId("cell-11-7002")).not.toHaveTextContent("⚠");
+    const marked = within(screen.getByTestId("cell-11-7001")).getByTitle("Строк в разных единицах");
+    expect(marked).toHaveTextContent("3");
+    expect(within(screen.getByTestId("cell-11-7002")).queryByTitle("Строк в разных единицах")).not.toBeInTheDocument();
   });
 
   it("колонка вилки: в режиме shown при одной ставке — shown и подпись ставки", () => {
@@ -315,11 +371,11 @@ describe("ArticlesMatrix: правки по ревью", () => {
     art.cells[1] = { ...art.cells[1], whole: pair("-5000.00", "-6100.00") };
     art.cells[2] = { ...art.cells[2], whole: pair("0.00", "0.00") };
     renderMatrix(roundWith([art]));
-    expect(screen.getByTestId("cell-11-7001")).toHaveTextContent("+5 000,00");
-    expect(screen.getByTestId("cell-11-7002")).toHaveTextContent("−5 000,00");
-    expect(screen.getByTestId("cell-11-7003")).not.toHaveTextContent("+0,00");
-    expect(screen.getByTestId("cell-11-7003")).not.toHaveTextContent("−0,00");
-    expect(screen.getByTestId("matrix-hint")).toHaveTextContent("разница с нижней границей наших договоров класса");
+    expect(flat(screen.getByTestId("cell-11-7001"))).toContain("+5,00 тыс");
+    expect(flat(screen.getByTestId("cell-11-7002"))).toContain("−5,00 тыс");
+    expect(flat(screen.getByTestId("cell-11-7003"))).not.toContain("+0");
+    expect(flat(screen.getByTestId("cell-11-7003"))).not.toContain("−0");
+    expect(screen.getByTestId("matrix-hint")).toHaveTextContent("разница с нашим договором класса");
   });
 });
 
@@ -353,13 +409,12 @@ describe("сравнения — по полным строкам сервера
 });
 
 describe("ArticlesMatrix при оценке по объёмам", () => {
-  const flat = (node: HTMLElement) => (node.textContent ?? "").replace(/\s/g, " ");
   const cellOf = () => screen.getByTestId("cell-11-7001");
 
   function volumeMatrix(over: Partial<VolumeVerdict> = {}, perSqm: MoneyPair | null = pair("110000", "134200")) {
     const round = ourPriceVolumeRoundFixture(over);
     const patch = (cells: OurPriceRound["total"]["cells"]) =>
-      cells.map((c) => (c.offer_id === 7001 ? { ...c, per_sqm: perSqm } : c));
+      cells.map((c) => (c.offer_id === 7001 ? { ...c, per_sqm: perSqm, amount: perSqm ?? c.amount } : c));
     return renderMatrix({
       ...round,
       articles: round.articles.map((a) => ({ ...a, cells: patch(a.cells) })),
@@ -373,16 +428,16 @@ describe("ArticlesMatrix при оценке по объёмам", () => {
     expect(screen.queryByTestId("fork-11")).not.toBeInTheDocument();
     expect(cellOf()).not.toHaveAttribute("data-tone");
     expect(cellOf().className).not.toMatch(/bg-delta/);
-    expect(flat(cellOf())).toContain("110 000,00+20,0 %сравнено 80 %");
+    expect(flat(cellOf())).toContain("110 000+20,0 %, сравнено 80 %");
     expect(screen.getByTestId("cell-11-7001-volume")).toHaveClass("text-delta-up");
     expect(within(cellOf()).getByRole("link")).toHaveAttribute("href", expect.stringContaining("7001"));
     expect(flat(screen.getByTestId("matrix-hint"))).toContain("Проценты участников между собой не сравнивайте");
   });
 
   it.each([
-    [{ pct: "0.0" }, "0,0 %сравнено 80 %"],
-    [{ status: "low", pct: null, coverage_pct: "33.3" }, "мало данныхсравнено 33,3 %"],
-    [{ status: "none", pct: null, coverage_pct: "0.0", amount: null }, "не с чем сравнитьсравнено 0 %"],
+    [{ pct: "0.0" }, "0,0 %, сравнено 80 %"],
+    [{ status: "low", pct: null, coverage_pct: "33.3" }, "мало данных, сравнено 33,3 %"],
+    [{ status: "none", pct: null, coverage_pct: "0.0", amount: null }, "не с чем сравнить, сравнено 0 %"],
   ] as const)("%o — без цвета", (over, expected) => {
     volumeMatrix(over);
     expect(flat(cellOf())).toContain(expected);
@@ -401,18 +456,151 @@ describe("ArticlesMatrix при оценке по объёмам", () => {
     expect(flat(cellOf()).startsWith("—")).toBe(true);
     view.unmount();
     volumeMatrix({}, null);
-    expect(flat(cellOf())).toContain("—+20,0 %сравнено 80 %");
+    expect(flat(cellOf())).toContain("—+20,0 %, сравнено 80 %");
   });
 
   it("переключатель НДС меняет цену, проценты — нет", () => {
     const round = ourPriceVolumeRoundFixture();
     renderMatrix({ ...round, articles: round.articles.map((a) => ({ ...a })) }, "shown");
-    expect(flat(cellOf())).toContain("134 200,00+20,0 %сравнено 80 %");
+    expect(flat(cellOf())).toContain("134 200+20,0 %, сравнено 80 %");
   });
 
   it("у посчитанного участника без вывода прежний прочерк", () => {
     renderMatrix({ ...ourPriceVolumeRoundFixture(), articles: ourPriceVolumeRoundFixture().articles.map((a) => ({ ...a, cells: a.cells.map((c) => ({ ...c, volume_verdict: c.offer_id === 7002 ? volumeVerdictFixture() : null, per_sqm: null })) })) });
     expect(cellOf()).toHaveTextContent("—");
     expect(within(cellOf()).queryByRole("link")).not.toBeInTheDocument();
+  });
+});
+
+describe("вид «Сумма»", () => {
+  const sums = () => {
+    const art = article(11, 1, [pair("150", "183"), pair("160", "195.2")], {
+      ours_class_whole: { min: pair("500000000", "610000000"), max: pair("650000000", "793000000") },
+    });
+    art.cells[0] = { ...art.cells[0], amount: pair("13470000000", "16433400000") };
+    art.cells[1] = { ...art.cells[1], amount: pair("872000000", "1063840000") };
+    return art;
+  };
+
+  it("в ячейке — сумма статьи, в колонке наших договоров — вилка на площадь", () => {
+    renderMatrix(roundWith([sums()]), "net", { unit: "sum" });
+    expect(flat(screen.getByTestId("cell-11-7001"))).toContain("13,47 млрд");
+    expect(flat(screen.getByTestId("cell-11-7002"))).toContain("872 млн");
+    expect(flat(screen.getByTestId("fork-11"))).toBe("500 млн – 650 млн");
+  });
+
+  it("переключатель сообщает о выборе", () => {
+    const onUnit = vi.fn();
+    renderMatrix(roundWith([sums()]), "net", { onUnit });
+    fireEvent.click(screen.getByRole("button", { name: "Сумма, ₽" }));
+    expect(onUnit).toHaveBeenCalledWith("sum");
+  });
+
+  it("переключение вида порядок строк не меняет", () => {
+    const rows = [11, 12, 13].map((id, i) => {
+      const art = article(id, i + 1, [pair(String([30, 10, 20][i]), "1")]);
+      art.cells[0] = { ...art.cells[0], amount: pair(String([3000, 1000, 2000][i]), "1") };
+      return art;
+    });
+    const view = renderMatrix(roundWith(rows), "net", { unit: "sqm" });
+    fireEvent.click(headerButton(/Подрядчик А/));
+    const bySqm = rowIds();
+    view.rerender(<ArticlesMatrix round={roundWith(rows)} view="net" unit="sum" offerHref={() => "/o"} />);
+    expect(bySqm).toEqual(["row-total", "row-12", "row-13", "row-11"]);
+    expect(rowIds()).toEqual(bySqm);
+  });
+
+  it("без площади включена «Сумма», «₽ на м²» недоступна с причиной", () => {
+    const base = roundWith([sums()]);
+    renderMatrix({ ...base, tender: { ...base.tender, object: { ...base.tender.object, area_total_sp: null } } });
+    const sqm = screen.getByRole("button", { name: "₽ на м²" });
+    expect(sqm).toBeDisabled();
+    expect(sqm).toHaveAttribute("title", PER_SQM_REASON_LABEL.no_area);
+    expect(screen.getByRole("button", { name: "Сумма, ₽" })).toHaveAttribute("aria-pressed", "true");
+    expect(flat(screen.getByTestId("cell-11-7001"))).toContain("13,47 млрд");
+  });
+});
+
+describe("нулевой цикл: неположительная сумма статьи", () => {
+  const volume = (noArea: boolean) => {
+    const base = ourPriceVolumeRoundFixture();
+    const verdict = volumeVerdictFixture();
+    const make = (id: number, amount: string) => ({
+      ...article(id, id, []),
+      cells: [
+        {
+          offer_id: 7001,
+          ...cell(noArea ? null : pair(amount, amount), { amount: pair(amount, amount), volume_verdict: verdict }),
+        },
+      ],
+    });
+    return {
+      ...base,
+      tender: {
+        ...base.tender,
+        object: { ...base.tender.object, area_total_sp: noArea ? null : base.tender.object.area_total_sp },
+      },
+      articles: [make(11, "-500"), make(12, "300"), make(13, "0"), make(14, "100")],
+    };
+  };
+
+  it.each([
+    ["sqm", false],
+    ["sum", false],
+    ["sum", true],
+  ] as const)("вид %s, без площади %s: прочерк, низ списка в обе стороны, отклонение остаётся", (unit, noArea) => {
+    renderMatrix(volume(noArea), "net", { unit });
+    fireEvent.click(headerButton(/Подрядчик А/));
+    expect(rowIds()).toEqual(["row-total", "row-14", "row-12", "row-11", "row-13"]);
+    fireEvent.click(headerButton(/Подрядчик А/));
+    expect(rowIds()).toEqual(["row-total", "row-12", "row-14", "row-11", "row-13"]);
+    for (const id of [11, 13]) {
+      expect(flat(screen.getByTestId(`cell-${id}-7001`)).startsWith("—")).toBe(true);
+      expect(flat(screen.getByTestId(`cell-${id}-7001-volume`))).toBe("+20,0 %");
+    }
+  });
+
+  it("у тендера с ценой за м² отрицательная сумма печатается и сортируется как число", () => {
+    renderMatrix(
+      roundWith([article(11, 1, [pair("-500", "-500")]), article(12, 2, [pair("300", "300")])]),
+      "net",
+      { unit: "sum" }
+    );
+    fireEvent.click(headerButton(/Подрядчик А/));
+    expect(rowIds()).toEqual(["row-total", "row-11", "row-12"]);
+    expect(flat(screen.getByTestId("cell-11-7001"))).toContain("−500");
+  });
+});
+
+describe("ArticlesMatrix: «дешевле всех» и строка разницы", () => {
+  it.each(["sqm", "sum"] as const)("%s: ячейка с нулевой суммой не бывает дешевле всех, метку берёт следующий", (unit) => {
+    renderMatrix(
+      roundWith([article(11, 1, [pair("0.00", "0.00"), pair("150", "183")])]),
+      "net",
+      { unit }
+    );
+    expect(screen.getByTestId("cell-11-7001")).not.toHaveAttribute("data-cheapest");
+    expect(screen.getByTestId("cell-11-7002")).toHaveAttribute("data-cheapest", "true");
+  });
+
+  it("разница, сумма и значок — без переноса; «Наш договор» и имя участника — вправо", () => {
+    renderMatrix(roundWith([article(11, 1, [pair("150", "183")])]));
+    expect(screen.getByTestId("cell-11-7001-diff")).toHaveClass("whitespace-nowrap");
+    expect(screen.getByRole("button", { name: "Сумма, ₽" })).toHaveClass("cursor-pointer");
+    expect(within(screen.getByTestId("fork-head")).getByRole("button")).toHaveClass("text-right");
+    expect(within(screen.getByTestId("col-7001")).getByRole("button")).toHaveClass("text-right");
+    expect(screen.getByTestId("col-7001").querySelector("b")).not.toHaveClass("text-left");
+  });
+});
+
+describe("ArticlesMatrix: копеечная заглушка", () => {
+  it("цена за м², печатающаяся нулём, не бывает дешевле всех при ненулевой сумме", () => {
+    const base = article(11, 1, [pair("150", "183"), pair("160", "195")]);
+    const cells = base.cells.map((c) =>
+      c.offer_id === 7001 ? { ...c, amount: pair("0.01", "0.01"), per_sqm: pair("0.0000000677", "0.0000000827") } : c
+    );
+    renderMatrix(roundWith([{ ...base, cells }]));
+    expect(screen.getByTestId("cell-11-7001")).not.toHaveAttribute("data-cheapest");
+    expect(screen.getByTestId("cell-11-7002")).toHaveAttribute("data-cheapest", "true");
   });
 });

@@ -43,7 +43,7 @@ describe("Положение цен проходит три экрана тен�
   it("круг: этап «Единая 20 %» + ряд 2 + «Номинал», ячейка → разбор, файл, хлебная крошка назад, «Привести» — режим, ставка и ряд на каждом шаге", async () => {
     const user = userEvent.setup();
     handlerState.ourPriceRequests.length = 0;
-    renderFlow("?vat_mode=single&single_rate=20&series=2");
+    renderFlow("?vat_mode=single&single_rate=20&series=2&unit=sum");
     await screen.findByTestId("round-header");
 
     // Вход в разбор — по ячейке матрицы (статья 11 участника 7001).
@@ -52,6 +52,7 @@ describe("Положение цен проходит три экрана тен�
     expect(params().get("vat_mode")).toBe("single");
     expect(params().get("single_rate")).toBe("20");
     expect(params().get("series")).toBe("2");
+    expect(params().get("unit")).toBe("sum");
     // Разбор участника — «Параметры цен» пилюлями: режим назван на пилюле, кнопки — в меню.
     expect(screen.getByTestId("pill-vat")).toHaveTextContent("НДС: единая 20 %");
     await user.click(screen.getByTestId("pill-vat"));
@@ -81,6 +82,9 @@ describe("Положение цен проходит три экрана тен�
     expect(params().get("vat_mode")).toBe("single");
     expect(params().get("single_rate")).toBe("20");
     expect(params().get("series")).toBe("2");
+
+    // Вид таблицы статей доехал через разбор и файл обратно.
+    expect(params().get("unit")).toBe("sum");
 
     await user.click(await screen.findByTestId("pill-inflation"));
     const inflationMenu = await screen.findByRole("dialog", { name: "Поправка на инфляцию" });
