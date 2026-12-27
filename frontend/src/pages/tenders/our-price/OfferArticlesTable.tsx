@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import type {
   SectionRowView,
 } from "@/types/domain";
 
+import { LongLinesTable } from "./LongLinesTable";
 import { FlatListBar, OfferLinesTable } from "./OfferLinesTable";
 import { OfferTree, type TreeState } from "./OfferTree";
 import { isEntryHidden, treeOrder, type TreeOrder } from "./treeOrder";
@@ -45,7 +46,7 @@ import {
 import { Missing, OfferTableHead, Pct, Track } from "./offerTableUi";
 import { articleKey } from "./ourPriceScreen";
 import type { LineOrder } from "./lineOrder";
-import { compareLines, OpenLineContext } from "./offerTableModel";
+import { compareLines, OpenLineContext, useOpenLineStore } from "./offerTableModel";
 import { SectionConfirmDialog } from "./SectionConfirmDialog";
 import { SectionDetails } from "./SectionDetails";
 import {
@@ -92,6 +93,9 @@ export interface OfferArticlesTableProps {
   /** Место колонки панели рядом с таблицей; с ним прячутся «Ниже» и «Не сравнено». */
   side?: ReactNode;
 }
+
+/** С какого числа строк плоский список раскладывается пачками. */
+const LONG_LIST = 200;
 
 type CategoryNode = Extract<OfferTreeNode, { kind: "category" }>;
 
@@ -150,6 +154,15 @@ export function OfferArticlesTable({
   const [seenReveal, setSeenReveal] = useState<number | null>(null);
   /** Открытое окно проверки: раздел и предмет. */
   const [confirming, setConfirming] = useState<{ key: string; subject: SectionConfirmSubject } | null>(null);
+
+  const openStore = useOpenLineStore(openLine);
+  // Обработчик страницы новый на каждый её рендер; строкам нужен постоянный, иначе перерисовываются все.
+  const openRef = useRef(onOpenLine);
+  useLayoutEffect(() => {
+    openRef.current = onOpenLine;
+  });
+  const openRow = useCallback((id: number) => openRef.current(id), []);
+  const sortBy = useCallback((key: SortKey) => setSort((prev) => nextSort(prev ?? DEFAULT_SORT, key)), []);
 
   const tree = useMemo(() => buildOfferTree(offer), [offer]);
   const rootNodes = useMemo(() => new Map(tree.map((node) => [articleKey(node.kind === "category" ? node.id : null), node])), [tree]);
@@ -426,7 +439,7 @@ export function OfferArticlesTable({
         // Сравнённый раздел отобран целиком: его строки — справка и отбором не сужаются.
         filter={compared ? "all" : filter}
         entryLine={entryLine}
-        onOpenLine={onOpenLine}
+        onOpenLine={openRow}
         embedded
       />
     );
@@ -437,7 +450,7 @@ export function OfferArticlesTable({
       sectionMatchesFilter(row, filter)
     );
     if (rows.length === 0) {
-      return <OfferLinesTable embedded lines={[]} vat={vat} rateClass={rateClass} onOpenLine={onOpenLine} />;
+      return <OfferLinesTable embedded lines={[]} vat={vat} rateClass={rateClass} onOpenLine={openRow} />;
     }
     return rows.map((row) => {
       const forced = mode === "only" && noPriceRows.has(row.key);
@@ -592,7 +605,7 @@ export function OfferArticlesTable({
             mode={mode}
             filter={filter}
             entryLine={entryLine}
-            onOpenLine={onOpenLine}
+            onOpenLine={openRow}
             embedded
           />
         )}
@@ -601,29 +614,24 @@ export function OfferArticlesTable({
   }
 
   /** Все строки одним списком по выбранному столбцу: путь статей и разделов — под названием. */
-  function renderFlat(sorted: SortState<SortKey>) {
-    const referenceIds = new Set(
-      (offer.section_rows ?? []).flatMap((row) =>
-        row.type === "kind" && row.compared && !isRowsSection(row) ? row.line_ids : []
-      )
-    );
-    return (
-      <OfferLinesTable
-        embedded
-        sort={sorted}
-        paths={pathsOf(tree, [])}
-        referenceIds={referenceIds}
-        lines={offer.lines.filter((line) => matchesFilter(line, filter) && matchesNoPriceMode(line, mode))}
-        vat={vat}
-        rateClass={rateClass}
-        canResolve={canResolve}
-        onOpenLine={onOpenLine}
-      />
-    );
-  }
+  const flat = useMemo(() => {
+    if (sort === null) return null;
+    return {
+      sort,
+      lines: offer.lines
+        .filter((line) => matchesFilter(line, filter) && matchesNoPriceMode(line, mode))
+        .sort((a, b) => compareLines(a, b, sort, vat)),
+      paths: pathsOf(tree, []),
+      referenceIds: new Set(
+        (offer.section_rows ?? []).flatMap((row) =>
+          row.type === "kind" && row.compared && !isRowsSection(row) ? row.line_ids : []
+        )
+      ),
+    };
+  }, [offer, tree, sort, filter, mode, vat]);
 
   return (
-    <OpenLineContext.Provider value={openLine}>
+    <OpenLineContext.Provider value={openStore}>
     <section aria-label={OFFER_ARTICLES_TITLE} className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h2
@@ -651,6 +659,7 @@ export function OfferArticlesTable({
               // Смена режима начинает раскрытия заново.
               setRevealed(new Set());
               setClosed(new Map());
+              setClosedLines(new Set());
               setMode(value[0] as NoPriceMode);
             }}
           >
@@ -693,24 +702,51 @@ export function OfferArticlesTable({
         )}
       >
         {sort !== null && <FlatListBar onRestore={() => setSort(null)} />}
-        <Table>
-          <OfferTableHead
-            sort={sort}
-            onSort={(key) => setSort((prev) => nextSort(prev ?? DEFAULT_SORT, key))}
+        {flat !== null && flat.lines.length > LONG_LIST ? (
+          <LongLinesTable
+            lines={flat.lines}
+            paths={flat.paths}
+            referenceIds={flat.referenceIds}
+            sort={flat.sort}
+            onSort={sortBy}
             oursLabel={byVolume ? VOLUME_OURS_COLUMN : undefined}
             narrow={side !== null}
+            openLine={openLine}
+            vat={vat}
+            rateClass={rateClass}
+            canResolve={canResolve === true}
+            onOpenLine={openRow}
           />
-          <TableBody>
-            {sort === null ? (
-              <>
-                {renderTotal()}
-                {offer.articles.map((article) => renderArticle(article))}
-              </>
-            ) : (
-              renderFlat(sort)
-            )}
-          </TableBody>
-        </Table>
+        ) : (
+          <Table>
+            <OfferTableHead
+              sort={sort}
+              onSort={sortBy}
+              oursLabel={byVolume ? VOLUME_OURS_COLUMN : undefined}
+              narrow={side !== null}
+            />
+            <TableBody>
+              {flat === null ? (
+                <>
+                  {renderTotal()}
+                  {offer.articles.map((article) => renderArticle(article))}
+                </>
+              ) : (
+                <OfferLinesTable
+                  embedded
+                  sort={flat.sort}
+                  paths={flat.paths}
+                  referenceIds={flat.referenceIds}
+                  lines={flat.lines}
+                  vat={vat}
+                  rateClass={rateClass}
+                  canResolve={canResolve}
+                  onOpenLine={openRow}
+                />
+              )}
+            </TableBody>
+          </Table>
+        )}
       </div>
       {side}
       </div>

@@ -57,6 +57,7 @@ describe("PanelVerdict: процент к выбранной цели", () => {
     render(full(to("2.0", { kind: "freshest" })));
     expect(verdict()).toHaveTextContent("самая свежая");
     expect(screen.getByTestId("panel-verdict-lowest")).toHaveTextContent("к самой низкой +8,2 %");
+    expect(pctText()).toHaveTextContent("+2,0 %");
   });
 
   it("цель не самая низкая, но процента к самой низкой нет — второй строки нет", () => {

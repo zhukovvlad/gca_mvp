@@ -707,3 +707,48 @@ describe("вопрос о несохранённом при уходе от ст
     expect(dialog()).not.toBeInTheDocument();
   });
 });
+
+describe("вопрос о несохранённом при панели-колонке: фокус", () => {
+  const width = (wide: boolean) =>
+    vi.mocked(window.matchMedia).mockImplementation(
+      (query: string) =>
+        ({
+          matches: wide && query.includes("min-width"),
+          media: query,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        }) as unknown as MediaQueryList
+    );
+  beforeEach(() => width(true));
+  afterEach(() => width(false));
+  const row = (id: number) => document.querySelector<HTMLElement>(`[data-line-open="${id}"]`)!;
+
+  it.each(["Не сохранять", "Сохранить и перейти"])("закрыли с правкой, «%s»: фокус — на строке таблицы", async (choice) => {
+    const user = userEvent.setup();
+    await open();
+    type(comment(), "новый");
+    await user.click(screen.getByRole("button", { name: "Закрыть" }));
+    await waitForDialogFocus("alertdialog");
+    await user.click(inDialog(choice));
+    await waitFor(() => expect(screen.queryByTestId("line-panel")).not.toBeInTheDocument());
+    await gone();
+    await waitFor(() => expect(row(5001)).toHaveFocus());
+  });
+
+  it("стрелка, «Остаться», затем щелчок по той же строке таблицы: фокус остаётся в таблице", async () => {
+    const user = userEvent.setup();
+    await open();
+    type(comment(), "новый");
+    await user.click(screen.getByRole("button", { name: "Следующая строка" }));
+    await waitForDialogFocus("alertdialog");
+    await user.click(inDialog("Остаться"));
+    await gone();
+    type(comment(), "");
+    await user.click(row(5002));
+    await waitFor(() => expect(address()).toContain("line=5002"));
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 100))));
+    expect(row(5002)).toHaveFocus();
+  });
+});

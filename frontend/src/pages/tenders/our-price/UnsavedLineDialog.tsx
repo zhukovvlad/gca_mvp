@@ -27,7 +27,14 @@ const BUTTON_CLASS = "h-auto min-h-8 rounded-md px-3 py-1";
  * Вопрос о несохранённом при уходе от строки: все пути (другая строка, закрытие, участник, другой
  * экран, «Назад») — переходы роутера, их ловит один `useBlocker`. Закрытие вкладки — вопрос браузера.
  */
-export function UnsavedLineDialog({ drafts }: { drafts: LineDrafts }) {
+export function UnsavedLineDialog({
+  drafts,
+  returnFocus,
+}: {
+  drafts: LineDrafts;
+  /** Куда вернуть фокус, когда окно закрылось переходом; `null` — решает само окно. */
+  returnFocus?: () => HTMLElement | null;
+}) {
   // Пока окно ждёт запись, любой уход держится: исход первой попытки не меняется.
   const waitingRef = useRef(false);
   const doneRef = useRef<Blocker | null>(null);
@@ -125,7 +132,7 @@ export function UnsavedLineDialog({ drafts }: { drafts: LineDrafts }) {
         data-testid="unsaved-line-dialog"
         overlayClassName="bg-[rgba(12,16,20,.5)] supports-backdrop-filter:backdrop-blur-none"
         // После отказа фокус ставит само поле.
-        finalFocus={() => !refusedRef.current}
+        finalFocus={() => (refusedRef.current ? false : (returnFocus?.() ?? true))}
         className="block gap-0 overflow-hidden rounded-lg border border-border-default bg-surface p-0 text-fg ring-0 shadow-(--shadow-modal) data-[size=default]:max-w-[min(620px,calc(100vw-32px))] data-[size=default]:sm:max-w-[min(620px,calc(100vw-32px))]"
       >
         <AlertDialogTitle className="px-[22px] pt-[18px] pb-1 text-lg leading-[1.25] font-semibold">

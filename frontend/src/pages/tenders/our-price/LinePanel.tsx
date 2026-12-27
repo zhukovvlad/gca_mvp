@@ -35,6 +35,8 @@ export interface LinePanelProps extends LineSheetProps {
   onGoTo?: (positionItemId: number) => void;
   /** Место колонки рядом с таблицей; без него колонка стоит там же, где сам элемент. */
   slot?: HTMLElement | null;
+  /** Открытая строка достигнута стрелкой панели, а не щелчком по таблице. */
+  arrivedByArrow?: boolean;
 }
 
 interface Preview {
@@ -91,6 +93,7 @@ export function LinePanel({
   next = null,
   onGoTo,
   slot = null,
+  arrivedByArrow = true,
   ...rest
 }: LinePanelProps) {
   const aside = usePanelAside();
@@ -118,6 +121,8 @@ export function LinePanel({
     const arrow = arrowRef.current;
     if (arrow === null || arrow.line !== positionItemId) return;
     arrowRef.current = null;
+    // Переход стрелкой отменили, а ту же строку потом открыли из таблицы: фокус остаётся там.
+    if (!arrivedByArrow) return;
     const focus = () => {
       const pair = arrow.dir === "prev" ? [prevRef, nextRef] : [nextRef, prevRef];
       const target = [...pair, closeRef].map((ref) => ref.current).find((el) => el !== null && !el.disabled);
@@ -129,7 +134,7 @@ export function LinePanel({
       if (lost()) focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [positionItemId]);
+  }, [positionItemId, arrivedByArrow]);
 
   // Колонка закрылась вместе с фокусом: у листа его возвращает `finalFocus`, колонке это делать самой.
   const openedRef = useRef(open);

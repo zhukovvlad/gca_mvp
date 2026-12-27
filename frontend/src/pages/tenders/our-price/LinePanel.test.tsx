@@ -345,6 +345,22 @@ describe("LinePanel: просмотр ступени", () => {
     await userEvent.click(screen.getByTestId(`rung-${effective.level}-${effective.scope}`));
     await waitFor(() => expect(screen.queryByTestId("panel-rung-preview")).not.toBeInTheDocument());
   });
+
+  it("в файл уходит число действующей ступени, хотя у просматриваемой оно другое", async () => {
+    serve((search) => {
+      const view = systemView(search);
+      const net = search.get("level") === null ? "100.00" : "250.00";
+      return { ...view, line: { ...view.line, file_ours: { net, shown: net } } };
+    });
+    render();
+    await loaded();
+    const goes = () => screen.getByTestId("export-ours").textContent;
+    await waitFor(() => expect(goes()).toContain("100,00"));
+    await userEvent.click(screen.getByTestId("rung-v-all"));
+    await screen.findByTestId("panel-rung-preview");
+    expect(goes()).toContain("100,00");
+    expect(goes()).not.toContain("250,00");
+  });
 });
 
 describe("LinePanel: сжатый вывод", () => {

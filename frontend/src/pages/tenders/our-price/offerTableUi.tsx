@@ -88,7 +88,7 @@ export function OfferTableHead({
   // Без выбранной колонки стрелки нет: порядок дерева не совпадает ни с одной.
   const shown: SortState<SortKey | null> = sort ?? { key: null, dir: "desc" };
   const column = (key: SortKey, label: string, className?: string, align: "left" | "right" = "right") => (
-    <TableHead key={key} aria-sort={ariaSort(shown, key)} className={cn(HEAD, align === "left" && "text-left", className)}>
+    <TableHead role="columnheader" key={key} aria-sort={ariaSort(shown, key)} className={cn(HEAD, align === "left" && "text-left", className)}>
       <SortHead
         label={label}
         sortKey={key}
@@ -101,24 +101,24 @@ export function OfferTableHead({
   );
   const group = "h-auto border-b-0 px-[9px] pt-[7px] pb-0 text-sm font-semibold whitespace-normal text-fg max-[1340px]:px-1.5";
   return (
-    <TableHeader>
-      <TableRow className="border-b-0 hover:bg-transparent">
-        <TableHead className={group} />
-        <TableHead className={group} />
-        <TableHead colSpan={4} className={cn(group, "text-right")}>
+    <TableHeader role="rowgroup">
+      <TableRow role="row" className="border-b-0 hover:bg-transparent">
+        <TableHead role="columnheader" className={group} />
+        <TableHead role="columnheader" className={group} />
+        <TableHead role="columnheader" colSpan={4} className={cn(group, "text-right")}>
           {unitGroupLabel}
         </TableHead>
-        <TableHead colSpan={narrow ? 1 : 2} className={cn(group, GROUP_EDGE, "text-left")}>
+        <TableHead role="columnheader" colSpan={narrow ? 1 : 2} className={cn(group, GROUP_EDGE, "text-left")}>
           {TABLE_GROUP_DIFFERENCE}
         </TableHead>
-        <TableHead className={cn(group, "opt")} />
+        <TableHead role="columnheader" className={cn(group, "opt")} />
       </TableRow>
-      <TableRow className="hover:bg-transparent">
+      <TableRow role="row" className="hover:bg-transparent">
         {column("work", TABLE_COLUMN.work, undefined, "left")}
         {column("sum", TABLE_COLUMN.sum)}
         {column("kp", TABLE_COLUMN.kp)}
         {column("ours", oursLabel)}
-        <TableHead className={cn(HEAD, "text-left")}>
+        <TableHead role="columnheader" className={cn(HEAD, "text-left")}>
           <span className="block pl-[17%]">{TABLE_COLUMN.track}</span>
         </TableHead>
         {column("to_ours", TABLE_COLUMN.diff)}

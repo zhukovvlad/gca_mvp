@@ -41,7 +41,13 @@ export function treeOrder(
 ): TreeOrder {
   const { lineIds, filter, mode, closed, sort, vat } = opts;
   const scoped = lineIds === undefined ? nodes : pruneOfferTree(nodes, (line) => lineIds.has(line.position_item_id));
-  const visible = pruneOfferTree(scoped, (line) => matchesFilter(line, filter) && matchesNoPriceMode(line, mode));
+  // Уровень без строк, но с деньгами, таблица рисует и он разделяет строки: порядок стрелок считается по тем же правилам.
+  const keepMoneyOnly = lineIds === undefined && filter === "all" && mode !== "only";
+  const visible = pruneOfferTree(
+    scoped,
+    (line) => matchesFilter(line, filter) && matchesNoPriceMode(line, mode),
+    keepMoneyOnly
+  );
   const groups = new Map<number, string[]>();
   const ordered = (level: OfferTreeNode[], shut: ReadonlySet<string>): number[] => {
     const entries: LayoutEntry[] = [];

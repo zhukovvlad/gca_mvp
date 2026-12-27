@@ -1,4 +1,4 @@
-import { createContext, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { compareDecimalStrings } from "@/lib/decimal";
 import { cn } from "@/lib/utils";
@@ -105,8 +105,43 @@ export function pathsOf(nodes: OfferTreeNode[], trail: string[]): Map<number, st
   return paths;
 }
 
+/** Открытая строка как подписка: при смене перерисовываются две строки, а не вся таблица. */
+export interface OpenLineStore {
+  get: () => number | null;
+  set: (id: number | null) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+function createOpenLineStore(initial: number | null): OpenLineStore {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set: (id) => {
+      if (id === current) return;
+      current = id;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+export const OpenLineContext = createContext<OpenLineStore>(createOpenLineStore(null));
+
+export function useOpenLineStore(openLine: number | null): OpenLineStore {
+  const [store] = useState(() => createOpenLineStore(openLine));
+  useLayoutEffect(() => store.set(openLine), [store, openLine]);
+  return store;
+}
+
 /** Строка, чья панель открыта: таблица её подсвечивает. */
-export const OpenLineContext = createContext<number | null>(null);
+export function useIsOpenLine(id: number): boolean {
+  const store = useContext(OpenLineContext);
+  return useSyncExternalStore(store.subscribe, () => store.get() === id);
+}
 
 /** Строка дерева: уровень (рисует вызывающий на всю ширину таблицы) или строка КП на глубине `depth`. */
 export type LayoutEntry =

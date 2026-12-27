@@ -68,6 +68,15 @@ import { VolumeVerdictCard } from "./VolumeVerdictCard";
 const EXPORT_LOCKED_CLASS =
   "disabled:border-border-subtle disabled:bg-surface-sunken disabled:text-fg-tertiary disabled:opacity-100 dark:disabled:bg-surface-sunken";
 
+function guarded(content: ReactNode, dialog: ReactNode) {
+  return (
+    <>
+      {content}
+      {dialog}
+    </>
+  );
+}
+
 /**
  * Разбор участника «Против нашей цены» (спека 4а §2.14): путь и переключатель
  * участников, вывод с линией договоров, состав КП с плитками-отборами, статьи с раскрытием по строкам. Состояние —
@@ -124,13 +133,6 @@ export default function OurPriceOfferPage() {
   }
 
   const drafts = useLineDrafts(tenderId, roundId, offerId, lineParam);
-  // Вопрос о несохранённом стоит на одном месте дерева при любом виде экрана: иначе он пересоздавался бы.
-  const guarded = (content: ReactNode) => (
-    <>
-      {content}
-      <UnsavedLineDialog drafts={drafts} />
-    </>
-  );
 
   // Возврат фокуса при закрытии панели (решение плана 10): элемент, с которого панель открыта; строка, которая
   // была открыта последней (закрытие снимает `line` из адреса раньше, чем попап спрашивает, куда вернуть фокус);
@@ -155,6 +157,7 @@ export default function OurPriceOfferPage() {
   function openLineFrom(id: number) {
     const active = document.activeElement;
     openerRef.current = active instanceof HTMLElement && active.dataset.lineOpen === String(id) ? active : null;
+    setArrowTarget(null);
     setOpenLine(id);
   }
 
@@ -177,6 +180,9 @@ export default function OurPriceOfferPage() {
     setSearchParams(next, { replace: true });
   }
 
+  // Вопрос о несохранённом стоит на одном месте дерева при любом виде экрана: иначе он пересоздавался бы.
+  const unsavedDialog = <UnsavedLineDialog drafts={drafts} returnFocus={lineParam === null ? returnFocus : undefined} />;
+
   const backLink = <Link to={`/tenders/${tenderId}`} className={buttonVariants()}>{BACK_LABEL}</Link>;
 
   if (failure !== null) {
@@ -188,7 +194,8 @@ export default function OurPriceOfferPage() {
           description={errorLabel(status, screen.position.adjust, apiErrorDetail(failure))}
           action={backLink}
         />
-      </div>
+      </div>,
+      unsavedDialog
     );
   }
 
@@ -196,7 +203,8 @@ export default function OurPriceOfferPage() {
     return guarded(
       <div className="container-wide py-8">
         <Skeleton className="h-96" />
-      </div>
+      </div>,
+      unsavedDialog
     );
   }
 
@@ -437,6 +445,7 @@ export default function OurPriceOfferPage() {
           setOpenLine(id);
         }}
         slot={slot}
+        arrivedByArrow={arrowTarget === openLine}
         tenderId={tenderId}
         roundId={roundId}
         offerId={offerId}
@@ -451,6 +460,7 @@ export default function OurPriceOfferPage() {
         returnFocus={returnFocus}
         drafts={drafts}
       />
-    </div>
+    </div>,
+    unsavedDialog
   );
 }

@@ -1,4 +1,4 @@
-import { Fragment, useContext, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, Pencil } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -58,7 +58,7 @@ import {
   TRACK_CELL,
   arrangeRows,
   compareLines,
-  OpenLineContext,
+  useIsOpenLine,
   type LayoutEntry,
   type SortKey,
 } from "./offerTableModel";
@@ -128,7 +128,7 @@ const TARGET_KIND: Record<string, TargetKind> = { freshest: "freshest", contract
 /** Отступ строки под статьёй. */
 const LINE_INDENT_REM = 2.125;
 
-interface LineRowProps {
+export interface LineRowProps {
   line: OurPriceLine;
   depth: number;
   vat: VatView;
@@ -137,10 +137,22 @@ interface LineRowProps {
   reference: boolean;
   path: string | undefined;
   onOpenLine: (positionItemId: number) => void;
+  /** Строка-образец ширины колонок: не адресуется ни стрелками, ни возвратом фокуса. */
+  sizer?: boolean;
 }
 
 /** Строка КП: работа, сумма, цены за единицу, отрезок к самой низкой и разница по строке. */
-function LineRow({ line, depth, vat, rateClass, canResolve, reference, path, onOpenLine }: LineRowProps) {
+export const LineRow = memo(function LineRow({
+  line,
+  depth,
+  vat,
+  rateClass,
+  canResolve,
+  reference,
+  path,
+  onOpenLine,
+  sizer = false,
+}: LineRowProps) {
   const id = line.position_item_id;
   const noPrice = line.state === "no_price";
   // Строка без цены: «0» из ответа — не цена, суммы у неё нет.
@@ -166,11 +178,14 @@ function LineRow({ line, depth, vat, rateClass, canResolve, reference, path, onO
   const below = belowValue(line, vat);
   const none = noPrice ? null : noneValue(line, vat);
   const muted = reference ? "text-fg-tertiary" : undefined;
-  const current = useContext(OpenLineContext) === id;
+  const open = useIsOpenLine(id);
+  const current = open && !sizer;
+  const tid = (name: string) => (sizer ? undefined : `${name}-${id}`);
 
   return (
     <TableRow
-      data-testid={`line-${id}`}
+      role="row"
+      data-testid={tid("line")}
       data-no-price={noPrice ? "true" : undefined}
       data-open={current ? "true" : undefined}
       className={cn(
@@ -179,32 +194,32 @@ function LineRow({ line, depth, vat, rateClass, canResolve, reference, path, onO
       )}
       onClick={() => onOpenLine(id)}
     >
-      <TableCell className={TITLE_CELL} style={{ paddingLeft: `${LINE_INDENT_REM + Math.max(0, depth - 1) * INDENT_REM}rem` }}>
-        <div data-testid={`work-${id}`} className="leading-[1.35]">
+      <TableCell role="cell" className={TITLE_CELL} style={{ paddingLeft: `${LINE_INDENT_REM + Math.max(0, depth - 1) * INDENT_REM}rem` }}>
+        <div data-testid={tid("work")} className="leading-[1.35]">
           {/* Кнопка открытия панели: Enter и пробел дают щелчок, он всплывает к строке; фокус вернётся на неё. */}
           <button
             type="button"
-            data-line-open={id}
+            data-line-open={sizer ? undefined : id}
             className="line-clamp-3 cursor-pointer text-left font-medium text-fg [overflow-wrap:anywhere]"
             title={line.title}
           >
             {line.title}
           </button>
           {path !== undefined && (
-            <span data-testid={`path-${id}`} className={SUB}>
+            <span data-testid={tid("path")} className={SUB}>
               {path}
             </span>
           )}
           <span className={SUB}>
             {line.quantity !== null && (
-              <span data-testid={`qty-${id}`}>
+              <span data-testid={tid("qty")}>
                 {formatQuantity(roundDecimal(line.quantity, 2))}
                 {line.unit === null ? "" : ` ${line.unit}`}
               </span>
             )}
             {line.quantity !== null && line.family !== null && " · "}
             {line.family !== null && (
-              <span data-testid="params-family">
+              <span data-testid={sizer ? undefined : "params-family"}>
                 <FamilyLabel name={line.family} />
               </span>
             )}
@@ -212,10 +227,10 @@ function LineRow({ line, depth, vat, rateClass, canResolve, reference, path, onO
           <LineParamsCell inline family={null} params={line.params} basis={line.params_basis} />
         </div>
       </TableCell>
-      <TableCell data-testid={`sum-${id}`} className={cn(NUM_CELL, "font-medium")}>
+      <TableCell role="cell" data-testid={tid("sum")} className={cn(NUM_CELL, "font-medium")}>
         {total === null ? <Missing /> : <span title={formatMoney(total)}>{formatShort(total)}</span>}
       </TableCell>
-      <TableCell data-testid={`kp-${id}`} className={NUM_CELL}>
+      <TableCell role="cell" data-testid={tid("kp")} className={NUM_CELL}>
         {price === null ? (
           <Missing />
         ) : (
@@ -225,7 +240,7 @@ function LineRow({ line, depth, vat, rateClass, canResolve, reference, path, onO
           </>
         )}
       </TableCell>
-      <TableCell data-testid={`ours-${id}`} className={cn(NUM_CELL, "text-fg-secondary")}>
+      <TableCell role="cell" data-testid={tid("ours")} className={cn(NUM_CELL, "text-fg-secondary")}>
         {lowest === null ? (
           <Missing />
         ) : (
@@ -238,20 +253,20 @@ function LineRow({ line, depth, vat, rateClass, canResolve, reference, path, onO
         {(targetMark !== undefined || line.lowest?.from_all_classes === true || agreed !== null) && (
           <span className="mt-1 flex flex-col items-end gap-1">
             {targetMark !== undefined && (
-              <span data-testid={`target-mark-${id}`}>
+              <span data-testid={tid("target-mark")}>
                 <TargetMark kind={line.target_kind === null ? "target" : (TARGET_KIND[line.target_kind] ?? "target")} label={targetMark} />
               </span>
             )}
             {line.lowest?.from_all_classes === true && <ContextTag text={ALL_CLASSES_LABEL} />}
             {agreed !== null && (
-              <span data-testid={`agreed-${id}`}>
+              <span data-testid={tid("agreed")}>
                 <TargetMark kind="contractor" label={agreedCaption(formatUnitPrice(agreed))} />
               </span>
             )}
           </span>
         )}
       </TableCell>
-      <TableCell data-testid={`track-${id}`} className={TRACK_CELL}>
+      <TableCell role="cell" data-testid={tid("track")} className={TRACK_CELL}>
         <Track pct={pct}>
           {/* Сопоставимая без процента положение всё равно называет; у остальных — причина. */}
           {!comparable && label !== null && (
@@ -264,7 +279,7 @@ function LineRow({ line, depth, vat, rateClass, canResolve, reference, path, onO
             </span>
           )}
           {(rung.length > 0 || manual !== null) && (
-            <span data-testid={`rung-${id}`} className={cn(SUB, "line-clamp-2 leading-[1.35]")} title={rung.join(" · ")}>
+            <span data-testid={tid("rung")} className={cn(SUB, "line-clamp-2 leading-[1.35]")} title={rung.join(" · ")}>
               {rung.join(" · ")}
               {manual !== null && (
                 <>
@@ -275,7 +290,7 @@ function LineRow({ line, depth, vat, rateClass, canResolve, reference, path, onO
             </span>
           )}
           {fork !== null && (
-            <span data-testid={`fork-${id}`} className={cn(SUB, "leading-[1.35]")}>
+            <span data-testid={tid("fork")} className={cn(SUB, "leading-[1.35]")}>
               {fork}
               {line.kind === "system" && ` ${comparedUnit(line)}`}
             </span>
@@ -286,14 +301,14 @@ function LineRow({ line, depth, vat, rateClass, canResolve, reference, path, onO
             </span>
           )}
           {line.state === "lump_sum" && line.lump !== null && (
-            <span data-testid={`lump-caption-${id}`} className={cn(SUB, "leading-[1.35]")}>
+            <span data-testid={tid("lump-caption")} className={cn(SUB, "leading-[1.35]")}>
               {lumpCaption(line.lump)}
             </span>
           )}
         </Track>
       </TableCell>
-      <TableCell
-        data-testid={`to-ours-${id}`}
+      <TableCell role="cell"
+        data-testid={tid("to-ours")}
         data-reference={reference ? "true" : undefined}
         title={reference ? SECTION_REFERENCE_COLUMN : diff === null ? undefined : formatSigned(diff)}
         className={cn(NUM_CELL, muted)}
@@ -304,20 +319,20 @@ function LineRow({ line, depth, vat, rateClass, canResolve, reference, path, onO
           <span className="text-fg-tertiary">{formatShort(diff, { plus: true })}</span>
         )}
       </TableCell>
-      <TableCell data-testid={`above-${id}`} className={cn(NUM_CELL, GROUP_EDGE, muted ?? "text-delta-up")}>
+      <TableCell role="cell" data-testid={tid("above")} className={cn(NUM_CELL, GROUP_EDGE, muted ?? "text-delta-up")}>
         {above !== null && <span title={formatSigned(above)}>{formatShort(above, { plus: true })}</span>}
       </TableCell>
-      <TableCell data-testid={`below-${id}`} className={cn(OPT_CELL, muted ?? "text-delta-down")}>
+      <TableCell role="cell" data-testid={tid("below")} className={cn(OPT_CELL, muted ?? "text-delta-down")}>
         {below !== null && (
           <span title={formatSigned(`-${absDecimal(below)}`)}>{formatShort(`-${absDecimal(below)}`)}</span>
         )}
       </TableCell>
-      <TableCell data-testid={`none-${id}`} className={cn(OPT_CELL, muted ?? "text-fg-secondary")}>
+      <TableCell role="cell" data-testid={tid("none")} className={cn(OPT_CELL, muted ?? "text-fg-secondary")}>
         {none !== null && <span title={formatMoney(none)}>{formatShort(none)}</span>}
       </TableCell>
     </TableRow>
   );
-}
+});
 
 /**
  * Строки КП в колонках общей таблицы статей: дерево по раскладке либо плоский список по выбранному столбцу.
