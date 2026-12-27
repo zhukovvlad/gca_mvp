@@ -3774,6 +3774,10 @@ export interface OurPriceParticipant {
    * в ставке показа участника (`shown` пуст при неизвестной базе без единой ставки); `null` - у класса нет договоров.
    */
   class_median_per_sqm: MoneyPair | null;
+  /** Та же медиана на площадь объекта; `null` - нет договоров класса или площади. */
+  class_median_whole: MoneyPair | null;
+  /** (₽/м² КП − медиана класса) × площадь; `null` ещё и у участника не в состоянии `ok`. */
+  to_class_median: MoneyPair | null;
   ours_with_contractor: number;
   /** Сколько файлов подрядчику уже отправлено по офферу. */
   sent_files_count: number;
@@ -3792,6 +3796,10 @@ export interface OurPriceFork {
 export interface OurPriceCell {
   per_sqm: MoneyPair | null;
   whole: MoneyPair | null;
+  /** Сумма статьи КП, у «Итого» - сумма сметы; от площади не зависит. */
+  amount: MoneyPair | null;
+  /** Процент к нижней границе вилки класса; `null` - нет вилки или ₽/м², граница или ₽/м² КП не положительны. */
+  whole_pct: string | null;
   unit_mismatch_lines: number;
   ours_class_per_sqm: OurPriceFork | null;
   volume_verdict?: VolumeVerdict | null;
@@ -3807,6 +3815,8 @@ export interface OurPriceArticleHead {
 /** Статья экрана этапа: ячейка на каждого участника. Строка «Итого» — той же формы. */
 export interface OurPriceRoundArticle extends OurPriceArticleHead {
   ours_class_per_sqm: OurPriceFork | null;
+  /** Та же вилка на площадь объекта. */
+  ours_class_whole: OurPriceFork | null;
   cells: Array<{ offer_id: number } & OurPriceCell>;
 }
 
@@ -4666,12 +4676,26 @@ export interface OurPriceRound {
   history: OurPriceHistory;
   inflation?: OurPriceInflation;
   participants: OurPriceParticipant[];
+  /** Медиана ₽/м² договоров класса по смете, она же на площадь и число договоров; в ставке общей колонки
+   *  истории. `null` - у класса нет договоров. */
+  ours_class: { per_sqm: MoneyPair; whole: MoneyPair | null; contracts: number } | null;
   articles: OurPriceRoundArticle[];
   total: OurPriceRoundArticle;
   /** Вид тендера; `null` — не указан. Сравнение идёт по договорам этого вида. */
   tender_work_type: WorkTypeRef | null;
   available_work_types: AvailableWorkType[];
   section_requests?: SectionRequests;
+}
+
+/** Участник этапа в разборе одного КП: номер тот же, что на экране этапа. */
+export interface RoundOffer {
+  offer_id: number;
+  no: number;
+  contractor: { id: number; title: string };
+  state: OurPriceParticipantState;
+  vat_rate: Decimal | null;
+  /** Сумма КП в ставке показа этого участника; `null` - нет сметы или неизвестна база НДС. */
+  kp_total: MoneyPair | null;
 }
 
 /** Ответ разбора участника (`GET .../our-price/offers/:id`). */
@@ -4684,6 +4708,8 @@ export interface OurPriceOffer {
   inflation?: OurPriceInflation;
   /** Один элемент: сам участник. */
   participants: OurPriceParticipant[];
+  /** Все участники этапа в порядке экрана этапа. */
+  round_offers: RoundOffer[];
   articles: OurPriceOfferArticle[];
   total: OurPriceArticleHead &
     OurPriceCell &
@@ -4719,11 +4745,24 @@ export interface OurPriceVatDropped {
   year: number;
 }
 
+/**
+ * Вывод панели к действующей цели. У работы `unit` - рубли за единицу строки, у системы - ₽/м² здания
+ * (подпись берётся по `line.kind`).
+ */
+export interface ToTarget {
+  kind: "lowest" | "freshest" | "contractor" | "analog" | "reference";
+  pct: string;
+  unit: MoneyPair;
+  total: MoneyPair | null;
+}
+
 /** Панель строки и предпросмотр ступени (`GET .../offers/:id/lines/:pid`). */
 export interface OurPriceLineView {
   /** Приведение по ИПЦ, как у страницы участника; нет ключа - номинал. */
   inflation?: OurPriceInflation;
   line: OurPriceLine;
+  /** `null` - цели нет, база НДС неизвестна или это просмотр своего правила подбора. */
+  to_target: ToTarget | null;
   group_lines: OurPriceLine[];
   contracts: OurPriceRungContract[];
   /** Справка работы в порядке §2.11; у системы пусто. */

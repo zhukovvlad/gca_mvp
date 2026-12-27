@@ -12,6 +12,7 @@ import {
   useDeleteParticipant,
   useDeleteTender,
   useImportJob,
+  useOurPriceOffer,
   useRoundImportJobs,
   useRoundUnallocated,
   useSetRoundCategoryOverride,
@@ -25,7 +26,7 @@ import {
 } from "./queries";
 import { qk } from "./queryKeys";
 import { handlerState, resetHandlerState } from "@/test/handlers";
-import { sampleTenderCard, stagePositionsResponse } from "@/test/fixtures";
+import { ourPriceOfferFixture, sampleTenderCard, stagePositionsResponse } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { createTestQueryClient, spyOnDownload } from "@/test/utils";
 import type { ParticipantDeletionPreview } from "@/types/domain";
@@ -806,7 +807,7 @@ describe("раундовые мутации разноса (§2.7)", () => {
   const EXPECTED = [
     qk.tenders.card(300), qk.tenders.stageSummaryForTender(300),
     qk.tenders.stagePositionsForTender(300), qk.tenders.roundUnallocated(300, 3001),
-    qk.semanticContexts.all,
+    qk.semanticContexts.all, qk.tenders.ourPriceAll, qk.tenders.kpFilePreviewsAll,
   ].map((k) => JSON.stringify(k));
 
   it("PUT несёт заметку явно (null тоже) и инвалидирует тендерную ветку — и ничего договорного", async () => {
@@ -833,5 +834,113 @@ describe("раундовые мутации разноса (§2.7)", () => {
     // прошло бы частичный матчер молча.
     expect(handlerState.roundOverrideRequests[0].body).toEqual({ lot_key: "lot_1", position_key_in_proposal: "50" });
     expect(new Set(spy.mock.calls.map(([f]) => JSON.stringify(f?.queryKey)))).toEqual(new Set(EXPECTED));
+  });
+});
+
+describe("раундовые мутации разноса и разборы КП", () => {
+  it("помечают разборы и предпросмотры файла устаревшими", async () => {
+    const qc = createTestQueryClient();
+    qc.setDefaultOptions({ queries: { gcTime: Infinity } });
+    const offerKey = qk.tenders.ourPriceOffer(300, 3001, 7001, null, null);
+    const previewKey = [...qk.tenders.kpFilePreviewsAll, 300];
+    qc.setQueryData(offerKey, ourPriceOfferFixture());
+    qc.setQueryData(previewKey, {});
+    const { result } = renderHook(() => useSetRoundCategoryOverride(), { wrapper: wrapperFor(qc) });
+
+    await act(() => result.current.mutateAsync({ tenderId: 300, roundId: 3001, lotKey: "lot_1", positionKey: "3", workCategoryId: 20, note: null }));
+
+    expect(qc.getQueryState(offerKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(previewKey)?.isInvalidated).toBe(true);
+  });
+});
+
+/**
+ * Разбор КП держит суммы соседей: импорт этапа меняет их без единого запроса самого разбора.
+ * Проверяется на прогретом кэше настоящим хуком разбора, открытым снова раньше `staleTime`.
+ */
+describe("useImportJob: разборы КП после импорта", () => {
+  const job = (status: string) => ({
+    id: 90,
+    owner_type: "round",
+    tender_id: 300,
+    round_id: 3001,
+    estimate_ids: [],
+    estimates_created: null,
+    filename: "round.xlsx",
+    file_sha256: "abc",
+    status,
+    error_text: null,
+    warnings: [],
+    counters: { positions_total: 0, matched_cache: 0, matched_exact: 0, matched_nonposition: 0, to_review: 0 },
+    created_at: null,
+    started_at: null,
+    finished_at: null,
+  });
+
+  /** Ответ разбора после замены сметы соседа и появления нового участника. */
+  function replaced() {
+    const body = ourPriceOfferFixture();
+    const [first, second] = body.round_offers;
+    return {
+      ...body,
+      round_offers: [
+        first,
+        { ...second, state: "ok" as const, kp_total: { net: "999.00", shown: "1218.78" } },
+        { ...first, offer_id: 7999, no: 3, contractor: { id: 499, title: "Подрядчик Я" } },
+      ],
+    };
+  }
+
+  async function openImportReopen(status: string, ownerRef: { tenderId?: number; roundId?: number; contractId?: number }) {
+    const qc = createTestQueryClient();
+    qc.setDefaultOptions({ queries: { retry: false, staleTime: 60_000, gcTime: Infinity } });
+    const previewKeys = [
+      [...qk.tenders.kpFilePreviewsAll, 300, 3001],
+      [...qk.tenders.kpFilePreviewsAll, 300, 3002],
+    ];
+    previewKeys.forEach((key) => qc.setQueryData(key, {}));
+    const otherRoundKey = qk.tenders.ourPriceOffer(300, 3002, 7101, null, null);
+    qc.setQueryData(otherRoundKey, ourPriceOfferFixture());
+    let imported = false;
+    server.use(
+      http.get("/api/v1/tenders/:id/rounds/:roundId/our-price/offers/:offerId", () =>
+        HttpResponse.json(imported ? replaced() : ourPriceOfferFixture())
+      ),
+      http.get("/api/v1/import-jobs/:id", () => HttpResponse.json(job(status)))
+    );
+    const open = () =>
+      renderHook(() => useOurPriceOffer(300, 3001, 7001, null, null), { wrapper: wrapperFor(qc) });
+    const first = open();
+    await waitFor(() => expect(first.result.current.data?.response.round_offers).toHaveLength(3));
+    const before = first.result.current.data?.response.round_offers;
+    first.unmount();
+    imported = true;
+    const polled = renderHook(() => useImportJob(90, ownerRef), { wrapper: wrapperFor(qc) });
+    await waitFor(() => expect(polled.result.current.data?.status).toBe(status));
+    const stale = [otherRoundKey, ...previewKeys].map((key) => qc.getQueryState(key)?.isInvalidated);
+    const again = open();
+    return { before, again, stale };
+  }
+
+  it("done: разбор, открытый снова, показывает новую сумму соседа и нового участника", async () => {
+    const { before, again, stale } = await openImportReopen("done", { tenderId: 300, roundId: 3001 });
+
+    await waitFor(() => expect(again.result.current.data?.response.round_offers[1].kp_total?.net).toBe("999.00"));
+    expect(again.result.current.data?.response.round_offers.map((o) => o.offer_id)).toContain(7999);
+    expect(before?.[1].kp_total).toBeNull();
+    // и другой этап, и предпросмотры файла обоих этапов
+    expect(stale).toEqual([true, true, true]);
+  });
+
+  it.each([
+    ["незавершённый импорт", "pending", { tenderId: 300, roundId: 3001 }],
+    ["импорт с ошибкой", "error", { tenderId: 300, roundId: 3001 }],
+    ["импорт договора", "done", { contractId: 12 }],
+  ])("%s разборы не трогает", async (_name, status, ownerRef) => {
+    const { before, again, stale } = await openImportReopen(status, ownerRef);
+
+    expect(again.result.current.isFetching).toBe(false);
+    expect(again.result.current.data?.response.round_offers).toEqual(before);
+    expect(stale).toEqual([false, false, false]);
   });
 });

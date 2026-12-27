@@ -264,6 +264,8 @@ def test_unknown_base_participant_gets_the_class_fork_in_the_single_rate_and_not
             "offer_id": scene.c.offer.id,
             "per_sqm": None,
             "whole": None,
+            "amount": None,
+            "whole_pct": None,
             "unit_mismatch_lines": 0,
             "ours_class_per_sqm": None,
         }
@@ -574,3 +576,20 @@ def test_single_rate_does_not_change_the_scene_key_so_two_rates_build_the_scene_
     assert (first.status_code, second.status_code, third.status_code) == (200, 200, 200)
     assert builds.n == 1
     assert first.json() != second.json()  # ставка применена при сборке ответа, а не взята из кеша
+
+
+def test_single_rate_restates_the_new_sums_and_the_neighbours(member_client, stage) -> None:
+    scene = Three(stage)
+
+    body = _round_ok(member_client, stage.tender, scene.rnd, single_rate="10")
+    offer = _ok(member_client, stage.tender, scene.rnd, scene.a, single_rate="10")
+
+    view = _participant(body, scene.a)
+    for key in ("class_median_whole", "to_class_median"):
+        assert _shown(view[key]) == D(view[key]["net"]) * D("1.1")
+    cell = _cell(body["total"], scene.a)
+    assert _shown(cell["amount"]) == D(cell["amount"]["net"]) * D("1.1")
+    neighbours = {n["offer_id"]: n for n in offer["round_offers"]}
+    assert neighbours[scene.b.offer.id]["kp_total"] == _participant(body, scene.b)["totals"]["kp_total"]
+    assert D(neighbours[scene.b.offer.id]["vat_rate"]) == D("22")
+    assert neighbours[scene.c.offer.id]["kp_total"] is None

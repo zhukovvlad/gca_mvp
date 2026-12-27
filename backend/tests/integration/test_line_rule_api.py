@@ -619,3 +619,20 @@ def test_the_normal_panel_after_a_preview_is_byte_equal_to_the_one_before_it(
 
     caches.off()
     assert api.get(shared.line_url).text == before
+
+
+class TestToTargetUnderARule:
+    def test_a_preview_has_no_conclusion_and_the_catalog_rule_answers_as_usual(
+        self, member_client, stage, world, db_session
+    ):
+        sc = _scene(stage, world, db_session, [(("t50", "mA", "fX"), D("100"))])
+        mains = sc.mains
+        plain = _normal(member_client, stage, sc)
+
+        same = _preview(member_client, stage, sc, _ids(mains.mark, mains.finish))
+        other = _preview(member_client, stage, sc, _ids(mains.mark))
+
+        assert plain["to_target"] is not None
+        assert same["to_target"] == plain["to_target"]
+        assert other["rule"]["preview"] is not None
+        assert other["to_target"] is None

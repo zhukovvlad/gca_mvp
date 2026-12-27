@@ -934,6 +934,11 @@ export function useImportJob(jobId: number | undefined, ownerRef?: ImportJobOwne
           // какой `workCategoryId`) сейчас выбраны на экране.
           qc.invalidateQueries({ queryKey: qk.tenders.stageSummaryForTender(ownerRef.tenderId) });
           qc.invalidateQueries({ queryKey: qk.tenders.stagePositionsForTender(ownerRef.tenderId) });
+          // Разбор одного КП держит суммы всех участников этапа: замена сметы соседа
+          // меняет и его, а `staleTime` ещё минуту отдавал бы прежние. Этап из задания
+          // здесь не важен — ключи префиксные.
+          qc.invalidateQueries({ queryKey: qk.tenders.ourPriceAll });
+          qc.invalidateQueries({ queryKey: qk.tenders.kpFilePreviewsAll });
         }
       }
       return job;
@@ -1593,6 +1598,9 @@ function invalidateAfterRoundOverride(qc: ReturnType<typeof useQueryClient>, ten
   // Тот же факт, что у сметного разноса (`useSetCategoryOverride`):
   // `membership_state` контекста зависит от статьи строки раунда.
   qc.invalidateQueries({ queryKey: qk.semanticContexts.all });
+  // От статьи строки зависят суммы статей «КП против нашей цены» и файла подрядчику.
+  qc.invalidateQueries({ queryKey: qk.tenders.ourPriceAll });
+  qc.invalidateQueries({ queryKey: qk.tenders.kpFilePreviewsAll });
 }
 
 export function useSetRoundCategoryOverride() {

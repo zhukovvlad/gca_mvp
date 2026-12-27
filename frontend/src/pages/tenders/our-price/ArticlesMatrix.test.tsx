@@ -18,6 +18,8 @@ function cell(perSqm: MoneyPair | null, over: Partial<OurPriceCell> = {}): OurPr
   return {
     per_sqm: perSqm,
     whole: perSqm === null ? null : pair("5000.00", "6100.00"),
+    amount: null,
+    whole_pct: null,
     unit_mismatch_lines: 0,
     ours_class_per_sqm: FORK,
     ...over,
@@ -37,6 +39,7 @@ function article(
     title: id === null ? "Итого на м² объекта" : `Статья ${id}`,
     sort_order: sortOrder,
     ours_class_per_sqm: FORK,
+    ours_class_whole: null,
     cells: offers.map((offer_id, i) => ({ offer_id, ...cell(perSqm[i] ?? null) })),
     ...over,
   };
