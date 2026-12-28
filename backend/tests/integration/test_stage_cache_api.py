@@ -562,3 +562,40 @@ def test_stage_cache_api_the_sum_of_a_neighbour_is_fresh_after_its_estimate_is_w
 
     assert neighbour()["kp_total"] != before["kp_total"]
     assert builds.n == warm_builds + 1
+
+
+def test_stage_cache_api_the_number_moves_after_a_participant_is_deleted(api, stage, caches, builds, db_session) -> None:
+    """Номер лежит в сцене этапа: удаление участника сбрасывает её, и следующий получает меньший номер."""
+    rnd = stage.round()
+    parts = [stage.participant(rnd, f"Подрядчик {letter}", vat=D("20")) for letter in "АБВ"]
+    for part in parts:
+        stage.kp(part, D("150"))
+    db_session.flush()
+    first, middle, last = parts
+    url = f"/api/v1/tenders/{stage.tender.id}/rounds/{rnd.id}/our-price"
+    caches.on()
+
+    def numbers() -> dict[int, int]:
+        response = api.get(url)
+        assert response.status_code == 200, response.text
+        return {p["offer_id"]: p["no"] for p in response.json()["participants"]}
+
+    def neighbours() -> list[int]:
+        response = api.get(f"{url}/offers/{last.offer.id}")
+        assert response.status_code == 200, response.text
+        return [n["no"] for n in response.json()["round_offers"]]
+
+    assert numbers() == {first.offer.id: 1, middle.offer.id: 2, last.offer.id: 3}
+    assert neighbours() == [1, 2, 3]
+    warm = builds.n
+    assert numbers()[last.offer.id] == 3 and neighbours() == [1, 2, 3]
+    assert builds.n == warm  # попадание
+
+    delete_url = f"/api/v1/tenders/{stage.tender.id}/participants/{middle.offer.package_id}"
+    refused = api.delete(delete_url)
+    assert refused.status_code == 409, refused.text
+    token = refused.json()["detail"]["confirmation_token"]
+    assert api.delete(delete_url, params={"confirmation_token": token}).status_code == 204
+
+    assert numbers() == {first.offer.id: 1, last.offer.id: 2}
+    assert neighbours() == [1, 2]

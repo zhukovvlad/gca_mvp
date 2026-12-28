@@ -105,6 +105,16 @@ describe("ArticlesMatrix", () => {
     expect(head[4]).toContain("Подрядчик В");
   });
 
+  it("номер в шапке колонки — из ответа, а не место колонки", () => {
+    const base = roundWith([article(11, 1, [pair("150", "183")])]);
+    const [a, b, c] = base.participants;
+    renderMatrix({ ...base, participants: [{ ...a, no: 5 }, { ...b, no: 2 }, { ...c, no: 4 }] });
+    const numbers = [7001, 7002, 7003].map(
+      (id) => within(screen.getByTestId(`col-${id}`)).getByTestId("participant-badge").textContent
+    );
+    expect(numbers).toEqual(["5", "2", "4"]);
+  });
+
   it("net показывает нетто, shown — поле в ставке участника", () => {
     const round = roundWith([article(11, 1, [pair("110000", "134200")])]);
     const { unmount } = renderMatrix(round, "net");

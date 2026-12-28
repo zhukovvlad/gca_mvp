@@ -65,6 +65,7 @@ from crud.section_scene import (
 )
 from crud.stage_summary import pct_str
 from crud.suspicious_lines import analog_suspicions
+from crud.tender_participants import participant_numbers
 from crud.volume_verdict_view import volume_parts_view, volume_verdict_view
 from models import (
     Contractor,
@@ -206,6 +207,8 @@ class _Participant:
     contractor_id: int
     contractor_title: str
     estimate_id: int | None
+    #: Номер участника в тендере.
+    no: int
     base: Decimal | None
 
     @property
@@ -228,8 +231,6 @@ def show_rate(participant: _Participant, single_rate: Decimal | None) -> Decimal
 class _RoundOffer:
     """Участник этапа рядом с разобранным: только то, что нужно переключателю участников."""
 
-    #: Место с единицы в порядке `_load_participants` — номер участника на экране этапа.
-    no: int
     participant: _Participant
     #: Нетто-итог сметы; `None` — сметы нет или он неизвестен.
     kp_net: Decimal | None
@@ -344,11 +345,11 @@ def _load_head(db: Session, tender_id: int, round_id: int) -> _Head:
     )
 
 
-def _load_participants(db: Session, round_id: int) -> list[tuple[int, int, str, int | None]]:
-    """Все офферы этапа: `(offer_id, contractor_id, название, estimate_id | None)`
+def _load_participants(db: Session, round_id: int) -> list[tuple[int, int, str, int | None, int]]:
+    """Все офферы этапа: `(offer_id, contractor_id, название, estimate_id | None, номер в тендере)`
     в порядке названия подрядчика."""
     rows = db.execute(
-        sa.select(Offer.id, Contractor.id, Contractor.title, Estimate.id)
+        sa.select(Offer.id, Contractor.id, Contractor.title, Estimate.id, Offer.package_id, Offer.tender_id)
         .select_from(Offer)
         .join(OfferPackage, OfferPackage.id == Offer.package_id)
         .join(Contractor, Contractor.id == OfferPackage.contractor_id)
@@ -356,7 +357,8 @@ def _load_participants(db: Session, round_id: int) -> list[tuple[int, int, str, 
         .where(Offer.round_id == round_id)
         .order_by(Contractor.title, Offer.id)
     ).all()
-    return [(r[0], r[1], r[2], r[3]) for r in rows]
+    numbers = participant_numbers(db, rows[0][5]) if rows else {}
+    return [(r[0], r[1], r[2], r[3], numbers[r[4]]) for r in rows]
 
 
 def _history_sums(
@@ -508,7 +510,7 @@ def _line_not_in_kp(line_id: int, offer_id: int | None) -> DomainError:
 def _build_scene(
     db: Session,
     head: _Head,
-    participants_raw: Sequence[tuple[int, int, str, int | None]],
+    participants_raw: Sequence[tuple[int, int, str, int | None, int]],
     *,
     inflation_series_id: int | None,
     require_line: int | None = None,
@@ -528,8 +530,8 @@ def _build_scene(
 
     `with_round_offers` — сцена одного участника: к ней добавляются итоги смет всех участников этапа; их строки,
     история и решения не читаются."""
-    kp_ids = [estimate_id for *_rest, estimate_id in participants_raw if estimate_id is not None]
-    round_raw: list[tuple[int, int, str, int | None]] = []
+    kp_ids = [raw[3] for raw in participants_raw if raw[3] is not None]
+    round_raw: list[tuple[int, int, str, int | None, int]] = []
     if with_round_offers or head.work_type_id is not None:
         round_raw = _load_participants(db, head.round_id)
     round_ids = [raw[3] for raw in round_raw if raw[3] is not None]
@@ -593,14 +595,14 @@ def _build_scene(
         )
     round_offers: list[_RoundOffer] = []
     if with_round_offers:
-        for no, raw in enumerate(round_raw, start=1):
+        for raw in round_raw:
             neighbour = _Participant(*raw, base=bases.get(raw[3]))
             kp_net = (
                 estimate_net_total(roots_by_estimate.get(neighbour.estimate_id, {}))
                 if neighbour.state == "ok"
                 else None
             )
-            round_offers.append(_RoundOffer(no, neighbour, kp_net))
+            round_offers.append(_RoundOffer(neighbour, kp_net))
     return _Scene(
         head=head,
         participants=participants,
@@ -846,7 +848,7 @@ def _round_offer_view(entry: _RoundOffer, single_rate: Decimal | None) -> dict:
     participant = entry.participant
     return {
         "offer_id": participant.offer_id,
-        "no": entry.no,
+        "no": participant.no,
         "contractor": {"id": participant.contractor_id, "title": participant.contractor_title},
         "state": participant.state,
         "vat_rate": participant.base,
@@ -882,6 +884,7 @@ def _participant_view(
     area = scene.head.area
     view: dict = {
         "offer_id": participant.offer_id,
+        "no": participant.no,
         "estimate_id": participant.estimate_id,
         "contractor": {"id": participant.contractor_id, "title": participant.contractor_title},
         "vat_rate": None,
@@ -1261,7 +1264,7 @@ def _offer_context(
 
 def _offer_raw(
     db: Session, tender_id: int, round_id: int, offer_id: int
-) -> tuple[_Head, tuple[int, int, str, int | None]]:
+) -> tuple[_Head, tuple[int, int, str, int | None, int]]:
     """Шапка тендера и запись участника этапа с сметой КП.
 
     Raises:

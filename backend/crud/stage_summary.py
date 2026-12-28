@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, aliased
 from crud.common import DomainError, iso
 from crud.estimate_totals import estimate_totals_including_vat
 from crud.project_passport import CATEGORY_TOTALS
+from crud.tender_participants import participant_numbers
 from models import (
     Contractor,
     Estimate,
@@ -342,7 +343,8 @@ def build_stage_summary(db: Session, tender_id: int, offer_ids: Sequence[int]) -
     return {
         "tender": {"id": tender.id, "tender_number": tender.tender_number, "title": tender.title,
                    "object_title": tender.object.title},
-        "participant": {"package_id": package.id, "contractor_id": contractor.id, "title": contractor.title,
+        "participant": {"package_id": package.id, "no": participant_numbers(db, tender.id)[package.id],
+                        "contractor_id": contractor.id, "title": contractor.title,
                         "inn": contractor.inn, "rounds_with_estimate": rounds_with_estimate, "stages": stages},
         "columns": [{
             "kind": "round", "offer_id": c.input.offer_id, "estimate_id": c.input.estimate_id,

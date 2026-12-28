@@ -1932,22 +1932,32 @@ export const sampleTenderCard: TenderCard = {
   rounds: [
     { id: 3001, stage_no: 1, label: "Первичные предложения", held_on: "2026-06-01",
       latest_job: { id: 9101, status: "done", filename: "r1.xlsx", finished_at: "2026-06-02T10:00:00Z", created_at: "2026-06-02T09:00:00Z" },
-      current_job_id: 9101, baseline_estimate_id: 8100, baseline_total_including_vat: "1150.00", unallocated_pending_sections: 24 },
+      current_job_id: 9101, baseline_estimate_id: 8100, baseline_total_including_vat: "1150.00",
+      baseline_total: { net: "958.33", shown: "1150.00" }, unallocated_pending_sections: 24 },
     { id: 3002, stage_no: 2, label: null, held_on: null,
-      latest_job: null, current_job_id: null, baseline_estimate_id: null, baseline_total_including_vat: null, unallocated_pending_sections: null },
+      latest_job: null, current_job_id: null, baseline_estimate_id: null, baseline_total_including_vat: null,
+      baseline_total: null, unallocated_pending_sections: null },
   ],
   participants: [
-    { package_id: 501, contractor_id: 20, title: "ООО Альфа", inn: "7700000001" },
-    { package_id: 502, contractor_id: 21, title: "ООО Бета", inn: "7700000002" },
+    { package_id: 501, contractor_id: 20, title: "ООО Альфа", inn: "7700000001", no: 1,
+      bargain: { from_round_id: null, to_round_id: null, pct: null, amount: null, reason: "single_offer" },
+      final: { rank: 1, to_lowest: { pct: "0.0", amount: { net: "0.00", shown: "0.00" } } } },
+    { package_id: 502, contractor_id: 21, title: "ООО Бета", inn: "7700000002", no: 2, bargain: null, final: null },
   ],
   cells: [
-    { round_id: 3001, package_id: 501, offer_id: 7001, estimate_id: 8001, total_including_vat: "1200.00" },
-    { round_id: 3001, package_id: 502, offer_id: null, estimate_id: null, total_including_vat: null },
-    { round_id: 3002, package_id: 501, offer_id: null, estimate_id: null, total_including_vat: null },
-    { round_id: 3002, package_id: 502, offer_id: 7002, estimate_id: null, total_including_vat: null },
+    { round_id: 3001, package_id: 501, offer_id: 7001, estimate_id: 8001, total_including_vat: "1200.00",
+      kp_total: { net: "1000.00", shown: "1200.00" }, vat_rate: "20",
+      file_check: { state: "converged", delta: "0.00", reason: null }, change: null },
+    { round_id: 3001, package_id: 502, offer_id: null, estimate_id: null, total_including_vat: null,
+      kp_total: null, vat_rate: null, file_check: null, change: null },
+    { round_id: 3002, package_id: 501, offer_id: null, estimate_id: null, total_including_vat: null,
+      kp_total: null, vat_rate: null, file_check: null, change: null },
+    { round_id: 3002, package_id: 502, offer_id: 7002, estimate_id: null, total_including_vat: null,
+      kp_total: null, vat_rate: null, file_check: null, change: null },
   ],
   award: null,
   award_history: [],
+  verdict: { kind: "lowest", round_id: 3001, package_id: 501, ranked: 1, unranked: 0, second: null },
 };
 
 /** Основание договора 100: отметка 7 тендера 300, финальный этап 2 (спека Б2 §2.6). */
@@ -2011,6 +2021,8 @@ export const sampleAwardHistoryWithNotConcluded: TenderAwardEvent[] = [
     kind: "awarded",
     package_id: 501,
     contractor_title: "ООО Альфа",
+    round_id: 3002,
+    stage_no: 2,
     awarded_at: "2025-12-22T10:00:00Z",
     not_concluded_on: null,
     note: null,
@@ -2022,6 +2034,8 @@ export const sampleAwardHistoryWithNotConcluded: TenderAwardEvent[] = [
     kind: "not_concluded",
     package_id: 501,
     contractor_title: "ООО Альфа",
+    round_id: 3002,
+    stage_no: 2,
     awarded_at: null,
     not_concluded_on: "2026-01-15",
     note: "Не согласовали размер аванса",
@@ -2033,6 +2047,8 @@ export const sampleAwardHistoryWithNotConcluded: TenderAwardEvent[] = [
     kind: "awarded",
     package_id: 502,
     contractor_title: "ТОО Монолит",
+    round_id: 3002,
+    stage_no: 2,
     awarded_at: "2026-01-20T10:00:00Z",
     not_concluded_on: null,
     note: null,
@@ -2322,6 +2338,7 @@ export const sampleStageSummary: StageSummary = {
   },
   participant: {
     package_id: 501,
+    no: 1,
     contractor_id: 20,
     title: "ООО Альфа",
     inn: "7700000001",
@@ -3010,6 +3027,7 @@ export function ourPriceRoundFixture(
     participants: [
       {
         offer_id: 7001,
+        no: 1,
         estimate_id: 9001,
         contractor: { id: 401, title: "Подрядчик А" },
         vat_rate: "22",
@@ -3026,6 +3044,7 @@ export function ourPriceRoundFixture(
       },
       {
         offer_id: 7002,
+        no: 2,
         estimate_id: null,
         contractor: { id: 402, title: "Подрядчик Б" },
         vat_rate: null,
@@ -3042,6 +3061,7 @@ export function ourPriceRoundFixture(
       },
       {
         offer_id: 7003,
+        no: 3,
         estimate_id: 9003,
         contractor: { id: 403, title: "Подрядчик В" },
         vat_rate: null,
@@ -3358,9 +3378,9 @@ export function ourPriceOfferFixture(
     available_work_types: round.available_work_types,
     ...(round.inflation ? { inflation: round.inflation } : {}),
     participants: [round.participants[0]],
-    round_offers: round.participants.map((participant, index) => ({
+    round_offers: round.participants.map((participant) => ({
       offer_id: participant.offer_id,
-      no: index + 1,
+      no: participant.no,
       contractor: participant.contractor,
       state: participant.state,
       vat_rate: participant.vat_rate,

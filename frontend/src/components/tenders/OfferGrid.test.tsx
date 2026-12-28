@@ -24,10 +24,10 @@ const bothFinal: TenderCard = {
   ...sampleTenderCard,
   rounds: [round1, { ...round2, unallocated_pending_sections: 0 }],
   cells: [
-    { round_id: 3001, package_id: 501, offer_id: 7001, estimate_id: 8001, total_including_vat: "1200.00" },
-    { round_id: 3001, package_id: 502, offer_id: null, estimate_id: null, total_including_vat: null },
-    { round_id: 3002, package_id: 501, offer_id: 7003, estimate_id: 8003, total_including_vat: "1100.00" },
-    { round_id: 3002, package_id: 502, offer_id: 7002, estimate_id: 8002, total_including_vat: "1300.00" },
+    { round_id: 3001, package_id: 501, offer_id: 7001, estimate_id: 8001, total_including_vat: "1200.00", kp_total: null, vat_rate: null, file_check: null, change: null },
+    { round_id: 3001, package_id: 502, offer_id: null, estimate_id: null, total_including_vat: null, kp_total: null, vat_rate: null, file_check: null, change: null },
+    { round_id: 3002, package_id: 501, offer_id: 7003, estimate_id: 8003, total_including_vat: "1100.00", kp_total: null, vat_rate: null, file_check: null, change: null },
+    { round_id: 3002, package_id: 502, offer_id: 7002, estimate_id: 8002, total_including_vat: "1300.00", kp_total: null, vat_rate: null, file_check: null, change: null },
   ],
 };
 

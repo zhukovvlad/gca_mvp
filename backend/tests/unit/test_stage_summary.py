@@ -206,6 +206,11 @@ class TestComputeSummary:
         assert r.columns[1].convergence.converged is False and r.columns[1].convergence.delta == D("-10")
         assert r.columns[0].convergence.converged is True
 
+    def test_column_convergence_is_the_shared_rule(self):
+        for column in ss.compute_summary(self.two_columns(), CATS).columns:
+            found = column.convergence
+            assert found == ss.file_convergence(found.categories_sum_gross, column.input.file_total_gross)
+
     def test_convergence_null_when_file_total_missing(self):
         cols = self.two_columns()
         cols[0] = ss.ColumnInput(**{**cols[0].__dict__, "file_total_gross": None})

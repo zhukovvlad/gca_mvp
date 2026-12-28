@@ -396,6 +396,17 @@ describe("первая строка и номера", () => {
     expect(seen[2]).toEqual(seen[0]);
   });
 
+  it("номер участника — из ответа, а не место в строке: с пропуском, порядок строк прежний", () => {
+    renderTable({ participants: [{ ...OK, no: 3 }, { ...NO_ESTIMATE, no: 1 }] });
+    const numbers = (id: number) => within(row(id)).getAllByTestId("participant-badge").map((b) => b.textContent);
+    expect(numbers(7001)).toEqual(["3", "3"]);
+    expect(numbers(7002)).toEqual(["1"]);
+    expect(screen.getAllByTestId(/^participant-7/).map((r) => r.dataset.testid)).toEqual([
+      "participant-7001",
+      "participant-7002",
+    ]);
+  });
+
   it("участник без базы НДС и неположительная сумма нулевого цикла не бывают «дешевле всех»", () => {
     const unknown = { ...UNKNOWN_BASE, per_sqm: { net: "1", shown: null } };
     renderTable({ participants: [OK, unknown] });

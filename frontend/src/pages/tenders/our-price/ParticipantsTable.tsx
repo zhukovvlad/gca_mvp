@@ -249,7 +249,8 @@ export function ParticipantsTable({ round, view, singleRate = null, offerHref, o
     </TableRow>
   );
 
-  function row(participant: OurPriceParticipant, no: number) {
+  function row(participant: OurPriceParticipant) {
+    const { no } = participant;
     const emptyReason = emptyReasonOf(participant);
     // Без площади работы всё равно сравнены: вместо ₽/м² — прочерк, строка не гаснет.
     const reason = byVolume && emptyReason === "no_area" ? null : emptyReason;
@@ -432,7 +433,7 @@ export function ParticipantsTable({ round, view, singleRate = null, offerHref, o
         </TableHeader>
         <TableBody>
           {oursRow}
-          {participants.map((participant, index) => row(participant, index + 1))}
+          {participants.map(row)}
         </TableBody>
       </Table>
       {mixedRates && (

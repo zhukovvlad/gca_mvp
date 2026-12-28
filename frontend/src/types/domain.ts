@@ -313,6 +313,8 @@ export interface TenderRoundRow {
   current_job_id: number | null;
   baseline_estimate_id: number | null;
   baseline_total_including_vat: Decimal | null;
+  /** Расчётная стоимость без НДС и в своей ставке; `null` — сметы нет или ставка неизвестна. */
+  baseline_total: MoneyPair | null;
   /** Разделов раунда в состояниях unassigned+partial+conflict (спека этапного
    *  разноса §2.6); null — у раунда нет offer-смет, триггер разноса не рисуется. */
   unallocated_pending_sections: number | null;
@@ -323,6 +325,39 @@ export interface TenderParticipant {
   contractor_id: number;
   title: string;
   inn: string;
+  /** Номер участника в тендере. */
+  no: number;
+  /** Первое КП с известной ставкой против последнего; `null` — КП нет ни на одном этапе. */
+  bargain: (MoneyChange & {
+    from_round_id: number | null;
+    to_round_id: number | null;
+    reason: "single_offer" | "unknown_vat_base" | null;
+  }) | null;
+  /** Место на последнем этапе с КП; `null` — КП на нём нет или ставка неизвестна. */
+  final: { rank: number; to_lowest: MoneyChange } | null;
+}
+
+/** Сверка суммы статей с итогом файла «с НДС»; `delta` — статьи минус файл. */
+export interface FileCheck {
+  state: "converged" | "diverged" | "unavailable";
+  delta: Decimal | null;
+  reason: "file_total_unavailable" | null;
+}
+
+/** Изменение между двумя КП; `amount.shown` пуст при разных ставках, `pct` — при неположительной прежней сумме. */
+export interface MoneyChange {
+  pct: string | null;
+  amount: MoneyPair | null;
+}
+
+export interface TenderVerdict {
+  kind: "winner" | "lowest" | "undetermined";
+  /** Последний этап, где есть хотя бы одна смета. */
+  round_id: number;
+  package_id: number | null;
+  ranked: number;
+  unranked: number;
+  second: (MoneyChange & { package_id: number; rank: number }) | null;
 }
 
 /** Ячейка решётки. Три состояния данными, не выводом клиента (§2.13):
@@ -334,6 +369,12 @@ export interface TenderCell {
   offer_id: number | null;
   estimate_id: number | null;
   total_including_vat: Decimal | null;
+  /** Сумма КП по статьям; `null` — сметы нет или ставка неизвестна. */
+  kp_total: MoneyPair | null;
+  vat_rate: Decimal | null;
+  file_check: FileCheck | null;
+  /** Изменение к предыдущему КП участника с известной ставкой. */
+  change: (MoneyChange & { from_round_id: number }) | null;
 }
 
 export interface TenderCard extends Omit<TenderRow, "rounds_count" | "participants_count"> {
@@ -345,6 +386,8 @@ export interface TenderCard extends Omit<TenderRow, "rounds_count" | "participan
   /** Действующая отметка победителя; `null` — не отмечен (спека Б2 §2.6). */
   award: TenderAward | null;
   award_history: TenderAwardEvent[];
+  /** `null` — КП нет ни на одном этапе. */
+  verdict: TenderVerdict | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -373,6 +416,8 @@ export interface TenderAwardEvent {
   kind: "awarded" | "not_concluded";
   package_id: number;
   contractor_title: string;
+  round_id: number;
+  stage_no: number;
   awarded_at: string | null;
   not_concluded_on: string | null;
   note: string | null;
@@ -1663,6 +1708,7 @@ export interface StageSummary {
   tender: { id: number; tender_number: string; title: string; object_title: string };
   participant: {
     package_id: number;
+    no: number;
     contractor_id: number;
     title: string;
     inn: string;
@@ -3769,6 +3815,8 @@ export interface OurPriceTotals {
 
 export interface OurPriceParticipant {
   offer_id: number;
+  /** Номер участника в тендере. */
+  no: number;
   estimate_id: number | null;
   contractor: { id: number; title: string };
   vat_rate: Decimal | null;

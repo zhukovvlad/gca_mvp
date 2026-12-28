@@ -27,6 +27,7 @@ from models import (
     ObjectModel,
     Offer,
     OfferPackage,
+    Tender,
     TenderAward,
     UserRole,
 )
@@ -79,7 +80,7 @@ AWARD_KEYS = {
 }
 HISTORY_KEYS = {
     "award_id", "kind", "package_id", "contractor_title", "awarded_at", "not_concluded_on", "note",
-    "by_email", "is_active",
+    "by_email", "is_active", "round_id", "stage_no",
 }
 CANDIDATE_KEYS = {
     "id", "contract_number", "signed_date", "object_title", "contractor_title", "base_total_including_vat",
@@ -567,6 +568,37 @@ class TestNotConcluded:
 #  GET /awards/{aid}/contract-candidates
 # ---------------------------------------------------------------------------
 
+class TestAwardEventStage:
+    def test_both_marks_of_one_stage_carry_it(self, api, scene):
+        _close(scene, _award(scene))
+        _award(scene, scene.offer_b)
+
+        card = api.get(_t(scene)).json()
+
+        assert [(e["kind"], e["is_active"], e["round_id"], e["stage_no"]) for e in card["award_history"]] == [
+            ("awarded", False, scene.r2_id, 2), ("not_concluded", False, scene.r2_id, 2),
+            ("awarded", True, scene.r2_id, 2),
+        ]
+        assert (card["verdict"]["kind"], card["verdict"]["package_id"]) == ("winner", card["award"]["package_id"])
+
+    def test_every_event_carries_the_stage_of_its_own_offer(self, api, scene):
+        _close(scene, _award(scene))
+        third = scene.f.TenderRoundFactory.create(tender=scene.db.get(Tender, scene.tender_id), stage_no=3)
+        import_round(
+            scene.db, tender_round=third, data=round_payload([_participant(INN_A, "ООО А")]),
+            parser_version="4.0.0", import_job_id=None, replace=False,
+            unit_resolver=UnitResolver(scene.db), category_resolver=CategoryResolver.from_db(scene.db),
+        )
+        scene.db.commit()
+        _award(scene, scene.db.execute(sa.select(Offer.id).where(Offer.round_id == third.id)).scalar_one())
+
+        history = api.get(_t(scene)).json()["award_history"]
+
+        assert [(e["round_id"], e["stage_no"]) for e in history] == [
+            (scene.r2_id, 2), (scene.r2_id, 2), (third.id, 3),
+        ]
+
+
 class TestCandidates:
     def test_lists_unlinked_contracts_of_the_same_object_and_contractor(self, api, scene):
         award_id = _award(scene)
@@ -1029,9 +1061,9 @@ class TestResponseKeys:
         items = api.get(TENDERS).json()["items"]
         assert items and all(set(item) == TENDER_LIST_KEYS for item in items)
 
-    def test_tender_card_got_exactly_two_keys(self, api, scene):
+    def test_tender_card_got_exactly_three_keys(self, api, scene):
         card = api.get(_t(scene)).json()
-        assert set(card) == TENDER_CARD_KEYS_BEFORE | {"award", "award_history"}
+        assert set(card) == TENDER_CARD_KEYS_BEFORE | {"award", "award_history", "verdict"}
         assert card["award"] is None and card["award_history"] == []
 
     def test_contract_card_got_exactly_two_keys(self, api, scene):

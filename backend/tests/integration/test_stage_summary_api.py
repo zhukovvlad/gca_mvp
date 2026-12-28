@@ -14,6 +14,7 @@ import sqlalchemy as sa
 
 from crud import stage_summary as crud_ss
 from crud.common import DomainError
+from crud.tender_participants import participant_numbers
 from models import (
     Contractor,
     Estimate,
@@ -224,6 +225,8 @@ class TestSelectionShape:
         body = crud_ss.build_stage_summary(db_session, grid.tender.id, [grid.a[3], grid.a[0], grid.a[1]])
         assert [c["stage_no"] for c in body["columns"]] == [1, 2, 4]
         assert body["participant"]["rounds_with_estimate"] == 4
+        numbers = participant_numbers(db_session, grid.tender.id)
+        assert body["participant"]["no"] == numbers[body["participant"]["package_id"]]
         assert body["kpi"]["stages_selected"] == 3 and body["kpi"]["stages_loaded"] == 4
 
     def test_participant_stages_list_marks_excluded_stage(self, db_session, grid):

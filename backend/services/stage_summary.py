@@ -248,6 +248,14 @@ class Convergence:
     reason: str | None
 
 
+def file_convergence(gross: Decimal, file_total: Decimal | None) -> Convergence:
+    """Сверка суммы статей с итогом файла «с НДС»: допуска нет, `delta` — статьи минус файл."""
+    if file_total is None:
+        return Convergence(gross, None, None, None, CONV_FILE_TOTAL_UNAVAILABLE)
+    delta = gross - file_total
+    return Convergence(gross, file_total, delta == 0, delta, None)
+
+
 @dataclass(frozen=True)
 class ColumnOut:
     input: ColumnInput
@@ -559,12 +567,7 @@ def compute_summary(columns: Sequence[ColumnInput], categories: Sequence[Categor
 
     columns_out: list[ColumnOut] = []
     for idx, column in enumerate(columns):
-        file_total = column.file_total_gross
-        if file_total is None:
-            conv = Convergence(totals_gross[idx], None, None, None, CONV_FILE_TOTAL_UNAVAILABLE)
-        else:
-            delta = totals_gross[idx] - file_total
-            conv = Convergence(totals_gross[idx], file_total, delta == 0, delta, None)
+        conv = file_convergence(totals_gross[idx], column.file_total_gross)
         shown = totals_shown[idx]
         with localcontext(_DIV_CONTEXT):
             bar = None if (shown is None or max_total is None) else shown / max_total * _HUNDRED

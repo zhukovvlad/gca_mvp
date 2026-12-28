@@ -2502,8 +2502,10 @@ class TestRoundOffers:
         stage_body = _round_ok(member_client, stage.tender, rnd)
 
         assert [(n["no"], n["offer_id"]) for n in body["round_offers"]] == [
-            (index, p["offer_id"]) for index, p in enumerate(stage_body["participants"], start=1)
+            (p["no"], p["offer_id"]) for p in stage_body["participants"]
         ]
+        # номера — по порядку заведения участников, порядок строк — по названию
+        assert [n["no"] for n in body["round_offers"]] == [3, 1, 2, 4]
         assert [n["offer_id"] for n in body["round_offers"]] == [
             parts[key].offer.id for key in ("a", "b", "none", "unknown")
         ]

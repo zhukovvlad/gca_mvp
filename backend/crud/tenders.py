@@ -27,7 +27,6 @@ from crud.common import (
     rollback_on_domain_error,
     translating_integrity,
 )
-from crud.estimate_totals import estimate_total_including_vat
 from crud.references import (
     assign_object_class,
     get_work_type,
@@ -35,6 +34,8 @@ from crud.references import (
     translating_class_fk,
     work_type_ref,
 )
+from crud.tender_card_money import load_card_money
+from crud.tender_participants import participant_numbers
 from models import (
     TERMINAL_IMPORT_JOB_STATUSES,
     Contract,
@@ -58,6 +59,7 @@ from models import (
 from services.maintenance import purge_files_best_effort
 from services.semantic_cost import event_cap_from
 from services.semantic_reconcile import contexts_of_estimates, reconcile_semantic_jobs
+from services.tender_card import CardParticipant, CardRound, compute_tender_card
 from storage import Storage
 
 log = logging.getLogger(__name__)
@@ -197,11 +199,30 @@ def get_tender_card(db: Session, tender_id: int) -> dict:
             "latest_job": _job_brief(latest) if latest else None,
             "current_job_id": current.id if current else None,
             "baseline_estimate_id": baseline_id,
-            "baseline_total_including_vat": _dec(estimate_total_including_vat(db, baseline_id)) if baseline_id else None,
             # Спека этапного разноса §2.6: тем же агрегатором, что GET
             # …/unallocated; null — у раунда нет offer-смет.
             "unallocated_pending_sections": crud_round_unallocated.pending_sections_count(db, rnd.id),
         })
+
+    # Локальный импорт: `crud.tender_awards` сам зависит от этого модуля.
+    from crud.tender_awards import award_card_fragment
+
+    baseline_ids = [r["baseline_estimate_id"] for r in rounds_out if r["baseline_estimate_id"] is not None]
+    money = load_card_money(db, [eid for _, eid in offer_by_cell.values() if eid is not None] + baseline_ids)
+    numbers = participant_numbers(db, tender_id)
+    fragment = award_card_fragment(db, tender_id)
+    award = fragment["award"]
+    result = compute_tender_card(
+        [CardRound(rnd["id"], rnd["stage_no"], money.get(rnd["baseline_estimate_id"])) for rnd in rounds_out],
+        [CardParticipant(package.id, numbers[package.id]) for package, _ in packages],
+        {key: money[eid] for key, (_, eid) in offer_by_cell.items() if eid is not None},
+        None if award is None else (award["round_id"], award["package_id"]),
+    )
+
+    for rnd in rounds_out:
+        baseline = money.get(rnd["baseline_estimate_id"])
+        rnd["baseline_total_including_vat"] = None if baseline is None else _dec(baseline.file_total)
+        rnd["baseline_total"] = result.baseline_totals[rnd["id"]]
 
     cells = []
     for rnd in rounds:
@@ -210,11 +231,9 @@ def get_tender_card(db: Session, tender_id: int) -> dict:
             cells.append({
                 "round_id": rnd.id, "package_id": package.id,
                 "offer_id": offer_id, "estimate_id": estimate_id,
-                "total_including_vat": _dec(estimate_total_including_vat(db, estimate_id)) if estimate_id else None,
+                "total_including_vat": None if estimate_id is None else _dec(money[estimate_id].file_total),
+                **result.cells[(rnd.id, package.id)],
             })
-
-    # Локальный импорт: `crud.tender_awards` сам зависит от этого модуля.
-    from crud.tender_awards import award_card_fragment
 
     return {
         "id": tender.id, "tender_number": tender.tender_number, "title": tender.title, "notes": tender.notes,
@@ -224,10 +243,12 @@ def get_tender_card(db: Session, tender_id: int) -> dict:
         "created_at": iso(tender.created_at),
         "rounds": rounds_out,
         "participants": [
-            {"package_id": p.id, "contractor_id": c.id, "title": c.title, "inn": c.inn} for p, c in packages
+            {"package_id": p.id, "contractor_id": c.id, "title": c.title, "inn": c.inn, **result.participants[p.id]}
+            for p, c in packages
         ],
         "cells": cells,
-        **award_card_fragment(db, tender_id),
+        "verdict": result.verdict,
+        **fragment,
     }
 
 
