@@ -668,7 +668,8 @@ class TestEndpointContract:
         data = self._drill(db_session, drill_grid)
         assert data["work_category"]["code"] == "6" and data["reason"] is None
         assert [c["stage_no"] for c in data["columns"]] == [1, 2, 4]
-        assert data["display"]["tax_basis"] == "gross" and data["display"]["reason"] == "single_rate"
+        assert data["display"] == {"shown_available": True, "reason": "single_rate",
+                                   "rates_by_column": ["20", "20", "20"], "price_level": "nominal"}
         for row in data["rows"]:
             assert len(row["cells"]) == len(data["columns"])
             for cell in row["cells"]:
@@ -681,8 +682,31 @@ class TestEndpointContract:
         data = self._drill(db_session, drill_grid)
         for idx, conv in enumerate(data["convergence"]):
             assert conv["converged"] is True
-            expected = summary_row["cells"][idx]["amount"] or "0.00"
+            expected = summary_row["cells"][idx]["amount"] or {"net": "0.00", "shown": "0.00"}
             assert conv["article_amount"] == expected == conv["shown_sum"]
+
+    def test_change_and_contribution_of_a_work_carry_both_views(self, db_session, drill_grid):
+        data = self._drill(db_session, drill_grid)
+        work = next(r for r in data["rows"] if r["kind"] == pd_service.KIND_POSITION)
+        assert work["cells"][2]["change"] == {"kind": "percent", "pct": "-6.3",
+                                              "amount": {"net": "-5.00", "shown": "-6.00"},
+                                              "direction": "down", "reason": None}
+        assert work["bargain"]["pct"] == "-25.0"
+        assert work["contribution"]["value"] == {"net": "-25.00", "shown": "-30.00"}
+
+    def test_second_pass_reads_nothing_from_the_base(self, db_session, drill_grid):
+        tender_id, path = drill_grid.tender.id, drill_grid.path
+        wc = category_id(db_session, "6")
+        db_session.expire_all()
+        with count_queries(db_session) as single:
+            crud_pd.build_position_drilldown(db_session, tender_id, wc, path)
+        lots = sa.select(Lot.id).where(Lot.estimate_id == estimates_of(db_session, path)[1])
+        db_session.execute(sa.update(Proposal).where(Proposal.lot_id.in_(lots)).values(vat_rate=D("0")))
+        db_session.expire_all()
+        with count_queries(db_session) as mixed:
+            data = crud_pd.build_position_drilldown(db_session, tender_id, wc, path)
+        assert data["display"]["shown_available"] is False
+        assert single["n"] == mixed["n"] == 12
 
     def test_extras_money_is_inside_the_rows_or_totals_do_not_converge(self, db_session, drill_grid):
         """§1.5: сумма статьи в своде = позиции ПЛЮС допработы; в grid у статьи 6
@@ -905,9 +929,11 @@ class TestTaxAxis:
         tender, offers = self._tender(db_session, factories, ["20", "22"])
         data = crud_pd.build_position_drilldown(db_session, tender.id,
                                                 category_id(db_session, "6"), offers)
-        assert data["display"]["tax_basis"] == "net"
+        assert data["display"]["shown_available"] is False and data["display"]["reason"] == "mixed_rates"
         assert data["rows"][0]["kind"] == pd_service.KIND_POSITION      # не свёрнутый остаток
-        assert data["rows"][0]["cells"][0]["amount"] == "100.00"        # 120 / 1.20
+        assert data["rows"][0]["cells"][0]["amount"] == {"net": "100.00", "shown": None}   # 120 / 1.20
+        assert data["convergence"][0]["article_amount"] == {"net": "100.00", "shown": None}
+        assert data["convergence"][0]["shown_sum"] == {"net": "100.00", "shown": None}
         assert all(c["converged"] is True for c in data["convergence"])
 
     def test_unknown_base_at_the_endpoint_returns_empty_rows_with_reason(self, db_session, factories):
@@ -924,3 +950,6 @@ class TestTaxAxis:
         middle = data["convergence"][1]
         assert middle["converged"] is None and middle["reason"] == "unknown_vat_base"
         assert data["rows"][0]["cells"][1]["amount_unavailable_reason"] == "unknown_vat_base"
+        assert data["rows"][0]["cells"][1]["amount"] is None
+        assert middle["article_amount"] is None and middle["shown_sum"] is None
+        assert data["rows"][0]["cells"][0]["amount"] == {"net": "100.00", "shown": "120.00"}

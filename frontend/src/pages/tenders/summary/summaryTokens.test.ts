@@ -17,7 +17,6 @@ import { describe, expect, it } from "vitest";
 
 import pageSource from "./StageSummaryPage.tsx?raw";
 import tableSource from "./StageSummaryTable.tsx?raw";
-import trackSource from "./StageSummaryTrack.tsx?raw";
 import cellSource from "./SummaryCell.tsx?raw";
 
 /**
@@ -42,7 +41,7 @@ import cellSource from "./SummaryCell.tsx?raw";
  * `docs/insights/unobservable-in-the-runner.md`) — тест проверяет ровно
  * существование ИМЕНИ переменной, что наблюдаемо как обычный текст в двух
  * файлах. Он не заменяет замер в браузере (задача 9, layout) — тот проверяет,
- * что штриховка и правда видна и читаема в обеих темах.
+ * что цвет и правда виден и читаем в обеих темах.
  *
  * Стилевик читается С ДИСКА, а не `?raw`-импортом: `?raw` на CSS под vitest
  * отдаёт ПУСТУЮ строку (подмена стилевых импортов заглушкой), и «все
@@ -53,7 +52,6 @@ const css = readFileSync("src/index.css", "utf8");
 const SOURCES: Record<string, string> = {
   "StageSummaryPage.tsx": pageSource,
   "StageSummaryTable.tsx": tableSource,
-  "StageSummaryTrack.tsx": trackSource,
   "SummaryCell.tsx": cellSource,
 };
 
@@ -63,12 +61,15 @@ function cssVarsUsed(): string[] {
 }
 
 describe("свод по этапам — токены оформления", () => {
-  it("предпосылка: палитра прочитана, компоненты действительно ссылаются на переменные", () => {
+  it("предпосылка: палитра прочитана, исходники компонентов не пусты", () => {
     // Читается ИМЕННО палитра приложения — без этой проверки опечатка в пути
     // дала бы пустую строку и «всё объявлено» на любом входе.
     expect(css).toContain("--border-subtle:");
-    const used = cssVarsUsed();
-    expect(used.length).toBeGreaterThan(0);
+    // Ссылок на переменные у компонентов сейчас может не быть вовсе, поэтому
+    // предпосылка — что сканируются настоящие исходники, а не пустые строки.
+    for (const source of Object.values(SOURCES)) {
+      expect(source).toContain("className");
+    }
   });
 
   it("каждая переменная, на которую ссылаются компоненты свода, объявлена в index.css", () => {

@@ -9,6 +9,7 @@ import type { CellState, StageSummaryCell, StageSummaryChange, StageSummaryTotal
 
 import { KIND_LABEL, REASON_LABEL, STATE_LABEL } from "./cellCopy";
 import { cellAlignClass } from "./cellLayout";
+import { shownOrNet } from "./moneyView";
 
 /**
  * Ячейка таблицы свода и её исчерпывающий значок изменения (спека
@@ -43,15 +44,12 @@ function directionToneClass(direction: StageSummaryChange["direction"]): string 
 }
 
 /**
- * Значок изменения — используется в ячейках таблицы, в KPI «Последний к
- * первому» и под столбиками трассы: тот же компонент, а не копия под другую
- * подпись.
+ * Значок изменения — используется в ячейках таблицы и в KPI «Последний к
+ * первому»: тот же компонент, а не копия под другую подпись.
  *
  * `dashOnNone` — что рисовать, когда изменения НЕТ по построению (`kind =
  * 'none'` без пилюли): прочерк или ничего. Проп назван по тому, что делает, а
- * не по месту вызова (прежнее имя `inKpi` описывало ОДНОГО вызывающего, и
- * второму — трассе, где прочерк нужен у первой колонки, — пришлось бы
- * передавать «я KPI», не будучи им).
+ * не по месту вызова: прочерк нужен и KPI, и колонке «первый → последний».
  *
  * `switch` по `kind` завершается веткой `never` — если контракт добавит новый
  * вид изменения, а эта ветка не будет расширена, сборка типов упадёт здесь, а
@@ -63,14 +61,14 @@ export function ChangeBadge({ change, dashOnNone }: { change: StageSummaryChange
   let content: ReactNode;
   switch (change.kind) {
     case "percent": {
-      const pct = roundDecimalPercent(change.value);
+      const pct = roundDecimalPercent(change.pct);
       content = pct?.text ?? "—";
       break;
     }
     case "abs_only":
       content = (
         <>
-          {formatDecimalMoney(change.value)} Δ, без %
+          {formatDecimalMoney(shownOrNet(change.amount))} Δ, без %
         </>
       );
       break;
@@ -92,7 +90,7 @@ export function ChangeBadge({ change, dashOnNone }: { change: StageSummaryChange
       //
       // Тон меняется у ОБЩЕГО компонента, то есть достаёт до всех его
       // вызывающих: ячейка статьи (там значок гасится как повтор состояния),
-      // «Торг», трасса и KPI «Последний к первому». Для трассы и KPI это
+      // «Торг» и KPI «Последний к первому». Для KPI это
       // сегодня недостижимо — там изменение считается числовым правилом
       // (`_numeric_change`) и структурных видов не бывает вовсе, — но если
       // контракт это изменит, тон приедет туда осознанно, а не случайно.
@@ -228,7 +226,7 @@ export function SummaryCell({ cell, extra }: { cell: StageSummaryCell; extra?: R
           // Условие — тот же `showsNumber`, что выбирает выравнивание: два
           // независимых чтения одного признака умеют разойтись, одно — нет.
           showsNumber ? (
-            <span>{formatDecimalMoney(amount)}</span>
+            <span>{formatDecimalMoney(shownOrNet(amount))}</span>
           ) : (
             <StatusPill tone="neutral" label="нет базы НДС" />
           )
@@ -310,7 +308,7 @@ export function SummaryTotalCell({ cell, extra }: { cell: StageSummaryTotalCell;
           // Агрегату состояние неприменимо структурно (§2.16): нулевой итог —
           // такое же число, как любое другое, а не пилюля «снято»/«не
           // оценивалась» — ровно дефект, который правит эта ревизия.
-          <span>{formatDecimalMoney(amount)}</span>
+          <span>{formatDecimalMoney(shownOrNet(amount))}</span>
         )}
         {incomplete && (
           <Tooltip>

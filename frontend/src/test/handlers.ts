@@ -489,8 +489,7 @@ interface HandlerState {
     | "ok"
     | "net"
     | "unknown_vat"
-    | "track_non_positive"
-    | "track_no_comparable"
+    | "all_unknown"
     | "tender_not_found"
     | "offer_not_found"
     | "too_few_offers"
@@ -5006,12 +5005,7 @@ export const handlers = [
         return HttpResponse.json(stageSummaryNet());
       case "unknown_vat":
         return HttpResponse.json(stageSummaryWithUnknownSecondColumn());
-      case "track_non_positive":
-        return HttpResponse.json({
-          ...sampleStageSummary,
-          track: { available: false, reason: "non_positive_total" },
-        });
-      case "track_no_comparable":
+      case "all_unknown":
         return HttpResponse.json(stageSummaryAllUnknown());
       default:
         return HttpResponse.json(sampleStageSummary);

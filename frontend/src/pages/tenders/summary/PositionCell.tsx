@@ -7,6 +7,7 @@ import type { CellState, StagePositionsCell, StageSummaryChange } from "@/types/
 import { KIND_LABEL, REASON_LABEL, STATE_LABEL } from "./cellCopy";
 import { estimateRowsLabel } from "./drilldownCopy";
 import { formatQuantity } from "./drilldownData";
+import { shownOrNet } from "./moneyView";
 import { ChangeBadge } from "./SummaryCell";
 
 /**
@@ -122,7 +123,7 @@ export function PositionCell({
       <div className="flex items-center justify-end gap-1">
         {state === "amount" ? (
           showsNumber ? (
-            <span>{formatDecimalMoney(amount)}</span>
+            <span>{formatDecimalMoney(shownOrNet(amount))}</span>
           ) : (
             <StatusPill tone="neutral" label="нет базы НДС" />
           )

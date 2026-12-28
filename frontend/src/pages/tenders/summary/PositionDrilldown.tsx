@@ -23,6 +23,7 @@ import {
   worksHeading,
 } from "./drilldownCopy";
 import { drilldownRowKey, estimateRowsChangedPerCell, showsLot } from "./drilldownData";
+import { shownOrNet } from "./moneyView";
 import { PositionCell } from "./PositionCell";
 import { ChangeBadge } from "./SummaryCell";
 
@@ -84,7 +85,7 @@ function DrilldownContribution({ contribution }: { contribution: StagePositionsR
         : "text-fg-tertiary";
   return (
     <span data-testid="drill-contribution" className={toneClass}>
-      {formatDecimalMoney(contribution.value)}
+      {formatDecimalMoney(shownOrNet(contribution.value))}
     </span>
   );
 }

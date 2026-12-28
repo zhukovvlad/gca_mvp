@@ -12,7 +12,6 @@ import type { StageSummary, StageSummaryErrorCode } from "@/types/domain";
 import { ERROR_LABEL, NOMINAL_PRICE_CAPTION, TAX_LABEL } from "./cellCopy";
 import { ChangeBadge } from "./SummaryCell";
 import { StageSummaryTable } from "./StageSummaryTable";
-import { StageSummaryTrack } from "./StageSummaryTrack";
 
 /**
  * Страница свода по этапам одного участника (спека
@@ -48,8 +47,8 @@ function excludedStagesCaption(
  * разойтись в двух текстах об одном факте.
  */
 function vatRateKpiText(summary: StageSummary): string {
-  const { tax_basis, rates_by_column } = summary.display;
-  if (tax_basis === "gross") {
+  const { reason, rates_by_column } = summary.display;
+  if (reason === "single_rate") {
     const known = summary.columns.find((column) => column.vat_rate_base !== null);
     if (!known) return "—";
     const allKnown = summary.columns.every((column) => column.vat_state === "known");
@@ -59,18 +58,18 @@ function vatRateKpiText(summary: StageSummary): string {
     // а не все этапы, той же причиной, что несёт `TAX_LABEL.gross`.
     return allKnown ? `${known.vat_rate_base} % во всех выбранных` : `${known.vat_rate_base} % у этапов с известной базой`;
   }
-  if (tax_basis === "net") {
-    const rates = (rates_by_column ?? []).map((rate) => rate ?? "—").join(", ");
+  if (reason === "mixed_rates") {
+    const rates = rates_by_column.map((rate) => rate ?? "—").join(", ");
     return `нетто: ставки этапов расходятся (${rates})`;
   }
   return "база НДС неизвестна у всех выбранных этапов";
 }
 
-/** Подпись налоговой оси — та же, что видит трасса и таблица: одна причина
+/** Подпись налоговой оси — та же, что видят KPI и таблица: одна причина
  *  одного факта, а не три текста, которые могут разойтись. */
 function taxAxisCaption(summary: StageSummary): string {
-  const { tax_basis, rates_by_column } = summary.display;
-  if (tax_basis === "gross") {
+  const { reason, rates_by_column } = summary.display;
+  if (reason === "single_rate") {
     const known = summary.columns.find((column) => column.vat_rate_base !== null);
     // fix round 5: ось выбирается по множеству ИЗВЕСТНЫХ ставок среди
     // выбранных колонок (спека §2.8) — колонка с неизвестной базой в это
@@ -82,8 +81,8 @@ function taxAxisCaption(summary: StageSummary): string {
     const allKnown = summary.columns.every((column) => column.vat_state === "known");
     return TAX_LABEL.gross(known?.vat_rate_base ?? "", allKnown);
   }
-  if (tax_basis === "net") {
-    return TAX_LABEL.net((rates_by_column ?? []).map((rate) => rate ?? "—").join(", "));
+  if (reason === "mixed_rates") {
+    return TAX_LABEL.net(rates_by_column.map((rate) => rate ?? "—").join(", "));
   }
   return TAX_LABEL.none;
 }
@@ -174,7 +173,6 @@ export default function StageSummaryPage() {
         {taxAxisCaption(summary)}. {NOMINAL_PRICE_CAPTION}.
       </p>
 
-      <StageSummaryTrack summary={summary} />
       <StageSummaryTable
         summary={summary}
         tenderId={id!}

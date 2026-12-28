@@ -338,3 +338,50 @@ class TestComputeDrilldown:
             return [(r.kind, r.catalog_position_id, r.chapter_ref_raw, r.group_count) for r in out.rows]
 
         assert shape(straight) == shape(reversed_out)
+
+
+def _view(basis: str) -> ss.TaxBasis:
+    return ss.TaxBasis(basis, ss.TAX_REASON_SINGLE, None)
+
+
+def _identity(out):
+    return [(r.row_key, r.group_count) for r in out.rows]
+
+
+class TestTwoViews:
+    def groups(self):
+        """Объяснитель, 12 появившихся (10 поимённо и 2 в свёртке) и пять в «прочих»."""
+        return ([one_stage_grp({0: "100", 1: "212"}, cpid=99)]
+                + [one_stage_grp({1: "1"}, cpid=i) for i in range(1, 13)]
+                + [one_stage_grp({0: "7", 1: "7"}, cpid=i) for i in range(20, 25)])
+
+    def test_layout_names_every_group_once(self):
+        groups = self.groups()
+        layout = pd.compute_drilldown(COLS2, groups).layout
+        assert [groups[i].catalog_position_id for i in layout.shown] == [99, *range(1, 11)]
+        assert [groups[i].catalog_position_id for i in layout.folded] == [11, 12]
+        assert sorted(groups[i].catalog_position_id for i in layout.rest) == list(range(20, 25))
+
+    def test_given_layout_is_obeyed_instead_of_chosen_again(self):
+        groups = [one_stage_grp({0: "1", 1: "1"}, cpid=1), one_stage_grp({0: "1", 1: "50"}, cpid=2)]
+        chosen = pd.compute_drilldown(COLS2, groups)
+        assert chosen.layout == pd.DrillLayout((1,), (), (0,))
+        forced = pd.compute_drilldown(COLS2, groups, layout=pd.DrillLayout((0, 1), (), ()))
+        assert [r.catalog_position_id for r in forced.rows] == [1, 2]
+        assert forced.layout == pd.DrillLayout((0, 1), (), ())
+
+    def test_both_views_have_the_same_rows_and_rest_completes_each(self):
+        groups = self.groups()
+        net = pd.compute_drilldown(COLS2, groups, basis=_view(ss.TAX_NET))
+        gross = pd.compute_drilldown(COLS2, groups, basis=_view(ss.TAX_GROSS), layout=net.layout)
+        assert _identity(net) == _identity(gross)
+        assert net.rows[-1].kind == pd.KIND_REST
+        for out, total in ((net, D("135") / D("1.2")), (gross, D("135"))):
+            article = out.convergence[0].article_amount
+            assert abs(article - total) < D("1e-20") and out.convergence[0].converged is True
+            assert abs(sum(pd.money_at(r.cells[0]) for r in out.rows) - article) < D("1e-20")
+        assert net.convergence[0].article_amount != gross.convergence[0].article_amount
+
+    def test_refusals_have_no_layout(self):
+        assert pd.compute_drilldown(COLS2, []).layout is None
+

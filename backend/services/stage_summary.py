@@ -68,6 +68,8 @@ class Change:
     value: Decimal | None
     direction: str | None
     reason: str | None
+    #: Разница в деньгах прохода — только у `percent` и `abs_only`.
+    delta: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -123,12 +125,10 @@ def change_between(prev_state: str, cur_state: str, prev_shown: Decimal | None, 
         return Change(KIND_NONE, None, None, unavailable_reason)
     if prev_state == STATE_AMOUNT and cur_state == STATE_AMOUNT:
         assert prev_shown is not None and cur_shown is not None
+        delta = cur_shown - prev_shown
         if prev_shown > 0:
-            value = percent_change(prev_shown, cur_shown)
-        else:
-            value = cur_shown - prev_shown
-            return Change(KIND_ABS_ONLY, value, direction_of(value), None)
-        return Change(KIND_PERCENT, value, direction_of(cur_shown - prev_shown), None)
+            return Change(KIND_PERCENT, percent_change(prev_shown, cur_shown), direction_of(delta), None, delta)
+        return Change(KIND_ABS_ONLY, delta, direction_of(delta), None, delta)
     if prev_state == STATE_AMOUNT and cur_state == STATE_REMOVED:
         return Change(KIND_REMOVED, None, None, None)
     if prev_state == STATE_AMOUNT and cur_state == STATE_ABSENT:
@@ -159,8 +159,6 @@ TAX_REASON_MIXED = "mixed_rates"
 TAX_REASON_NO_KNOWN = "no_known_rates"
 VAT_KNOWN = "known"
 VAT_UNKNOWN = "unknown_vat_base"
-TRACK_NON_POSITIVE = "non_positive_total"
-TRACK_NO_COMPARABLE = "no_comparable_totals"
 CONV_FILE_TOTAL_UNAVAILABLE = "file_total_unavailable"
 
 
@@ -262,7 +260,6 @@ class ColumnOut:
     vat_state: str
     total_shown: Decimal | None
     total_change: Change
-    bar_height_pct: Decimal | None
     convergence: Convergence
 
 
@@ -275,9 +272,11 @@ class Kpi:
 
 
 @dataclass(frozen=True)
-class Track:
-    available: bool
-    reason: str | None
+class Remainder:
+    """Часть изменения «Итого», не объяснённая вкладами: статьи, которых нет на
+    одном из концов (отсутствие считается нулём)."""
+    amount: Decimal
+    unallocated: Decimal | None    # доля «Нераспределённого»; None — его вклад посчитан
 
 
 @dataclass(frozen=True)
@@ -288,7 +287,7 @@ class SummaryResult:
     total_cells: list[TotalCell]
     display: TaxBasis
     kpi: Kpi
-    track: Track
+    remainder: Remainder | None
 
 
 def _extra_subtree(node: CategoryNode, direct: Mapping[int | None, Mapping[str, DirectTotals]]) -> Decimal | None:
@@ -380,8 +379,8 @@ def _numeric_change(start: Decimal | None, end: Decimal | None, *, reason: str |
     assert start is not None and end is not None
     delta = end - start
     if start > 0:
-        return Change(KIND_PERCENT, percent_change(start, end), direction_of(delta), None)
-    return Change(KIND_ABS_ONLY, delta, direction_of(delta), None)
+        return Change(KIND_PERCENT, percent_change(start, end), direction_of(delta), None, delta)
+    return Change(KIND_ABS_ONLY, delta, direction_of(delta), None, delta)
 
 
 def _total_change_step(idx: int, *, amount: Decimal | None, reason: str | None,
@@ -482,8 +481,22 @@ def _row(ref: CategoryRef, nodes_by_column: list[CategoryNode | None],
     return row
 
 
-def compute_summary(columns: Sequence[ColumnInput], categories: Sequence[CategoryRef]) -> SummaryResult:
-    basis = pick_tax_basis([c.vat_rate_base for c in columns])
+def _remainder(rows: Sequence[SummaryRow], unallocated: SummaryRow,
+               total_cells: Sequence[TotalCell]) -> Remainder | None:
+    if total_cells[0].shown is None or total_cells[-1].shown is None:
+        return None
+
+    def moved(row: SummaryRow) -> Decimal:
+        return (row.cells[-1].shown or Decimal(0)) - (row.cells[0].shown or Decimal(0))
+
+    amount = sum((moved(r) for r in [*rows, unallocated] if r.contribution.value is None), Decimal(0))
+    return Remainder(amount, moved(unallocated) if unallocated.contribution.value is None else None)
+
+
+def compute_summary(columns: Sequence[ColumnInput], categories: Sequence[CategoryRef], *,
+                    basis: TaxBasis | None = None) -> SummaryResult:
+    if basis is None:
+        basis = pick_tax_basis([c.vat_rate_base for c in columns])
     trees = [build_tree(categories, c.direct) for c in columns]
     roots_by_id = {node.ref.id: [t[i] if i < len(t) else None for t in trees] for i, node in enumerate(trees[0])}
     # build_tree отдаёт корни в одном порядке для всех колонок (общий справочник) — индекс i общий.
@@ -556,27 +569,16 @@ def compute_summary(columns: Sequence[ColumnInput], categories: Sequence[Categor
                                     prev_reason=prev.unavailable_reason if prev else None)
         total_cells.append(TotalCell(shown, reason, rows_counter, change))
 
-    comparable = [t for t in totals_shown if t is not None]
-    if not comparable:
-        track = Track(False, TRACK_NO_COMPARABLE)
-    elif any(t <= 0 for t in comparable):
-        track = Track(False, TRACK_NON_POSITIVE)
-    else:
-        track = Track(True, None)
-    max_total = max(comparable) if track.available else None
-
     columns_out: list[ColumnOut] = []
     for idx, column in enumerate(columns):
         conv = file_convergence(totals_gross[idx], column.file_total_gross)
-        shown = totals_shown[idx]
-        with localcontext(_DIV_CONTEXT):
-            bar = None if (shown is None or max_total is None) else shown / max_total * _HUNDRED
         columns_out.append(ColumnOut(column, VAT_UNKNOWN if column.vat_rate_base is None else VAT_KNOWN,
-                                     shown, total_cells[idx].change, bar, conv))
+                                     totals_shown[idx], total_cells[idx].change, conv))
 
     last_idx = len(columns) - 1
     kpi = Kpi(stages_selected=len(columns),
               categories_with_amount=sum(1 for r in rows if r.cells[last_idx].rows.gross not in (None, Decimal(0))),
               categories_total=len(rows),
               first_to_last=_total_endpoint_change(total_cells))
-    return SummaryResult(columns_out, rows, unallocated, total_cells, basis, kpi, track)
+    return SummaryResult(columns_out, rows, unallocated, total_cells, basis, kpi,
+                         _remainder(rows, unallocated, total_cells))

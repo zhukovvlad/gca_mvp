@@ -10,13 +10,13 @@ import { PositionCell } from "./PositionCell";
 function cell(overrides: Partial<StagePositionsCell>): StagePositionsCell {
   return {
     state: "amount",
-    amount: "1000.00",
+    amount: { net: "1000.00", shown: "1000.00" },
     amount_unavailable_reason: null,
     quantity: null,
     quantity_unit: null,
     quantity_changed: false,
     estimate_rows: 1,
-    change: { kind: "none", value: null, direction: null, reason: "first_column" },
+    change: { kind: "none", pct: null, amount: null, direction: null, reason: "first_column" },
     ...overrides,
   };
 }
@@ -39,7 +39,7 @@ describe("PositionCell — три этажа (§2.4)", () => {
       cell({
         quantity: "8726.397168",
         quantity_unit: "м²",
-        change: { kind: "percent", value: "-5.0", direction: "down", reason: null },
+        change: { kind: "percent", pct: "-5.0", amount: null, direction: "down", reason: null },
       })
     );
     const td = screen.getByRole("cell");
@@ -170,7 +170,7 @@ describe("PositionCell — три этажа (§2.4)", () => {
         state: "absent",
         amount: null,
         estimate_rows: 0,
-        change: { kind: "disappeared", value: null, direction: null, reason: null },
+        change: { kind: "disappeared", pct: null, amount: null, direction: null, reason: null },
       })
     );
     expect(screen.getByRole("cell")).toHaveTextContent(KIND_LABEL.disappeared);
@@ -182,7 +182,7 @@ describe("PositionCell — три этажа (§2.4)", () => {
       cell({
         state: "removed",
         amount: null,
-        change: { kind: "removed", value: null, direction: null, reason: null },
+        change: { kind: "removed", pct: null, amount: null, direction: null, reason: null },
       })
     );
     const matches = screen.getByRole("cell").textContent?.match(/снято/g) ?? [];
@@ -197,7 +197,7 @@ describe("PositionCell — три этажа (§2.4)", () => {
         // Вид изменения выбран заведомо ВИДИМЫМ (процент), чтобы третья
         // проверка что-то значила: если гашение сломать, здесь появится
         // «-5,0%», и assertion его поймает.
-        change: { kind: "percent", value: "-5.0", direction: "down", reason: null },
+        change: { kind: "percent", pct: "-5.0", amount: null, direction: "down", reason: null },
       })
     );
     const td = screen.getByRole("cell");
@@ -248,5 +248,16 @@ describe("PositionCell — видимость счётчика строк сме
   it("ячейка `absent` — по-прежнему без этажа вовсе, правило её не касается", () => {
     renderCell(cell({ state: "absent", amount: null, quantity: null, quantity_unit: null, estimate_rows: 0 }), true);
     expect(screen.queryByTestId("cell-quantity")).toBeNull();
+  });
+});
+
+describe("PositionCell — какая из двух сумм на экране", () => {
+  it.each([
+    ["есть ставка КП", { net: "101.00", shown: "121.00" }, "121,00", "101,00"],
+    ["ставки разные", { net: "101.00", shown: null }, "101,00", "121,00"],
+  ])("%s", (_label, amount, present, absent) => {
+    renderCell(cell({ amount }));
+    expect(screen.getByRole("cell")).toHaveTextContent(present);
+    expect(screen.getByRole("cell")).not.toHaveTextContent(absent);
   });
 });

@@ -118,11 +118,20 @@ class DrillRow:
 
 
 @dataclass(frozen=True)
+class DrillLayout:
+    """Индексы входных групп по классам, в порядке показа."""
+    shown: tuple[int, ...]
+    folded: tuple[int, ...]
+    rest: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class DrilldownResult:
     rows: list[DrillRow]
     convergence: list[DrillConvergence]
     reason: str | None               # no_rows_in_subtree | unknown_vat_base | None
     display: ss.TaxBasis
+    layout: DrillLayout | None
 
 
 def money_at(cell: DrillCell) -> Decimal:
@@ -212,17 +221,7 @@ def _collapsed_row(kind: str, members: list[DrillRow], amounts: list[Decimal],
                     contribution=DrillContribution(None, None))
 
 
-def compute_drilldown(columns: Sequence[DrillColumn], groups: Sequence[GroupInput]) -> DrilldownResult:
-    basis = ss.pick_tax_basis([c.vat_rate_base for c in columns])
-    if not groups:
-        return DrilldownResult([], [], REASON_NO_ROWS_IN_SUBTREE, basis)
-    ends_unknown = (basis.basis == ss.TAX_NONE
-                    or columns[0].vat_rate_base is None or columns[-1].vat_rate_base is None)
-    if ends_unknown:
-        return DrilldownResult([], [], ss.REASON_UNKNOWN_VAT_BASE, basis)
-
-    unavailable = [ss.REASON_UNKNOWN_VAT_BASE if c.vat_rate_base is None else None for c in columns]
-    pairs = [(g, _row_from_group(g, group_cells(g, columns, basis))) for g in groups]
+def _choose_layout(pairs: Sequence[tuple[GroupInput, DrillRow]], columns_count: int) -> DrillLayout:
     # Разбиение на три класса — ПО ИНДЕКСАМ отсортированного списка, а не по
     # `id()` уже собранных строк: у свёрнутой строки свой объект, её участники в
     # `shown_rows` не попадают, и проверка «не показан» пропустила бы их в
@@ -242,17 +241,36 @@ def compute_drilldown(columns: Sequence[DrillColumn], groups: Sequence[GroupInpu
     explainer_idx = order[:taken]
     tail_idx = order[taken:]
 
-    partial_idx = [i for i in tail_idx if len(pairs[i][0].stages) < len(columns)]
+    partial_idx = [i for i in tail_idx if len(pairs[i][0].stages) < columns_count]
     named_idx, folded_idx = partial_idx[:PARTIAL_CAP], partial_idx[PARTIAL_CAP:]
     rest_idx = [i for i in tail_idx if i not in set(partial_idx)]
+    return DrillLayout(tuple(explainer_idx + named_idx), tuple(folded_idx), tuple(rest_idx))
 
-    shown_rows = [pairs[i][1] for i in explainer_idx + named_idx]
-    if folded_idx:
-        folded_rows = [pairs[i][1] for i in folded_idx]
+
+def compute_drilldown(columns: Sequence[DrillColumn], groups: Sequence[GroupInput], *,
+                      basis: ss.TaxBasis | None = None,
+                      layout: DrillLayout | None = None) -> DrilldownResult:
+    if basis is None:
+        basis = ss.pick_tax_basis([c.vat_rate_base for c in columns])
+    if not groups:
+        return DrilldownResult([], [], REASON_NO_ROWS_IN_SUBTREE, basis, None)
+    ends_unknown = (basis.basis == ss.TAX_NONE
+                    or columns[0].vat_rate_base is None or columns[-1].vat_rate_base is None)
+    if ends_unknown:
+        return DrilldownResult([], [], ss.REASON_UNKNOWN_VAT_BASE, basis, None)
+
+    unavailable = [ss.REASON_UNKNOWN_VAT_BASE if c.vat_rate_base is None else None for c in columns]
+    pairs = [(g, _row_from_group(g, group_cells(g, columns, basis))) for g in groups]
+    if layout is None:
+        layout = _choose_layout(pairs, len(columns))
+
+    shown_rows = [pairs[i][1] for i in layout.shown]
+    if layout.folded:
+        folded_rows = [pairs[i][1] for i in layout.folded]
         amounts = [sum(money_at(r.cells[i]) for r in folded_rows) for i in range(len(columns))]
         shown_rows.append(_collapsed_row(KIND_COLLAPSED, folded_rows, amounts, columns, unavailable))
 
-    rest_members = [pairs[i][1] for i in rest_idx]
+    rest_members = [pairs[i][1] for i in layout.rest]
     article_gross = [sum((g.stages[i].gross for g in groups if i in g.stages), Decimal(0))
                      for i in range(len(columns))]
     article_shown = [None if unavailable[i] else ss.to_shown(article_gross[i], columns[i].vat_rate_base, basis)
@@ -297,4 +315,4 @@ def compute_drilldown(columns: Sequence[DrillColumn], groups: Sequence[GroupInpu
         # `money_str`) — false при внешне одинаковых "98.36" и "98.36".
         converged = quantize_money(article_shown[i]) == quantize_money(shown_sum)
         convergence.append(DrillConvergence(column.stage_no, article_shown[i], shown_sum, converged, None))
-    return DrilldownResult(shown_rows, convergence, None, basis)
+    return DrilldownResult(shown_rows, convergence, None, basis, layout)

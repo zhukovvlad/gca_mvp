@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { sampleStagePositions, sampleStageSummary, stageSummaryWithUnknownSecondColumn } from "@/test/fixtures";
 import { formatDecimalMoney, roundDecimalPercent } from "@/lib/format";
 import { useStagePositions } from "@/services/queries";
-import type { StageSummary, StageSummaryCell, StageSummaryChange, StageSummaryRow, StageSummaryTotalCell } from "@/types/domain";
+import type { MoneyPair, StageSummary, StageSummaryCell, StageSummaryChange, StageSummaryRow, StageSummaryTotalCell } from "@/types/domain";
 import { KIND_LABEL, REASON_LABEL, STATE_LABEL } from "./cellCopy";
 import { worksHeading } from "./drilldownCopy";
 import { StageSummaryTable } from "./StageSummaryTable";
@@ -137,7 +137,7 @@ describe("Таблица свода — состояния по данным (с
   ])("state=%s рисует «%s» — по полю, а не по сумме", (state, label) => {
     // amount=999.00 намеренно противоречит state: если бы рендер выводил
     // состояние из суммы, тест поймал бы это здесь.
-    const cell = { ...sampleStageSummary.rows[0].cells[0], state, amount: "999.00" } as StageSummaryCell;
+    const cell = { ...sampleStageSummary.rows[0].cells[0], state, amount: { net: "999.00", shown: "999.00" } } as StageSummaryCell;
     render(
       <table>
         <tbody>
@@ -235,7 +235,7 @@ describe("Таблица свода — состояния по данным (с
     const cell = {
       ...sampleStageSummary.rows[0].cells[0],
       state: "amount",
-      amount: "999.00",
+      amount: { net: "999.00", shown: "999.00" },
       amount_unavailable_reason: "unknown_vat_base",
     } as StageSummaryCell;
     render(
@@ -262,10 +262,10 @@ describe("Таблица свода — состояния по данным (с
    */
   it("SummaryTotalCell: нулевой итог печатается числом, а не пилюлей «снято» (§2.16, PR #34)", () => {
     const zeroTotal: StageSummaryTotalCell = {
-      amount: "0.00",
+      amount: { net: "0.00", shown: "0.00" },
       amount_unavailable_reason: null,
       rows: { row_count: 3, rows_with_amount: 3, rows_not_finite: 0 },
-      change: { kind: "abs_only", value: "0.00", direction: "flat", reason: null },
+      change: { kind: "abs_only", pct: null, amount: { net: "0.00", shown: "0.00" }, direction: "flat", reason: null },
     };
     render(
       <table>
@@ -293,8 +293,8 @@ describe("Таблица свода — состояния по данным (с
     const cell = {
       ...sampleStageSummary.rows[0].cells[1],
       state: "amount",
-      amount: "5.00",
-      change: { kind, value: null, direction: null, reason: null },
+      amount: { net: "5.00", shown: "5.00" },
+      change: { kind, pct: null, amount: null, direction: null, reason: null },
     } as StageSummaryCell;
     render(
       <table>
@@ -378,7 +378,7 @@ describe("Таблица свода — состояния по данным (с
    * содержимое 60 нечисловых ячеек — по центру строки.
    */
   it.each([
-    ["сумма", { state: "amount", amount: "5.00", amount_unavailable_reason: null }, "align-top"],
+    ["сумма", { state: "amount", amount: { net: "5.00", shown: "5.00" }, amount_unavailable_reason: null }, "align-top"],
     ["снято", { state: "removed", amount: null, amount_unavailable_reason: null }, "align-middle"],
     ["не оценивалась", { state: "not_evaluated", amount: null, amount_unavailable_reason: null }, "align-middle"],
     ["прочерк (статьи нет в файле)", { state: "absent", amount: null, amount_unavailable_reason: null }, "align-middle"],
@@ -554,9 +554,9 @@ describe("Таблица свода — состояния по данным (с
     const cell = {
       ...sampleStageSummary.rows[0].cells[0],
       state: "amount",
-      amount: "5.00",
+      amount: { net: "5.00", shown: "5.00" },
       amount_unavailable_reason: null,
-      change: { kind: "percent", value: "-5.0", direction: "down", reason: null },
+      change: { kind: "percent", pct: "-5.0", amount: null, direction: "down", reason: null },
     } as StageSummaryCell;
     const { unmount } = render(
       <table>
@@ -591,9 +591,9 @@ describe("Таблица свода — состояния по данным (с
   it("«Торг» и «Вклад в итог» подчиняются тому же правилу: число по верху, пилюля и прочерк по центру", () => {
     const summary: StageSummary = structuredClone(sampleStageSummary);
     // Строка 0: «Торг» пилюлей, вклад числом. Строка 1: «Торг» процентом, вклад пустой.
-    summary.rows[0].bargain = { kind: "removed", value: null, direction: null, reason: null };
-    summary.rows[0].contribution = { value: "-60.00", direction: "down", reason: null };
-    summary.rows[1].bargain = { kind: "percent", value: "-25.0", direction: "down", reason: null };
+    summary.rows[0].bargain = { kind: "removed", pct: null, amount: null, direction: null, reason: null };
+    summary.rows[0].contribution = { value: { net: "-60.00", shown: "-60.00" }, direction: "down", reason: null };
+    summary.rows[1].bargain = { kind: "percent", pct: "-25.0", amount: null, direction: "down", reason: null };
     summary.rows[1].contribution = { value: null, direction: null, reason: "absent_endpoint" };
 
     render(<StageSummaryTable summary={summary} {...TABLE_PROPS} />);
@@ -644,7 +644,7 @@ describe("Таблица свода — состояния по данным (с
    */
   it("«Торг» при kind=none рисует прочерк; у соседней строки с настоящим торгом он не появляется", () => {
     const summary: StageSummary = structuredClone(sampleStageSummary);
-    summary.rows[0].bargain = { kind: "none", value: null, direction: null, reason: "no_amounts" };
+    summary.rows[0].bargain = { kind: "none", pct: null, amount: null, direction: null, reason: "no_amounts" };
     expect(summary.rows[1].bargain.kind).toBe("percent");
 
     render(<StageSummaryTable summary={summary} {...TABLE_PROPS} />);
@@ -662,8 +662,8 @@ describe("Таблица свода — состояния по данным (с
    */
   it("«снято» в «Торге» окрашено тоном состояния, а «появилась» — нет", () => {
     const summary: StageSummary = structuredClone(sampleStageSummary);
-    summary.rows[0].bargain = { kind: "removed", value: null, direction: null, reason: null };
-    summary.rows[1].bargain = { kind: "appeared", value: null, direction: null, reason: null };
+    summary.rows[0].bargain = { kind: "removed", pct: null, amount: null, direction: null, reason: null };
+    summary.rows[1].bargain = { kind: "appeared", pct: null, amount: null, direction: null, reason: null };
 
     render(<StageSummaryTable summary={summary} {...TABLE_PROPS} />);
     const cells = screen.getAllByTestId("bargain-cell");
@@ -690,10 +690,10 @@ describe("Таблица свода — состояния по данным (с
   });
 
   it.each([
-    [{ kind: "percent", value: "-50.0", direction: "down", reason: null }, /-50,0%/],
-    [{ kind: "abs_only", value: "-20.00", direction: "down", reason: null }, /20,00.*Δ, без %/],
-    [{ kind: "disappeared", value: null, direction: null, reason: null }, /нет в файле/],
-    [{ kind: "none", value: null, direction: null, reason: "unknown_vat_base" }, /^—$/],
+    [{ kind: "percent", pct: "-50.0", amount: null, direction: "down", reason: null }, /-50,0%/],
+    [{ kind: "abs_only", pct: null, amount: { net: "-20.00", shown: "-20.00" }, direction: "down", reason: null }, /20,00.*Δ, без %/],
+    [{ kind: "disappeared", pct: null, amount: null, direction: null, reason: null }, /нет в файле/],
+    [{ kind: "none", pct: null, amount: null, direction: null, reason: "unknown_vat_base" }, /^—$/],
   ])("ChangeBadge исчерпывающе рисует %o (тот же компонент в KPI «Последний к первому»)", (change, expected) => {
     render(<ChangeBadge change={change as StageSummaryChange} dashOnNone />);
     expect(screen.getByTestId("change")).toHaveTextContent(expected);
@@ -713,7 +713,7 @@ describe("Таблица свода — состояния по данным (с
     ] as const) {
       const cell = {
         ...sampleStageSummary.rows[0].cells[1],
-        change: { kind: "percent", value, direction, reason: null },
+        change: { kind: "percent", pct: value, amount: null, direction, reason: null },
       } as StageSummaryCell;
       const { unmount } = render(
         <table>
@@ -883,7 +883,7 @@ describe("Таблица свода — состояния по данным (с
     const bargainCell = within(tr).getByTestId("bargain-cell");
     const contributionCell = within(tr).getByTestId("contribution-cell");
 
-    const expectedBargainText = roundDecimalPercent(row.bargain.value)!.text;
+    const expectedBargainText = roundDecimalPercent(row.bargain.pct)!.text;
     expect(bargainCell).toHaveTextContent(expectedBargainText);
     // down → тот же тон, что «направление трёх состояний» уже закрепил для
     // ChangeBadge в ячейках — здесь проверяется, что «Торг» вызывает тот же
@@ -894,7 +894,7 @@ describe("Таблица свода — состояния по данным (с
     // но не нормализует переданную строку: formatDecimalMoney вставляет НЕразрывный
     // пробел перед «₽», и байт-в-байт сравнение с ним провалилось бы даже при
     // видимо одинаковом тексте — нормализуем ожидание тем же правилом (`\s+` → " ").
-    const expectedContributionText = formatDecimalMoney(row.contribution.value).replace(/\s+/g, " ");
+    const expectedContributionText = formatDecimalMoney(row.contribution.value!.shown).replace(/\s+/g, " ");
     expect(contributionCell).toHaveTextContent(expectedContributionText);
     expect(within(contributionCell).getByTestId("contribution-value")).toHaveClass("text-danger-text");
   });
@@ -1557,5 +1557,39 @@ describe("Кнопка «Работы · N» и вложенные раскры�
     // размонтированием ребёнка нечем.
     expect(screen.getByText(worksHeading(childCode))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: `Работы · ${n}` })).toBeInTheDocument();
+  });
+});
+
+/**
+ * Сервер отдаёт суммы в двух видах. Экран печатает «в ставке КП», а без неё
+ * (разные ставки) — нетто; числа двух видов в этих входах намеренно различны.
+ */
+describe("Суммы свода — «в ставке КП», а без неё нетто", () => {
+  const money = (net: string, shown: string | null) => ({ net, shown });
+
+  function summaryWith(view: (net: string, shown: string) => MoneyPair): StageSummary {
+    const summary: StageSummary = structuredClone(sampleStageSummary);
+    const row = summary.rows[0];
+    row.cells[0] = { ...row.cells[0], amount: view("101.00", "121.00") };
+    row.bargain = { kind: "abs_only", pct: null, amount: view("-7.00", "-8.40"), direction: "down", reason: null };
+    row.contribution = { value: view("-31.00", "-37.20"), direction: "down", reason: null };
+    summary.total.cells[0] = { ...summary.total.cells[0], amount: view("205.00", "246.00") };
+    return summary;
+  }
+
+  it.each([
+    ["есть ставка КП", (net: string, shown: string) => money(net, shown), ["121,00", "8,40", "37,20", "246,00"], ["101,00", "7,00", "31,00", "205,00"]],
+    ["ставки разные", (net: string) => money(net, null), ["101,00", "7,00", "31,00", "205,00"], ["121,00", "8,40", "37,20", "246,00"]],
+  ])("%s: ячейка, «первый → последний», вклад и «Итого»", (_label, view, present, absent) => {
+    render(<StageSummaryTable summary={summaryWith(view)} {...TABLE_PROPS} />);
+    const row = screen.getByText(sampleStageSummary.rows[0].title).closest("tr") as HTMLElement;
+    const total = screen.getByTestId("row-total");
+    expect(within(row).getAllByRole("cell")[1]).toHaveTextContent(present[0]);
+    expect(within(row).getByTestId("bargain-cell")).toHaveTextContent(present[1]);
+    expect(within(row).getByTestId("contribution-cell")).toHaveTextContent(present[2]);
+    expect(within(total).getAllByRole("cell")[1]).toHaveTextContent(present[3]);
+    for (const text of absent) {
+      expect(screen.queryByText(new RegExp(text))).toBeNull();
+    }
   });
 });

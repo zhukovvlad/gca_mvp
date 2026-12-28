@@ -19,6 +19,7 @@ import type { StageSummary, StageSummaryColumn, StageSummaryRow } from "@/types/
 import { REASON_LABEL } from "./cellCopy";
 import { cellAlignClass, FIRST_COL_CLASS, isNumericChange } from "./cellLayout";
 import { WORKS_BUTTON_LABEL } from "./drilldownCopy";
+import { shownOrNet } from "./moneyView";
 import { PositionDrilldown } from "./PositionDrilldown";
 import { ChangeBadge, SummaryCell, SummaryTotalCell } from "./SummaryCell";
 
@@ -126,7 +127,7 @@ function ContributionValue({
         : "text-fg-tertiary";
   return (
     <span data-testid="contribution-value" className={toneClass}>
-      {formatDecimalMoney(contribution.value)}
+      {formatDecimalMoney(shownOrNet(contribution.value))}
     </span>
   );
 }
@@ -609,7 +610,7 @@ export function StageSummaryTable({
           </TableFooter>
         </Table>
       </Surface>
-      {display.tax_basis === "net" && (
+      {display.reason === "mixed_rates" && (
         <p className="text-2xs text-fg-tertiary">Δ сходимости измерена в исходных деньгах файла</p>
       )}
     </div>

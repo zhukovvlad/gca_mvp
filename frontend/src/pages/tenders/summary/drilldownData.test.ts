@@ -34,7 +34,7 @@ const row = (kind: StagePositionsRow["kind"], group_count: number | null = null)
     title: "",
     ambiguous: false,
     cells: [],
-    bargain: { kind: "none", value: null, direction: null, reason: null },
+    bargain: { kind: "none", pct: null, amount: null, direction: null, reason: null },
     contribution: { value: null, direction: null, reason: null },
   }) as StagePositionsRow;
 
@@ -90,13 +90,13 @@ describe("estimateRowsChangedPerCell", () => {
   // отдельного поля состояния.
   const cellAt = (estimate_rows: number): StagePositionsCell => ({
     state: estimate_rows > 0 ? "amount" : "absent",
-    amount: estimate_rows > 0 ? "0" : null,
+    amount: estimate_rows > 0 ? { net: "0", shown: null } : null,
     amount_unavailable_reason: null,
     quantity: null,
     quantity_unit: null,
     quantity_changed: false,
     estimate_rows,
-    change: { kind: "none", value: null, direction: null, reason: "first_column" },
+    change: { kind: "none", pct: null, amount: null, direction: null, reason: "first_column" },
   });
 
   it("первая колонка не бывает изменением — сравнивать не с чем (§2.4, тот же приём, что change_between)", () => {

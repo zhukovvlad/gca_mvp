@@ -78,8 +78,7 @@ describe("Свод по этапам — страница (спека §2.2, §2
     await screen.findByRole("table");
     const kpi = screen.getByTestId("kpi");
     const rates = stageSummaryNet().display.rates_by_column;
-    expect(rates).not.toBeNull();
-    const ratesText = `(${rates!.map((rate) => rate ?? "—").join(", ")})`;
+    const ratesText = `(${rates.map((rate) => rate ?? "—").join(", ")})`;
     const value = within(kpi).getByText("Ставка НДС").parentElement as HTMLElement;
     // Причина — та же фраза, что несёт налоговая ось (`TAX_LABEL.net`): КПИ и
     // ось не заводят две разные формулировки одного факта.
@@ -87,17 +86,11 @@ describe("Свод по этапам — страница (спека §2.2, §2
     expect(value).toHaveTextContent(ratesText);
   });
 
-  /**
-   * Управляется `stageSummaryAllUnknown()` — та же фикстура, что отдаёт
-   * MSW-обработчик на `stageSummaryOutcome = "track_no_comparable"`
-   * (`frontend/src/test/handlers.ts`): у неё `display.tax_basis = "none"`,
-   * все колонки `vat_state = "unknown_vat_base"`.
-   */
   it("KPI «Ставка НДС» без единой известной базы называет причину, а не прочерк без объяснения (stageSummaryAllUnknown)", async () => {
     // Предпосылка: причина этого случая — именно «нет ни одной известной ставки»
     // (§2.8 спеки), а не что-то другое, что могло бы дать те же симптомы.
-    expect(stageSummaryAllUnknown().display.tax_basis).toBe("none");
-    handlerState.stageSummaryOutcome = "track_no_comparable";
+    expect(stageSummaryAllUnknown().display.reason).toBe("no_known_rates");
+    handlerState.stageSummaryOutcome = "all_unknown";
     renderSummary();
     await screen.findByRole("table");
     const kpi = screen.getByTestId("kpi");
@@ -115,42 +108,28 @@ describe("Свод по этапам — страница (спека §2.2, §2
     expect(screen.getByText(/Δ сходимости измерена в исходных деньгах файла/)).toBeInTheDocument();
   });
 
-  it("track.reason=no_comparable_totals → своя причина, ось «нет сопоставимых сумм»", async () => {
-    handlerState.stageSummaryOutcome = "track_no_comparable";
+  it("без единой известной ставки подпись называет причину, сумм в «Итого» нет", async () => {
+    handlerState.stageSummaryOutcome = "all_unknown";
     renderSummary();
-    expect(await screen.findByText(/ни у одного этапа нет сопоставимого итога/)).toBeInTheDocument();
-    expect(screen.getByText(/Сопоставимых сумм нет/)).toBeInTheDocument();
+    expect(await screen.findByText(/Сопоставимых сумм нет/)).toBeInTheDocument();
+    expect(screen.getByTestId("row-total")).not.toHaveTextContent("₽");
   });
 
-  /**
-   * Прогон через полную страницу (сеть/провайдеры/маршрут) — проверяет
-   * ПРОВОДКУ, что реальный ответ действительно доходит до столбика как
-   * `bar_height_pct`. Эта проверка САМА ПО СЕБЕ НЕ различает «взято из поля»
-   * от «посчитано делением total/max клиентом»: в фикстуре `bar_height_pct`
-   * пропорционален `total` (инвариант `fixtures.test.ts`), и оба способа
-   * дали бы тут одно и то же число. Различающий тест — на заведомо
-   * невозможном для сервера входе — в `StageSummaryTrack.test.tsx` (fix
-   * round 2, п.1).
-   */
-  it("трасса: высота столбика — из bar_height_pct (проводка страницы; различение источника — в StageSummaryTrack.test.tsx)", async () => {
+  it("суммы этапов стоят в «Итого», отдельной схемы этапов над таблицей нет", async () => {
     renderSummary();
-    const bars = await screen.findAllByTestId("track-bar");
-    expect(bars.map((b) => b.style.height)).toEqual(["100%", "66.7%", "50%"]);
+    await screen.findByRole("table");
+    const cells = within(screen.getByTestId("row-total")).getAllByRole("cell");
+    ["180,00", "120,00", "90,00"].forEach((sum, i) => expect(cells[i + 1]).toHaveTextContent(sum));
+    // единственное место, где суммы этапов названы, — таблица
+    for (const sum of [/180,00/, /90,00/]) {
+      expect(screen.getAllByText(sum).every((node) => node.closest("table") !== null)).toBe(true);
+    }
   });
 
-  it("track.available=false → объяснение вместо столбиков, таблица остаётся", async () => {
-    handlerState.stageSummaryOutcome = "track_non_positive";
-    renderSummary();
-    expect(await screen.findByText(/столбики не строятся/)).toBeInTheDocument();
-    expect(screen.queryAllByTestId("track-bar")).toHaveLength(0);
-    expect(screen.getByRole("table")).toBeInTheDocument();
-  });
-
-  it("колонка unknown_vat_base: слот без числа, ячейки без сумм с причиной, ось остаётся валовой", async () => {
+  it("колонка unknown_vat_base: ячейки и «Итого» без сумм с причиной, ось остаётся валовой", async () => {
     handlerState.stageSummaryOutcome = "unknown_vat";
     renderSummary();
     await screen.findByRole("table");
-    expect(screen.getByTestId("track-slot-unknown")).toBeInTheDocument();
     // fix round 5: одна известная колонка не значит «все» — вторая колонка
     // здесь unknown_vat_base, и подпись обязана называть подмножество (обе
     // формулировки закреплены отдельным тестом ниже).
@@ -159,7 +138,7 @@ describe("Свод по этапам — страница (спека §2.2, §2
     // видимая подпись, не только title: читатель обязан видеть причину без наведения
     expect(within(six).getAllByRole("cell")[2]).toHaveTextContent("нет базы НДС");
     expect(within(six).getAllByRole("cell")[2]).not.toHaveTextContent(/\d/);
-    expect(screen.getByTestId("track-slot-unknown")).toHaveTextContent("нет базы НДС");
+    expect(within(screen.getByTestId("row-total")).getAllByRole("cell")[2]).toHaveTextContent("нет базы НДС");
   });
 
   /**
@@ -187,7 +166,7 @@ describe("Свод по этапам — страница (спека §2.2, §2
 
   it("ось валового НДС (смешанный случай): подпись называет подмножество известных, не «все» (stageSummaryWithUnknownSecondColumn)", async () => {
     const mixed = stageSummaryWithUnknownSecondColumn();
-    expect(mixed.display.tax_basis).toBe("gross");
+    expect(mixed.display.shown_available).toBe(true);
     expect(mixed.columns.every((c) => c.vat_state === "known")).toBe(false);
     expect(mixed.columns.some((c) => c.vat_state === "unknown_vat_base")).toBe(true);
 

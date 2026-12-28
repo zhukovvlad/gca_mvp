@@ -178,13 +178,15 @@ def nonempty_subtree_category_ids(db: Session, estimate_ids: list[int]) -> set[i
     return result
 
 
-def money_to_decimal(value: str | None) -> Decimal:
+def money_to_decimal(value: dict | None) -> tuple[Decimal, Decimal]:
     """`None` и `"0.00"` — одна и та же сумма для сходимости (§2.13 брифа
     задачи): обе стороны сравнения проходят через эту же функцию, так что
     случай "0.00 против null" не проваливается сквозь голое `==` строк —
     он ЯВНО схлопывается в равные `Decimal`, а не проверяется отдельной
-    веткой."""
-    return Decimal(value) if value is not None else Decimal(0)
+    веткой. Сравниваются оба вида суммы, пустой вид — ноль."""
+    pair = value or {}
+    net, shown = (Decimal(pair[view]) if pair.get(view) is not None else Decimal(0) for view in ("net", "shown"))
+    return net, shown
 
 
 def collect_drilldown_rows(rows: list[dict]) -> list[dict]:
@@ -278,7 +280,7 @@ def check_node(tender_id: int, offer_ids: list[int], wc_id: int, columns: list[d
         # гарантирована тем, что обе стороны идут через `money_to_decimal` —
         # но это единственное место, где видно, СКОЛЬКО раз этот случай
         # вообще встретился на реальных данных, а не только в теории функции.
-        if (drill_raw is None) != (cell_raw is None) and drill_amount == cell_amount == 0:
+        if (drill_raw is None) != (cell_raw is None) and drill_amount == cell_amount == (0, 0):
             null_zero_pairs += 1
         if drill_amount != cell_amount:
             ok = False

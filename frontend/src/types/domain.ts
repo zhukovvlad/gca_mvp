@@ -1601,11 +1601,13 @@ export type Direction = "up" | "down" | "flat";
 export type StageSummaryChangeReason = "first_column" | "unknown_vat_base" | "no_amounts" | "unallocated";
 
 /**
- * Изменение между этапами: вид, значение, направление, причина отсутствия.
+ * Изменение между этапами: вид, процент, деньги, направление, причина отсутствия.
+ * `pct` — только у `percent` (считается по нетто); `amount` — у `percent` и `abs_only`.
  */
 export interface StageSummaryChange {
   kind: ChangeKind;
-  value: Decimal | null;
+  pct: Decimal | null;
+  amount: MoneyPair | null;
   direction: Direction | null;
   reason: StageSummaryChangeReason | null;
 }
@@ -1616,9 +1618,9 @@ export interface StageSummaryChange {
  */
 export interface StageSummaryCell {
   state: CellState;
-  amount: Decimal | null;
+  amount: MoneyPair | null;
   amount_unavailable_reason: "unknown_vat_base" | null;
-  additional_works_amount: Decimal | null;
+  additional_works_amount: MoneyPair | null;
   rows: { row_count: number; rows_with_amount: number; rows_not_finite: number };
   change: StageSummaryChange;
 }
@@ -1629,7 +1631,7 @@ export interface StageSummaryCell {
  * с той же формой: у него нет поля `state` (состояния «снято»/«не оценивалась»/
  * «нет в файле» к сумме неприменимы по смыслу — сумма нулей равна нулю, а не
  * «неизвестна») и нет `additional_works_amount` (спека прямо перечисляет обе
- * дырки в наборе полей). При известной оси `amount` — ВСЕГДА число, включая
+ * дырки в наборе полей). При известной ставке `amount` — ВСЕГДА число, включая
  * `"0.00"` и колонку без единой строки; `null` возможен единственно при
  * `amount_unavailable_reason = "unknown_vat_base"`. Прежняя редакция
  * типизировала итог как `StageSummaryCell` и на нулевом итоге с живыми
@@ -1637,7 +1639,7 @@ export interface StageSummaryCell {
  * инвариантов контракта; правка структурная, а не патч одного поля.
  */
 export interface StageSummaryTotalCell {
-  amount: Decimal | null;
+  amount: MoneyPair | null;
   amount_unavailable_reason: "unknown_vat_base" | null;
   rows: { row_count: number; rows_with_amount: number; rows_not_finite: number };
   change: StageSummaryChange;
@@ -1683,7 +1685,7 @@ export interface StageSummaryRow {
   drilldown_group_count: number;
   cells: StageSummaryCell[];
   bargain: StageSummaryChange;
-  contribution: { value: Decimal | null; direction: Direction | null; reason: StageSummaryContributionReason | null };
+  contribution: { value: MoneyPair | null; direction: Direction | null; reason: StageSummaryContributionReason | null };
   children: StageSummaryRow[];
 }
 
@@ -1700,9 +1702,8 @@ export interface StageSummaryColumn {
   held_on: string | null;
   vat_rate_base: Decimal | null;
   vat_state: "known" | "unknown_vat_base";
-  total: Decimal | null;
+  total: MoneyPair | null;
   total_change: StageSummaryChange;
-  bar_height_pct: Decimal | null;
   manual_overrides: { count: number; last_at: string | null };
   convergence: {
     categories_sum: Decimal;
@@ -1713,8 +1714,16 @@ export interface StageSummaryColumn {
   };
 }
 
+/** Какие виды сумм есть у ответа и по каким ставкам; общий у свода и раскрытия статьи. */
+export interface StageSummaryDisplay {
+  shown_available: boolean;
+  reason: "single_rate" | "mixed_rates" | "no_known_rates";
+  rates_by_column: (Decimal | null)[];
+  price_level: "nominal";
+}
+
 /**
- * Свод по этапам одного участника: строки и колонки таблицы, КПИ, трек.
+ * Свод по этапам одного участника: строки и колонки таблицы, КПИ.
  */
 export interface StageSummary {
   tender: { id: number; tender_number: string; title: string; object_title: string };
@@ -1731,12 +1740,7 @@ export interface StageSummary {
   rows: StageSummaryRow[];
   unallocated: StageSummaryRow;
   total: { cells: StageSummaryTotalCell[] };
-  display: {
-    tax_basis: "gross" | "net" | "none";
-    reason: "single_rate" | "mixed_rates" | "no_known_rates";
-    rates_by_column: (Decimal | null)[] | null;
-    price_level: "nominal";
-  };
+  display: StageSummaryDisplay;
   kpi: {
     stages_selected: number;
     stages_loaded: number;
@@ -1745,7 +1749,8 @@ export interface StageSummary {
     categories_total: number;
     first_to_last: StageSummaryChange;
   };
-  track: { available: boolean; reason: "non_positive_total" | "no_comparable_totals" | null };
+  /** Изменение статей, которых нет на одном из концов; `null` — итог на конце неизвестен. */
+  remainder: { amount: MoneyPair; unallocated: MoneyPair | null } | null;
 }
 
 /**
@@ -1783,7 +1788,7 @@ export type StagePositionsRowKind =
 
 export interface StagePositionsCell {
   state: CellState;
-  amount: Decimal | null;
+  amount: MoneyPair | null;
   amount_unavailable_reason: "unknown_vat_base" | null;
   /** Сырые значения через "+" (несколько строк сметы) — формат берёт на себя клиент. */
   quantity: string | null;
@@ -1817,7 +1822,7 @@ export interface StagePositionsRow {
   group_count: number | null;
   cells: StagePositionsCell[];
   bargain: StageSummaryChange;
-  contribution: { value: Decimal | null; direction: Direction | null; reason: null };
+  contribution: { value: MoneyPair | null; direction: Direction | null; reason: null };
 }
 
 export interface StagePositions {
@@ -1830,16 +1835,13 @@ export interface StagePositions {
     label: string | null;
     held_on: string | null;
   }[];
-  display: {
-    tax_basis: "gross" | "net" | "none";
-    reason: "single_rate" | "mixed_rates" | "no_known_rates";
-  };
+  display: StageSummaryDisplay;
   rows: StagePositionsRow[];
   /** Обещание §2.13, проверяемое тестом, а не глазами — сумма строк равна показанному итогу статьи. */
   convergence: {
     stage_no: number;
-    article_amount: Decimal | null;
-    shown_sum: Decimal | null;
+    article_amount: MoneyPair | null;
+    shown_sum: MoneyPair | null;
     converged: boolean | null;
     reason: "unknown_vat_base" | null;
   }[];

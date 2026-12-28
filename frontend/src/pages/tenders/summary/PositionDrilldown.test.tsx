@@ -66,7 +66,7 @@ function unmatchedRow(): StagePositionsRow {
     ambiguous: false,
     group_count: null,
     cells: sampleStagePositions.rows.find((r) => r.kind === "additional_works")!.cells,
-    bargain: { kind: "none", value: null, direction: null, reason: null },
+    bargain: { kind: "none", pct: null, amount: null, direction: null, reason: null },
     contribution: { value: null, direction: null, reason: null },
   };
 }

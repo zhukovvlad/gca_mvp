@@ -34,20 +34,17 @@ export const KIND_LABEL: Record<Exclude<ChangeKind, "percent" | "abs_only" | "no
 
 /**
  * Причина, по которой сумма/сравнение/сходимость недоступны — объединение
- * ЧЕТЫРЁХ закрытых множеств контракта (§2.16): изменения (`Change.reason`),
- * вклада статьи (`Row.contribution.reason`), сходимости колонки
- * (`convergence.reason`) и доступности трассы (`track.reason`) — у двух
- * последних в `types/domain.ts` нет отдельного имени типа, отсюда их
- * литералы здесь напрямую. Открытая строка (до этой правки) прятала бы
+ * ТРЁХ закрытых множеств контракта (§2.16): изменения (`Change.reason`),
+ * вклада статьи (`Row.contribution.reason`) и сходимости колонки
+ * (`convergence.reason`) — у последнего в `types/domain.ts` нет отдельного
+ * имени типа, отсюда его литерал здесь напрямую. Открытая строка (до этой правки) прятала бы
  * будущий отвалившийся код причины от компилятора — ровно то, чего closed
  * union в домене и добивается.
  */
 type StageSummaryReasonCode =
   | StageSummaryChangeReason
   | StageSummaryContributionReason
-  | "file_total_unavailable"
-  | "non_positive_total"
-  | "no_comparable_totals";
+  | "file_total_unavailable";
 
 /** Подпись причины, по которой сумма/сравнение/сходимость недоступны — коды из
  *  контракта сервера (`backend/services/stage_summary.py`), не выдуманные. */
@@ -58,8 +55,6 @@ export const REASON_LABEL: Record<StageSummaryReasonCode, string> = {
   unallocated: "дельта «Нераспределённого» не читается как уступка",
   absent_endpoint: "статьи нет в файле на одном из концов",
   file_total_unavailable: "итог файла не единогласен",
-  non_positive_total: "итог одного из этапов неположителен — столбики не строятся",
-  no_comparable_totals: "ни у одного этапа нет сопоставимого итога",
 };
 
 /**
@@ -71,13 +66,13 @@ export const REASON_LABEL: Record<StageSummaryReasonCode, string> = {
  * множество не входит и ось соседних колонок не меняет — то есть законно
  * бывает валовая ось с ОДНОЙ известной ставкой, когда одна или больше
  * колонок несут `unknown_vat_base` (фикстура
- * `stageSummaryWithUnknownSecondColumn`: `tax_basis` остаётся `gross`, но
+ * `stageSummaryWithUnknownSecondColumn`: `display.reason` остаётся `single_rate`, но
  * вторая колонка — без известной базы). Прежняя формулировка «ставка одна во
  * всех выбранных этапах» в этом случае была бы ЛОЖНОЙ — она утверждает про
  * ВСЕ этапы то, что верно только для тех, у кого база известна. Второй вид
  * называет это прямо: ставка — одна среди этапов с известной базой, у
  * остальных суммы недоступны (та же причина недоступности, что несёт каждая
- * их ячейка и штрихованный слот трассы, §2.11).
+ * их ячейка, §2.11).
  */
 export const TAX_LABEL = {
   gross: (rate: string, allKnown: boolean) =>
