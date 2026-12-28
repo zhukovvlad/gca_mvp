@@ -685,14 +685,16 @@ class Flow:
                     found += [(v, "") for v in self.keyword_values(node, scope)]
                     found += [(v, "") for arg in node.args for v in self.entries(arg, scope)]
                 elif name in ("execute", "scalars", "scalar", "bulk_update_mappings", "bulk_insert_mappings") \
-                        and node.args and self.targets_jobs(node.args[0], scope):
+                        and self.targets_jobs(node, scope):
                     rows = [*node.args[1:2], *(k.value for k in node.keywords if k.arg in ("params", "mappings"))]
                     found += [(v, "") for arg in rows for v in self.entries(arg, scope)]
         return found
 
-    def targets_jobs(self, target: ast.expr, scope: Scope) -> bool:
-        """Первый аргумент `execute(…, строки)` или `bulk_*_mappings(…, строки)` — таблица заданий."""
-        return chain(target) == "ImportJob" or self.writes_jobs(target, scope)
+    def targets_jobs(self, call: ast.Call, scope: Scope) -> bool:
+        """Запрос `execute(…, строки)` или таблица `bulk_*_mappings(…, строки)` — про задания.
+        Оба аргумента передают и по месту, и по имени."""
+        targets = [*call.args[:1], *(k.value for k in call.keywords if k.arg in ("statement", "mapper"))]
+        return any(chain(target) == "ImportJob" or self.writes_jobs(target, scope) for target in targets)
 
     def writes_jobs(self, statement: ast.expr, scope: Scope) -> bool:
         """Выражение `.values()`/`.update()` относится к таблице заданий."""
@@ -898,6 +900,12 @@ REPLACE = "    replace_round_estimates(db, tender_round.id, replace, outcome.war
     pytest.param(
         ROUND, REPLACE, REPLACE + '    db.execute(sa.insert(ImportJob), params={"warnings": []})  # ПРОБА\n',
         "новый путь записи", id="new-write-execute-params"),
+    pytest.param(
+        ROUND, REPLACE, REPLACE + '    db.execute(statement=sa.update(ImportJob), params=[{"id": 1, "warnings": []}])  # ПРОБА\n',
+        "новый путь записи", id="new-write-execute-named-statement"),
+    pytest.param(
+        ROUND, REPLACE, REPLACE + '    db.bulk_insert_mappings(mapper=ImportJob, mappings=[{"warnings": []}])  # ПРОБА\n',
+        "новый путь записи", id="new-write-bulk-named-mapper"),
     pytest.param(
         ROUND, REPLACE, REPLACE + '    stmt = sa.update(ImportJob)\n    rows = []\n'
         '    rows.append({"id": 1, "warnings": []})  # ПРОБА\n    db.execute(stmt, rows)\n',
