@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import type { MoneyUnit } from "@/lib/moneyUnit";
 import type { TenderCard, TenderParticipant } from "@/types/domain";
 
-import { cellOf, describeChange, exactMoney, pickView, type VatView } from "./biddingModel";
+import { cellOf, describeChange, exactMoney, pickView, placeOf, type VatView } from "./biddingModel";
 import { ChangeValue } from "./cardParts";
 import * as copy from "./tenderCopy";
 
@@ -72,7 +72,7 @@ export function AwardDialog({
           <AlertDialogTitle>{copy.AWARD_TITLE}</AlertDialogTitle>
           <AlertDialogDescription render={<div />}>
             <div className="flex items-start gap-2.5 text-fg">
-              <ParticipantBadge no={participant.no} />
+              <ParticipantBadge no={participant.no} place={placeOf(card, participant.package_id, roundId)} />
               <div>
                 <b className="font-semibold">{participant.title}</b>
                 <span className="block text-sm text-fg-secondary">

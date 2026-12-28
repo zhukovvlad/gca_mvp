@@ -64,7 +64,9 @@ class TestCellMoney:
     def test_a_cell_without_an_estimate_is_empty(self):
         result = card({(1, 1): money("100")}, rounds=[1, 2], participants=[1])
 
-        assert cell(result, 2, 1) == {"kp_total": None, "vat_rate": None, "file_check": None, "change": None}
+        assert cell(result, 2, 1) == {
+            "kp_total": None, "vat_rate": None, "file_check": None, "change": None, "rank": None,
+        }
 
     def test_the_baseline_is_a_pair_by_the_same_rule(self):
         result = card({(1, 1): money("100")}, rounds=[1, 2], baselines={1: money("80", "20"), 2: money("80", None)})
@@ -228,6 +230,25 @@ class TestRank:
 
         assert result.participants[1]["final"]["rank"] == 1
         assert result.participants[2]["final"] is None
+
+
+class TestCellRanks:
+    def test_every_stage_has_its_own_places(self):
+        result = card({
+            (1, 1): money("100"), (1, 2): money("90"), (1, 3): money("90"),
+            (2, 1): money("70"), (2, 2): money("80"),
+            (2, 3): money("60", None, gross="72"),
+        })
+
+        assert [cell(result, 1, p)["rank"] for p in (1, 2, 3)] == [3, 1, 1]
+        assert [cell(result, 2, p)["rank"] for p in (1, 2, 3)] == [1, 2, None]
+        assert [result.participants[p]["final"]["rank"] for p in (1, 2)] == [1, 2]
+
+    def test_a_cell_without_an_estimate_has_no_place(self):
+        result = card({(1, 1): money("100"), (2, 2): money("90")})
+
+        assert (cell(result, 1, 2)["rank"], cell(result, 2, 1)["rank"]) == (None, None)
+        assert (cell(result, 1, 1)["rank"], cell(result, 2, 2)["rank"]) == (1, 1)
 
 
 class TestVerdict:

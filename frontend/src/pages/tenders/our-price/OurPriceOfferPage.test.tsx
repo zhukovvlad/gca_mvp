@@ -87,12 +87,12 @@ function tenderCard(): TenderCard {
     ],
     // Ячейки чужого этапа стоят первыми: поиск ячейки без проверки этапа нашёл бы их.
     cells: [
-      { round_id: 32, package_id: 501, offer_id: 7009, estimate_id: 9009, total_including_vat: "3.00", kp_total: null, vat_rate: null, file_check: null, change: null },
-      { round_id: 32, package_id: 504, offer_id: 7010, estimate_id: 9010, total_including_vat: "4.00", kp_total: null, vat_rate: null, file_check: null, change: null },
-      { round_id: OUR_PRICE_ROUND_ID, package_id: 501, offer_id: 7001, estimate_id: 9001, total_including_vat: "1.00", kp_total: null, vat_rate: null, file_check: null, change: null },
-      { round_id: OUR_PRICE_ROUND_ID, package_id: 502, offer_id: 7002, estimate_id: null, total_including_vat: null, kp_total: null, vat_rate: null, file_check: null, change: null },
-      { round_id: OUR_PRICE_ROUND_ID, package_id: 503, offer_id: 7003, estimate_id: 9003, total_including_vat: "2.00", kp_total: null, vat_rate: null, file_check: null, change: null },
-      { round_id: OUR_PRICE_ROUND_ID, package_id: 504, offer_id: null, estimate_id: null, total_including_vat: null, kp_total: null, vat_rate: null, file_check: null, change: null },
+      { round_id: 32, package_id: 501, offer_id: 7009, estimate_id: 9009, total_including_vat: "3.00", kp_total: null, vat_rate: null, rank: null, file_check: null, change: null },
+      { round_id: 32, package_id: 504, offer_id: 7010, estimate_id: 9010, total_including_vat: "4.00", kp_total: null, vat_rate: null, rank: null, file_check: null, change: null },
+      { round_id: OUR_PRICE_ROUND_ID, package_id: 501, offer_id: 7001, estimate_id: 9001, total_including_vat: "1.00", kp_total: null, vat_rate: null, rank: null, file_check: null, change: null },
+      { round_id: OUR_PRICE_ROUND_ID, package_id: 502, offer_id: 7002, estimate_id: null, total_including_vat: null, kp_total: null, vat_rate: null, rank: null, file_check: null, change: null },
+      { round_id: OUR_PRICE_ROUND_ID, package_id: 503, offer_id: 7003, estimate_id: 9003, total_including_vat: "2.00", kp_total: null, vat_rate: null, rank: null, file_check: null, change: null },
+      { round_id: OUR_PRICE_ROUND_ID, package_id: 504, offer_id: null, estimate_id: null, total_including_vat: null, kp_total: null, vat_rate: null, rank: null, file_check: null, change: null },
     ],
   };
 }
@@ -100,14 +100,20 @@ function tenderCard(): TenderCard {
 /** Три участника этапа: А (КП), Б (без сметы), В (КП). */
 function withRoundOffers(base: OurPriceOffer = ourPriceOfferFixture()): OurPriceOffer {
   const [head] = base.round_offers;
-  const current = { ...head, offer_id: OUR_PRICE_OFFER_ID, no: 1, contractor: { ...head.contractor, title: "Подрядчик А" } };
+  const current = {
+    ...head,
+    offer_id: OUR_PRICE_OFFER_ID,
+    no: 1,
+    rank: 2,
+    contractor: { ...head.contractor, title: "Подрядчик А" },
+  };
   const named = (title: string) => ({ ...current.contractor, title });
   return {
     ...base,
     round_offers: [
       current,
-      { ...current, offer_id: 7002, no: 2, contractor: named("Подрядчик Б"), state: "no_estimate", kp_total: null },
-      { ...current, offer_id: 7003, no: 3, contractor: named("Подрядчик В"), kp_total: pair("210000000.00", "256200000.00") },
+      { ...current, offer_id: 7002, no: 2, rank: null, contractor: named("Подрядчик Б"), state: "no_estimate", kp_total: null },
+      { ...current, offer_id: 7003, no: 3, rank: 1, contractor: named("Подрядчик В"), kp_total: pair("210000000.00", "256200000.00") },
     ],
   };
 }
@@ -295,7 +301,7 @@ describe("путь и переключатель участников", () => {
     expect(within(nav).getByRole("link", { name: "этап 3: все участники" })).toHaveAttribute("href", STAGE);
   });
 
-  it("участники — из round_offers ответа: номер и сумма этапа, текущий отмечен; карточка тендера не запрашивается", async () => {
+  it("участники — из round_offers ответа: место и сумма этапа, текущий отмечен; карточка тендера не запрашивается", async () => {
     let cardRequests = 0;
     server.use(
       http.get(TENDER_PATH, () => {
@@ -307,8 +313,12 @@ describe("путь и переключатель участников", () => {
     renderPage("?vat_mode=single&single_rate=22&series=3&inflation=adjust&article=11&line=5", { card: false });
     await loaded();
     const switcher = screen.getByTestId("participant-switcher");
-    // Номера не сдвигаются: участник без сметы (номер 2) не показан, третий остаётся третьим.
-    expect(within(switcher).getAllByTestId("participant-badge").map((badge) => badge.textContent)).toEqual(["1", "3"]);
+    // Участник без сметы не показан; у оставшихся место из ответа и свой цвет.
+    const badges = within(switcher).getAllByTestId("participant-badge");
+    expect(badges.map((badge) => badge.querySelector("[aria-hidden]")?.textContent)).toEqual(["2", "1"]);
+    expect(badges[0]).toHaveClass("bg-kp-1");
+    expect(badges[1]).toHaveClass("bg-kp-3");
+    expect(badges[0]).toHaveAttribute("title", "2-е место по цене из 2 на этапе 3");
     const other = within(switcher).getByRole("link", { name: /Подрядчик В/ });
     expect(other).toHaveAttribute("href", `${STAGE}/offers/7003?vat_mode=single&single_rate=22&series=3&inflation=adjust`);
     expect(other).toHaveTextContent("256 млн");

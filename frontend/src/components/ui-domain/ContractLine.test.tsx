@@ -32,7 +32,7 @@ describe("ContractLine", () => {
     expect(xs[1]).toBeCloseTo(50, 5);
   });
 
-  it("в каждом кольце номер участника, восьмой берёт цвет первого", () => {
+  it("кольца без знака, с подсказкой; восьмой участник берёт цвет первого", () => {
     render(
       <ContractLine
         {...base}
@@ -44,7 +44,8 @@ describe("ContractLine", () => {
       />
     );
     const rings = within(screen.getByRole("img")).getAllByTestId("participant-badge");
-    expect(rings.map((r) => r.textContent)).toEqual(["1", "8"]);
+    expect(rings.map((r) => r.textContent)).toEqual(["", ""]);
+    expect(rings.map((r) => r.title)).toEqual(["а", "б"]);
     expect(rings[0]).toHaveClass("border-kp-1");
     expect(rings[1]).toHaveClass("border-kp-1");
     expect(parts("axis")).toHaveLength(0);

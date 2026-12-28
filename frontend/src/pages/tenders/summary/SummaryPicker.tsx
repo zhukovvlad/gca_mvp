@@ -1,6 +1,6 @@
 import { toast } from "sonner";
 
-import { cellOf, estimateCells, formatPctValue } from "@/components/tenders/biddingModel";
+import { cellOf, estimateCells, formatPctValue, placeOf } from "@/components/tenders/biddingModel";
 import { Sum, Tag } from "@/components/tenders/cardParts";
 import { ParticipantBadge } from "@/components/ui-domain/ParticipantBadge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -35,7 +35,7 @@ export function ParticipantSelect({
 
   return (
     <span className="inline-flex items-center gap-2">
-      {current && <ParticipantBadge no={current.no} />}
+      {current && <ParticipantBadge no={current.no} place={placeOf(card, current.package_id)} />}
       <Select items={items} value={packageId} onValueChange={(next) => next !== null && onSelect(next as number)}>
         <SelectTrigger aria-label={copy.PARTICIPANT_LABEL} className="max-w-[360px] bg-surface text-base font-semibold">
           <SelectValue />

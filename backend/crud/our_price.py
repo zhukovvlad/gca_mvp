@@ -81,7 +81,7 @@ from models import (
 )
 from money.inflation import YearMonth, adjust_amount
 from money.price import is_price, is_weight
-from money.vat import gross_to_net
+from money.vat import gross_to_net, quantize_money
 from services.analog_ladder import (
     ExcludedTrace,
     FamilyLadderInfo,
@@ -143,6 +143,7 @@ from services.our_price_money import (
     pct_to_median,
     per_sqm,
 )
+from services.price_rank import price_ranks
 from services.reference_blocks import (
     LinkGroup,
     RefRow,
@@ -207,7 +208,7 @@ class _Participant:
     contractor_id: int
     contractor_title: str
     estimate_id: int | None
-    #: Номер участника в тендере.
+    #: Порядок участника в тендере: ключ цвета.
     no: int
     base: Decimal | None
 
@@ -846,11 +847,24 @@ def _fork_whole_view(
     }
 
 
-def _round_offer_view(entry: _RoundOffer, single_rate: Decimal | None) -> dict:
+def _stage_ranks(
+    participants: Sequence[_Participant], roots_by_estimate: Mapping[int, Mapping[int | None, Decimal | None]]
+) -> dict[int, int]:
+    """Места по цене по `offer_id`; `participants` — все участники этапа. Сумма — нетто сметы, округлённое
+    до копеек, как у карточки тендера."""
+    nets: dict[int, Decimal | None] = {}
+    for p in participants:
+        net = estimate_net_total(roots_by_estimate.get(p.estimate_id, {})) if p.state == "ok" else None
+        nets[p.offer_id] = quantize_money(net)
+    return price_ranks(nets)
+
+
+def _round_offer_view(entry: _RoundOffer, single_rate: Decimal | None, rank: int | None) -> dict:
     participant = entry.participant
     return {
         "offer_id": participant.offer_id,
         "no": participant.no,
+        "rank": rank,
         "contractor": {"id": participant.contractor_id, "title": participant.contractor_title},
         "state": participant.state,
         "vat_rate": participant.base,
@@ -879,7 +893,12 @@ def _ours_class_median(
 
 
 def _participant_view(
-    scene: _Scene, participant: _Participant, evaluation: OfferEvaluation | None, single_rate: Decimal | None = None
+    scene: _Scene,
+    participant: _Participant,
+    evaluation: OfferEvaluation | None,
+    single_rate: Decimal | None = None,
+    *,
+    rank: int | None,
 ) -> tuple[dict, Decimal | None]:
     """Карточка участника и его ₽/м² (без округления); `evaluation` нужен только
     участнику с состоянием `ok`."""
@@ -887,6 +906,7 @@ def _participant_view(
     view: dict = {
         "offer_id": participant.offer_id,
         "no": participant.no,
+        "rank": rank,
         "estimate_id": participant.estimate_id,
         "contractor": {"id": participant.contractor_id, "title": participant.contractor_title},
         "vat_rate": None,
@@ -1176,8 +1196,15 @@ def build_round_view(
     evaluations: dict[int, OfferEvaluation] = {p.offer_id: _evaluate(scene, p) for p in participants if p.state == "ok"}
     participant_views = []
     kp_per_sqm: dict[int, Decimal | None] = {}
+    ranks = _stage_ranks(participants, scene.roots_by_estimate)
     for participant in participants:
-        view, kp_value = _participant_view(scene, participant, evaluations.get(participant.offer_id), single_rate)
+        view, kp_value = _participant_view(
+            scene,
+            participant,
+            evaluations.get(participant.offer_id),
+            single_rate,
+            rank=ranks.get(participant.offer_id),
+        )
         kp_per_sqm[participant.offer_id] = kp_value
         participant_views.append(view)
 
@@ -2178,7 +2205,10 @@ def build_offer_view(
     head = scene.head
     rate = show_rate(participant, single_rate)
     rows = scene.kp_lines[participant.estimate_id]
-    view, kp_value = _participant_view(scene, participant, evaluation, single_rate)
+    ranks = _stage_ranks([entry.participant for entry in scene.round_offers], scene.roots_by_estimate)
+    view, kp_value = _participant_view(
+        scene, participant, evaluation, single_rate, rank=ranks.get(participant.offer_id)
+    )
     # охват — только в разборе, по всем разделам сцены: от денег разделы `rows` отсечены
     if view["totals"] is not None and _has_method(scene, "rows"):
         covered = covered_by_sections(evaluation, scene.sections.offers[participant.estimate_id].results)
@@ -2246,7 +2276,9 @@ def build_offer_view(
         "progress": _progress({participant.estimate_id: rows}, evaluation.lines),
         "history": _offer_history_view(scene, rate, kp_value),
         "participants": [view],
-        "round_offers": [_round_offer_view(entry, single_rate) for entry in scene.round_offers],
+        "round_offers": [
+            _round_offer_view(entry, single_rate, ranks.get(entry.participant.offer_id)) for entry in scene.round_offers
+        ],
         "articles": articles,
         "total": {
             **_TOTAL_HEAD,

@@ -5,8 +5,11 @@ import {
   describeChange,
   knownRates,
   orderedRows,
+  placeOf,
+  placeRounds,
   tieLabel,
 } from "./biddingModel";
+import { richCard } from "./cardTestData";
 import { sampleTenderCard } from "@/test/fixtures";
 import { cardUnit } from "@/lib/moneyUnit";
 import type { TenderCard, TenderCell, TenderParticipant } from "@/types/domain";
@@ -21,6 +24,7 @@ const cell = (packageId: number, rate: string | null, over: Partial<TenderCell> 
   vat_rate: rate,
   file_check: null,
   change: null,
+  rank: null,
   ...over,
 });
 
@@ -134,5 +138,28 @@ describe("изменение между двумя КП", () => {
     expect(change.reason).toBe(
       "Процент не считается: сумма, с которой сравниваем, нулевая или отрицательная, а ставки НДС у этих КП разные",
     );
+  });
+});
+
+describe("место по цене", () => {
+  it("берётся из ячейки этапа, по умолчанию — последнего с КП; «из скольких» — число мест этапа", () => {
+    expect(placeOf(richCard(), 501)).toEqual({ stageNo: 2, ranked: 3, rank: 3, hasOffer: true });
+    expect(placeOf(richCard(), 501, 3001)).toEqual({ stageNo: 1, ranked: 3, rank: 2, hasOffer: true });
+    expect(placeOf(richCard(), 503)).toMatchObject({ rank: null, hasOffer: true });
+    expect(placeOf(richCard(), 504)).toMatchObject({ rank: null, hasOffer: false });
+  });
+
+  it("на клиенте не вычисляется: суммы говорят одно, а место — с сервера", () => {
+    const card = richCard();
+    card.cells = card.cells.map((c) => (c.round_id === 3002 && c.package_id === 501 ? { ...c, rank: 9 } : c));
+    expect(placeOf(card, 501).rank).toBe(9);
+  });
+
+  it("этапы мест — с файлом и не позже последнего с КП", () => {
+    const card = richCard();
+    card.rounds = [...card.rounds, { ...card.rounds[1], id: 3003, stage_no: 3 }];
+    expect(placeRounds(card).map((r) => r.id)).toEqual([3001, 3002]);
+    card.cells = card.cells.filter((c) => c.round_id !== 3001);
+    expect(placeRounds(card).map((r) => r.id)).toEqual([3002]);
   });
 });

@@ -1,4 +1,5 @@
 /** Чтение карточки тендера для показа: ставки, порядок строк, подписи изменений. Деньги не складываются. */
+import type { StagePlace } from "@/components/ui-domain/stagePlace";
 import { compareDecimalStrings } from "@/lib/decimal";
 import { formatDecimalMoney, roundDecimal } from "@/lib/format";
 import { deltaUnit, formatInUnit, type MoneyUnit } from "@/lib/moneyUnit";
@@ -52,6 +53,29 @@ export function rankedRound(card: TenderCard) {
   const byVerdict = card.rounds.find((r) => r.id === card.verdict?.round_id);
   if (byVerdict) return byVerdict;
   return [...card.rounds].sort((a, b) => a.stage_no - b.stage_no).at(-1);
+}
+
+/** Сколько КП этапа получили место. */
+export const rankedCount = (card: TenderCard, roundId: number | undefined) =>
+  card.cells.filter((c) => c.round_id === roundId && c.rank !== null).length;
+
+/** Место участника на этапе (без номера этапа — на последнем с КП): число берётся из ячейки как есть. */
+export function placeOf(card: TenderCard, packageId: number, roundId = rankedRound(card)?.id): StagePlace {
+  const cell = roundId === undefined ? undefined : cellOf(card, roundId, packageId);
+  return {
+    stageNo: card.rounds.find((r) => r.id === roundId)?.stage_no ?? 0,
+    ranked: rankedCount(card, roundId),
+    rank: cell?.rank ?? null,
+    hasOffer: cell !== undefined && cell.offer_id !== null && cell.estimate_id !== null,
+  };
+}
+
+/** Этапы, по которым у имени в схеме стоят места: с файлом, до последнего с КП. */
+export function placeRounds(card: TenderCard) {
+  const lastStage = rankedRound(card)?.stage_no ?? 0;
+  return card.rounds
+    .filter((r) => r.stage_no <= lastStage && hasEstimates(card, r.id))
+    .sort((a, b) => a.stage_no - b.stage_no);
 }
 
 export function orderedRows(card: TenderCard): {

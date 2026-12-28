@@ -17,6 +17,7 @@ import type {
   OurPriceRoundArticle,
 } from "@/types/domain";
 
+import { participantPlace } from "./participantPlace";
 import { formatMoney, formatPct, formatPrice, formatShort, pick, type VatView } from "./money";
 import {
   ARTICLE_COLUMN_LABEL,
@@ -411,7 +412,10 @@ export function ArticlesMatrix({
                     onClick={() => onSort(participant.offer_id)}
                     className="ml-auto flex cursor-pointer items-center justify-end gap-[9px] rounded-md text-right text-base text-fg outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-3 [&_svg]:flex-none"
                   >
-                    <ParticipantBadge no={participant.no} />
+                    <ParticipantBadge
+                      no={participant.no}
+                      place={participantPlace(round.participants, participant, round.round.stage_no)}
+                    />
                     <b className="min-w-0 font-semibold break-words">{participant.contractor.title}</b>
                     {arrow(participant.offer_id)}
                   </button>

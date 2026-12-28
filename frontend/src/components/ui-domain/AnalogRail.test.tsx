@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { AnalogRail, type AnalogRailProps } from "./AnalogRail";
@@ -9,8 +9,7 @@ const station = (id: number, net: string, target?: boolean) => ({ id, net, targe
 const kp = (net: string, no?: number) => ({ net, no, node: <span>КП</span> });
 
 const rows = () => screen.queryAllByRole("listitem");
-/** Кольцо КП несёт номер участника перед подписью — он проверяется отдельно. */
-const texts = () => rows().map((li) => li.textContent?.replace(/^\d(?=КП)/, ""));
+const texts = () => rows().map((li) => li.textContent);
 const rail = (props: Partial<AnalogRailProps> = {}) => (
   <AnalogRail text="Наши договоры" stations={props.stations ?? []} kp={props.kp ?? null} more={props.more} />
 );
@@ -91,12 +90,14 @@ describe("AnalogRail: набор", () => {
 });
 
 describe("AnalogRail: цель и КП", () => {
-  it("станция цели помечена; КП — кольцом с номером участника", () => {
+  it("станция цели помечена; КП — кольцом цвета участника без знака", () => {
     render(rail({ stations: [station(1, "100", true), station(2, "200")], kp: kp("150", 3) }));
     const [target, own, other] = rows();
     expect(target).toHaveAttribute("data-target", "true");
     expect(other).not.toHaveAttribute("data-target");
     expect(own).toHaveAttribute("data-testid", "rail-kp");
-    expect(own).toHaveTextContent("3");
+    const ring = within(own).getByTestId("participant-badge");
+    expect(ring).toHaveClass("border-kp-3");
+    expect(ring).toBeEmptyDOMElement();
   });
 });

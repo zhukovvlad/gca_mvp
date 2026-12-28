@@ -228,6 +228,31 @@ class TestCardResponse:
         }
 
 
+class TestPriceRanks:
+    def test_one_place_on_the_card_the_stage_and_the_offer(self, member_client, stage):
+        rnd = stage.round()
+        # одна сумма без НДС при разных ставках
+        cheap = priced(stage, rnd, "Подрядчик Г", "120", vat=D("20"))
+        dear = priced(stage, rnd, "Подрядчик А", "300")
+        same = priced(stage, rnd, "Подрядчик Б", "122")
+        unknown = priced(stage, rnd, "Подрядчик В", "1", vat=None)
+        empty = stage.participant(rnd, "Подрядчик Д", estimate=False)
+        parts = (cheap, dear, same, unknown, empty)
+        expected = dict(zip((p.offer.id for p in parts), (1, 3, 1, None, None), strict=True))
+        align(stage.db, stage)
+
+        response = member_client.get(f"/api/v1/tenders/{stage.tender.id}")
+        assert response.status_code == 200, response.text
+        on_card = {p.offer.id: card_cell(response.json(), rnd, p)["rank"] for p in parts}
+        on_stage = {p["offer_id"]: p["rank"] for p in _round_ok(member_client, stage.tender, rnd)["participants"]}
+        on_offer = _offer_ok(member_client, stage.tender, rnd, dear)
+
+        assert on_card == expected
+        assert on_stage == expected
+        assert {n["offer_id"]: n["rank"] for n in on_offer["round_offers"]} == expected
+        assert on_offer["participants"][0]["rank"] == 3
+
+
 class TestParticipantNumbers:
     def _scene(self, stage_):
         """Номера по порядку заведения: Я — 1, Б — 2, А — 3; Б пропустил второй этап."""

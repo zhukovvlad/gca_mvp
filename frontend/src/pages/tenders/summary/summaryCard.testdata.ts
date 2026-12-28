@@ -21,6 +21,8 @@ export function summaryCell(
     vat_rate: offerId === null ? null : "20",
     file_check: null,
     change: null,
+    // Суммы этапов равны или КП на этапе одно: у всех первое место.
+    rank: offerId === null ? null : 1,
     ...patch,
   };
 }

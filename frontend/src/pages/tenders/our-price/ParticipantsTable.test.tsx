@@ -372,12 +372,12 @@ describe("первая строка и номера", () => {
     expect(flat(screen.getByTestId("ours-row"))).toContain("Медиана наших договоров класса3 договора");
   });
 
-  it("место на линии одинаково во всех трёх режимах НДС, кольцо с номером участника", () => {
+  it("место на линии одинаково во всех трёх режимах НДС, кольцо цветом участника без знака", () => {
     const positions = () =>
       within(row(7001))
         .getAllByTestId("participant-badge")
         .filter((b) => b.dataset.as === "ring")
-        .map((b) => [b.textContent, b.style.left]);
+        .map((b) => [b.textContent, b.className.match(/border-kp-\d/)?.[0], b.style.left]);
     const seen = (
       [
         ["net", null],
@@ -391,16 +391,21 @@ describe("первая строка и номера", () => {
       return at;
     });
     expect(seen[0]).toHaveLength(1);
-    expect(seen[0][0][0]).toBe("1");
+    expect(seen[0][0].slice(0, 2)).toEqual(["", "border-kp-1"]);
     expect(seen[1]).toEqual(seen[0]);
     expect(seen[2]).toEqual(seen[0]);
   });
 
-  it("номер участника — из ответа, а не место в строке: с пропуском, порядок строк прежний", () => {
-    renderTable({ participants: [{ ...OK, no: 3 }, { ...NO_ESTIMATE, no: 1 }] });
-    const numbers = (id: number) => within(row(id)).getAllByTestId("participant-badge").map((b) => b.textContent);
-    expect(numbers(7001)).toEqual(["3", "3"]);
-    expect(numbers(7002)).toEqual(["1"]);
+  it("цвет — по участнику, знак — место из ответа, порядок строк прежний", () => {
+    renderTable({ participants: [{ ...OK, no: 3, rank: 1 }, { ...NO_ESTIMATE, no: 1 }] });
+    const badges = (id: number) => within(row(id)).getAllByTestId("participant-badge");
+    const signs = (id: number) => badges(id).map((b) => b.querySelector("[aria-hidden]")?.textContent ?? "");
+    // в строке КП два кружка: место у названия и кольцо на линии, без знака
+    expect(signs(7001)).toEqual(["1", ""]);
+    expect(signs(7002)).toEqual(["–"]);
+    expect(badges(7001)[0]).toHaveClass("bg-kp-3");
+    expect(badges(7001)[1]).toHaveClass("border-kp-3");
+    expect(badges(7002)[0]).toHaveClass("bg-kp-1");
     expect(screen.getAllByTestId(/^participant-7/).map((r) => r.dataset.testid)).toEqual([
       "participant-7001",
       "participant-7002",
