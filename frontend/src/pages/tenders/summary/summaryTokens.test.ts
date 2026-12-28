@@ -18,6 +18,11 @@ import { describe, expect, it } from "vitest";
 import pageSource from "./StageSummaryPage.tsx?raw";
 import tableSource from "./StageSummaryTable.tsx?raw";
 import cellSource from "./SummaryCell.tsx?raw";
+import outcomeSource from "./SummaryOutcome.tsx?raw";
+import pickerSource from "./SummaryPicker.tsx?raw";
+import layoutSource from "./cellLayout.ts?raw";
+import positionSource from "./PositionCell.tsx?raw";
+import drilldownSource from "./PositionDrilldown.tsx?raw";
 
 /**
  * Каждая `var(--…)`, на которую ссылаются компоненты свода, обязана
@@ -53,6 +58,11 @@ const SOURCES: Record<string, string> = {
   "StageSummaryPage.tsx": pageSource,
   "StageSummaryTable.tsx": tableSource,
   "SummaryCell.tsx": cellSource,
+  "SummaryOutcome.tsx": outcomeSource,
+  "SummaryPicker.tsx": pickerSource,
+  "cellLayout.ts": layoutSource,
+  "PositionCell.tsx": positionSource,
+  "PositionDrilldown.tsx": drilldownSource,
 };
 
 function cssVarsUsed(): string[] {
@@ -68,7 +78,7 @@ describe("свод по этапам — токены оформления", () 
     // Ссылок на переменные у компонентов сейчас может не быть вовсе, поэтому
     // предпосылка — что сканируются настоящие исходники, а не пустые строки.
     for (const source of Object.values(SOURCES)) {
-      expect(source).toContain("className");
+      expect(source.toLowerCase()).toContain("class");
     }
   });
 

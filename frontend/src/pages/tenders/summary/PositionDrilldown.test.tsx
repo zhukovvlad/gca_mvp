@@ -224,7 +224,7 @@ describe("PositionDrilldown (§2.1, §2.12, §6.3)", () => {
     const titleCells = Array.from(container.querySelectorAll('[data-testid^="drill-row-"] > td:first-child'));
     expect(titleCells.length).toBeGreaterThan(0);
     for (const cell of titleCells) {
-      expect(cell).toHaveClass("min-w-[250px]");
+      expect(cell).toHaveClass("min-w-[240px]");
       expect(cell).toHaveClass("max-w-[420px]");
       expect(cell).toHaveClass("whitespace-normal");
       // Второе утверждение не лишнее — ровно этот дефект стенд и нашёл:
@@ -236,29 +236,11 @@ describe("PositionDrilldown (§2.1, §2.12, §6.3)", () => {
     }
   });
 
-  /**
-   * Второй дефект той же приёмки: заголовок «Почему изменился итог …» стоял
-   * обычным предложением (13px, вес 500, цвет основного текста, подложка
-   * `bg-surface-sunken`, неотличимая от рядовой вложенной строки) — в макете
-   * это малый капслок-«эркер» секции (§2.12 приёмки, `task-12-report.md`):
-   * тот же приём, что уже несёт заголовок «Этап N» шапки свода
-   * (`StageSummaryTable.tsx`). Оба направления — свой набор классов стоит, а
-   * прежний (неверный) снят — по тому же принципу, что и тест выше.
-   */
-  it("заголовок блока разложения несёт капслок-стиль эркера, а не текст обычного веса (задача 12)", () => {
+  it("заголовок блока разложения — одна тихая строка на подложке раскрытия, без капслока", () => {
     success();
     renderRows();
-    const headingRow = screen.getByTestId("drill-heading");
-    expect(headingRow).toHaveClass("bg-section-header");
-    expect(headingRow).not.toHaveClass("bg-surface-sunken");
-    const headingText = within(headingRow).getByText(worksHeading("3.1"));
-    expect(headingText).toHaveClass("text-2xs");
-    expect(headingText).toHaveClass("font-semibold");
-    expect(headingText).toHaveClass("uppercase");
-    expect(headingText).toHaveClass("tracking-wider");
-    expect(headingText).toHaveClass("text-fg-tertiary");
-    // Прежний вес — не рядом стоящий, а СНЯТЫЙ: правка меняла className
-    // целиком, а не добавляла классы поверх старых.
-    expect(headingText).not.toHaveClass("font-medium");
+    const cell = within(screen.getByTestId("drill-heading")).getByText(worksHeading("3.1"));
+    expect(cell).toHaveClass("bg-surface-sunken", "text-sm", "text-fg-secondary");
+    expect(cell).not.toHaveClass("uppercase");
   });
 });

@@ -49,6 +49,8 @@ import {
   Sum,
   Tag,
   Unit,
+  SEGMENT_CLASS,
+  SEGMENTS_CLASS,
 } from "./cardParts";
 import * as copy from "./tenderCopy";
 import { lockReason } from "./tenderLocks";
@@ -661,13 +663,13 @@ export function BiddingTable(props: BiddingTableProps) {
             spacing={0}
             value={[view]}
             onValueChange={(next) => next.length > 0 && onViewChange(next[0] as VatView)}
-            className="overflow-hidden rounded-md border border-border-default bg-surface"
+            className={SEGMENTS_CLASS}
           >
             {(["net", "gross"] as const).map((value) => (
               <ToggleGroupItem
                 key={value}
                 value={value}
-                className="h-[30px] border-r border-border-subtle text-base text-fg-secondary last:border-r-0 group-data-[spacing=0]/toggle-group:rounded-none group-data-[spacing=0]/toggle-group:px-[11px] group-data-horizontal/toggle-group:data-[spacing=0]:first:rounded-l-none group-data-horizontal/toggle-group:data-[spacing=0]:last:rounded-r-none aria-pressed:bg-action aria-pressed:text-action-text dark:aria-pressed:hover:bg-action"
+                className={SEGMENT_CLASS}
               >
                 {value === "net" ? copy.VAT_NET : copy.VAT_GROSS}
               </ToggleGroupItem>

@@ -87,6 +87,11 @@ export function MenuTrigger({ label, className }: { label: string; className?: s
   );
 }
 
+/** Переключатель из сегментов: одна рамка у группы, между сегментами одна черта. */
+export const SEGMENTS_CLASS = "overflow-hidden rounded-md border border-border-default bg-surface";
+export const SEGMENT_CLASS =
+  "h-[30px] border-r border-border-subtle text-base text-fg-secondary last:border-r-0 group-data-[spacing=0]/toggle-group:rounded-none group-data-[spacing=0]/toggle-group:px-[11px] group-data-horizontal/toggle-group:data-[spacing=0]:first:rounded-l-none group-data-horizontal/toggle-group:data-[spacing=0]:last:rounded-r-none aria-pressed:bg-action aria-pressed:text-action-text dark:aria-pressed:hover:bg-action";
+
 export const MENU_CLASS = "w-[300px] p-1.5 text-left font-normal normal-case";
 
 /** Пункт меню; запрещённый остаётся виден, причина написана под названием. */

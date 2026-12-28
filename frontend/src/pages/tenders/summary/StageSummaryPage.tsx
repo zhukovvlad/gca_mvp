@@ -1,192 +1,287 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { ArrowRight } from "lucide-react";
 
+import { defaultVatView, estimateCells } from "@/components/tenders/biddingModel";
+import { SEGMENT_CLASS, SEGMENTS_CLASS } from "@/components/tenders/cardParts";
 import { Breadcrumbs } from "@/components/ui-domain/Breadcrumbs";
 import { EmptyState } from "@/components/ui-domain/EmptyState";
-import { KpiCard } from "@/components/ui-domain/KpiCard";
-import { PageHeader } from "@/components/ui-domain/PageHeader";
 import { Skeleton } from "@/components/ui-domain/Skeleton";
-import { buttonVariants } from "@/components/ui/button";
-import { apiErrorCode, useStageSummary } from "@/services/queries";
-import type { StageSummary, StageSummaryErrorCode } from "@/types/domain";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { cardUnit } from "@/lib/moneyUnit";
+import { URL_WRITE } from "@/lib/urlParams";
+import { cn } from "@/lib/utils";
+import { RECALC_LABEL } from "@/pages/tenders/our-price/ourPriceCopy";
+import { RecalcOverlay } from "@/pages/tenders/our-price/RecalcOverlay";
+import { apiErrorCode, useStageSummary, useTender } from "@/services/queries";
+import type { StageSummary, StageSummaryErrorCode, TenderCard } from "@/types/domain";
 
-import { ERROR_LABEL, NOMINAL_PRICE_CAPTION, TAX_LABEL } from "./cellCopy";
-import { ChangeBadge } from "./SummaryCell";
+import * as copy from "./cellCopy";
+import type { VatView } from "./moneyView";
 import { StageSummaryTable } from "./StageSummaryTable";
+import { hasAnyAmount, isChangedRow, type ArticleOrder } from "./summaryModel";
+import { SummaryOutcome } from "./SummaryOutcome";
+import { ParticipantSelect, StageLine } from "./SummaryPicker";
 
 /**
- * Страница свода по этапам одного участника (спека
- * 2026-08-27-stage-summary-design.md §2.2, §2.11, §2.14; задача 8 плана).
- *
- * Вход — только по выбору на решётке карточки тендера (`OfferGrid`): выбор
- * живёт в URL этой страницы (`?offers=…`), сама страница его не запоминает и
- * не подсказывает — без параметров она просит вернуться на решётку.
+ * Свод по этапам одного участника. Всё, что выбрано, живёт в адресе: `offers` (КП этапов), `vat`, `order`,
+ * `changed`. Карточка тендера даёт выбор и суммы этапов вне свода, ответ свода — таблицу и ось НДС.
  */
 
-/** Слово «этап»/«этапы» и глагол «исключён»/«исключены» — по числу исключённых. */
-function excludedStagesCaption(
-  stages: StageSummary["participant"]["stages"]
-): string | null {
-  const excludedNumbers = stages.filter((stage) => !stage.selected).map((stage) => stage.stage_no);
-  if (excludedNumbers.length === 0) return null;
-  const many = excludedNumbers.length > 1;
-  const verb = many ? "исключены" : "исключён";
-  const noun = many ? "этапы" : "этап";
-  return `${verb} выбором: ${noun} ${excludedNumbers.join(", ")}`;
+const PAGE_CLASS = "kp-screen container-wide pt-3.5 pb-12 tabular-nums";
+const HEADER_BUTTON_CLASS = "rounded-md px-3 text-base";
+const LIT_MS = 1600;
+
+/** Участник выбора: чей КП в адресе, иначе из ответа свода, победитель или первый, из кого свод собирается. */
+function pickPackage(card: TenderCard, offers: number[], summary: StageSummary | undefined): number | undefined {
+  const fromOffers = card.cells.find((c) => c.offer_id !== null && offers.includes(c.offer_id));
+  if (fromOffers) return fromOffers.package_id;
+  if (summary) return summary.participant.package_id;
+  const enough = (packageId: number) => estimateCells(card, packageId).length >= 2;
+  const winner = card.award?.package_id;
+  if (winner !== undefined && enough(winner)) return winner;
+  return (card.participants.find((p) => enough(p.package_id)) ?? card.participants[0])?.package_id;
 }
 
-/**
- * Ставка НДС для KPI-карточки — читается из `display`/`columns`, а не
- * пересчитывается, и несёт ТУ ЖЕ причину, что налоговая ось под шапкой
- * (`taxAxisCaption`/`TAX_LABEL`): валовая карточка называет единую ставку
- * («20 % во всех выбранных» — формулировка макета гейта 1, `docs/superpowers/
- * specs/2026-08-27-stage-summary-mockup.html`, `.tep` строка «Ставка НДС»); на
- * нетто и на «нет известных ставок» карточка не заводит вторую, отдельно
- * придуманную формулировку рядом с осью — она повторяет ЕЁ причину («ставки
- * этапов расходятся» / «база НДС неизвестна у всех выбранных этапов», те же
- * фразы, что `TAX_LABEL.net`/`TAX_LABEL.none`), чтобы КПИ и ось не могли
- * разойтись в двух текстах об одном факте.
- */
-function vatRateKpiText(summary: StageSummary): string {
-  const { reason, rates_by_column } = summary.display;
-  if (reason === "single_rate") {
-    const known = summary.columns.find((column) => column.vat_rate_base !== null);
-    if (!known) return "—";
-    const allKnown = summary.columns.every((column) => column.vat_state === "known");
-    // fix round 5: «во всех выбранных» верно только когда база известна у
-    // КАЖДОЙ выбранной колонки — при частично неизвестной базе (валовая ось
-    // законно остаётся, спека §2.8) карточка обязана называть подмножество,
-    // а не все этапы, той же причиной, что несёт `TAX_LABEL.gross`.
-    return allKnown ? `${known.vat_rate_base} % во всех выбранных` : `${known.vat_rate_base} % у этапов с известной базой`;
-  }
-  if (reason === "mixed_rates") {
-    const rates = rates_by_column.map((rate) => rate ?? "—").join(", ");
-    return `нетто: ставки этапов расходятся (${rates})`;
-  }
-  return "база НДС неизвестна у всех выбранных этапов";
-}
+function Toolbar({
+  summary,
+  view,
+  order,
+  onlyChanged,
+  onParam,
+}: {
+  summary: StageSummary;
+  view: VatView;
+  order: ArticleOrder;
+  onlyChanged: boolean;
+  onParam: (name: string, value: string | null) => void;
+}) {
+  const shown = summary.rows.filter(hasAnyAmount);
+  const { shown_available: grossAvailable, reason } = summary.display;
+  const blocked = grossAvailable || reason === "single_rate" ? null : copy.GROSS_BLOCKED[reason];
 
-/** Подпись налоговой оси — та же, что видят KPI и таблица: одна причина
- *  одного факта, а не три текста, которые могут разойтись. */
-function taxAxisCaption(summary: StageSummary): string {
-  const { reason, rates_by_column } = summary.display;
-  if (reason === "single_rate") {
-    const known = summary.columns.find((column) => column.vat_rate_base !== null);
-    // fix round 5: ось выбирается по множеству ИЗВЕСТНЫХ ставок среди
-    // выбранных колонок (спека §2.8) — колонка с неизвестной базой в это
-    // множество не входит, но ось соседей не меняет, поэтому валовая ось с
-    // одной известной ставкой законно сочетается с одной или более
-    // `unknown_vat_base`-колонками (фикстура `stageSummaryWithUnknownSecondColumn`).
-    // `TAX_LABEL.gross` читает этот флаг и не утверждает «во всех этапах»,
-    // когда это неверно.
-    const allKnown = summary.columns.every((column) => column.vat_state === "known");
-    return TAX_LABEL.gross(known?.vat_rate_base ?? "", allKnown);
-  }
-  if (reason === "mixed_rates") {
-    return TAX_LABEL.net(rates_by_column.map((rate) => rate ?? "—").join(", "));
-  }
-  return TAX_LABEL.none;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 pt-[22px] pb-2.5">
+      <h2 className="text-[19px] leading-tight font-semibold text-fg">{copy.ARTICLES_TITLE}</h2>
+      <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Label className="flex items-center gap-2 text-base font-normal">
+          <Checkbox checked={onlyChanged} onCheckedChange={(next) => onParam("changed", next ? "1" : null)} />
+          {copy.onlyChanged(shown.filter(isChangedRow).length, shown.length)}
+        </Label>
+        <ToggleGroup
+          aria-label={copy.ORDER_LABEL}
+          spacing={0}
+          value={[order]}
+          onValueChange={(next) =>
+            next.length > 0 && onParam("order", next[0] === "contribution" ? "contribution" : null)
+          }
+          className={SEGMENTS_CLASS}
+        >
+          <ToggleGroupItem value="catalog" className={SEGMENT_CLASS}>
+            {copy.ORDER_CATALOG}
+          </ToggleGroupItem>
+          <ToggleGroupItem value="contribution" className={SEGMENT_CLASS}>
+            {copy.ORDER_CONTRIBUTION}
+          </ToggleGroupItem>
+        </ToggleGroup>
+        <ToggleGroup
+          aria-label={copy.VAT_LABEL}
+          spacing={0}
+          value={[view]}
+          onValueChange={(next) => {
+            if (next.length === 0 || (next[0] === "gross" && blocked !== null)) return;
+            onParam("vat", next[0] as VatView);
+          }}
+          className={SEGMENTS_CLASS}
+        >
+          <ToggleGroupItem value="net" className={SEGMENT_CLASS}>
+            {copy.VAT_NET}
+          </ToggleGroupItem>
+          <ToggleGroupItem
+            value="gross"
+            aria-disabled={blocked !== null || undefined}
+            title={blocked ?? undefined}
+            className={cn(SEGMENT_CLASS, blocked !== null && "cursor-not-allowed text-fg-tertiary")}
+          >
+            {copy.VAT_GROSS}
+          </ToggleGroupItem>
+        </ToggleGroup>
+        {blocked !== null && <span className="sr-only">{blocked}</span>}
+      </div>
+    </div>
+  );
 }
 
 export default function StageSummaryPage() {
   const { tenderId } = useParams();
   const id = tenderId ? Number(tenderId) : undefined;
-  const [params] = useSearchParams();
-  // getAll().filter(Number.isFinite) — не только `.map(Number)`: строка,
-  // которая не парсится в число (`?offers=abc`), не должна тихо стать NaN и
-  // дальше NaN-запросом.
-  const offerIds = params.getAll("offers").map(Number).filter(Number.isFinite);
+  const [params, setParams] = useSearchParams();
+  // Нечисловое значение не должно стать запросом с `NaN`.
+  const offers = params.getAll("offers").map(Number).filter(Number.isFinite);
+  const enough = offers.length >= 2;
 
-  const backLink = <Link to={`/tenders/${id}`} className={buttonVariants()}>К решётке тендера</Link>;
+  const cardQ = useTender(id);
+  const summaryQ = useStageSummary(id, enough ? offers : []);
+  const card = cardQ.data;
+  // При неполном выборе прежний ответ — не про этот выбор.
+  const summary = enough ? summaryQ.data : undefined;
 
-  const summaryQ = useStageSummary(id, offerIds);
+  const [litId, setLitId] = useState<number | null>(null);
+  const litTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(litTimer.current), []);
 
-  /*
-    `container-page py-8` стоит на КАЖДОЙ ветке возврата, а не только на
-    успешной (найдено просмотром на стенде 28.08.2026: корень страницы был
-    единственным корнем страницы в проекте без ограничителя ширины и тянулся во
-    всё окно). Отказ и загрузка — такие же страницы, как готовый свод: ширина,
-    поля и центрирование у них обязаны быть те же, иначе пустое состояние
-    выглядит другой поверхностью. Утилита — общая (`index.css`,
-    `max-width: 1400px`), та же, что у `TenderCardPage`, `ContractsPage` и
-    шапки: собственных чисел ширины страница не заводит.
-  */
-  if (offerIds.length === 0) {
-    return (
-      <div className="container-page py-8">
-        <EmptyState
-          title="Свод не построен"
-          description="Выберите предложения на решётке тендера"
-          action={backLink}
-        />
-      </div>
+  const onParam = (name: string, value: string | null) => {
+    const next = new URLSearchParams(params);
+    if (value === null) next.delete(name);
+    else next.set(name, value);
+    setParams(next, URL_WRITE);
+  };
+  const setOffers = (ids: number[]) => {
+    const next = new URLSearchParams(params);
+    next.delete("offers");
+    ids.forEach((offerId) => next.append("offers", String(offerId)));
+    setParams(next, URL_WRITE);
+  };
+
+  const jump = (categoryId: number) => {
+    setLitId(categoryId);
+    clearTimeout(litTimer.current);
+    litTimer.current = setTimeout(() => setLitId(null), LIT_MS);
+    const row = document.getElementById(`r${categoryId}`);
+    row?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    row?.querySelector("button")?.focus({ preventScroll: true });
+  };
+
+  const backLink = (
+    <Link to={`/tenders/${id}`} className={cn(buttonVariants({ variant: "outline" }), HEADER_BUTTON_CLASS)}>
+      {copy.TO_TENDER}
+    </Link>
+  );
+  const failure = (description: string, action: ReactNode) => (
+    <div className={PAGE_CLASS}>
+      <EmptyState title={copy.ERROR_TITLE} description={description} action={action} />
+    </div>
+  );
+
+  if (enough && summaryQ.isError) {
+    const code = apiErrorCode(summaryQ.error) as StageSummaryErrorCode | undefined;
+    return failure(code ? copy.ERROR_LABEL[code] : copy.ERROR_FALLBACK, backLink);
+  }
+  if (cardQ.isError) {
+    return failure(
+      copy.ERROR_FALLBACK,
+      <Button type="button" onClick={() => void cardQ.refetch()}>
+        {copy.RETRY_CARD}
+      </Button>,
     );
   }
-
-  if (summaryQ.isPending) {
+  if (!card) {
     return (
-      <div className="container-page py-8">
+      <div className={PAGE_CLASS}>
         <Skeleton className="h-96" />
       </div>
     );
   }
 
-  if (summaryQ.isError) {
-    const code = apiErrorCode(summaryQ.error) as StageSummaryErrorCode | undefined;
-    const description = code ? ERROR_LABEL[code] : "Не удалось построить свод";
-    return (
-      <div className="container-page py-8">
-        <EmptyState title="Свод не построен" description={description} action={backLink} />
-      </div>
-    );
-  }
+  const vatParam = params.get("vat");
+  const grossAllowed = summary ? summary.display.shown_available : true;
+  const wantsNet = vatParam === "net" || (!summary && vatParam === null && defaultVatView(card) === "net");
+  const view: VatView = grossAllowed && !wantsNet ? "gross" : "net";
+  const order: ArticleOrder = params.get("order") === "contribution" ? "contribution" : "catalog";
+  const onlyChanged = params.get("changed") === "1";
 
-  const summary = summaryQ.data;
-  if (!summary) return null;
-
-  const { tender, participant, kpi } = summary;
-  const excludedCaption = excludedStagesCaption(participant.stages);
+  const packageId = pickPackage(card, offers, summary);
+  const participant = card.participants.find((p) => p.package_id === packageId);
+  const selected = packageId === undefined ? [] : estimateCells(card, packageId).map((c) => c.offer_id!);
+  const unit = cardUnit(card.cells.flatMap((c) => [c.kp_total?.shown ?? null, c.total_including_vat]));
+  const lastColumn = summary?.columns[summary.columns.length - 1];
 
   return (
-    <div className="container-page space-y-6 py-8">
+    <div className={PAGE_CLASS}>
       <Breadcrumbs
         items={[
-          { label: "Тендеры", to: "/tenders" },
-          { label: tender.title, to: `/tenders/${tender.id}` },
-          { label: "Свод по этапам" },
+          { label: copy.BREADCRUMB_TENDERS, to: "/tenders" },
+          { label: `${card.tender_number} · ${card.object_title}`, to: `/tenders/${card.id}` },
+          { label: copy.SCREEN_TITLE },
         ]}
       />
-      <PageHeader
-        title={`Свод по этапам · ${participant.title}`}
-        subtitle={`${tender.title} · ${tender.object_title} · этапов в своде ${kpi.stages_selected} из ${kpi.stages_loaded}`}
-      />
-      {excludedCaption && <p className="text-sm text-fg-secondary">{excludedCaption}</p>}
-
-      <div data-testid="kpi" className="grid grid-cols-2 gap-4 md:grid-cols-5">
-        <KpiCard label="Этапов в своде" value={`${kpi.stages_selected} из ${kpi.stages_loaded}`} />
-        <KpiCard label="Позиций в последнем" value={String(kpi.last_stage_positions)} />
-        <KpiCard label="Статей с суммой" value={`${kpi.categories_with_amount} из ${kpi.categories_total}`} />
-        <KpiCard label="Ставка НДС" value={vatRateKpiText(summary)} />
-        <KpiCard label="Последний к первому" suffix={<ChangeBadge change={kpi.first_to_last} dashOnNone />} />
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 pt-2 pb-4">
+        <div className="min-w-0">
+          <h1 className="text-3xl font-semibold text-fg">{copy.SCREEN_TITLE}</h1>
+          {participant && (
+            <div className="mt-2">
+              <ParticipantSelect
+                card={card}
+                packageId={participant.package_id}
+                onSelect={(next) => setOffers(estimateCells(card, next).map((c) => c.offer_id!))}
+              />
+            </div>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {backLink}
+          {lastColumn && (
+            <Link
+              to={`/tenders/${id}/rounds/${lastColumn.round_id}/our-price/offers/${lastColumn.offer_id}`}
+              className={cn(buttonVariants(), HEADER_BUTTON_CLASS)}
+            >
+              {copy.openLastKp(lastColumn.stage_no)}
+              <ArrowRight aria-hidden className="size-4" />
+            </Link>
+          )}
+        </div>
       </div>
 
-      <p className="text-sm text-fg-secondary">
-        {taxAxisCaption(summary)}. {NOMINAL_PRICE_CAPTION}.
-      </p>
+      <RecalcOverlay active={enough && summaryQ.isPlaceholderData} label={RECALC_LABEL}>
+        <section className="rounded-lg border border-border-subtle bg-surface px-5 py-4">
+          {packageId !== undefined && (
+            <StageLine
+              card={card}
+              packageId={packageId}
+              selected={offers.filter((offerId) => selected.includes(offerId))}
+              summary={summary}
+              view={view}
+              unit={unit}
+              onChange={setOffers}
+            />
+          )}
+          {summary && <SummaryOutcome summary={summary} view={view} onJump={jump} />}
+        </section>
 
-      <StageSummaryTable
-        summary={summary}
-        tenderId={id!}
-        offerIds={offerIds}
-        allocateLink={(roundId) => (
-          <Link
-            to={`/tenders/${id}?unallocated=${roundId}`}
-            className="text-warning-text hover:underline"
-            data-testid={`allocate-${roundId}`}
-          >
-            разнести →
-          </Link>
+        {!enough && <p className="pt-6 text-center text-fg-secondary">{copy.PICK_TWO}</p>}
+        {enough && !summary && (
+          <div role="status" aria-label={copy.LOADING} className="pt-6">
+            <Skeleton className="h-96" />
+          </div>
         )}
-      />
+        {summary && (
+          <>
+            <Toolbar summary={summary} view={view} order={order} onlyChanged={onlyChanged} onParam={onParam} />
+            <StageSummaryTable
+              key={summary.participant.package_id}
+              summary={summary}
+              tenderId={id!}
+              offerIds={summary.columns.map((column) => column.offer_id)}
+              view={view}
+              order={order}
+              onlyChanged={onlyChanged}
+              litId={litId}
+              allocateLink={(roundId) => (
+                <Link
+                  to={`/tenders/${id}?unallocated=${roundId}`}
+                  className="font-medium text-fg underline underline-offset-2"
+                  data-testid={`allocate-${roundId}`}
+                >
+                  {copy.ALLOCATE}
+                </Link>
+              )}
+            />
+          </>
+        )}
+      </RecalcOverlay>
     </div>
   );
 }

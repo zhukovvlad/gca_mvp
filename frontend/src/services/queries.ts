@@ -1570,6 +1570,8 @@ export function useStageSummary(tenderId: number | undefined, offerIds: number[]
     queryFn: () => tendersApi.stageSummary(tenderId as number, offerIds),
     enabled: tenderId !== undefined && offerIds.length >= 1,
     retry: false,
+    // Смена этапов или участника: прежние цифры остаются под слоем пересчёта, а не пропадают.
+    placeholderData: keepPreviousData,
   });
 }
 

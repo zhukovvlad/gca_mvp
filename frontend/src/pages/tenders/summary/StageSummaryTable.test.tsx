@@ -2,13 +2,13 @@ import { readFileSync } from "node:fs";
 
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { sampleStagePositions, sampleStageSummary, stageSummaryWithUnknownSecondColumn } from "@/test/fixtures";
-import { formatDecimalMoney, roundDecimalPercent } from "@/lib/format";
 import { useStagePositions } from "@/services/queries";
 import type { MoneyPair, StageSummary, StageSummaryCell, StageSummaryChange, StageSummaryRow, StageSummaryTotalCell } from "@/types/domain";
-import { KIND_LABEL, REASON_LABEL, STATE_LABEL } from "./cellCopy";
+import { ABSENT_TITLE, KIND_LABEL, REASON_LABEL, STATE_LABEL } from "./cellCopy";
 import { worksHeading } from "./drilldownCopy";
 import { StageSummaryTable } from "./StageSummaryTable";
 import { ChangeBadge, SummaryCell, SummaryTotalCell } from "./SummaryCell";
@@ -44,52 +44,20 @@ const TABLE_PROPS = { tenderId: 300, offerIds: [7001, 7002], allocateLink: () =>
  * инвариантный набор `fixtures.test.ts` и она источник истины.
  */
 describe("Таблица свода — состояния по данным (спека §2.5–§2.7, §2.9, §2.13)", () => {
-  it("порядок строк — как пришёл с сервера; «Нераспределённое» и «Итого» в tfoot", () => {
-    /*
-      Вход РАЗВЁРНУТ относительно фикстуры намеренно. В `sampleStageSummary`
-      порядок «Котлован» → «Фасадные работы» совпадает у четырёх разных правил
-      сразу: как пришло, по коду («2» < «6»), по убыванию модуля вклада
-      (60 > 30) и по алфавиту («К» < «Ф»), — то есть на исходной фикстуре тест
-      был бы зелёным при любом из них и не проверял бы ничего
-      (`docs/insights/verifying-guards.md`, слой 12: ложную зелень создаёт
-      выбор чисел). Переставленные строки не даёт ни одно из трёх сортирующих
-      правил, поэтому совпадение с массивом здесь означает ровно то, о чём
-      тест: клиент не пересортировывает.
-
-      Сам порядок задаёт сервер по `sort_order` классификатора и по телу
-      ответа не наблюдаем вовсе (`sort_order` в контракте нет) — правило
-      стережёт бэкендовый тест
-      `test_rows_sorted_by_classifier_sort_order_within_level`, граница
-      записана в `fixtures.test.ts` на месте снятого инварианта порядка.
-    */
-    const reversed: StageSummary = {
-      ...sampleStageSummary,
-      rows: [...sampleStageSummary.rows].reverse(),
-    };
-    expect(reversed.rows[0].code).toBe("6");
-    expect(reversed.rows[1].code).toBe("2");
+  it("порядок строк — как пришёл с сервера; «Итого по КП» первой, «Без статьи» последней", () => {
+    // Строки развёрнуты: порядок фикстуры совпадает и с кодом, и с алфавитом, и с величиной вклада.
+    const reversed: StageSummary = { ...sampleStageSummary, rows: [...sampleStageSummary.rows].reverse() };
+    expect(reversed.rows.map((row) => row.code)).toEqual(["6", "2"]);
 
     render(<StageSummaryTable summary={reversed} {...TABLE_PROPS} />);
     const bodyRows = within(screen.getAllByRole("rowgroup")[1]).getAllByRole("row");
-    expect(bodyRows[0]).toHaveTextContent("Фасадные работы");
-    expect(bodyRows[1]).toHaveTextContent("Котлован");
-    const foot = within(screen.getAllByRole("rowgroup")[2]).getAllByRole("row");
-    expect(foot[0]).toHaveTextContent("Нераспределённое");
-    expect(foot[1]).toHaveTextContent("Итого по предложению");
+    expect(bodyRows).toHaveLength(4);
+    ["Итого по КП", "Фасадные работы", "Котлован", "Без статьи"].forEach((title, i) =>
+      expect(bodyRows[i]).toHaveTextContent(title),
+    );
   });
 
-  /**
-   * Зажим ширины колонки классификатора — восстановление ограничения макета
-   * гейта 1 (`table.pass`, `th.art, td.t`: `min-width:250px; max-width:420px`),
-   * потерянного реализацией. Ставится на ВСЕ ячейки первой колонки: ширину
-   * колонки в авторазметке диктует самая широкая из них.
-   *
-   * ГРАНИЦА НАБЛЮДАЕМОСТИ (`docs/insights/unobservable-in-the-runner.md`):
-   * jsdom раскладку не считает, поэтому здесь проверяется только ТО, ЧЕМ
-   * раскладка запрошена. Что из этого вышло, проверяет замер в браузере
-   * (devlog §9.6): при раскрытии статей колонка перестала расти, а «Торг» и
-   * «Вклад в итог» перестали уезжать за край.
-   */
+  /** Ширину колонки диктует самая широкая ячейка; здесь проверяется только то, чем раскладка запрошена. */
   it("колонка классификатора зажата по ширине и переносит наименование — на всех ячейках первой колонки, включая раскрытого ребёнка", async () => {
     const user = userEvent.setup();
     const { container } = render(<StageSummaryTable summary={sampleStageSummary} {...TABLE_PROPS} />);
@@ -104,7 +72,7 @@ describe("Таблица свода — состояния по данным (с
     // тест зелёным, проверив меньше ячеек, чем он обещает.
     expect(firstCells).toHaveLength(6);
     for (const cell of firstCells) {
-      expect(cell).toHaveClass("min-w-[250px]");
+      expect(cell).toHaveClass("min-w-[240px]");
       expect(cell).toHaveClass("max-w-[420px]");
       // Перенос: примитив shadcn несёт `whitespace-nowrap`, и зажим без
       // переноса кладёт наименование поверх соседней колонки — хуже, чем его
@@ -122,8 +90,8 @@ describe("Таблица свода — состояния по данным (с
     // Разрыв внутри длинного слова — третья половина той же работы, и у неё
     // свой носитель: `break-words` на самом наименовании и `min-w-0`, без
     // которого флекс-элемент не сузится.
-    const titles = Array.from(container.querySelectorAll("table tbody tr > td:first-child > div > span:last-child"));
-    expect(titles.length).toBeGreaterThan(0);
+    const titles = screen.getAllByTestId("row-title");
+    expect(titles).toHaveLength(3);
     for (const title of titles) {
       expect(title).toHaveClass("break-words");
       expect(title).toHaveClass("min-w-0");
@@ -151,59 +119,36 @@ describe("Таблица свода — состояния по данным (с
     expect(screen.getByRole("cell")).not.toHaveTextContent("999");
   });
 
-  /**
-   * Fix round 3, п.2: макет рисует «отсутствует» плоским прочерком, а
-   * «снято»/«не оценивалась» — пилюлями (то и другое остаётся пилюлями); эта
-   * ветка проверяет ФАКТ РАЗМЕТКИ — какой элемент отрисован, что наблюдаемо в
-   * прогоне — а не саму визуальную приглушённость прочерка: та проверяется
-   * замером в браузере, не здесь (`docs/insights/unobservable-in-the-runner.md`).
-   */
-  it("state=absent рисует плоский прочерк (не пилюлю); removed/not_evaluated остаются пилюлями", () => {
-    const dashCell = { ...sampleStageSummary.rows[0].cells[0], state: "absent", amount: null } as StageSummaryCell;
-    const { unmount: unmountDash } = render(
+  it("прочерк — простой знак с пояснением, «не оценивалась» — слова, «снято» — тревожный тег", () => {
+    const render_ = (state: "absent" | "removed" | "not_evaluated") => {
+      const cell = { ...sampleStageSummary.rows[0].cells[0], state, amount: null } as StageSummaryCell;
+      return render(
       <table>
         <tbody>
           <tr>
-            <SummaryCell cell={dashCell} />
+            <SummaryCell cell={cell} />
           </tr>
         </tbody>
       </table>
-    );
-    const dash = screen.getByTestId("cell-dash");
-    expect(dash).toHaveTextContent("—");
-    // Пилюля (`StatusPill`) несёт `rounded-full`/`border` безусловно — у
-    // плоского прочерка их нет: разные элементы, а не один перекрашенный.
-    expect(dash).not.toHaveClass("rounded-full");
-    unmountDash();
-
-    for (const state of ["removed", "not_evaluated"] as const) {
-      const pillCell = { ...sampleStageSummary.rows[0].cells[0], state, amount: null } as StageSummaryCell;
-      const { unmount } = render(
-        <table>
-          <tbody>
-            <tr>
-              <SummaryCell cell={pillCell} />
-            </tr>
-          </tbody>
-        </table>
       );
-      expect(screen.queryByTestId("cell-dash")).not.toBeInTheDocument();
-      expect(screen.getByRole("cell").querySelector(".rounded-full")).not.toBeNull();
-      unmount();
-    }
+    };
+    const dash = render_("absent");
+    expect(screen.getByTestId("cell-dash")).toHaveTextContent("—");
+    expect(screen.getByTestId("cell-dash")).toHaveAttribute("title", ABSENT_TITLE);
+    expect(screen.getByRole("cell").querySelector(".bg-warning-soft")).toBeNull();
+    dash.unmount();
+
+    const notEvaluated = render_("not_evaluated");
+    expect(screen.getByText("не оценивалась")).toHaveClass("text-fg-tertiary");
+    expect(screen.getByRole("cell").querySelector(".bg-surface-sunken")).toBeNull();
+    notEvaluated.unmount();
+
+    render_("removed");
+    expect(screen.queryByTestId("cell-dash")).not.toBeInTheDocument();
+    expect(screen.getByText("снято")).toHaveClass("bg-warning-soft");
   });
 
-  /**
-   * Дефект внешнего ревью PR: `amount_unavailable_reason` тестировался ДО
-   * `state`, и в колонке с неизвестной базой НДС «снято»/«не оценивалась»/
-   * «отсутствует» подменялись подписью «нет базы НДС» — состояние ячейки
-   * пропадало. Спека §2.5, §2.8 и AGENTS.md §10 сходятся: неизвестная база
-   * гасит ТОЛЬКО показанную сумму, состояние ячейки не зависит от ставки НДС
-   * и рисуется как обычно. У `removed`/`not_evaluated`/`absent` числа и так не
-   * было — подписи «нет базы НДС» рядом с их пилюлей/прочерком макет не
-   * показывает ни для одного состояния, поэтому она не выводится вовсе (у
-   * `<td>` остаётся `title` с причиной — тот же механизм, что уже был).
-   */
+  /** Неизвестная ставка гасит только число: состояние ячейки от ставки не зависит. */
   it.each([
     ["removed", "снято"],
     ["not_evaluated", "не оценивалась"],
@@ -251,15 +196,7 @@ describe("Таблица свода — состояния по данным (с
     expect(screen.getByRole("cell")).not.toHaveTextContent("999");
   });
 
-  /**
-   * Дефект, из-за которого затеяна ревизия §2.16 (внешнее ревью PR #34):
-   * итог одной из колонок сходился в ноль при живых строках, но прежний тип
-   * («Итого» = `Cell`) публиковал вместе с суммой "0.00" состояние «снято» —
-   * агрегату состояние неприменимо по смыслу, сумма нулей равна нулю, а не
-   * «неизвестна». `SummaryTotalCell` не несёт `state` вовсе, поэтому нулевой
-   * итог печатается ЧИСЛОМ безусловно — тест проверяет ровно это, а не то,
-   * что раньше падало молча.
-   */
+  /** У агрегата нет состояний статьи: нулевой итог печатается числом. */
   it("SummaryTotalCell: нулевой итог печатается числом, а не пилюлей «снято» (§2.16, PR #34)", () => {
     const zeroTotal: StageSummaryTotalCell = {
       amount: { net: "0.00", shown: "0.00" },
@@ -277,11 +214,9 @@ describe("Таблица свода — состояния по данным (с
       </table>
     );
     const cell = screen.getByRole("cell");
-    expect(cell).toHaveTextContent(formatDecimalMoney("0.00").replace(/\s+/g, " "));
+    expect(cell).toHaveTextContent("0,00 ₽");
     expect(cell).not.toHaveTextContent("снято");
-    // Пилюля состояния (`StatusPill`) несёт `rounded-full` безусловно — у
-    // числа его нет: разные элементы, а не текст, перекрашенный поверх пилюли.
-    expect(cell.querySelector(".rounded-full")).toBeNull();
+    expect(cell.querySelector(".bg-warning-soft")).toBeNull();
   });
 
   it.each([
@@ -308,15 +243,7 @@ describe("Таблица свода — состояния по данным (с
     expect(screen.getByRole("cell")).toHaveTextContent(label);
   });
 
-  /**
-   * Найдено пользователем на стенде 28.08.2026: ячейка, где статью сняли на
-   * этом шаге, показывала «снято» ДВАЖДЫ — пилюлей состояния и пилюлей вида
-   * изменения. Макет гейта 1 в такой ячейке рисует одну.
-   *
-   * `sampleStageSummary.rows[0].cells[1]` — ровно этот вход: `state =
-   * "removed"` и `change.kind = "removed"` (проверено первым утверждением,
-   * иначе тест мог бы зеленеть на ячейке, где повторяться нечему).
-   */
+  /** Одно слово дважды в ячейке не пишется. */
   it("состояние и вид изменения не печатают одно слово дважды: «снято» в ячейке ровно один раз", () => {
     const cell = sampleStageSummary.rows[0].cells[1];
     expect(cell.state).toBe("removed");
@@ -336,14 +263,7 @@ describe("Таблица свода — состояния по данным (с
     expect(screen.queryByTestId("change")).toBeNull();
   });
 
-  /**
-   * Вторая половина того же правила: значок гасится ТОЛЬКО когда повторяет
-   * слово состояния, а не всегда, когда состояние есть. Иначе правка съела бы
-   * настоящие изменения (`docs/insights/state-the-rule-as-an-equivalence.md`).
-   * `rows[1].children[0].cells[2]` — `state = "absent"` с
-   * `change.kind = "disappeared"`: подписи разные («—» и «нет в файле»), и обе
-   * обязаны стоять.
-   */
+  /** Значок гасится только когда повторяет слово состояния, а не всегда, когда состояние есть. */
   it("значок гасится только при совпадении слова: absent + disappeared показывает и прочерк, и «нет в файле»", () => {
     const cell = sampleStageSummary.rows[1].children[0].cells[2];
     expect(cell.state).toBe("absent");
@@ -362,28 +282,13 @@ describe("Таблица свода — состояния по данным (с
     expect(screen.getByTestId("change")).toHaveTextContent(KIND_LABEL.disappeared);
   });
 
-  /**
-   * Вертикальное выравнивание ячейки этапа (найдено пользователем на стенде
-   * 28.08.2026: пилюли прилипали к верху, тогда как те же пилюли в «Торге» и
-   * «Вкладе» стояли по центру).
-   *
-   * Правило проверяется В ОБЕ СТОРОНЫ одним набором: число остаётся на верхней
-   * строке (иначе суммы этапов перестали бы читаться строкой поперёк таблицы —
-   * у первой колонки изменения нет по построению, и центрирование увело бы её
-   * вниз в КАЖДОЙ строке), всё остальное — по центру.
-   *
-   * ГРАНИЦА НАБЛЮДАЕМОСТИ: jsdom раскладку не считает, здесь проверяется только
-   * запрошенное выравнивание. Что из него вышло, проверил замер в браузере
-   * (devlog §9.7): суммы одной строки на одной линии во всех 113 строках,
-   * содержимое 60 нечисловых ячеек — по центру строки.
-   */
   it.each([
-    ["сумма", { state: "amount", amount: { net: "5.00", shown: "5.00" }, amount_unavailable_reason: null }, "align-top"],
-    ["снято", { state: "removed", amount: null, amount_unavailable_reason: null }, "align-middle"],
-    ["не оценивалась", { state: "not_evaluated", amount: null, amount_unavailable_reason: null }, "align-middle"],
-    ["прочерк (статьи нет в файле)", { state: "absent", amount: null, amount_unavailable_reason: null }, "align-middle"],
-    ["сумма без базы НДС", { state: "amount", amount: null, amount_unavailable_reason: "unknown_vat_base" }, "align-middle"],
-  ])("ячейка «%s» выравнивается по %s", (_name, patch, expected) => {
+    ["сумма", { state: "amount", amount: { net: "5.00", shown: "5.00" }, amount_unavailable_reason: null }],
+    ["снято", { state: "removed", amount: null, amount_unavailable_reason: null }],
+    ["не оценивалась", { state: "not_evaluated", amount: null, amount_unavailable_reason: null }],
+    ["прочерк (статьи нет в файле)", { state: "absent", amount: null, amount_unavailable_reason: null }],
+    ["сумма без базы НДС", { state: "amount", amount: null, amount_unavailable_reason: "unknown_vat_base" }],
+  ])("ячейка «%s» выровнена по верху, как суммы соседних этапов", (_name, patch) => {
     const cell = { ...sampleStageSummary.rows[0].cells[0], ...patch } as StageSummaryCell;
     render(
       <table>
@@ -394,163 +299,67 @@ describe("Таблица свода — состояния по данным (с
         </tbody>
       </table>
     );
-    const td = screen.getByRole("cell");
-    expect(td).toHaveClass(expected);
-    expect(td).not.toHaveClass(expected === "align-top" ? "align-middle" : "align-top");
+    expect(screen.getByRole("cell")).toHaveClass("align-top");
+    expect(screen.getByRole("cell")).not.toHaveClass("align-middle");
   });
 
-  /**
-   * Проп `extra` (задача 13 плана этапного разноса, спека §2.8) — предикат
-   * «вторая строка есть» ОБЯЗАН совпадать с предикатом «вторая строка
-   * рисуется», а не разойтись на `null`. Найдено внешним ревью: до правки
-   * ячейка проверяла `extra !== undefined`, а рисовала строку условием
-   * `{extra && …}` — render-prop, вызванный УСЛОВНО (как `allocateLink»
-   * строки «Нераспределённое»: `extra={cond ? allocateLink(id) : undefined}`),
-   * законно возвращает `null`, и `null !== undefined`, но `null && …` не
-   * рисует ничего. Ячейка резервировала пустую вторую строку (`align-top` без
-   * единого видимого символа под суммой) КАЖДЫЙ раз, когда `allocateLink`
-   * теста отвечал `null` — а таких мест в файле по счёту ревью девятнадцать
-   * (`TABLE_PROPS.allocateLink: () => null`).
-   *
-   * Три входа с ОДНИМ и тем же `state`/`amount` (без числа, чтобы `showsNumber`
-   * не примешивал свою причину `align-top`): `extra` не передан вовсе,
-   * `extra=null` (то, что реально возвращает `allocateLink` теста) и
-   * `extra=<span/>` (то, что возвращает `allocateLink` страницы). Первые два
-   * ОБЯЗАНЫ выравниваться ОДИНАКОВО и ничего не рисовать во второй строке;
-   * третий — рисовать её.
-   */
-  it("extra=null выравнивается так же, как extra не передан вовсе — предикат разметки не расходится с предикатом рендера", () => {
+  it("extra=null не заводит второй строки, как и непереданный extra; узел — заводит", () => {
     const base = { ...sampleStageSummary.rows[0].cells[0], state: "not_evaluated", amount: null } as StageSummaryCell;
-
-    const { unmount: unmountNoExtra } = render(
+    const html = (extra?: ReactNode) => {
+      const view = render(
       <table>
         <tbody>
           <tr>
-            <SummaryCell cell={base} />
+            <SummaryCell cell={base} extra={extra} />
           </tr>
         </tbody>
       </table>
-    );
-    const noExtraCell = screen.getByRole("cell");
-    expect(noExtraCell).toHaveClass("align-middle");
-    unmountNoExtra();
-
-    const { unmount: unmountNullExtra } = render(
-      <table>
-        <tbody>
-          <tr>
-            <SummaryCell cell={base} extra={null} />
-          </tr>
-        </tbody>
-      </table>
-    );
-    const nullExtraCell = screen.getByRole("cell");
-    // Тот же класс, что без `extra` вовсе — не «align-top» с пустой строкой внутри.
-    expect(nullExtraCell).toHaveClass("align-middle");
-    expect(nullExtraCell).not.toHaveClass("align-top");
-    unmountNullExtra();
-
-    render(
-      <table>
-        <tbody>
-          <tr>
-            <SummaryCell cell={base} extra={<span data-testid="extra-node">разнести →</span>} />
-          </tr>
-        </tbody>
-      </table>
-    );
-    const realExtraCell = screen.getByRole("cell");
-    expect(realExtraCell).toHaveClass("align-top");
-    expect(within(realExtraCell).getByTestId("extra-node")).toBeInTheDocument();
+      );
+      const result = screen.getByRole("cell").innerHTML;
+      view.unmount();
+      return result;
+    };
+    expect(html(null)).toBe(html());
+    expect(html(<span data-testid="extra-node">разнести</span>)).toContain("extra-node");
   });
 
-  /**
-   * Сверка ТАБЛИЦЫ СТАТЕЙ макета гейта 1 с реализацией одним проходом
-   * (28.08.2026): вычисленные стили макета сняты браузером и сопоставлены со
-   * стилями страницы свойство за свойством. Здесь — девять правил, которые
-   * реализация потеряла; остальные расхождения оказались подменой макета на
-   * примитивы и токены проекта и записаны в devlog §9.9 как осознанные. Что
-   * НЕ сверялось (трасса, KPI, вторая таблица макета, цвета) — там же.
-   *
-   * ГРАНИЦА НАБЛЮДАЕМОСТИ: jsdom не считает стилей, здесь проверяется только
-   * запрошенное. Напарник — замер: вес корня 600 против 400 у ребёнка; фон
-   * строки ребёнка и строки «Итого» совпал с макетом до значения
-   * `rgb(247, 246, 242)`, «Нераспределённое» — белое, как в макете; шапка
-   * переносится и набрана 600; разделитель закреплённой колонки 1 px.
-   */
-  it("восстановленные правила макета: веса, подложки, перенос шапки, табличные цифры, разделитель", async () => {
+  it("правила макета: веса, подложки, перенос шапки, первая колонка без черты", async () => {
     const user = userEvent.setup();
     render(<StageSummaryTable summary={sampleStageSummary} {...TABLE_PROPS} />);
     await user.click(screen.getByRole("button", { name: /Раскрыть/ }));
 
-    const bodyRows = within(screen.getAllByRole("rowgroup")[1]).getAllByRole("row");
-    const root = bodyRows[0];
-    // Ребёнок опознаётся по ОТСТУПУ, а не по проверяемой же подложке: иначе
-    // снятие подложки просто перестало бы находить строку, и тест молчал бы.
-    const child = bodyRows.find((r) => r.querySelector(".pl-8"));
-    expect(child).toBeDefined();
-
+    const root = screen.getByTestId("row-2");
+    const child = screen.getByText("Прочее (фасады)").closest("tr") as HTMLElement;
+    expect(child.querySelector("td")).toHaveClass("pl-[34px]");
     expect(root).toHaveClass("font-semibold");
     expect(child).not.toHaveClass("font-semibold");
-    expect(child).toHaveClass("bg-surface-sunken");
+    expect(child).toHaveClass("[&>td]:bg-section-header");
 
-    const headers = within(screen.getAllByRole("rowgroup")[0]).getAllByRole("columnheader");
+    const headers = screen.getAllByRole("columnheader");
     for (const th of headers) {
-      expect(th).toHaveClass("font-semibold");
+      expect(th).toHaveClass("font-medium");
       expect(th).toHaveClass("whitespace-normal");
     }
-    // Обратная сторона переноса: числовые ячейки ТЕЛА переносить нельзя —
-    // именно `whitespace-normal` на них вернул бы дефект с зажимом ширины.
     for (const cell of Array.from(root.children).slice(1)) {
       expect(cell).toHaveClass("whitespace-nowrap");
     }
 
-    // Табличные цифры — во ВСЕХ числовых колонках, включая обе служебные строки.
-    expect(root.children[1]).toHaveClass("tabular-nums");
-    expect(screen.getAllByTestId("bargain-cell")[0]).toHaveClass("tabular-nums");
-    expect(screen.getAllByTestId("contribution-cell")[0]).toHaveClass("tabular-nums");
-
-    // Подвал: «Итого» полужирная и тонированная, «Нераспределённое» — обычная и
-    // на подложке поверхности (в макете она не тонирована вовсе).
     const total = screen.getByTestId("row-total");
     const unallocated = screen.getByTestId("row-unallocated");
-    expect(total).toHaveClass("font-semibold");
-    expect(total).toHaveClass("bg-surface-sunken");
-    expect(unallocated).toHaveClass("font-normal");
-    expect(unallocated).toHaveClass("bg-surface");
-    expect(unallocated).not.toHaveClass("bg-surface-sunken");
+    expect(total).toHaveClass("font-semibold", "[&>td]:bg-surface-sunken");
+    expect(unallocated).not.toHaveClass("font-semibold");
+    expect(unallocated).not.toHaveClass("[&>td]:bg-surface-sunken");
 
-    // Разделитель закреплённой колонки — на КАЖДОЙ её ячейке, иначе линия рвётся.
     for (const cell of [headers[0], root.children[0], total.children[0], unallocated.children[0]]) {
-      expect(cell).toHaveClass("border-r");
+      expect(cell).toHaveClass("sticky", "left-0");
+      expect(cell).not.toHaveClass("border-r");
     }
-
-    // Подписи под числом не толстеют вместе со строкой (макет: `.dp`, `.conv` — 400).
-    const changeInRoot = within(root).getAllByTestId("change")[0];
-    expect(changeInRoot.closest(".font-normal")).not.toBeNull();
-    const convergence = screen.getAllByTestId("convergence")[0];
-    // Сначала убеждаемся, что узел ЕСТЬ: `?.` на отсутствующем узле дал бы
-    // `undefined`, а `expect(undefined).not.toBeNull()` проходит — защита
-    // испарилась бы ровно тогда, когда её надо сорвать.
-    expect(convergence).toBeInTheDocument();
-    expect(convergence.closest(".font-normal")).not.toBeNull();
+    // Подпись под числом не толстеет вместе со строкой.
+    expect(within(screen.getByTestId("row-6")).getAllByTestId("change")[0].closest(".font-normal")).not.toBeNull();
   });
 
-  /**
-   * Строка изменения под суммой — МЕЛЬЧЕ самой суммы, как на макете гейта 1
-   * (`.dp { font-size: 11px }` при 13 px у таблицы); реализация это потеряла, и
-   * процент читался таким же крупным, как сумма над ним (просьба пользователя
-   * 28.08.2026 совпала с макетом).
-   *
-   * Проверяется В ОБЕ СТОРОНЫ: мельче становится ВТОРАЯ строка ячейки, а
-   * значение колонки «Торг» — её собственное, а не подпись к чему-то — размер
-   * сохраняет.
-   *
-   * ГРАНИЦА НАБЛЮДАЕМОСТИ: jsdom не считает вычисленные стили, здесь
-   * проверяется только запрошенный класс. Числа — в замере (devlog §9.8):
-   * сумма 13 px, все 46 строк изменения 11 px, «Торг» 13 px.
-   */
-  it("строка изменения под суммой мельче суммы, значение «Торга» — нет", () => {
+  /** Изменение под суммой — подпись и мельче неё; в столбце «Изменение» это само значение. */
+  it("строка изменения под суммой мельче суммы, значение «Изменения» — нет", () => {
     const cell = {
       ...sampleStageSummary.rows[0].cells[0],
       state: "amount",
@@ -571,41 +380,28 @@ describe("Таблица свода — состояния по данным (с
     // одного уровня пропустила бы обёртку этажом выше или ниже. Это не
     // придирка — первая редакция теста проверяла родителя и осталась зелёной,
     // когда проба обернула значок «Торга» в `text-2xs`.
-    expect(screen.getByTestId("change").closest(".text-2xs")).not.toBeNull();
+    expect(screen.getByTestId("change").closest(".text-sm")).not.toBeNull();
     unmount();
 
     render(<StageSummaryTable summary={sampleStageSummary} {...TABLE_PROPS} />);
     const bargain = screen.getAllByTestId("bargain-cell")[0];
-    expect(within(bargain).getByTestId("change").closest(".text-2xs")).toBeNull();
+    expect(within(bargain).getByTestId("change").closest(".text-sm")).toBeNull();
   });
 
-  /**
-   * Правило одно на всю СТРОКУ, а не на колонку ячеек этапа: «Торг», «Вклад в
-   * итог» и колонка классификатора живут по нему же. До правки они
-   * центрировались примитивом таблицы безусловно, и число «Вклада» стояло на
-   * полстроки ниже сумм этапов той же строки — тот самый разнобой, с которого
-   * началась правка, только в другой колонке
-   * (`docs/insights/state-the-rule-as-an-equivalence.md`: правило, применённое
-   * к половине поверхности, ловит половину дефектов).
-   */
-  it("«Торг» и «Вклад в итог» подчиняются тому же правилу: число по верху, пилюля и прочерк по центру", () => {
+  it("«Изменение» и «Вклад в итог», числом, тегом или прочерком, стоят по верху", () => {
     const summary: StageSummary = structuredClone(sampleStageSummary);
-    // Строка 0: «Торг» пилюлей, вклад числом. Строка 1: «Торг» процентом, вклад пустой.
     summary.rows[0].bargain = { kind: "removed", pct: null, amount: null, direction: null, reason: null };
     summary.rows[0].contribution = { value: { net: "-60.00", shown: "-60.00" }, direction: "down", reason: null };
     summary.rows[1].bargain = { kind: "percent", pct: "-25.0", amount: null, direction: "down", reason: null };
     summary.rows[1].contribution = { value: null, direction: null, reason: "absent_endpoint" };
 
     render(<StageSummaryTable summary={summary} {...TABLE_PROPS} />);
-    const bargain = screen.getAllByTestId("bargain-cell");
-    const contribution = screen.getAllByTestId("contribution-cell");
-    expect(bargain[0]).toHaveClass("align-middle");   // пилюля «снято»
-    expect(bargain[1]).toHaveClass("align-top");      // процент
-    expect(contribution[0]).toHaveClass("align-top"); // сумма вклада
-    expect(contribution[1]).toHaveClass("align-middle"); // прочерк
+    const cells = [...screen.getAllByTestId("bargain-cell"), ...screen.getAllByTestId("contribution-cell")];
+    expect(cells).toHaveLength(4);
+    for (const cell of cells) expect(cell).toHaveClass("align-top");
   });
 
-  it("ячейка «Итого» — то же правило: число по верху, погашенная сумма по центру", () => {
+  it("ячейка «Итого» — по верху и с числом, и с погашенной суммой", () => {
     const base = sampleStageSummary.total.cells[0];
     const { rerender } = render(
       <table>
@@ -629,20 +425,12 @@ describe("Таблица свода — состояния по данным (с
         </tbody>
       </table>
     );
-    expect(screen.getByRole("cell")).toHaveClass("align-middle");
+    expect(screen.getByRole("cell")).toHaveClass("align-top");
+    expect(screen.getByRole("cell")).toHaveTextContent("нет базы НДС");
   });
 
-  /**
-   * Колонка «Торг» при `kind = 'none'` — прочерк, а не пустота: макет гейта 1
-   * печатает там литерал у статьи, которой нет ни на одном конце пути
-   * (`table.pass`, статьи «15» и «99»). Рядом с «Торгом» состояния нет, и пустой
-   * слот читается как несчитанное значение — тот же довод, что у KPI и трассы.
-   *
-   * Вход построен правкой фикстуры, а не взят как есть: ни одна строка
-   * `sampleStageSummary` не даёт `bargain.kind = 'none'`, и на ней тест был бы
-   * зелёным, ничего не проверив.
-   */
-  it("«Торг» при kind=none рисует прочерк; у соседней строки с настоящим торгом он не появляется", () => {
+  /** Пустой слот читался бы как несчитанное значение. */
+  it("«Изменение» при kind=none рисует прочерк; у соседней строки с настоящим изменением он не появляется", () => {
     const summary: StageSummary = structuredClone(sampleStageSummary);
     summary.rows[0].bargain = { kind: "none", pct: null, amount: null, direction: null, reason: "no_amounts" };
     expect(summary.rows[1].bargain.kind).toBe("percent");
@@ -655,12 +443,7 @@ describe("Таблица свода — состояния по данным (с
     expect(bargainCells[1]).toHaveTextContent("%");
   });
 
-  /**
-   * Тон «снято» — тревожный, как у одноимённого состояния ячейки и как на
-   * макете (`pill warn` и в ячейке этапа, и в «Торге»). Остальные структурные
-   * виды остаются нейтральными: макет печатает их обычной пилюлей.
-   */
-  it("«снято» в «Торге» окрашено тоном состояния, а «появилась» — нет", () => {
+  it("«снято» в «Изменении» окрашено тоном состояния, а «появилась» — нет", () => {
     const summary: StageSummary = structuredClone(sampleStageSummary);
     summary.rows[0].bargain = { kind: "removed", pct: null, amount: null, direction: null, reason: null };
     summary.rows[1].bargain = { kind: "appeared", pct: null, amount: null, direction: null, reason: null };
@@ -669,11 +452,11 @@ describe("Таблица свода — состояния по данным (с
     const cells = screen.getAllByTestId("bargain-cell");
     expect(cells[0].querySelector(".bg-warning-soft")).not.toBeNull();
     expect(cells[1].querySelector(".bg-warning-soft")).toBeNull();
-    expect(cells[1].querySelector(".bg-neutral-soft")).not.toBeNull();
+    expect(within(cells[1]).getByText("появилась")).toHaveClass("bg-surface-sunken");
   });
 
   /**
-   * Правило написано через сами словари (`changeRepeatsState` в `SummaryCell`),
+   * Правило написано через сами словари (`changeRepeatsState` в `summaryModel`),
    * поэтому оно ровно настолько верно, насколько верно допущение о словарях:
    * совпадение подписи состояния и подписи вида — ОДНО, «снято». Если завтра
    * `cellCopy.ts` переименует «нет в файле» в «—», гашение молча съест значок
@@ -690,42 +473,41 @@ describe("Таблица свода — состояния по данным (с
   });
 
   it.each([
-    [{ kind: "percent", pct: "-50.0", amount: null, direction: "down", reason: null }, /-50,0%/],
-    [{ kind: "abs_only", pct: null, amount: { net: "-20.00", shown: "-20.00" }, direction: "down", reason: null }, /20,00.*Δ, без %/],
+    [{ kind: "percent", pct: "-50.0", amount: null, direction: "down", reason: null }, /−50,0 %/],
+    [{ kind: "abs_only", pct: null, amount: { net: "-20.00", shown: "-20.00" }, direction: "down", reason: null }, /−20 ₽, без %/],
     [{ kind: "disappeared", pct: null, amount: null, direction: null, reason: null }, /нет в файле/],
     [{ kind: "none", pct: null, amount: null, direction: null, reason: "unknown_vat_base" }, /^—$/],
-  ])("ChangeBadge исчерпывающе рисует %o (тот же компонент в KPI «Последний к первому»)", (change, expected) => {
+  ])("ChangeBadge исчерпывающе рисует %o (тот же компонент в «Изменении» строки «Итого»)", (change, expected) => {
     render(<ChangeBadge change={change as StageSummaryChange} dashOnNone />);
     expect(screen.getByTestId("change")).toHaveTextContent(expected);
   });
 
-  it("direction трёх состояний: up/down/flat — знак и тон, flat не окрашен как рост", () => {
-    // text-accent-text/text-danger-text/text-fg-tertiary — токены, которые
-    // РЕАЛЬНО существуют в теме (frontend/src/index.css, alias --color-*
-    // из @theme inline). "text-accent-primary-text" из брифа — несуществующая
-    // утилита: Tailwind не находит `--color-accent-primary-text` и не
-        // генерирует CSS вовсе, поэтому дефект был бы невидим и типам, и линту,
-      // и этому тесту, если бы имя осталось таким.
-    for (const [direction, value, cls] of [
-      ["up", "+5.0", "text-accent-text"],
-      ["down", "-5.0", "text-danger-text"],
-      ["flat", "0.0", "text-fg-tertiary"],
+  it("изменение трёх направлений: подорожало красным, подешевело сине-зелёным, ноль без знака и цвета", () => {
+    for (const [direction, pct, text, tone] of [
+      ["up", "5.0", "+5,0 %", "text-delta-up"],
+      ["down", "-5.0", "−5,0 %", "text-delta-down"],
+      ["flat", "-0.0", "0,0 %", null],
     ] as const) {
       const cell = {
         ...sampleStageSummary.rows[0].cells[1],
-        change: { kind: "percent", pct: value, amount: null, direction, reason: null },
+        state: "amount",
+        amount: { net: "5.00", shown: "5.00" },
+        change: { kind: "percent", pct, amount: null, direction, reason: null },
       } as StageSummaryCell;
-      const { unmount } = render(
-        <table>
-          <tbody>
-            <tr>
-              <SummaryCell cell={cell} />
-            </tr>
-          </tbody>
-        </table>
+      const view = render(
+      <table>
+        <tbody>
+          <tr>
+            <SummaryCell cell={cell} />
+          </tr>
+        </tbody>
+      </table>
       );
-      expect(screen.getByTestId("change")).toHaveClass(cls);
-      unmount();
+      const change = screen.getByTestId("change");
+      expect(change.textContent).toBe(text);
+      if (tone) expect(change).toHaveClass(tone);
+      else expect(change.className).not.toMatch(/text-delta/);
+      view.unmount();
     }
   });
 
@@ -746,8 +528,9 @@ describe("Таблица свода — состояния по данным (с
     expect(screen.getByLabelText(/учтено 37 из 40 строк.*неконечных значений: 1/)).toBeInTheDocument();
   });
 
-  it("сходимость трёх состояний в «Итого» — свой текст И свой тон у каждого (fix round 2, п.4)", () => {
+  it("сверка с файлом трёх состояний: молча сходится, расхождение с величиной, сверка невозможна", () => {
     const s = structuredClone(sampleStageSummary);
+    s.columns[0].convergence = { ...s.columns[0].convergence, converged: true };
     s.columns[1].convergence = { ...s.columns[1].convergence, converged: false, delta: "-10.00" };
     s.columns[2].convergence = {
       categories_sum: "90.00",
@@ -757,74 +540,50 @@ describe("Таблица свода — состояния по данным (с
       reason: "file_total_unavailable",
     };
     render(<StageSummaryTable summary={s} {...TABLE_PROPS} />);
-    const total = screen.getByText("Итого по предложению").closest("tr") as HTMLElement;
-    const convergenceSpans = within(total).getAllByTestId("convergence");
-    expect(convergenceSpans).toHaveLength(3);
+    const total = screen.getByTestId("row-total");
+    const marks = within(total).getAllByTestId("convergence");
+    expect(marks).toHaveLength(2);
+    expect(within(total).getAllByRole("cell")[1]).not.toContainElement(marks[0]);
+    expect(marks[0]).toHaveTextContent("не сходится с файлом: −10 ₽");
+    expect(marks[1]).toHaveTextContent("сверка невозможна");
+    for (const mark of marks) expect(mark).toHaveClass("text-warning-text");
 
-    expect(convergenceSpans[0]).toHaveTextContent("сходится");
-    expect(convergenceSpans[0]).toHaveClass("text-fg-tertiary");
-
-    // Δ печатается настоящим форматом formatDecimalMoney (дефис ASCII, а не
-    // типографский минус) — иначе тест зафиксировал бы символ, которого
-    // функция форматирования не производит. Расхождение — дефект данных
-    // (спека), поэтому тревожный тон, а не тот же тихий, что у «сходится».
-    expect(convergenceSpans[1]).toHaveTextContent("не сходится: Δ -10,00");
-    expect(convergenceSpans[1]).toHaveClass("text-warning-text");
-
-    // Невозможность сверки — отсутствие файлового итога, а не расхождение:
-    // СВОЙ нейтральный тон, отличный от обоих предыдущих.
-    expect(convergenceSpans[2]).toHaveTextContent("сверка невозможна: итог файла не единогласен");
-    expect(convergenceSpans[2]).toHaveClass("text-neutral-text");
-
-    // Три тона должны быть попарно различны — иначе «различимость» была бы
-    // утверждением на глаз, а не проверенным фактом.
-    const classes = convergenceSpans.map((el) => el.className);
-    expect(new Set(classes).size).toBe(3);
+    const notes = screen.getByTestId("notes");
+    expect(notes).toHaveTextContent(`Этап ${s.columns[1].stage_no}: сумма статей не сходится с итогом файла на −10 ₽.`);
+    expect(notes).toHaveTextContent("в исходных суммах файла, с НДС, при любом виде таблицы");
+    expect(notes).toHaveTextContent(`Этап ${s.columns[2].stage_no}: сверка невозможна`);
+    expect(notes).not.toHaveTextContent("сходится с итогом файла.");
   });
 
   it("раскрытие статьи показывает детей и помечается aria-expanded", async () => {
     const user = userEvent.setup();
     render(<StageSummaryTable summary={sampleStageSummary} {...TABLE_PROPS} />);
-    const toggle = screen.getByRole("button", { name: /Раскрыть Фасадные работы/ });
+    const toggle = screen.getByRole("button", { name: /Раскрыть: Фасадные работы/ });
     expect(screen.queryByText("Прочее (фасады)")).not.toBeInTheDocument();
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Прочее (фасады)")).toBeInTheDocument();
   });
 
-  it("подпись разноса под шапкой колонки", () => {
+  it("ручной разнос назван в шапке только у своего этапа, с числом и датой", () => {
     render(<StageSummaryTable summary={sampleStageSummary} {...TABLE_PROPS} />);
-    expect(screen.getByText(/разнос: 1 решение · 26\.08\.2026/)).toBeInTheDocument();
-    // Колонки 1 и 4 (индексы 0 и 2) без ручного разноса; колонка 2 (индекс 1) —
-    // единственная с решением (sampleStageSummary.columns[1].manual_overrides).
-    expect(screen.getAllByText(/без ручного разноса/)).toHaveLength(2);
+    const headers = screen.getAllByRole("columnheader");
+    expect(headers[2]).toHaveTextContent("разнесено вручную: 1, 26.08.2026");
+    expect(screen.getAllByText(/разнесено вручную/)).toHaveLength(1);
   });
 
-  it("«Нераспределённое»: бейдж и «без %» вместо процента — не читается как уступка", () => {
+  it("«Без статьи»: «без %» вместо процента — не читается как уступка", () => {
     render(<StageSummaryTable summary={sampleStageSummary} {...TABLE_PROPS} />);
-    const unallocated = screen.getByText("Нераспределённое").closest("tr") as HTMLElement;
-    expect(unallocated).toHaveTextContent("обязательная строка");
-    expect(unallocated).toHaveTextContent("без %");
+    const unallocated = screen.getByTestId("row-unallocated");
+    expect(unallocated).toHaveTextContent("Без статьи");
+    expect(within(unallocated).getByText("без %")).toHaveAttribute("title", REASON_LABEL.unallocated);
   });
 
-  /**
-   * Fix round 2, п.3: пилюля «обязательная строка» несёт на макете пояснение
-   * («Разделы без статьи классификатора…») в `title` — общий `StatusPill` не
-   * принимает и не прокидывает `title`, поэтому пояснение стоит на обёртке
-   * вокруг пилюли (`aria-describedby` → `sr-only`-текст), тем же приёмом, что
-   * недоступная плитка решётки тендера (`OfferGrid.tsx`). Проверяется, что
-   * пояснение ДОСТИЖИМО программно (через id, а не только через наведение
-   * курсора, которое в jsdom не наблюдаемо вовсе).
-   */
-  it("пилюля «обязательная строка» несёт пояснение, достижимое скринридером, не только курсором", () => {
+  it("пояснение строки «Без статьи» — видимый текст, а не подсказка по наведению", () => {
     render(<StageSummaryTable summary={sampleStageSummary} {...TABLE_PROPS} />);
-    const pill = screen.getByText("обязательная строка");
-    const describedHost = pill.closest("[aria-describedby]") as HTMLElement;
-    expect(describedHost).not.toBeNull();
-    const describedId = describedHost.getAttribute("aria-describedby") as string;
-    const explanation = document.getElementById(describedId);
-    expect(explanation).not.toBeNull();
-    expect(explanation).toHaveTextContent(/Разделы без статьи классификатора/);
+    const note = screen.getByText("разделы, которым не нашлась статья классификатора");
+    expect(screen.getByTestId("row-unallocated")).toContainElement(note);
+    expect(note.closest(".sr-only")).toBeNull();
   });
 
   /**
@@ -849,7 +608,7 @@ describe("Таблица свода — состояния по данным (с
     const facadesRow = screen.getByText(facades.title).closest("tr") as HTMLElement;
     expect(within(facadesRow).getByTestId("row-code")).toHaveTextContent(facades.code as string);
 
-    await user.click(screen.getByRole("button", { name: new RegExp(`Раскрыть ${facades.title}`) }));
+    await user.click(screen.getByRole("button", { name: new RegExp(`Раскрыть: ${facades.title}`) }));
     const child = facades.children[0];
     expect(child.code).not.toBeNull();
     const childRow = screen.getByText(child.title).closest("tr") as HTMLElement;
@@ -858,21 +617,11 @@ describe("Таблица свода — состояния по данным (с
     // «Нераспределённое» не несёт кода классификатора (`code: null`), но
     // ячейка кода на его строке всё равно есть — как на макете («—»).
     expect(sampleStageSummary.unallocated.code).toBeNull();
-    const unallocatedRow = screen.getByText("Нераспределённое").closest("tr") as HTMLElement;
+    const unallocatedRow = screen.getByTestId("row-unallocated");
     expect(within(unallocatedRow).getByTestId("row-code")).toHaveTextContent("—");
   });
 
-  /**
-   * Обычная строка: «Торг» и «Вклад» — две правые колонки, ради которых
-   * существует страница. Управляется `sampleStageSummary.rows[1]` («Фасадные
-   * работы»): её `bargain` — процент со знаком и направлением `down`, её
-   * `contribution` — сумма с тем же направлением. Ожидания читаются из самой
-   * ячейки фикстуры (`roundDecimalPercent`/`formatDecimalMoney` — те же
-   * форматтеры, что используют `ChangeBadge`/`ContributionValue`), а не
-   * переписаны литералом — тест не отстанет, если проценты в фикстуре
-   * поменяются.
-   */
-  it("Торг и Вклад обычной строки — знак, число и тон по направлению (rows[1] «Фасадные работы»)", () => {
+  it("Изменение и вклад обычной строки — знак, число и тон по направлению (rows[1] «Фасадные работы»)", () => {
     render(<StageSummaryTable summary={sampleStageSummary} {...TABLE_PROPS} />);
     const row = sampleStageSummary.rows[1];
     expect(row.bargain.kind).toBe("percent");
@@ -883,30 +632,14 @@ describe("Таблица свода — состояния по данным (с
     const bargainCell = within(tr).getByTestId("bargain-cell");
     const contributionCell = within(tr).getByTestId("contribution-cell");
 
-    const expectedBargainText = roundDecimalPercent(row.bargain.pct)!.text;
-    expect(bargainCell).toHaveTextContent(expectedBargainText);
-    // down → тот же тон, что «направление трёх состояний» уже закрепил для
-    // ChangeBadge в ячейках — здесь проверяется, что «Торг» вызывает тот же
-    // компонент, а не рисует цвет своей веткой.
-    expect(within(bargainCell).getByTestId("change")).toHaveClass("text-danger-text");
+    expect(bargainCell).toHaveTextContent("−25,0 %");
+    expect(within(bargainCell).getByTestId("change")).toHaveClass("text-delta-down");
 
-    // toHaveTextContent normalizes the ELEMENT's text (NBSP → obычный пробел),
-    // но не нормализует переданную строку: formatDecimalMoney вставляет НЕразрывный
-    // пробел перед «₽», и байт-в-байт сравнение с ним провалилось бы даже при
-    // видимо одинаковом тексте — нормализуем ожидание тем же правилом (`\s+` → " ").
-    const expectedContributionText = formatDecimalMoney(row.contribution.value!.shown).replace(/\s+/g, " ");
-    expect(contributionCell).toHaveTextContent(expectedContributionText);
-    expect(within(contributionCell).getByTestId("contribution-value")).toHaveClass("text-danger-text");
+    expect(contributionCell).toHaveTextContent("−30 ₽");
+    expect(within(contributionCell).getByTestId("contribution-value")).toHaveClass("text-delta-down");
   });
 
-  /**
-   * Ребёнок со статьёй, исчезнувшей из файла на последнем этапе: управляется
-   * `sampleStageSummary.rows[1].children[0]` («Прочее (фасады)»). `bargain.kind
-   * === "disappeared"` — структурная подпись (`KIND_LABEL`), не число; у
-   * `contribution` `value === null` с `reason === "absent_endpoint"` — причина,
-   * не ноль. Родителя нужно раскрыть, иначе строки ребёнка нет в DOM.
-   */
-  it("Торг и Вклад ребёнка со снятой статьёй — структурная подпись и причина, не число/ноль (rows[1].children[0] «Прочее (фасады)»)", async () => {
+  it("Изменение и вклад ребёнка со снятой статьёй — структурная подпись и причина, не число/ноль (rows[1].children[0] «Прочее (фасады)»)", async () => {
     const user = userEvent.setup();
     render(<StageSummaryTable summary={sampleStageSummary} {...TABLE_PROPS} />);
     const parent = sampleStageSummary.rows[1];
@@ -915,7 +648,7 @@ describe("Таблица свода — состояния по данным (с
     expect(child.contribution.value).toBeNull();
     expect(child.contribution.reason).not.toBeNull();
 
-    await user.click(screen.getByRole("button", { name: new RegExp(`Раскрыть ${parent.title}`) }));
+    await user.click(screen.getByRole("button", { name: new RegExp(`Раскрыть: ${parent.title}`) }));
 
     const tr = screen.getByText(child.title).closest("tr") as HTMLElement;
     const bargainCell = within(tr).getByTestId("bargain-cell");
@@ -933,28 +666,7 @@ describe("Таблица свода — состояния по данным (с
     expect(contributionValue).toHaveAttribute("title", REASON_LABEL[child.contribution.reason!]);
   });
 
-  /**
-   * «Разнести →» у строки «Нераспределённое» (спека
-   * 2026-09-01-round-unallocated-design.md §2.8, задача 13 плана): условие —
-   * СЧЁТЧИК строк ячейки (`rows.row_count > 0`), не сумма — колонка с
-   * неизвестной базой НДС прячет сумму, но её строки остаются разносимыми.
-   * Таблица решает только УСЛОВИЕ показа и передаёт `round_id` СВОЕЙ колонки;
-   * саму ссылку строит вызывающий (render-prop `allocateLink`) — таблица
-   * рендерится в тестах без роутера, и настоящий `Link` здесь упал бы.
-   *
-   * Ожидание — ЛИТЕРАЛ (`[3001, 3002]`), а не то же выражение-фильтр, что стоит
-   * в реализации (`StageSummaryTable.tsx`): вычисленное ожидание доказывает
-   * согласие с формулой, а не пришпиленный результат — тождественная копия
-   * условия в тесте осталась бы зелёной при любой правке условия, повторённой
-   * в обоих местах одинаково (ревью задачи 13). Литерал — round_id колонок 0 и
-   * 1 фикстуры (`stageSummaryColumns`, `frontend/src/test/fixtures.ts`).
-   *
-   * Два добавочных `expect` пиннят ПРЕДПОСЫЛКУ фикстуры (положительный и
-   * отрицательный случай оба существуют) — без них литерал мог бы совпасть
-   * случайно, если фикстура когда-нибудь потеряет один из двух случаев
-   * (`docs/insights/convergence-does-not-prove-partition.md` тем же приёмом,
-   * что там применён к разбиению, здесь применяется к списку вызовов).
-   */
+  /** Ссылка зависит от числа строк ячейки, а не от суммы; ожидание — литерал, а не копия условия. */
   it("«разнести →» зовётся ровно для колонок с нераспределёнными строками, по round_id колонки", () => {
     const allocateLink = vi.fn((roundId: number) => <span data-testid={`allocate-${roundId}`}>разнести →</span>);
     render(<StageSummaryTable summary={sampleStageSummary} {...TABLE_PROPS} allocateLink={allocateLink} />);
@@ -963,23 +675,7 @@ describe("Таблица свода — состояния по данным (с
     expect(sampleStageSummary.unallocated.cells.some((c) => c.rows.row_count === 0)).toBe(true); // и отрицательный тоже
   });
 
-  /**
-   * Ревью задачи 13: тест выше утверждает ТОЛЬКО порядок и аргументы вызовов
-   * render-prop — он не смотрит, куда узел попадает в DOM. Перестановка вызова
-   * `allocateLink` в строку «Итого» (`total.cells.map`) с теми же id в том же
-   * порядке оставляла бы прежний тест зелёным. Спека §2.8 закрепляет действие
-   * ЗА ЯЧЕЙКОЙ СТРОКИ «Нераспределённое» — здесь `allocateLink` возвращает
-   * настоящий узел, и проверяется: узел лежит в ячейке СВОЕЙ колонки внутри
-   * `row-unallocated`, в ячейке колонки без решения (round_id 3004) его нет, и
-   * ни одна ДРУГАЯ строка таблицы такого узла не несёт.
-   *
-   * Красное состояние проверено вручную (ревью просило доказательство, не
-   * только заявление): временная правка `StageSummaryTable.tsx`, кладущая
-   * `extra` в `total.cells.map` вместо `unallocated.cells.map` при тех же
-   * `columns[index].round_id`, красит именно этот тест (узел не найден в
-   * `row-unallocated`) — и НЕ красит тест выше (порядок id тот же); правка
-   * отменена сразу после проверки, изменений в рабочем дереве не осталось.
-   */
+  /** Действие принадлежит ячейке своего этапа в строке «Без статьи» и никакой другой. */
   it("«разнести →» рендерится в ячейке своей колонки строки «Нераспределённое», а не в другой строке", () => {
     render(
       <StageSummaryTable
@@ -1125,226 +821,49 @@ describe("Кнопка «Работы · N» и вложенные раскры�
     expect(within(screen.getByTestId(rowTestId("6"))).queryByRole("button", { name: /Работы/ })).toBeNull();
   });
 
-  /**
-   * Полировка после мержа: сверка с макетом (задача 12) нашла кнопку слишком
-   * тёмной (радиус, отступ, цвет, фон) и записала это долгом вместо правки.
-   * Продукт-оунер попросил довести до макета на смёрженном экране — фикс
-   * токенами (`text-fg-secondary`/`bg-surface`), а не литералом. jsdom не
-   * считает раскладку и computed style по CSS-переменным, поэтому проверка —
-   * на КЛАССЫ, тем же приёмом, что уже стоит у `PositionDrilldown.test.tsx`
-   * (задача 12, п. 9.3): именно эти два класса дважды терялись в этой фиче
-   * незамеченными до появления такой проверки.
-   *
-   * Второй круг (ветка `feat/drilldown-polish`): продукт-оунер посмотрел на
-   * смёрженный экран и указал, что кнопка по-прежнему читается как серый
-   * текст без явного признака интерактивности. Причина — предыдущая сверка с
-   * макетом (DoD 6, задача 12) сравнивала только радиус/отступ/цвет/фон и ни
-   * разу не сравнивала `border` и `:hover` (инсайт
-   * `docs/insights/enumerate-the-rules-own-properties.md`). Добавлены
-   * `border border-border-default` (макетное `1px solid var(--bd)`, точное
-   * совпадение токена в обеих темах) и `hover:bg-surface-hover` вместо
-   * `hover:bg-surface-sunken` (макетное `--hover`, другой токен — не тот, что
-   * стоял).
-   *
-   * Третий круг: ВТОРОЙ круг сам оказался частичной сверкой — он добавил
-   * `border` и `:hover`, но не добавил `cursor`/`white-space` из ТОГО ЖЕ
-   * правила `.works` (мокет, спека
-   * `docs/superpowers/specs/2026-08-29-position-drilldown-mockup.html:775`),
-   * несмотря на то, что инсайт по итогам второго круга уже требовал держать
-   * список признаков ИЗ ПРАВИЛА, а не подмножеством. `WORKS_RULE_DECLARATIONS`
-   * переписывает ВСЕ одиннадцать деклараций правила буквально из текста
-   * мокета, и у каждой ровно одна диспозиция:
-   *   - `assert`  — свойство закрыто классом(ами) кнопки, проверяется здесь;
-   *   - `parent`  — свойство обеспечено НЕ кнопкой, а конкретным, тоже
-   *                 проверяемым фактом о родителе (не текстом в докстроке);
-   *   - `n/a`     — свойство неприменимо, и почему — тоже проверяемый факт;
-   *   - `reset`   — свойство закрыто БАЗОВЫМ СЛОЕМ фреймворка (CSS reset), а
-   *                 не классом, не родителем и не неприменимостью — см. ниже.
-   * Тип `WorksDeclaration` требует поле `disposition` у каждой записи —
-   * запись без диспозиции не компилируется.
-   *
-   * Четвёртый круг (инстанс 5, тот же файл): счёт «десять деклараций» из
-   * докстрока выше и `toHaveLength(10)` были НАБРАНЫ ЧЕЛОВЕКОМ по чтению
-   * строки 775 — и оба разошлись с правилом в ОДНУ И ТУ ЖЕ сторону:
-   * `font: inherit` не попал ни в список, ни в счёт, поэтому сверка
-   * подтверждала список сама собой, а не правило. Последствий не было —
-   * Preflight Tailwind ставит `font: inherit` каждой кнопке безусловно (см.
-   * диспозицию `reset` у записи `font` ниже), — но сама неполнота была той
-   * же формы, что инстансы 1–4 (`docs/insights/enumerate-the-rules-own-properties.md`).
-   * Фикс: число деклараций теперь СЧИТАНО из файла мокета функцией
-   * `worksRulePropertiesFromMockup` (ниже), а не напечатано текстом — тест
-   * «состав списка сверки совпадает с составом блока .works мокета» сравнивает
-   * МНОЖЕСТВА имён свойств, а не только длины (компенсирующая пара «лишняя +
-   * пропавшая декларация» дала бы совпадающую длину при разном составе).
-   * Извлечение — не парсер CSS общего вида: оно ищет ЛИТЕРАЛЬНЫЙ селектор
-   * `.works {` (ровно один раз во всём файле мокета — проверено `grep`) и
-   * бьёт содержимое блока по `;`, беря часть до первого `:` как имя
-   * свойства. `.works:hover {` и `.works .chev {` этим регулярным выражением
-   * не совпадают: после `.works` там не сразу идёт (опционально пробел и)
-   * `{`. Это закрывает КОНКРЕТНО тот пробел, который стоил инстанса 5:
-   * декларация, дописанная в мокет и не перенесённая сюда руками, теперь
-   * меняет состав множества `fromMockup` и красит тест «состав списка
-   * сверки…», а не только ждёт внимательного человека.
-   */
-  type WorksDeclaration =
-    | { property: string; mockup: string; disposition: "assert"; classes: string[] }
-    | { property: string; mockup: string; disposition: "parent" | "n/a" | "reset"; reason: string };
+  /** Свойства кнопки читаются из правила макета: дописанное там, но не перенесённое сюда, красит тест. */
+  const WORKS_RULE: Record<string, string[]> = {
+    flex: ["flex-none"],
+    "min-height": ["min-h-6"],
+    padding: ["px-2", "py-px"],
+    border: ["border", "border-border-default"],
+    "border-radius": ["rounded-md"],
+    "font-size": ["text-sm"],
+    color: ["text-fg-secondary"],
+    "white-space": ["whitespace-nowrap"],
+    background: ["bg-surface"],
+  };
+  const WORKS_HOVER_RULE: Record<string, string[]> = {
+    background: ["hover:bg-key", "aria-expanded:bg-key", "dark:hover:bg-key"],
+    color: ["hover:text-key-fg", "aria-expanded:text-key-fg"],
+  };
 
-  const WORKS_RULE_DECLARATIONS: WorksDeclaration[] = [
-    { property: "border", mockup: "1px solid var(--bd)", disposition: "assert", classes: ["border", "border-border-default"] },
-    { property: "background", mockup: "var(--surface)", disposition: "assert", classes: ["bg-surface"] },
-    { property: "color", mockup: "var(--fg2)", disposition: "assert", classes: ["text-fg-secondary"] },
-    { property: "border-radius", mockup: "6px", disposition: "assert", classes: ["rounded-[6px]"] },
-    {
-      property: "font",
-      mockup: "inherit",
-      disposition: "reset",
-      reason:
-        "Preflight Tailwind ставит `font: inherit` любой кнопке безусловно — из БАЗОВОГО СЛОЯ фреймворка, а не из класса этой кнопки, не из факта о родителе и не потому что свойство неприменимо. Верифицировано чтением `node_modules/tailwindcss/preflight.css`, блок селектора `button, input, select, optgroup, textarea, ::file-selector-button`, декларация `font: inherit;` внутри него (см. тест ниже — читает тот же файл, а не повторяет утверждение текстом).",
-    },
-    { property: "font-size", mockup: "11px", disposition: "assert", classes: ["text-2xs"] },
-    { property: "padding", mockup: "0 6px", disposition: "assert", classes: ["px-1.5", "py-0"] },
-    {
-      property: "margin-left",
-      mockup: "8px",
-      disposition: "parent",
-      reason: "родительский flex (`items-start gap-2` на строке контейнера) даёт 8px между всеми детьми, включая эту кнопку — своего класса отступа на кнопке нет и не должно появиться",
-    },
-    { property: "cursor", mockup: "pointer", disposition: "assert", classes: ["cursor-pointer"] },
-    { property: "white-space", mockup: "nowrap", disposition: "assert", classes: ["whitespace-nowrap"] },
-    {
-      property: "vertical-align",
-      mockup: "1px",
-      disposition: "n/a",
-      reason: "кнопка — ребёнок flex-контейнера (родитель несёт класс flex); vertical-align на flex-детей не действует, свойство мокета здесь неприменимо, а не пропущено",
-    },
-  ];
-
-  /**
-   * Достаёт имена CSS-свойств блока `.works { ... }` прямо из файла мокета —
-   * не парсер CSS общего вида, а извлечение ОДНОГО литерального блока (см.
-   * докстрок выше про то, почему регулярное выражение не путает его с
-   * `.works:hover {` / `.works .chev {`). Путь — относительно cwd прогона
-   * (`frontend/`, тот же приём, что `readFileSync("src/index.css", ...)` в
-   * `summaryTokens.test.ts`).
-   */
-  function worksRulePropertiesFromMockup(): string[] {
-    const html = readFileSync(
-      "../docs/superpowers/specs/2026-08-29-position-drilldown-mockup.html",
-      "utf8"
-    );
-    const match = html.match(/\.works\s*\{([^}]*)\}/);
-    if (!match) {
-      throw new Error("Блок `.works { ... }` не найден в файле мокета — путь или селектор разошлись с реальностью");
-    }
+  function ruleProperties(selector: RegExp): string[] {
+    const css = readFileSync("../docs/superpowers/design/2026-12-27-tender-card/card.css", "utf8");
+    const match = css.match(selector);
+    if (!match) throw new Error(`Правило ${selector} не найдено в стилях макета`);
     return match[1]
       .split(";")
-      .map((decl) => decl.trim())
       .filter(Boolean)
-      .map((decl) => decl.split(":")[0].trim());
+      .map((declaration) => declaration.split(":")[0].trim());
   }
 
-  /**
-   * Правило `.works:hover` (мокет, строка 778) — отдельный набор свойств.
-   * Тип уже — не `WorksDeclaration`, а его ветка `assert`: обе декларации
-   * `:hover` закрыты классом, третьей диспозиции здесь не бывает по смыслу
-   * правила (наведение — не про отступ и не про раскладку).
-   */
-  const WORKS_HOVER_DECLARATIONS: Extract<WorksDeclaration, { disposition: "assert" }>[] = [
-    { property: "background (:hover)", mockup: "var(--hover)", disposition: "assert", classes: ["hover:bg-surface-hover"] },
-    { property: "color (:hover)", mockup: "var(--fg)", disposition: "assert", classes: ["hover:text-fg"] },
-  ];
-
-  it(`правило .works — ${WORKS_RULE_DECLARATIONS.length} деклараций в списке сверки, число СЧИТАНО из файла мокета`, () => {
-    // Отдельная проверка длины раньше цикла: случайно урезанный (например,
-    // при рефакторинге) массив падает здесь, на очевидной причине, а не
-    // молча теряет декларацию где-то в цикле ниже. Число — НЕ литерал,
-    // набранный человеком (инстанс 5 показал, что человек и список расходятся
-    // с правилом в одну и ту же сторону и совпадение с литералом ничего не
-    // доказывает): оно посчитано извлечением из самого файла мокета.
-    const fromMockup = worksRulePropertiesFromMockup();
-    // Премисный факт: извлечение реально что-то нашло, а не молча вернуло
-    // пустоту (сломанный путь/регулярное выражение дал бы `toHaveLength(0)`
-    // и оба сравнения ниже были бы зелёными на пустом множестве).
-    expect(fromMockup.length).toBeGreaterThan(0);
-    expect(WORKS_RULE_DECLARATIONS).toHaveLength(fromMockup.length);
-  });
-
-  it("состав списка сверки совпадает с составом блока .works мокета — не только числом (инстанс 5)", () => {
-    // Числа могут случайно совпасть при разном составе (потерянная и лишняя
-    // декларация компенсируют друг друга) — здесь сверяются САМИ ИМЕНА
-    // свойств, множествами (порядок переноса не обязан повторять порядок
-    // мокета). Ровно это сравнение поймало бы инстанс 5: `font` был бы в
-    // `fromMockup`, но не в `fromList`.
-    const fromMockup = new Set(worksRulePropertiesFromMockup());
-    const fromList = new Set(WORKS_RULE_DECLARATIONS.map((d) => d.property));
-    expect(fromList).toEqual(fromMockup);
-  });
-
-  it.each(WORKS_RULE_DECLARATIONS)(
-    "правило .works, декларация $property: $mockup — диспозиция закрыта",
-    (decl) => {
-      renderTable(summaryWith({ "6": false, "2": true }));
-      const button = within(screen.getByTestId(rowTestId("2"))).getByRole("button", { name: /Работы/ });
-
-      if (decl.disposition === "assert") {
-        for (const cls of decl.classes) {
-          expect(button).toHaveClass(cls);
-        }
-      } else if (decl.disposition === "parent") {
-        // margin-left: факт о РОДИТЕЛЕ, не о кнопке — снятие gap-2 с
-        // родителя должно уронить именно эту проверку.
-        expect(button.parentElement).toHaveClass("gap-2");
-      } else if (decl.disposition === "n/a") {
-        // vertical-align: неприменимость проверяется фактом (родитель —
-        // flex), а не только заявлена в докстроке.
-        expect(button.parentElement).toHaveClass("flex");
-      } else {
-        // disposition === "reset" (font: inherit). Классового утверждения
-        // здесь НЕ БЫВАЕТ — свойство не закрыто ни одним классом кнопки, и
-        // придумывать класс ради единообразия цикла значило бы утверждать
-        // неправду. Утверждение о САМОЙ КНОПКЕ в jsdom тоже невозможно:
-        // `vitest.config.ts` держит `css: false` (см. докстрок файла),
-        // jsdom не подключает и не разбирает `preflight.css`, поэтому
-        // computed style кнопки в этом прогоне не несёт последствий Preflight
-        // вовсе — проверка на кнопке была бы зелёной ПРИ ЛЮБОМ содержимом
-        // preflight.css, то есть ничего не доказывала бы (та самая
-        // vacuous-проверка, которой правило и было призвано избежать).
-        //
-        // Честная, машинно проверяемая часть заявления — сам факт декларации
-        // в ПОСТАВЛЯЕМОМ файле пакета: читается с диска (тот же приём, что
-        // `summaryTokens.test.ts` использует для `index.css`), а не заявляется
-        // текстом причины. Если Tailwind когда-нибудь перестанет ставить
-        // `font: inherit` кнопке в Preflight, это единственная проверка,
-        // которая покраснеет и укажет, что диспозиция `reset` больше не верна.
-        const preflight = readFileSync("node_modules/tailwindcss/preflight.css", "utf8");
-        const block = preflight.match(
-          /button,\s*input,\s*select,\s*optgroup,\s*textarea,\s*::file-selector-button\s*\{([^}]*)\}/
-        );
-        expect(block).not.toBeNull();
-        expect(block![1]).toContain("font: inherit");
-      }
-    }
-  );
-
-  it.each(WORKS_HOVER_DECLARATIONS)(
-    "правило .works:hover, декларация $property: $mockup — диспозиция закрыта",
-    (decl) => {
-      renderTable(summaryWith({ "6": false, "2": true }));
-      const button = within(screen.getByTestId(rowTestId("2"))).getByRole("button", { name: /Работы/ });
-      for (const cls of decl.classes) {
-        expect(button).toHaveClass(cls);
-      }
-    }
-  );
-
-  it("кнопка «Работы» не несёт токены двух прошлых кругов полировки (регресс)", () => {
+  const worksButton = () => {
     renderTable(summaryWith({ "6": false, "2": true }));
-    const button = within(screen.getByTestId(rowTestId("2"))).getByRole("button", { name: /Работы/ });
-    // Первый круг: слишком тёмный третичный текст вместо вторичного.
-    expect(button).not.toHaveClass("text-fg-tertiary");
-    // Второй круг: цвет наведения не того токена (--bg-surface-sunken).
-    expect(button).not.toHaveClass("hover:bg-surface-sunken");
+    return within(screen.getByTestId(rowTestId("2"))).getByRole("button", { name: /Работы/ });
+  };
+
+  it("правило .wb макета перенесено на кнопку «Работы» целиком", () => {
+    expect(Object.keys(WORKS_RULE).sort()).toEqual(ruleProperties(/\.wb\{([^}]*)\}/).sort());
+    const button = worksButton();
+    for (const classes of Object.values(WORKS_RULE)) expect(button).toHaveClass(...classes);
+  });
+
+  it("наведение и раскрытое состояние кнопки «Работы» — по правилу макета", () => {
+    const selector = /\.wb:hover,\.wb\[aria-expanded=true\]\{([^}]*)\}/;
+    expect(Object.keys(WORKS_HOVER_RULE).sort()).toEqual(ruleProperties(selector).sort());
+    const button = worksButton();
+    for (const classes of Object.values(WORKS_HOVER_RULE)) expect(button).toHaveClass(...classes);
   });
 
   /**
@@ -1485,25 +1004,8 @@ describe("Кнопка «Работы · N» и вложенные раскры�
     expect(screen.getByText(worksHeading("6"))).toBeInTheDocument();
   });
 
-  /**
-   * Эта строка — НЕ `CategoryRowGroup`: «Нераспределённое» рисуется
-   * отдельным, рукописным `<TableRow data-testid="row-unallocated">` в
-   * `TableFooter` (`StageSummaryTable`, подвал таблицы), а `showWorksButton`
-   * — локальная переменная ВНУТРИ `CategoryRowGroup`, которая для этой строки
-   * НИКОГДА не вычисляется. Поэтому тест НЕ МОЖЕТ покраснеть ни от какой
-   * порчи условия кнопки (`row.has_drilldown_rows` ↔ `children.length`) — он
-   * не проходит через этот код вовсе (проверено разбором guard-check'ов
-   * выше: ни один из них не поколебал этот тест).
-   *
-   * Что он проверяет РЕАЛЬНО: инвариант контракта Task 1 — у
-   * «Нераспределённого» `has_drilldown_rows` всегда `false`, потому что
-   * разложение адресуется `work_category_id`, которого у этой строки нет
-   * (§2.11). Первый `expect` — на самом инварианте фикстуры; второй — что из
-   * него следует на экране. Если фикстура или контракт когда-нибудь заведут
-   * этой строке `work_category_id` без пересмотра инварианта, покраснеет
-   * первый `expect`, до того как расхождение станет вопросом рендера.
-   */
-  it("у «Нераспределённого» кнопки нет: строка рисуется вне CategoryRowGroup, а её has_drilldown_rows всегда false (Task 1)", () => {
+  /** У «Без статьи» нет статьи классификатора, и разложение адресовать нечем. */
+  it("у «Без статьи» кнопки «Работы» нет", () => {
     expect(sampleStageSummary.unallocated.has_drilldown_rows).toBe(false);
     renderTable();
     expect(within(screen.getByTestId("row-unallocated")).queryByRole("button", { name: /Работы/ })).toBeNull();
@@ -1578,8 +1080,8 @@ describe("Суммы свода — «в ставке КП», а без неё �
   }
 
   it.each([
-    ["есть ставка КП", (net: string, shown: string) => money(net, shown), ["121,00", "8,40", "37,20", "246,00"], ["101,00", "7,00", "31,00", "205,00"]],
-    ["ставки разные", (net: string) => money(net, null), ["101,00", "7,00", "31,00", "205,00"], ["121,00", "8,40", "37,20", "246,00"]],
+    ["есть ставка КП", (net: string, shown: string) => money(net, shown), ["121,00", "−8 ₽", "−37 ₽", "246,00"], ["101,00", "−7 ₽", "−31 ₽", "205,00"]],
+    ["ставки разные", (net: string) => money(net, null), ["101,00", "−7 ₽", "−31 ₽", "205,00"], ["121,00", "−8 ₽", "−37 ₽", "246,00"]],
   ])("%s: ячейка, «первый → последний», вклад и «Итого»", (_label, view, present, absent) => {
     render(<StageSummaryTable summary={summaryWith(view)} {...TABLE_PROPS} />);
     const row = screen.getByText(sampleStageSummary.rows[0].title).closest("tr") as HTMLElement;
@@ -1591,5 +1093,120 @@ describe("Суммы свода — «в ставке КП», а без неё �
     for (const text of absent) {
       expect(screen.queryByText(new RegExp(text))).toBeNull();
     }
+  });
+});
+
+describe("Таблица свода — порядок, отбор, полоски и остаток", () => {
+  const titles = () => screen.getAllByTestId("row-title").map((node) => node.textContent);
+
+  /** Вклады 30 и −60: по вкладу вторая статья встаёт выше первой. */
+  function reordered(): StageSummary {
+    const summary = structuredClone(sampleStageSummary);
+    summary.rows[0].contribution = { value: { net: "-30.00", shown: "-30.00" }, direction: "down", reason: null };
+    summary.rows[1].contribution = { value: { net: "60.00", shown: "60.00" }, direction: "up", reason: null };
+    return summary;
+  }
+
+  it("по вкладу статьи идут по величине, «Без статьи» остаётся последней", () => {
+    render(<StageSummaryTable summary={reordered()} {...TABLE_PROPS} order="contribution" />);
+    expect(titles()).toEqual(["Фасадные работы", "Котлован"]);
+    const rows = screen.getAllByRole("row");
+    expect(rows[rows.length - 1]).toHaveTextContent("Без статьи");
+  });
+
+  it("«только изменившиеся» прячет статью с равными суммами, но не «Итого» и не «Без статьи»", () => {
+    const summary = structuredClone(sampleStageSummary);
+    const flat = { kind: "percent", pct: "0.0", amount: null, direction: "flat", reason: null } as const;
+    summary.rows[1].bargain = flat;
+    summary.rows[1].cells = summary.rows[1].cells.map((cell) => ({ ...cell, state: "amount", change: flat }));
+
+    render(<StageSummaryTable summary={summary} {...TABLE_PROPS} onlyChanged />);
+    expect(titles()).toEqual(["Котлован"]);
+    expect(screen.getByTestId("row-total")).toBeInTheDocument();
+    expect(screen.getByTestId("row-unallocated")).toBeInTheDocument();
+  });
+
+  it("статья без сумм во всех этапах не занимает строку и названа под таблицей", () => {
+    const summary = structuredClone(sampleStageSummary);
+    summary.rows[0].cells = summary.rows[0].cells.map((cell) => ({ ...cell, state: "absent", amount: null }));
+    render(<StageSummaryTable summary={summary} {...TABLE_PROPS} />);
+    expect(titles()).toEqual(["Фасадные работы"]);
+    expect(screen.getByTestId("notes")).toHaveTextContent("Нет сумм: Котлован.");
+  });
+
+  it("полоска вклада: минус слева, плюс справа, длина от наибольшего; ноль без полоски, знака и цвета", () => {
+    const summary = reordered();
+    summary.unallocated.contribution = { value: { net: "-0.00", shown: "-0.00" }, direction: "flat", reason: null };
+    render(<StageSummaryTable summary={summary} {...TABLE_PROPS} />);
+    const [down, up] = screen.getAllByTestId("contribution-cell");
+    const bar = (cell: HTMLElement) => cell.querySelector<HTMLElement>("[data-bar]")!;
+    expect(bar(down).dataset.bar).toBe("down");
+    expect(bar(down)).toHaveClass("right-1/2", "bg-delta-down-bar");
+    expect(bar(down).style.width).toBe("25%");
+    expect(bar(up).dataset.bar).toBe("up");
+    expect(bar(up)).toHaveClass("left-1/2", "bg-delta-up-bar");
+    expect(bar(up).style.width).toBe("50%");
+
+    const zero = screen.getByTestId("row-unallocated");
+    expect(zero.querySelector("[data-bar]")).toBeNull();
+    const value = within(zero).getByTestId("contribution-value");
+    expect(value).toHaveTextContent(/^0 ₽$/);
+    expect(value.className).not.toMatch(/text-delta/);
+  });
+
+  it("у каждой статьи своя единица, общая на все этапы строки", () => {
+    const summary = structuredClone(sampleStageSummary);
+    const money = (value: string) => ({ net: value, shown: value });
+    summary.rows[0].cells[0] = { ...summary.rows[0].cells[0], state: "amount", amount: money("2000000000.00") };
+    summary.rows[0].cells[1] = { ...summary.rows[0].cells[1], state: "amount", amount: money("500000.00") };
+    render(<StageSummaryTable summary={summary} {...TABLE_PROPS} />);
+    const cells = within(screen.getByTestId("row-2")).getAllByRole("cell");
+    expect(cells[1]).toHaveTextContent("2,00 млрд ₽");
+    expect(cells[2]).toHaveTextContent("0,00 млрд ₽");
+    expect(within(screen.getByTestId("row-6")).getAllByRole("cell")[1]).toHaveTextContent("120,00 ₽");
+  });
+
+  it("вид «без НДС» берёт суммы без налога во всех числах таблицы", () => {
+    const summary = structuredClone(sampleStageSummary);
+    summary.total.cells[0] = { ...summary.total.cells[0], amount: { net: "205.00", shown: "246.00" } };
+    render(<StageSummaryTable summary={summary} {...TABLE_PROPS} view="net" />);
+    expect(within(screen.getByTestId("row-total")).getAllByRole("cell")[1]).toHaveTextContent("205,00 ₽");
+  });
+
+  it.each([
+    ["остаток и «Без статьи»", { amount: "-4.00", unallocated: "-3.00" }, /Ещё −4 ₽.*и строка «Без статьи» \(−3 ₽\)/],
+    ["только статьи", { amount: "-4.00", unallocated: null }, /Ещё −4 ₽.*между этапами: вклад у них не считаем/],
+    ["нулевая «Без статьи»", { amount: "-4.00", unallocated: "0.00" }, /между этапами: вклад у них не считаем/],
+  ])("остаток под таблицей: %s", (_name, values, text) => {
+    const summary = structuredClone(sampleStageSummary);
+    const money = (value: string | null) => (value === null ? null : { net: value, shown: value });
+    summary.remainder = { amount: money(values.amount)!, unallocated: money(values.unallocated) };
+    render(<StageSummaryTable summary={summary} {...TABLE_PROPS} />);
+    expect(screen.getByTestId("remainder")).toHaveTextContent(text);
+    if (values.unallocated !== "-3.00") {
+      expect(screen.getByTestId("remainder")).not.toHaveTextContent("Без статьи");
+    }
+  });
+
+  it.each([
+    ["ноль", { amount: { net: "0.00", shown: "0.00" }, unallocated: null }],
+    ["ноль со знаком", { amount: { net: "-0.00", shown: "-0.00" }, unallocated: null }],
+    ["итог конца неизвестен", null],
+  ])("строки остатка нет: %s", (_name, remainder) => {
+    render(<StageSummaryTable summary={{ ...sampleStageSummary, remainder }} {...TABLE_PROPS} />);
+    expect(screen.queryByTestId("remainder")).toBeNull();
+  });
+
+  it("у этапа без строк без статьи — «нет», а не сумма", () => {
+    render(<StageSummaryTable summary={sampleStageSummary} {...TABLE_PROPS} />);
+    expect(within(screen.getByTestId("row-unallocated")).getAllByRole("cell")[3]).toHaveTextContent(/^нет$/);
+  });
+
+  it("под таблицей — сходимость, счётчики КП и номинальные цены", () => {
+    render(<StageSummaryTable summary={sampleStageSummary} {...TABLE_PROPS} />);
+    const notes = screen.getByTestId("notes");
+    expect(notes).toHaveTextContent("Сумма статей на каждом этапе сходится с итогом файла.");
+    expect(notes).toHaveTextContent("Строк в последнем КП: 1, суммы есть у 1 статей из 2.");
+    expect(notes).toHaveTextContent("Цены номинальные, к уровню месяца не приведены.");
   });
 });

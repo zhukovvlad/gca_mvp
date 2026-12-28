@@ -38,6 +38,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useCurrentUser } from "@/hooks/useAuth";
 import { cardUnit } from "@/lib/moneyUnit";
+import { URL_WRITE } from "@/lib/urlParams";
 import { RECALC_LABEL } from "@/pages/tenders/our-price/ourPriceCopy";
 import { RecalcOverlay } from "@/pages/tenders/our-price/RecalcOverlay";
 import {
@@ -121,7 +122,7 @@ export default function TenderCardPage() {
   function selectRound(roundId: number) {
     const next = new URLSearchParams(params);
     next.set("round", String(roundId));
-    setParams(next);
+    setParams(next, { flushSync: true });
   }
 
   // Sheet этапного разноса «Нераспределённого» (спека этапного разноса §2.7):
@@ -141,13 +142,13 @@ export default function TenderCardPage() {
   function openUnallocated(roundId: number) {
     const next = new URLSearchParams(params);
     next.set("unallocated", String(roundId));
-    setParams(next);
+    setParams(next, { flushSync: true });
   }
 
   function closeUnallocated() {
     const next = new URLSearchParams(params);
     next.delete("unallocated");
-    setParams(next);
+    setParams(next, { flushSync: true });
   }
 
   // Находка ревью задачи 12 (D): фоновый рефетч карточки может обнулить
@@ -217,13 +218,13 @@ export default function TenderCardPage() {
     const next = new URLSearchParams(params);
     if (schemeOff) next.delete("scheme");
     else next.set("scheme", "off");
-    setParams(next, { replace: true });
+    setParams(next, URL_WRITE);
   }
 
   function setView(view: VatView) {
     const next = new URLSearchParams(params);
     next.set("vat", view);
-    setParams(next, { replace: true });
+    setParams(next, URL_WRITE);
   }
 
   if (cardQ.isPending) {

@@ -1,39 +1,68 @@
-import { screen, within } from "@testing-library/react";
-import { Route, Routes } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { Route, Routes, useLocation, useNavigationType } from "react-router-dom";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { sampleStageSummary, stageSummaryAllUnknown, stageSummaryNet } from "@/test/fixtures";
+import { handlerState } from "@/test/handlers";
+import { holdRequests } from "@/test/hold";
+import { server } from "@/test/server";
+import { renderWithProviders } from "@/test/utils";
+import type { StageSummary, TenderCard } from "@/types/domain";
 
 import StageSummaryPage from "./StageSummaryPage";
-import { handlerState } from "@/test/handlers";
-import {
-  sampleStageSummary,
-  stageSummaryAllUnknown,
-  stageSummaryNet,
-  stageSummaryWithUnknownSecondColumn,
-} from "@/test/fixtures";
-import { renderWithProviders } from "@/test/utils";
+import { summaryCard, summaryCell } from "./summaryCard.testdata";
 
-/**
- * Страница свода по этапам (спека 2026-08-27-stage-summary-design.md §2.2,
- * §2.11, §2.14; задача 8 плана). Числа и подписи — из фикстур
- * `frontend/src/test/fixtures.ts` (`sampleStageSummary` и её варианты),
- * которые прошли инвариантный набор `fixtures.test.ts`: где брифовый пример
- * расходится с фикстурой, здесь взята фикстура.
- */
-function renderSummary(route = "/tenders/300/summary?offers=7002&offers=7001&offers=7004") {
-  return renderWithProviders(
-    <Routes>
-      <Route path="/tenders/:tenderId/summary" element={<StageSummaryPage />} />
-    </Routes>,
-    { initialRoute: route }
+const ALL = "/tenders/300/summary?offers=7002&offers=7001&offers=7004";
+const SUMMARY_PATH = "/api/v1/tenders/:id/stage-summary";
+
+/** Все запросы свода за тест: по ним видно, что неполный выбор сервер не беспокоит. */
+let summaryRequests: string[] = [];
+
+function useCard(card: TenderCard = summaryCard()) {
+  server.use(http.get("/api/v1/tenders/:id", () => HttpResponse.json(card)));
+}
+
+function useSummary(summary: StageSummary) {
+  server.use(http.get(SUMMARY_PATH, () => HttpResponse.json(summary)));
+}
+
+beforeEach(() => {
+  summaryRequests = [];
+  server.events.removeAllListeners();
+  server.events.on("request:start", ({ request }) => {
+    const url = new URL(request.url);
+    if (url.pathname.endsWith("/stage-summary")) summaryRequests.push(url.search);
+  });
+  useCard();
+});
+
+function Address() {
+  const location = useLocation();
+  return (
+    <output data-testid="address" data-navigation={useNavigationType()}>
+      {location.pathname + location.search}
+    </output>
   );
 }
 
-/**
- * Шесть кодов отказа §2.3 и текст, по которому их узнаёт читатель. Список ОДИН
- * на файл: его проходят два набора — «отказ показывает причину» и «отказ несёт
- * тот же ограничитель ширины», и разъехавшись, они молча проверяли бы разные
- * множества кодов.
- */
+function renderSummary(route = ALL) {
+  return renderWithProviders(
+    <>
+      <Routes>
+        <Route path="/tenders/:tenderId/summary" element={<StageSummaryPage />} />
+      </Routes>
+      <Address />
+    </>,
+    { initialRoute: route },
+  );
+}
+
+const address = () => screen.getByTestId("address");
+const offersInAddress = () => new URLSearchParams(address().textContent!.split("?")[1]).getAll("offers");
+const vatButton = (name: "С НДС" | "Без НДС") => screen.getByRole("button", { name });
+
 const REFUSALS: ReadonlyArray<readonly [string, RegExp]> = [
   ["tender_not_found", /Тендер не найден/],
   ["offer_not_found", /Предложение не найдено/],
@@ -43,213 +72,273 @@ const REFUSALS: ReadonlyArray<readonly [string, RegExp]> = [
   ["offer_has_no_estimate", /нет сметы/],
 ];
 
-describe("Свод по этапам — страница (спека §2.2, §2.11, §2.14)", () => {
-  it("шапка: участник, «3 из 4», исключённый этап из participant.stages, подпись валовой оси и номинального уровня", async () => {
-    renderSummary();
-    expect(await screen.findByRole("heading", { name: /Свод по этапам · ООО Альфа/ })).toBeInTheDocument();
-    expect(screen.getByText(/этапов в своде 3 из 4/)).toBeInTheDocument();
-    expect(screen.getByText(/исключён выбором: этап 3/)).toBeInTheDocument();
-    expect(screen.getByText(/Все суммы — с НДС 20 %/)).toBeInTheDocument();
-    expect(screen.getByText(/номинальные/i)).toBeInTheDocument();
-  });
-
-  it("KPI целиком — пять карточек по полям kpi, не по вычислению клиента", async () => {
+describe("Свод по этапам — страница", () => {
+  it("шапка: участник, этапы 3 из 4, ставка и номинальный уровень, переходы", async () => {
     renderSummary();
     await screen.findByRole("table");
-    const kpi = screen.getByTestId("kpi");
-    expect(within(kpi).getByText("Этапов в своде").parentElement).toHaveTextContent("3 из 4");
-    expect(within(kpi).getByText("Позиций в последнем").parentElement).toHaveTextContent("1");
-    expect(within(kpi).getByText("Статей с суммой").parentElement).toHaveTextContent("1 из 2");
-    expect(within(kpi).getByText("Ставка НДС").parentElement).toHaveTextContent("20 %");
-    expect(within(kpi).getByText("Последний к первому").parentElement).toHaveTextContent("-50,0%");
+    expect(screen.getByRole("heading", { level: 1, name: "Свод по этапам" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Участник" })).toHaveTextContent("ООО Альфа");
+    const line = screen.getByRole("list", { name: "Итог по этапам" });
+    expect(within(line).getAllByRole("checkbox", { checked: true })).toHaveLength(3);
+    expect(within(screen.getByTestId("stage-3")).getByText("не в своде")).toBeInTheDocument();
+    expect(screen.getByTestId("bargain")).toHaveTextContent("с НДС 20 %");
+    expect(screen.getByTestId("notes")).toHaveTextContent("Цены номинальные");
+    expect(screen.getByRole("link", { name: "К тендеру" })).toHaveAttribute("href", "/tenders/300");
+    expect(screen.getByRole("link", { name: "Разбор КП этапа 4" })).toHaveAttribute(
+      "href",
+      "/tenders/300/rounds/3004/our-price/offers/7004",
+    );
   });
 
-  /**
-   * Управляется `stageSummaryNet()` (`frontend/src/test/fixtures.ts`): та же
-   * фикстура, что отдаёт MSW-обработчик на `stageSummaryOutcome = "net"`
-   * (`frontend/src/test/handlers.ts`). Ожидаемый список ставок читается из
-   * `stageSummaryNet().display.rates_by_column` — не переписан литералом:
-   * если фикстура изменит порядок или число ставок, тест последует за ней, а
-   * не разойдётся молча.
-   */
-  it("KPI «Ставка НДС» на нетто-оси называет причину и перечисляет ставки (stageSummaryNet)", async () => {
+  it("числа вывода и счётчики — по полям ответа, не по вычислению клиента", async () => {
+    renderSummary();
+    await screen.findByRole("table");
+    expect(within(screen.getByTestId("bargain")).getByText("−50,0 %")).toBeInTheDocument();
+    expect(screen.getByTestId("notes")).toHaveTextContent("Строк в последнем КП: 1, суммы есть у 1 статей из 2.");
+    expect(within(screen.getByTestId("row-total")).getByTestId("total-change")).toHaveTextContent("−50,0 %");
+  });
+
+  it("менявшаяся ставка: «С НДС» выключена с причиной, ставки названы", async () => {
     handlerState.stageSummaryOutcome = "net";
     renderSummary();
     await screen.findByRole("table");
-    const kpi = screen.getByTestId("kpi");
-    const rates = stageSummaryNet().display.rates_by_column;
-    const ratesText = `(${rates.map((rate) => rate ?? "—").join(", ")})`;
-    const value = within(kpi).getByText("Ставка НДС").parentElement as HTMLElement;
-    // Причина — та же фраза, что несёт налоговая ось (`TAX_LABEL.net`): КПИ и
-    // ось не заводят две разные формулировки одного факта.
-    expect(value).toHaveTextContent(/ставки этапов расходятся/);
-    expect(value).toHaveTextContent(ratesText);
+    expect(screen.getByTestId("bargain")).toHaveTextContent("без НДС: ставка менялась, 0 и 20 %");
+    expect(vatButton("С НДС")).toHaveAttribute("aria-disabled", "true");
+    expect(vatButton("С НДС")).toHaveAttribute(
+      "title",
+      "Ставка НДС между этапами менялась: суммы с НДС нельзя сравнивать",
+    );
+    expect(vatButton("Без НДС")).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("KPI «Ставка НДС» без единой известной базы называет причину, а не прочерк без объяснения (stageSummaryAllUnknown)", async () => {
-    // Предпосылка: причина этого случая — именно «нет ни одной известной ставки»
-    // (§2.8 спеки), а не что-то другое, что могло бы дать те же симптомы.
+  it("без единой известной базы причина своя", async () => {
     expect(stageSummaryAllUnknown().display.reason).toBe("no_known_rates");
     handlerState.stageSummaryOutcome = "all_unknown";
     renderSummary();
     await screen.findByRole("table");
-    const kpi = screen.getByTestId("kpi");
-    const value = within(kpi).getByText("Ставка НДС").parentElement as HTMLElement;
-    // Та же фраза, что несёт хвост `TAX_LABEL.none`.
-    expect(value).toHaveTextContent("база НДС неизвестна у всех выбранных этапов");
+    expect(vatButton("С НДС")).toHaveAttribute(
+      "title",
+      "База НДС неизвестна у всех выбранных этапов: суммы с НДС не посчитать",
+    );
   });
 
-  it("нетто-ось: подпись с перечислением ставок и пометка о сходимости в исходных деньгах", async () => {
+  it("?vat=gross при выключенной «С НДС» показывает «Без НДС»; нажатие ничего не меняет", async () => {
+    const user = userEvent.setup();
     handlerState.stageSummaryOutcome = "net";
-    renderSummary();
-    expect(
-      await screen.findByText(/Все суммы — без НДС: ставки этапов расходятся \(20, 0, 20\)/)
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Δ сходимости измерена в исходных деньгах файла/)).toBeInTheDocument();
+    renderSummary(`${ALL}&vat=gross`);
+    await screen.findByRole("table");
+    expect(vatButton("Без НДС")).toHaveAttribute("aria-pressed", "true");
+    const before = address().textContent;
+    await user.click(vatButton("С НДС"));
+    expect(address().textContent).toBe(before);
+    expect(vatButton("С НДС")).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("без единой известной ставки подпись называет причину, сумм в «Итого» нет", async () => {
+  it("сверка с файлом названа в исходных суммах файла и в виде «без НДС»", async () => {
+    const summary = stageSummaryNet();
+    summary.columns[1].convergence = { ...summary.columns[1].convergence, converged: false, delta: "-10.00" };
+    useSummary(summary);
+    renderSummary();
+    await screen.findByRole("table");
+    expect(screen.getByTestId("notes")).toHaveTextContent("Сверяем в исходных суммах файла, с НДС, при любом виде");
+  });
+
+  it("без единой известной ставки сумм в «Итого» нет", async () => {
     handlerState.stageSummaryOutcome = "all_unknown";
     renderSummary();
-    expect(await screen.findByText(/Сопоставимых сумм нет/)).toBeInTheDocument();
+    await screen.findByRole("table");
+    expect(screen.getByTestId("row-total")).toHaveTextContent("нет базы НДС");
     expect(screen.getByTestId("row-total")).not.toHaveTextContent("₽");
   });
 
-  it("суммы этапов стоят в «Итого», отдельной схемы этапов над таблицей нет", async () => {
+  it("суммы этапов на линии и в «Итого» одни и те же", async () => {
+    const summary = structuredClone(sampleStageSummary);
+    ["180000000.00", "120000000.00", "90000000.00"].forEach((value, i) => {
+      summary.total.cells[i] = { ...summary.total.cells[i], amount: { net: value, shown: value } };
+    });
+    useSummary(summary);
     renderSummary();
     await screen.findByRole("table");
     const cells = within(screen.getByTestId("row-total")).getAllByRole("cell");
-    ["180,00", "120,00", "90,00"].forEach((sum, i) => expect(cells[i + 1]).toHaveTextContent(sum));
-    // единственное место, где суммы этапов названы, — таблица
-    for (const sum of [/180,00/, /90,00/]) {
-      expect(screen.getAllByText(sum).every((node) => node.closest("table") !== null)).toBe(true);
-    }
+    [
+      [1, "180,0"],
+      [2, "120,0"],
+      [4, "90,0"],
+    ].forEach(([stageNo, sum], i) => {
+      expect(cells[i + 1]).toHaveTextContent(`${sum} млн ₽`);
+      expect(screen.getByTestId(`stage-${stageNo}`)).toHaveTextContent(`${sum} млн ₽`);
+    });
   });
 
-  it("колонка unknown_vat_base: ячейки и «Итого» без сумм с причиной, ось остаётся валовой", async () => {
+  it("колонка без базы НДС: ячейки и «Итого» без сумм, «С НДС» остаётся доступной", async () => {
     handlerState.stageSummaryOutcome = "unknown_vat";
     renderSummary();
     await screen.findByRole("table");
-    // fix round 5: одна известная колонка не значит «все» — вторая колонка
-    // здесь unknown_vat_base, и подпись обязана называть подмножество (обе
-    // формулировки закреплены отдельным тестом ниже).
-    expect(screen.getByText(/ставка одна во всех этапах с известной базой/)).toBeInTheDocument();
-    const six = screen.getByText("Фасадные работы").closest("tr") as HTMLElement;
-    // видимая подпись, не только title: читатель обязан видеть причину без наведения
+    const six = screen.getByTestId("row-6");
     expect(within(six).getAllByRole("cell")[2]).toHaveTextContent("нет базы НДС");
     expect(within(six).getAllByRole("cell")[2]).not.toHaveTextContent(/\d/);
     expect(within(screen.getByTestId("row-total")).getAllByRole("cell")[2]).toHaveTextContent("нет базы НДС");
+    expect(vatButton("С НДС")).not.toHaveAttribute("aria-disabled");
   });
 
-  /**
-   * Fix round 5. Ось выбирается по множеству ИЗВЕСТНЫХ ставок среди
-   * ВЫБРАННЫХ колонок (спека §2.8) — колонка с неизвестной базой в это
-   * множество не входит, но ось соседей не меняет. Значит валовая ось с
-   * ОДНОЙ известной ставкой законно сочетается с одной или более
-   * `unknown_vat_base`-колонками, и подпись «ставка одна во всех выбранных
-   * этапах» была бы в этом случае ложной. Два теста ниже пиннят ОБЕ формы —
-   * из `sampleStageSummary` (все базы известны) и из
-   * `stageSummaryWithUnknownSecondColumn` (та же фикстура, что отдаёт
-   * MSW-обработчик на `stageSummaryOutcome = "unknown_vat"`, вторая колонка —
-   * unknown_vat_base) — раздельно, так, чтобы будущая правка не могла
-   * свернуть их обратно в одно предложение.
-   */
-  it('ось валового НДС: "все выбранные этапы" — только когда база известна у всех (sampleStageSummary)', async () => {
-    expect(sampleStageSummary.columns.every((c) => c.vat_state === "known")).toBe(true);
+  it("доступность «С НДС» — из ответа свода: ставки этапов вне выбора и других участников не в счёт", async () => {
+    const card = summaryCard();
+    card.cells = card.cells.map((cell) =>
+      cell.package_id === 501 && cell.offer_id !== 7003 ? { ...cell, vat_rate: "22" } : cell,
+    );
+    useCard(card);
+    useSummary({ ...sampleStageSummary, display: { ...sampleStageSummary.display, rates_by_column: ["22", "22", "22"] } });
     renderSummary();
     await screen.findByRole("table");
-    expect(
-      screen.getByText("Все суммы — с НДС 20 %, ставка одна во всех выбранных этапах.", { exact: false })
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/у остальных суммы недоступны/)).not.toBeInTheDocument();
+    expect(vatButton("С НДС")).toHaveAttribute("aria-pressed", "true");
+    expect(vatButton("С НДС")).not.toHaveAttribute("aria-disabled");
+    // Ставка этапа без известного значения в подписи не названа.
+    expect(screen.getByTestId("bargain")).toHaveTextContent("с НДС 22 %");
+    expect(screen.getByTestId("bargain")).not.toHaveTextContent("20 %");
   });
 
-  it("ось валового НДС (смешанный случай): подпись называет подмножество известных, не «все» (stageSummaryWithUnknownSecondColumn)", async () => {
-    const mixed = stageSummaryWithUnknownSecondColumn();
-    expect(mixed.display.shown_available).toBe(true);
-    expect(mixed.columns.every((c) => c.vat_state === "known")).toBe(false);
-    expect(mixed.columns.some((c) => c.vat_state === "unknown_vat_base")).toBe(true);
-
-    handlerState.stageSummaryOutcome = "unknown_vat";
+  it("отмеченный этап с другой ставкой выключает «С НДС» — по новому ответу", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get(SUMMARY_PATH, ({ request }) => {
+        const offers = new URL(request.url).searchParams.getAll("offers");
+        return HttpResponse.json(offers.includes("7003") ? stageSummaryNet() : sampleStageSummary);
+      }),
+    );
     renderSummary();
     await screen.findByRole("table");
-    expect(
-      screen.getByText(
-        "Все суммы с известной базой — с НДС 20 %, ставка одна во всех этапах с известной базой; у остальных суммы недоступны.",
-        { exact: false }
-      )
-    ).toBeInTheDocument();
-    // Ложная форма «все выбранные этапы» не появляется рядом со смешанным случаем.
-    expect(screen.queryByText(/ставка одна во всех выбранных этапах/)).not.toBeInTheDocument();
+    expect(vatButton("С НДС")).not.toHaveAttribute("aria-disabled");
+    await user.click(screen.getByRole("checkbox", { name: "Этап 3" }));
+    await waitFor(() => expect(vatButton("С НДС")).toHaveAttribute("aria-disabled", "true"));
+    expect(offersInAddress()).toEqual(["7001", "7002", "7003", "7004"]);
+    expect(address()).toHaveAttribute("data-navigation", "REPLACE");
   });
 
-  it.each(REFUSALS)("отказ %s → пустое состояние с причиной и ссылкой на решётку (все шесть кодов)", async (outcome, text) => {
+  it("пока новый ответ идёт, прежние цифры видны под слоем пересчёта", async () => {
+    const user = userEvent.setup();
+    renderSummary();
+    await screen.findByRole("table");
+    const held = holdRequests("get", SUMMARY_PATH);
+    await user.click(screen.getByRole("checkbox", { name: "Этап 2" }));
+    expect(await screen.findByTestId("recalc-overlay")).toBeInTheDocument();
+    expect(screen.getByTestId("row-total")).toHaveTextContent("180,00");
+    held.release();
+    await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).toBeNull());
+  });
+
+  it("смена участника переписывает КП на все его КП со сметой", async () => {
+    const user = userEvent.setup();
+    renderSummary();
+    await screen.findByRole("table");
+    await user.click(screen.getByRole("combobox", { name: "Участник" }));
+    await user.click(await screen.findByRole("option", { name: "ООО Гамма" }));
+    await waitFor(() => expect(offersInAddress()).toEqual(["7201", "7202"]));
+    expect(address()).toHaveAttribute("data-navigation", "REPLACE");
+  });
+
+  it.each([
+    ["без ?offers", "/tenders/300/summary"],
+    ["с одним КП", "/tenders/300/summary?offers=7001"],
+  ])("%s: выбор и «Отметьте хотя бы два этапа», свод не запрашивается", async (_name, route) => {
+    renderSummary(route);
+    expect(await screen.findByText("Отметьте хотя бы два этапа")).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Итог по этапам" })).toBeInTheDocument();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(summaryRequests).toEqual([]);
+  });
+
+  it("второй отмеченный этап собирает свод", async () => {
+    const user = userEvent.setup();
+    renderSummary("/tenders/300/summary?offers=7001");
+    await user.click(await screen.findByRole("checkbox", { name: "Этап 2" }));
+    expect(await screen.findByRole("table")).toBeInTheDocument();
+    expect(summaryRequests).toHaveLength(1);
+  });
+
+  it("порядок и отбор статей живут в адресе", async () => {
+    const user = userEvent.setup();
+    renderSummary();
+    await screen.findByRole("table");
+    await user.click(screen.getByRole("button", { name: "По вкладу" }));
+    await user.click(screen.getByRole("checkbox", { name: /Только изменившиеся \(2 из 2\)/ }));
+    expect(address().textContent).toContain("order=contribution");
+    expect(address().textContent).toContain("changed=1");
+    expect(address()).toHaveAttribute("data-navigation", "REPLACE");
+    await user.click(screen.getByRole("button", { name: "По порядку статей" }));
+    await user.click(screen.getByRole("checkbox", { name: /Только изменившиеся/ }));
+    expect(address().textContent).not.toMatch(/order=|changed=/);
+  });
+
+  it("порядок и отбор берутся из адреса", async () => {
+    renderSummary(`${ALL}&order=contribution&changed=1`);
+    await screen.findByRole("table");
+    expect(screen.getByRole("button", { name: "По вкладу" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("checkbox", { name: /Только изменившиеся/ })).toBeChecked();
+  });
+
+  it("переключатель «Без НДС» меняет суммы и пишется в адрес", async () => {
+    const user = userEvent.setup();
+    renderSummary();
+    await screen.findByRole("table");
+    await user.click(vatButton("Без НДС"));
+    expect(address().textContent).toContain("vat=net");
+    expect(screen.getByTestId("bargain")).toHaveTextContent("без НДС");
+  });
+
+  it("статья из вывода подсвечивается в таблице и получает фокус", async () => {
+    const user = userEvent.setup();
+    renderSummary();
+    await screen.findByRole("table");
+    await user.click(within(screen.getByTestId("movers-down")).getByRole("button", { name: "Фасадные работы" }));
+    const row = screen.getByTestId("row-6");
+    expect(row).toHaveAttribute("data-lit", "true");
+    expect(row.contains(document.activeElement)).toBe(true);
+  });
+
+  it.each(REFUSALS)("отказ %s → причина и ссылка «К тендеру»", async (outcome, text) => {
     handlerState.stageSummaryOutcome = outcome as typeof handlerState.stageSummaryOutcome;
     renderSummary();
     expect(await screen.findByText(text)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /К решётке тендера/ })).toHaveAttribute("href", "/tenders/300");
+    expect(screen.getByRole("link", { name: "К тендеру" })).toHaveAttribute("href", "/tenders/300");
   });
 
-  it("без ?offers — пустое состояние без запроса", async () => {
-    renderSummary("/tenders/300/summary");
-    expect(await screen.findByText(/Выберите предложения на решётке/)).toBeInTheDocument();
+  it("карточка не загрузилась: повтор запрашивает её снова", async () => {
+    const user = userEvent.setup();
+    server.use(http.get("/api/v1/tenders/:id", () => HttpResponse.json({}, { status: 500 }), { once: true }));
+    renderSummary();
+    await user.click(await screen.findByRole("button", { name: "Повторить" }));
+    expect(await screen.findByRole("table")).toBeInTheDocument();
   });
 
-  /**
-   * «Разнести →» у строки «Нераспределённое» (спека
-   * 2026-09-01-round-unallocated-design.md §2.8, задача 13 плана): страница
-   * передаёт `StageSummaryTable` настоящий `Link` на карточку тендера с
-   * `?unallocated=<round_id>` — не `offer_id`/`estimate_id` (носитель разноса
-   * раунд, §2.1). Колонки 0 и 1 фикстуры (round_id 3001 и 3002) несут
-   * нераспределённые строки, колонка 2 (round_id 3004) — нет
-   * (`sampleStageSummary.unallocated.cells[].rows.row_count`, правка фикстуры
-   * задачи 13): ровно две ссылки, и обе названы явно, а не взята первая
-   * найденная. Ищутся `data-testid="allocate-<round_id>"` (несёт сам узел
-   * `StageSummaryPage.tsx`) — ревью нашло, что этот атрибут не проверялся
-   * нигде: без него тест не отличил бы «нужная ссылка своей колонки» от
-   * «любая ссылка с подходящим href», окажись их в разметке две с одинаковым
-   * текстом по ошибке индексации.
-   */
-  it("ссылка «разнести →» ведёт на карточку тендера с ?unallocated=<round_id> своей колонки", async () => {
+  it("«разнести» ведёт на карточку тендера с ?unallocated=<round_id> своей колонки", async () => {
     renderSummary();
     await screen.findByRole("table");
-    const first = screen.getByTestId(`allocate-${sampleStageSummary.columns[0].round_id}`);
-    const second = screen.getByTestId(`allocate-${sampleStageSummary.columns[1].round_id}`);
-    expect(first).toHaveAttribute("href", `/tenders/300?unallocated=${sampleStageSummary.columns[0].round_id}`);
-    expect(second).toHaveAttribute("href", `/tenders/300?unallocated=${sampleStageSummary.columns[1].round_id}`);
-    // Колонка 2 (round_id 3004) без нераспределённых строк не заводит своего testid.
-    expect(screen.queryByTestId(`allocate-${sampleStageSummary.columns[2].round_id}`)).toBeNull();
+    const [first, second, third] = sampleStageSummary.columns.map((column) => column.round_id);
+    expect(screen.getByTestId(`allocate-${first}`)).toHaveAttribute("href", `/tenders/300?unallocated=${first}`);
+    expect(screen.getByTestId(`allocate-${second}`)).toHaveAttribute("href", `/tenders/300?unallocated=${second}`);
+    expect(screen.queryByTestId(`allocate-${third}`)).toBeNull();
+    expect(screen.getAllByRole("link", { name: "разнести" })).toHaveLength(2);
+  });
 
-    const links = screen.getAllByRole("link", { name: "разнести →" });
-    expect(links.map((l) => l.getAttribute("href"))).toEqual([
-      `/tenders/300?unallocated=${sampleStageSummary.columns[0].round_id}`,
-      `/tenders/300?unallocated=${sampleStageSummary.columns[1].round_id}`,
-    ]);
+  it("у участника без отмеченных КП в адресе берётся победитель", async () => {
+    useCard({ ...summaryCard(), award: { package_id: 503 } as TenderCard["award"] });
+    renderSummary("/tenders/300/summary");
+    expect(await screen.findByRole("combobox", { name: "Участник" })).toHaveTextContent("ООО Гамма (победитель)");
+  });
+
+  it("участник без победителя — первый, из кого свод собирается", async () => {
+    const card = summaryCard();
+    card.cells = [summaryCell(3001, 501, 7001), ...card.cells.filter((cell) => cell.package_id !== 501)];
+    useCard(card);
+    renderSummary("/tenders/300/summary");
+    expect(await screen.findByRole("combobox", { name: "Участник" })).toHaveTextContent("ООО Гамма");
   });
 });
 
-/**
- * Ограничитель ширины — правка по просмотру на стенде 28.08.2026: страница была
- * единственным корнем страницы в проекте без `container-page` и тянулась во всю
- * ширину окна (замер: корень 0…1425 px при контейнере шапки 12,5…1412,5).
- *
- * Проверяются ВСЕ ветки возврата, а не только успешная: отказ и загрузка —
- * такие же страницы, и раньше они тоже возвращались без обёртки. Ветка
- * `!summary → null` в список не входит: она не рисует ничего, оборачивать
- * нечего.
- *
- * ГРАНИЦА НАБЛЮДАЕМОСТИ (`docs/insights/unobservable-in-the-runner.md`): здесь
- * утверждается только НАЛИЧИЕ КЛАССА — jsdom не считает раскладку и о ширине
- * 1400 px, полях и центрировании не знает ничего. Напарник, проверяющий
- * результат, — замер в браузере (devlog фичи): страница не едет по горизонтали,
- * прокрутка живёт внутри таблицы, первая колонка закреплена.
- */
-describe("Ограничитель ширины страницы — на каждой ветке возврата", () => {
+/** Ширину задаёт корневой блок на каждой ветке возврата; здесь проверяется только класс. */
+describe("Ширина страницы — на каждой ветке возврата", () => {
   function pageRoot(container: HTMLElement): HTMLElement {
-    // Первый DIV среди ПРЯМЫХ потомков контейнера: `firstElementChild` здесь не
-    // годится — next-themes вставляет перед разметкой свой <script>, а sonner
-    // добавляет <section> после неё. Требование «прямой потомок» существенно:
-    // на вложенном узле проверка прошла бы и при корне без ограничителя.
+    // Среди прямых потомков: next-themes вставляет перед разметкой <script>, sonner после неё — <section>.
     const root = Array.from(container.children).find((el) => el.tagName === "DIV");
     expect(root).toBeDefined();
     return root as HTMLElement;
@@ -258,26 +347,25 @@ describe("Ограничитель ширины страницы — на каж
   it("готовый свод", async () => {
     const { container } = renderSummary();
     await screen.findByRole("table");
-    expect(pageRoot(container)).toHaveClass("container-page");
+    expect(pageRoot(container)).toHaveClass("container-wide");
   });
 
-  it("загрузка: до ответа сервера на месте свода скелет — и он в том же контейнере", () => {
+  it("загрузка: до ответа на месте свода скелет — в том же контейнере", () => {
     const { container } = renderSummary();
-    // Синхронно после рендера ответа ещё нет — это именно ветка `isPending`.
     expect(screen.queryByRole("table")).toBeNull();
-    expect(pageRoot(container)).toHaveClass("container-page");
+    expect(pageRoot(container)).toHaveClass("container-wide");
   });
 
-  it("без ?offers", async () => {
+  it("выбор меньше двух этапов", async () => {
     const { container } = renderSummary("/tenders/300/summary");
-    await screen.findByText(/Выберите предложения на решётке/);
-    expect(pageRoot(container)).toHaveClass("container-page");
+    await screen.findByText("Отметьте хотя бы два этапа");
+    expect(pageRoot(container)).toHaveClass("container-wide");
   });
 
   it.each(REFUSALS)("отказ %s", async (outcome, text) => {
     handlerState.stageSummaryOutcome = outcome as typeof handlerState.stageSummaryOutcome;
     const { container } = renderSummary();
     await screen.findByText(text);
-    expect(pageRoot(container)).toHaveClass("container-page");
+    expect(pageRoot(container)).toHaveClass("container-wide");
   });
 });

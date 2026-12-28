@@ -4,3 +4,9 @@ export function parseId(raw: string | null): number | null {
   const id = Number(raw);
   return id > 0 ? id : null;
 }
+
+/**
+ * Запись адреса из обработчика нажатия. Без `flushSync` роутер откладывает перерисовку, и второе быстрое
+ * нажатие строит адрес от прежнего: первое теряется. В эффекте не применять — React это запрещает.
+ */
+export const URL_WRITE = { replace: true, flushSync: true } as const;

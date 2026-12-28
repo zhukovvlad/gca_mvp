@@ -1,14 +1,12 @@
-import { StatusPill } from "@/components/ui-domain/StatusPill";
-import { Skeleton } from "@/components/ui-domain/Skeleton";
+import { Tag } from "@/components/tenders/cardParts";
 import { Button } from "@/components/ui/button";
 import { TableCell, TableRow } from "@/components/ui/table";
-import { formatDecimalMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { apiErrorCode, useStagePositions } from "@/services/queries";
 import type { StagePositionsRow, StageSummaryErrorCode } from "@/types/domain";
 
 import { ERROR_LABEL, REASON_LABEL } from "./cellCopy";
-import { FIRST_COL_CLASS } from "./cellLayout";
+import { CELL_CLASS, CHANGE_COL_CLASS, FIRST_COL_CLASS } from "./cellLayout";
 import {
   AMBIGUOUS_PILL,
   DRILLDOWN_ERROR_LABEL,
@@ -16,38 +14,21 @@ import {
   RETRY_LABEL,
   UNMATCHED_HINT,
   UNMATCHED_PILL_LABEL,
-  WORKS_SUBHEADING,
+  WORKS_LOADING,
   collapsedTitle,
   extraPill,
   restTitle,
   worksHeading,
 } from "./drilldownCopy";
 import { drilldownRowKey, estimateRowsChangedPerCell, showsLot } from "./drilldownData";
-import { shownOrNet } from "./moneyView";
+import { pickAmount, type VatView } from "./moneyView";
 import { PositionCell } from "./PositionCell";
-import { ChangeBadge } from "./SummaryCell";
+import { unitOfCells } from "./summaryModel";
+import { ChangeBadge, ContributionValue } from "./SummaryCell";
 
 /**
- * Блок попозиционного раскрытия статьи — строки ТОЙ ЖЕ таблицы свода (спека
- * 2026-08-30-position-drilldown-design.md §2.1, §2.3, §2.7, §2.10–§2.12;
- * задача 10 плана).
- *
- * Возвращает фрагмент `<TableRow>` и монтируется внутри `<TableBody>` под
- * строкой статьи (Task 11 владеет кнопкой «Работы · N» и состоянием
- * раскрытия — этот компонент только рисует строки). Каждый тест поэтому
- * оборачивает компонент в `<table><tbody>` — фрагмент `<tr>` вне таблицы
- * jsdom отвергает.
- *
- * Число N кнопки «Работы» СЮДА больше не приходит и отсюда никуда не уходит
- * (ветка `feat/drilldown-polish`, 01.09.2026): до правки компонент сообщал
- * его наверх колбэком `onCount` по приходу данных разложения, и кнопка до
- * первого клика не несла числа вовсе. Теперь единственный источник N —
- * поле `StageSummaryRow.drilldown_group_count` сводки (`StageSummaryTable.tsx`),
- * известное ДО загрузки этого компонента: он для числа кнопки больше не
- * нужен, только для самих строк разложения. Ветка про `reason ===
- * "unknown_vat_base"`, которая раньше не давала репортить лживый ноль, ушла
- * вместе с колбэком — сколько работ несёт поддерево, не зависит от того,
- * можно ли их оценить, и решает эту задачу сама сводка, а не отказ здесь.
+ * Раскрытие статьи — строки той же таблицы свода под строкой статьи: фрагмент из `<tr>`, поэтому вне
+ * `<tbody>` не монтируется. Число на кнопке «Работы» берётся из свода, а не отсюда.
  */
 
 /** Короткое имя вида строки для `data-testid` — используется тестами и
@@ -62,35 +43,6 @@ const ROW_TESTID: Record<StagePositionsRow["kind"], string> = {
 };
 
 /**
- * Ячейка «Вклад в итог» строки разложения — тот же приём, что
- * `ContributionValue` таблицы свода (`StageSummaryTable.tsx`): число тоном
- * направления либо прочерк. Функция не экспортирована оттуда намеренно (та
- * функция приватна файлу-компоненту задачи 11, и превращать её в общий
- * экспорт значило бы плодить чужую точку связывания ради одного вызова) —
- * приём скопирован, а не переиспользован через импорт.
- */
-function DrilldownContribution({ contribution }: { contribution: StagePositionsRow["contribution"] }) {
-  if (contribution.value === null) {
-    return (
-      <span data-testid="drill-contribution" className="text-fg-tertiary">
-        —
-      </span>
-    );
-  }
-  const toneClass =
-    contribution.direction === "up"
-      ? "text-accent-text"
-      : contribution.direction === "down"
-        ? "text-danger-text"
-        : "text-fg-tertiary";
-  return (
-    <span data-testid="drill-contribution" className={toneClass}>
-      {formatDecimalMoney(shownOrNet(contribution.value))}
-    </span>
-  );
-}
-
-/**
  * Наименование строки — обрезано двумя строками, полный текст в `title`
  * (§2.10). У свёрнутых строк (`collapsed_appeared_disappeared`, `rest`)
  * подпись не файловая, а сгенерированная (`collapsedTitle`/`restTitle` по
@@ -99,10 +51,10 @@ function DrilldownContribution({ contribution }: { contribution: StagePositionsR
  */
 function DrilldownRowTitle({ row }: { row: StagePositionsRow }) {
   if (row.kind === "collapsed_appeared_disappeared") {
-    return <span className="line-clamp-2 text-fg-tertiary">{collapsedTitle(row.group_count ?? 0)}</span>;
+    return <span className="line-clamp-2 text-fg-secondary">{collapsedTitle(row.group_count ?? 0)}</span>;
   }
   if (row.kind === "rest") {
-    return <span className="line-clamp-2 text-fg-tertiary">{restTitle(row.group_count ?? 0)}</span>;
+    return <span className="line-clamp-2 text-fg-secondary">{restTitle(row.group_count ?? 0)}</span>;
   }
   return (
     <span className="line-clamp-2" title={row.title}>
@@ -115,17 +67,17 @@ function DrilldownRowTitle({ row }: { row: StagePositionsRow }) {
  *  нескольких лотах, лотом, §2.7) либо диагностическая подсказка (§2.7). */
 function DrilldownRowPills({ row, lotShown }: { row: StagePositionsRow; lotShown: boolean }) {
   return (
-    <div className="flex flex-wrap gap-1">
-      {row.ambiguous && <StatusPill tone="neutral" label={AMBIGUOUS_PILL} />}
+    <>
+      {row.ambiguous && <Tag>{AMBIGUOUS_PILL}</Tag>}
       {row.kind === "additional_works" && (
-        <StatusPill tone="neutral" label={extraPill(row.chapter_ref_raw ?? "", lotShown ? row.lot_key : null)} />
+        <Tag>{extraPill(row.chapter_ref_raw ?? "", lotShown ? row.lot_key : null)}</Tag>
       )}
       {row.kind === "unmatched" && (
         <span title={UNMATCHED_HINT}>
-          <StatusPill tone="neutral" label={UNMATCHED_PILL_LABEL} />
+          <Tag>{UNMATCHED_PILL_LABEL}</Tag>
         </span>
       )}
-    </div>
+    </>
   );
 }
 
@@ -140,7 +92,19 @@ function DrilldownRowPills({ row, lotShown }: { row: StagePositionsRow; lotShown
  * уже ловил ровно такой разрыв «функция правильна, вызов забыт»; `row_key`
  * был в той же слепой зоне: `key` React не наблюдаем тестом напрямую).
  */
-function DrilldownRow({ row, rowKey, lotShown }: { row: StagePositionsRow; rowKey: string; lotShown: boolean }) {
+function DrilldownRow({
+  row,
+  rowKey,
+  lotShown,
+  view,
+  max,
+}: {
+  row: StagePositionsRow;
+  rowKey: string;
+  lotShown: boolean;
+  view: VatView;
+  max: number;
+}) {
   // Полная трасса строки уже здесь (`row.cells`, все колонки этапов) — этого
   // достаточно, чтобы получить «число строк сметы сменилось с прошлого
   // присутствия» БЕЗ изменения контракта (`drilldownData.ts`, докстрок
@@ -148,29 +112,27 @@ function DrilldownRow({ row, rowKey, lotShown }: { row: StagePositionsRow; rowKe
   // пункт 26). Считается один раз на рендер строки, а не внутри `PositionCell`
   // — иначе каждой ячейке пришлось бы видеть соседние, которых у неё нет.
   const rowCountChanged = estimateRowsChangedPerCell(row.cells);
+  const unit = unitOfCells(row.cells);
   return (
-    <TableRow data-testid={`drill-row-${ROW_TESTID[row.kind]}`} data-row-key={rowKey}>
-      {/*
-        `pl-[52px]`, не `pl-8` (32px, шаг вложенности подстатей в
-        `StageSummaryTable.tsx`): найдено сверкой с макетом (задача 12, DoD
-        6) — `tr.pos3 .t { padding-left: 52px }`, ОДНИМ уровнем глубже
-        собственного отступа статьи-владельца. С `pl-8` строка работы визуально
-        читалась КАК СЕСТРА подстатьи, а не её ребёнок.
-      */}
-      <TableCell className={cn(FIRST_COL_CLASS, "bg-surface-sunken pl-[52px]")}>
-        <div className="flex flex-col gap-1">
+    <TableRow
+      data-testid={`drill-row-${ROW_TESTID[row.kind]}`}
+      data-row-key={rowKey}
+      className="group border-0 text-sm hover:bg-transparent [&>td]:bg-surface-sunken"
+    >
+      <TableCell className={cn(CELL_CLASS, FIRST_COL_CLASS, "pl-[62px] max-[1340px]:pl-[62px] max-[1000px]:pl-3")}>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-[3px]">
           <DrilldownRowTitle row={row} />
           <DrilldownRowPills row={row} lotShown={lotShown} />
         </div>
       </TableCell>
       {row.cells.map((cell, index) => (
-        <PositionCell key={index} cell={cell} rowCountChanged={rowCountChanged[index]} />
+        <PositionCell key={index} cell={cell} rowCountChanged={rowCountChanged[index]} view={view} unit={unit} />
       ))}
-      <TableCell className="text-right tabular-nums">
-        <ChangeBadge change={row.bargain} dashOnNone />
+      <TableCell className={cn(CELL_CLASS, CHANGE_COL_CLASS)}>
+        <ChangeBadge change={row.bargain} view={view} dashOnNone />
       </TableCell>
-      <TableCell className="text-right tabular-nums">
-        <DrilldownContribution contribution={row.contribution} />
+      <TableCell className={CELL_CLASS}>
+        <ContributionValue contribution={row.contribution} view={view} max={max} testId="drill-contribution" />
       </TableCell>
     </TableRow>
   );
@@ -192,7 +154,14 @@ export interface PositionDrilldownProps {
    * заново — эту работу делает `staleTime`/`gcTime: Infinity` хука (Task 8).
    */
   open: boolean;
+  view?: VatView;
+  /** Самый большой вклад статей свода — общий масштаб полосок; без него — по самим работам. */
+  contributionMax?: number;
 }
+
+const rowsMax = (rows: StagePositionsRow[], view: VatView) =>
+  // `Number` здесь — только доля полоски.
+  Math.max(0, ...rows.map((row) => Math.abs(Number(pickAmount(row.contribution.value, view) ?? 0))));
 
 export function PositionDrilldown({
   tenderId,
@@ -201,6 +170,8 @@ export function PositionDrilldown({
   offerIds,
   columnsCount,
   open,
+  view = "gross",
+  contributionMax,
 }: PositionDrilldownProps) {
   const { data, isPending, isError, error, refetch } = useStagePositions(tenderId, workCategoryId, offerIds, true);
 
@@ -211,8 +182,12 @@ export function PositionDrilldown({
   if (isPending) {
     return (
       <TableRow>
-        <TableCell colSpan={colSpan}>
-          <Skeleton className="h-16" />
+        <TableCell colSpan={colSpan} className="bg-surface-sunken pl-[62px]">
+          <span role="status" aria-label={WORKS_LOADING} className="grid max-w-xl gap-2">
+            {[0, 1, 2].map((bar) => (
+              <i key={bar} className="block h-3 rounded-md bg-line-track opacity-60" />
+            ))}
+          </span>
         </TableCell>
       </TableRow>
     );
@@ -264,31 +239,28 @@ export function PositionDrilldown({
 
   return (
     <>
-      {/*
-        Найдено сверкой с макетом (задача 12, DoD 6): заголовок блока стоял
-        обычным предложением (13px, вес 500, цвет основного текста), а в
-        макете (`tr.workshead > td`) это «эркер» секции — 11px, вес 600,
-        КАПС, разрядка, приглушённый тон, подложка `--sechead`, — тот же
-        приём, что уже несёт заголовок «Этап N» шапки свода
-        (`StageSummaryTable.tsx`, `text-2xs uppercase tracking-wider
-        text-fg-tertiary`). Подложка — `bg-section-header`, а не
-        `bg-surface-sunken`: замер её `backgroundColor` на макете дал
-        rgb(250, 250, 247), а это ровно токен `--bg-section-header`
-        (`index.css`), не `--bg-surface-sunken`.
-      */}
-      <TableRow data-testid="drill-heading" className="bg-section-header">
-        <TableCell colSpan={colSpan}>
-          <div className="text-2xs font-semibold uppercase tracking-wider text-fg-tertiary">
-            {worksHeading(articleCode)}
-          </div>
-          <div className="text-2xs text-fg-tertiary">{WORKS_SUBHEADING}</div>
+      <TableRow data-testid="drill-heading" className="border-0 hover:bg-transparent">
+        <TableCell
+          colSpan={colSpan}
+          className="border-b border-border-subtle bg-surface-sunken py-1.5 pl-[62px] text-sm whitespace-normal text-fg-secondary"
+        >
+          {worksHeading(articleCode)}
         </TableCell>
       </TableRow>
       {data.rows.map((row) => {
         // Единое вычисление — см. докстрок `DrilldownRow`: `rowKey` идёт и в
         // React-`key`, и в `data-row-key`, из ОДНОГО выражения.
         const rowKey = drilldownRowKey(row);
-        return <DrilldownRow key={rowKey} rowKey={rowKey} row={row} lotShown={lotShown} />;
+        return (
+          <DrilldownRow
+            key={rowKey}
+            rowKey={rowKey}
+            row={row}
+            lotShown={lotShown}
+            view={view}
+            max={contributionMax ?? rowsMax(data.rows, view)}
+          />
+        );
       })}
     </>
   );

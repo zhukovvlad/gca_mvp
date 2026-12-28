@@ -1,332 +1,268 @@
 import type { ReactNode } from "react";
 
-import { StatusPill, type StatusTone } from "@/components/ui-domain/StatusPill";
+import { exactMoney, formatPctValue } from "@/components/tenders/biddingModel";
+import { ExactTip, Sum, Tag } from "@/components/tenders/cardParts";
 import { TableCell } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatDecimalMoney, roundDecimalPercent } from "@/lib/format";
+import type { MoneyUnit } from "@/lib/moneyUnit";
 import { cn } from "@/lib/utils";
-import type { CellState, StageSummaryCell, StageSummaryChange, StageSummaryTotalCell } from "@/types/domain";
+import type {
+  CellState,
+  MoneyPair,
+  StageSummaryCell,
+  StageSummaryChange,
+  StageSummaryRow,
+  StageSummaryTotalCell,
+} from "@/types/domain";
 
-import { KIND_LABEL, REASON_LABEL, STATE_LABEL } from "./cellCopy";
-import { cellAlignClass } from "./cellLayout";
-import { shownOrNet } from "./moneyView";
-
-/**
- * Ячейка таблицы свода и её исчерпывающий значок изменения (спека
- * 2026-08-27-stage-summary-design.md §2.5–§2.7, §2.9, §2.13; задача 8 плана).
- *
- * Рендер — строго ПО ДАННЫМ (§2.14, Global 13): состояние ячейки, вид
- * изменения, его направление и причина недоступности суммы приходят с сервера
- * каждое своим полем и рисуются своей веткой — ни одно не выводится из
- * другого. В частности состояние (`state`) выигрывает у суммы (`amount`)
- * всегда, даже если они противоречат друг другу (тест
- * `StageSummaryTable.test.tsx`, «по полю, а не по сумме»).
- */
-
-/**
- * Тон пилюли состояния — «снято» тревожнее «не оценивалась». `absent` сюда не
- * входит (fix round 3, п.2): на макете «отсутствует» — плоский прочерк, не
- * пилюля, потому что это факт о ФАЙЛЕ (статьи там нет вовсе), а не о цене —
- * пилюля рядом с «снято»/«не оценивалась» читалась бы как утверждение того же
- * рода про цену, которого здесь нет.
- */
-const CELL_STATE_TONE: Record<Exclude<CellState, "amount" | "absent">, StatusTone> = {
-  removed: "warning",
-  not_evaluated: "neutral",
-};
-
-/** Направление → тон текста. `flat` НЕ окрашивается как рост — своим тоном. */
-function directionToneClass(direction: StageSummaryChange["direction"]): string | undefined {
-  if (direction === "up") return "text-accent-text";
-  if (direction === "down") return "text-danger-text";
-  if (direction === "flat") return "text-fg-tertiary";
-  return undefined;
-}
+import {
+  ABSENT_TITLE,
+  incomplete,
+  KIND_LABEL,
+  NO_VAT_BASE,
+  notFinite,
+  REASON_LABEL,
+  STATE_LABEL,
+  withoutPct,
+} from "./cellCopy";
+import { CELL_CLASS } from "./cellLayout";
+import { pickAmount, printedView, type VatView } from "./moneyView";
+import { changeRepeatsState, signClass, signedAmount, unitOfCells } from "./summaryModel";
 
 /**
- * Значок изменения — используется в ячейках таблицы и в KPI «Последний к
- * первому»: тот же компонент, а не копия под другую подпись.
- *
- * `dashOnNone` — что рисовать, когда изменения НЕТ по построению (`kind =
- * 'none'` без пилюли): прочерк или ничего. Проп назван по тому, что делает, а
- * не по месту вызова: прочерк нужен и KPI, и колонке «первый → последний».
- *
- * `switch` по `kind` завершается веткой `never` — если контракт добавит новый
- * вид изменения, а эта ветка не будет расширена, сборка типов упадёт здесь, а
- * не отрисует новый вид пустотой.
+ * Клетки таблицы свода. Всё рисуется по своему полю ответа: состояние клетки, вид изменения и причина
+ * недоступности суммы приходят порознь и друг из друга не выводятся.
  */
-export function ChangeBadge({ change, dashOnNone }: { change: StageSummaryChange; dashOnNone?: boolean }) {
-  const toneClass = directionToneClass(change.direction);
 
+/** Значок изменения: процент, рубли без процента или слово. */
+export function ChangeBadge({
+  change,
+  view = "gross",
+  dashOnNone,
+}: {
+  change: StageSummaryChange;
+  view?: VatView;
+  dashOnNone?: boolean;
+}) {
   let content: ReactNode;
+  let toneClass: string | undefined;
   switch (change.kind) {
     case "percent": {
-      const pct = roundDecimalPercent(change.pct);
+      const pct = change.pct === null ? null : formatPctValue(change.pct);
       content = pct?.text ?? "—";
+      toneClass = pct?.tone ? signClass(pct.tone === "up" ? 1 : -1) : undefined;
       break;
     }
-    case "abs_only":
+    case "abs_only": {
+      const value = pickAmount(change.amount, view);
+      if (value === null) {
+        content = "—";
+        break;
+      }
+      const amount = signedAmount(value);
+      toneClass = signClass(amount.sign);
       content = (
-        <>
-          {formatDecimalMoney(shownOrNet(change.amount))} Δ, без %
-        </>
+        <ExactTip exact={exactMoney(value, printedView(change.amount, view))}>{withoutPct(amount.text)}</ExactTip>
       );
       break;
+    }
     case "appeared":
     case "reappeared":
     case "disappeared":
-      content = <StatusPill tone="neutral" label={KIND_LABEL[change.kind]} />;
+      content = <Tag>{KIND_LABEL[change.kind]}</Tag>;
       break;
     case "removed":
-      // Тон «снято» — тревожный, как у ОДНОИМЁННОГО состояния ячейки
-      // (`CELL_STATE_TONE.removed`) и как на макете гейта 1: там «снято»
-      // печатается `pill warn` и в ячейке этапа, и в колонке «Торг»
-      // (`table.pass`, строки статей «14» и «12»), а «появилась» / «не
-      // оценивалась» — обычной пилюлей. Реализация красила ВСЕ структурные
-      // виды нейтрально, и «Торг» расходился с макетом тоном; в ячейке этого
-      // видно не было, потому что там значок гасится как повтор состояния.
-      // Остальные три вида остаются нейтральными: они сообщают о движении, а
-      // не о потере.
-      //
-      // Тон меняется у ОБЩЕГО компонента, то есть достаёт до всех его
-      // вызывающих: ячейка статьи (там значок гасится как повтор состояния),
-      // «Торг» и KPI «Последний к первому». Для KPI это
-      // сегодня недостижимо — там изменение считается числовым правилом
-      // (`_numeric_change`) и структурных видов не бывает вовсе, — но если
-      // контракт это изменит, тон приедет туда осознанно, а не случайно.
-      content = <StatusPill tone="warning" label={KIND_LABEL.removed} />;
+      content = <Tag tone="warn">{KIND_LABEL.removed}</Tag>;
       break;
     case "none":
       content = dashOnNone ? "—" : null;
       break;
     default: {
-      // Исчерпывающая проверка компилятором: новый ChangeKind обязан получить
-      // свою ветку выше — иначе сборка типов падает здесь.
       const exhaustive: never = change.kind;
       throw new Error(`Неизвестный вид изменения: ${String(exhaustive)}`);
     }
   }
 
   return (
-    <span
-      data-testid="change"
-      className={toneClass}
-      title={change.reason ? REASON_LABEL[change.reason] : undefined}
-    >
+    <span data-testid="change" className={toneClass} title={change.reason ? REASON_LABEL[change.reason] : undefined}>
       {content}
     </span>
   );
 }
 
-/**
- * Повторяет ли значок изменения СЛОВО, которое уже сказало состояние ячейки.
- *
- * Найдено пользователем на стенде 28.08.2026: ячейка, где статью сняли на этом
- * шаге, показывала «снято» ДВАЖДЫ — пилюлей состояния (`state = 'removed'`,
- * §2.5) и под ней пилюлей вида изменения (`kind = 'removed'`, §2.6). Факты
- * разные (состояние говорит «цены нет сейчас, а была раньше»; вид — «сняли
- * именно на этом шаге»), но НАПИСАНЫ они одним и тем же словом, и читатель
- * видит две одинаковые пилюли. Макет гейта 1 в такой ячейке рисует ОДНУ, тоном
- * состояния (`table.pass`, `pill warn`), — реализация от макета отошла.
- *
- * Для `removed` гашение в ячейке статьи — ПРАВИЛО, а не редкий случай:
- * `KIND_REMOVED` сервер возвращает единственной веткой `amount → removed`
- * (`backend/services/stage_summary.py`, `change_between`), то есть
- * `kind = 'removed'` влечёт `state = 'removed'` всегда, и второй пилюли в
- * ячейке не бывает никогда. Видимым этот вид остаётся в колонке «Торг», где
- * состояния рядом нет.
- *
- * Правило сформулировано через САМИ СЛОВАРИ, а не списком пар: совпало слово —
- * второй раз не печатаем. Так подпись, переименованная в `cellCopy.ts`, не
- * заведёт молча новый дубль и не отключит нужный значок. Сегодня совпадение
- * ровно одно — `STATE_LABEL.removed === KIND_LABEL.removed === "снято"`, и это
- * проверено тестом (`StageSummaryTable.test.tsx`), а не глазами.
- *
- * Виды без пилюли (`percent`, `abs_only`, `none`) сюда не попадают: они печатают
- * число или ничего, повторить слово состояния им нечем. Состояние `amount` тоже:
- * у него нет подписи вовсе, печатается сумма.
- *
- * Оговорка о границе самого приёма: литерал «—» рождается на экране и ВНЕ
- * словарей — `ChangeBadge` печатает его при `kind = 'percent'`, если
- * `roundDecimalPercent` вернул `null`, а `STATE_LABEL.absent` — тоже «—».
- * Сравнение по словарям такую пару не увидит. Сегодня она недостижима (у
- * `absent` нет суммы, процент из неё не строится, да и `percent` отсекается
- * ветками выше), но правило по словарям — не про ВЕСЬ экран, а про подписи, и
- * это его граница.
- */
-function changeRepeatsState(state: CellState, change: StageSummaryChange): boolean {
-  if (state === "amount") return false;
-  if (change.kind === "percent" || change.kind === "abs_only" || change.kind === "none") return false;
-  return KIND_LABEL[change.kind] === STATE_LABEL[state];
+/** Сумма или слово на её месте. */
+export function AmountValue({
+  state,
+  amount,
+  unavailable,
+  view,
+  unit,
+}: {
+  state: CellState;
+  amount: MoneyPair | null;
+  unavailable: boolean;
+  view: VatView;
+  unit: MoneyUnit;
+}) {
+  if (state === "absent") {
+    return (
+      <span data-testid="cell-dash" className="font-normal text-fg-tertiary" title={ABSENT_TITLE}>
+        {STATE_LABEL.absent}
+      </span>
+    );
+  }
+  if (state === "removed") return <Tag tone="warn">{STATE_LABEL.removed}</Tag>;
+  if (state === "not_evaluated") {
+    return <span className="font-normal text-fg-tertiary">{STATE_LABEL.not_evaluated}</span>;
+  }
+  // Неизвестная ставка гасит только число: состояние клетки от ставки не зависит.
+  const value = unavailable ? null : pickAmount(amount, view);
+  if (value === null) return <Tag>{NO_VAT_BASE}</Tag>;
+  return <Sum amount={value} unit={unit} view={printedView(amount, view)} />;
 }
 
-/** Подпись подсказки неполноты (§2.1 контракта): обе величины и, если есть,
- *  отдельный счётчик неконечных значений — одна причина не заменяет другую. */
-function incompletenessLabel(rows: StageSummaryCell["rows"]): string {
-  const base = `Сумма неполна: учтено ${rows.rows_with_amount} из ${rows.row_count} строк`;
-  return rows.rows_not_finite > 0 ? `${base}; неконечных значений: ${rows.rows_not_finite}` : base;
+function IncompleteMark({ rows }: { rows: StageSummaryCell["rows"] }) {
+  if (rows.rows_with_amount >= rows.row_count) return null;
+  const base = incomplete(rows.rows_with_amount, rows.row_count);
+  const label = rows.rows_not_finite > 0 ? `${base}; ${notFinite(rows.rows_not_finite)}` : base;
+  return (
+    <Tooltip>
+      <TooltipTrigger aria-label={label} className="mr-1 cursor-help text-warning-text">
+        ◐
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
-/**
- * Ячейка таблицы свода — статья классификатора в колонке одного этапа.
- *
- * Прежде компонент принимал ещё и `extra` (дополнительную строку под значком
- * изменения) — им пользовалась строка «Итого». С ревизии §2.16 у итога СВОЙ
- * компонент {@link SummaryTotalCell}, и проп остался мёртвым вместе с абзацем
- * докстроки, который объяснял несуществующий механизм: снят 28.08.2026.
- *
- * Задача 13 плана этапного разноса (спека
- * 2026-09-01-round-unallocated-design.md §2.8) возвращает `extra` — ТЕМ ЖЕ
- * слотом, что уже несёт {@link SummaryTotalCell}: строка «Нераспределённое»
- * кладёт туда ссылку «разнести →», когда у ячейки есть нераспределённые
- * строки (`StageSummaryTable` решает условие показа, эта функция ничего о
- * разносе не знает — только рисует переданный узел третьей строкой ячейки).
- */
-export function SummaryCell({ cell, extra }: { cell: StageSummaryCell; extra?: ReactNode }) {
+// Изменение под суммой — вторичным цветом; рост и падение значок красит сам.
+const SUB_CLASS = "block text-sm font-normal text-fg-secondary";
+
+export function SummaryCell({
+  cell,
+  view = "gross",
+  unit,
+  extra,
+}: {
+  cell: StageSummaryCell;
+  view?: VatView;
+  /** Общая на этапы строки; без неё — по самой клетке. */
+  unit?: MoneyUnit;
+  extra?: ReactNode;
+}) {
   const { state, amount, amount_unavailable_reason, rows, change } = cell;
-  const incomplete = rows.rows_with_amount < rows.row_count;
-  const repeatsState = changeRepeatsState(state, change);
-  // Число ячейка показывает только в состоянии `amount` и только когда сумма не
-  // погашена неизвестной базой НДС — в остальных случаях на её месте пилюля или
-  // прочерк, и выравнивать по верхней строке нечего.
-  const showsNumber = state === "amount" && !amount_unavailable_reason;
-  // Вторая ВИДИМАЯ строка: значок изменения (при `kind = 'none'` он в ячейке не
-  // рисует ничего, поэтому строкой не считается) либо подпись `extra`. Условие
-  // здесь ОБЯЗАНО быть тем же, каким ниже проверяется САМ рендер (`{extra &&
-  // …}`) — `Boolean(extra)`, а не `extra !== undefined`: render-prop, вызванный
-  // с условием (как `allocateLink` строки «Нераспределённое», задача 13
-  // этапного разноса), законно возвращает `null` — не только `undefined` —
-  // когда решает не рисовать ничего, и `null !== undefined` разошёлся бы с
-  // тем, что на самом деле легло в DOM (найдено внешним ревью: `hasSecondLine`
-  // резервировал вторую строку разметки на пустом слоте на каждом полном
-  // рендере таблицы, где `allocateLink` тестов отвечает `null`).
-  const hasSecondLine = (!amount_unavailable_reason && !repeatsState && change.kind !== "none") || Boolean(extra);
+  const showChange =
+    !amount_unavailable_reason && !changeRepeatsState(state, change) && change.kind !== "none";
 
-  /*
-    Примитив `TableCell`, а не сырой `<td>`: у примитива `p-2`, и до этой правки
-    ячейки этапов были единственными в строке БЕЗ отступов — «Торг», «Вклад» и
-    колонка классификатора идут через примитив. Пока всё нечисловое
-    центрировалось, разница пряталась; после перехода на «число по верхней
-    строке» она вылезла числом — замер: первая строка ячейки этапа на 8 px выше
-    первой строки «Вклада в итог», ровно на величину чужого `padding-top`.
-    Выравниванием такое не лечится — лечится одинаковой коробкой.
-  */
   return (
     <TableCell
-      className={cn("text-right tabular-nums", cellAlignClass(showsNumber, hasSecondLine))}
+      className={CELL_CLASS}
       title={amount_unavailable_reason ? REASON_LABEL[amount_unavailable_reason] : undefined}
     >
-      <div className="flex items-center justify-end gap-1">
-        {state === "amount" ? (
-          // `amount_unavailable_reason` гасит ТОЛЬКО показанную сумму — ровно
-          // то, чего база НДС лишает (спека §2.5, §2.8; AGENTS.md §10): для
-          // остальных состояний числа никогда не было, поэтому у них нечего
-          // withhold-ить, и ветка ниже их не касается (fix round review PR,
-          // дефект «состояние пропадает в недоступной колонке»).
-          // Условие — тот же `showsNumber`, что выбирает выравнивание: два
-          // независимых чтения одного признака умеют разойтись, одно — нет.
-          showsNumber ? (
-            <span>{formatDecimalMoney(shownOrNet(amount))}</span>
-          ) : (
-            <StatusPill tone="neutral" label="нет базы НДС" />
-          )
-        ) : state === "absent" ? (
-          // Плоский прочерк — как на макете (`table.pass`, статья "15"):
-          // «отсутствует» говорит, что статьи нет в файле вовсе, а не что-то
-          // о её цене, и пилюля здесь читалась бы неверно (fix round 3, п.2).
-          // Неизвестная база НДС ничего не меняет: у `absent` и так нет суммы.
-          <span data-testid="cell-dash" className="text-fg-tertiary">
-            {STATE_LABEL.absent}
-          </span>
-        ) : (
-          // `removed`/`not_evaluated`: состояние рисуется как обычно и при
-          // неизвестной базе НДС — сумма и состояние гасятся раздельно (§2.5:
-          // «состояние не зависит от ставки НДС»). Причина недоступности суммы
-          // уже несётся `title` самой `<td>` (ниже) — второй, видимой рядом с
-          // пилюлей подписи макет не показывает ни для одного состояния.
-          <StatusPill tone={CELL_STATE_TONE[state]} label={STATE_LABEL[state]} />
-        )}
-        {incomplete && (
-          <Tooltip>
-            <TooltipTrigger aria-label={incompletenessLabel(rows)} className={cn("cursor-help text-warning")}>
-              ◐
-            </TooltipTrigger>
-            <TooltipContent>{incompletenessLabel(rows)}</TooltipContent>
-          </Tooltip>
-        )}
-      </div>
-      {/*
-        `text-2xs` (11 px против 13 px у суммы) — как на макете гейта 1, где
-        строка изменения объявлена `.dp { font-size: 11px }` при 13 px у самой
-        таблицы; реализация это ограничение потеряла, и процент читался таким же
-        крупным, как сумма над ним. Просьба пользователя 28.08.2026 совпала с
-        макетом. Пилюли размер не меняют: `StatusPill` и так несёт `text-2xs`.
-      */}
-      {!amount_unavailable_reason && !repeatsState && (
-        <div className="mt-0.5 text-2xs font-normal">
-          <ChangeBadge change={change} />
-        </div>
+      <IncompleteMark rows={rows} />
+      <AmountValue
+        state={state}
+        amount={amount}
+        unavailable={amount_unavailable_reason !== null}
+        view={view}
+        unit={unit ?? unitOfCells([cell])}
+      />
+      {extra && <span className={SUB_CLASS}>{extra}</span>}
+      {showChange && (
+        <span className={SUB_CLASS}>
+          <ChangeBadge change={change} view={view} />
+        </span>
       )}
-      {extra && <div className="mt-0.5 text-2xs font-normal">{extra}</div>}
     </TableCell>
   );
 }
 
-/**
- * Ячейка строки «Итого» — СВОЙ компонент, не переиспользование {@link SummaryCell}
- * с другим типом входа (спека §2.16, ревизия 28.08.2026, задача 9 плана):
- * `StageSummaryTotalCell` не несёт `state` вовсе, и подгонять его под
- * четырёхветочный `switch` `SummaryCell` значило бы либо придумывать пятое
- * состояние агрегату, которому состояния неприменимы структурно, либо
- * симулировать `state: "amount"` литералом — та же подмена типа, которую и
- * правит эта ревизия, только на одну функцию ближе к рендеру. `SummaryCell`
- * при этом не тронут и продолжает делать всё, что делал для ячеек статей.
- *
- * Общее с `SummaryCell` — показ суммы или причины недоступности, значок
- * изменения, подсказка неполноты счётчиков — читается тем же кодом, что и
- * ветка `state === "amount"` там: при известной оси сумма «Итого» ВСЕГДА
- * число (в том числе `"0.00"`), поэтому здесь нет ветвления вовсе — только
- * `amount_unavailable_reason`, которая гасит показ ровно как у статьи.
- */
-export function SummaryTotalCell({ cell, extra }: { cell: StageSummaryTotalCell; extra?: ReactNode }) {
+/** Клетка «Итого»: агрегат, у него нет состояний статьи — нулевой итог печатается числом. */
+export function SummaryTotalCell({
+  cell,
+  view = "gross",
+  unit,
+  extra,
+}: {
+  cell: StageSummaryTotalCell;
+  view?: VatView;
+  unit?: MoneyUnit;
+  extra?: ReactNode;
+}) {
   const { amount, amount_unavailable_reason, rows, change } = cell;
-  const incomplete = rows.rows_with_amount < rows.row_count;
-  // У итога состояний нет (§2.16): число он не показывает единственно тогда,
-  // когда сумма погашена неизвестной базой НДС.
-  const showsNumber = !amount_unavailable_reason;
-  const hasSecondLine = (!amount_unavailable_reason && change.kind !== "none") || extra !== undefined;
 
   return (
     <TableCell
-      className={cn("text-right tabular-nums", cellAlignClass(showsNumber, hasSecondLine))}
+      className={CELL_CLASS}
       title={amount_unavailable_reason ? REASON_LABEL[amount_unavailable_reason] : undefined}
     >
-      <div className="flex items-center justify-end gap-1">
-        {amount_unavailable_reason ? (
-          <StatusPill tone="neutral" label="нет базы НДС" />
-        ) : (
-          // Агрегату состояние неприменимо структурно (§2.16): нулевой итог —
-          // такое же число, как любое другое, а не пилюля «снято»/«не
-          // оценивалась» — ровно дефект, который правит эта ревизия.
-          <span>{formatDecimalMoney(shownOrNet(amount))}</span>
-        )}
-        {incomplete && (
-          <Tooltip>
-            <TooltipTrigger aria-label={incompletenessLabel(rows)} className={cn("cursor-help text-warning")}>
-              ◐
-            </TooltipTrigger>
-            <TooltipContent>{incompletenessLabel(rows)}</TooltipContent>
-          </Tooltip>
-        )}
-      </div>
-      {!amount_unavailable_reason && (
-        <div className="mt-0.5 text-2xs font-normal">
-          <ChangeBadge change={change} />
-        </div>
+      <IncompleteMark rows={rows} />
+      <span className="text-md">
+        <AmountValue
+          state="amount"
+          amount={amount}
+          unavailable={amount_unavailable_reason !== null}
+          view={view}
+          unit={unit ?? unitOfCells([cell])}
+        />
+      </span>
+      {!amount_unavailable_reason && change.kind !== "none" && (
+        <span className={SUB_CLASS}>
+          <ChangeBadge change={change} view={view} />
+        </span>
       )}
-      {/* `font-normal` — макет держит подпись обычной даже в полужирной строке
-          «Итого» (`.conv { font-weight: 400 }`, `.dp { font-weight: 400 }`). */}
-      {extra && <div className="mt-0.5 text-2xs font-normal">{extra}</div>}
+      {extra && <span className={cn(SUB_CLASS, "whitespace-normal")}>{extra}</span>}
     </TableCell>
+  );
+}
+
+/** Вклад в итог: полоска от середины и число. `max` — самый большой вклад статей таблицы, для длины полоски. */
+export function ContributionValue({
+  contribution,
+  view = "gross",
+  max,
+  testId = "contribution-value",
+}: {
+  contribution: StageSummaryRow["contribution"];
+  view?: VatView;
+  max: number;
+  testId?: string;
+}) {
+  const value = pickAmount(contribution.value, view);
+  if (value === null) {
+    return (
+      <span
+        data-testid={testId}
+        className="font-normal text-fg-tertiary"
+        title={contribution.reason ? REASON_LABEL[contribution.reason] : undefined}
+      >
+        —
+      </span>
+    );
+  }
+  const amount = signedAmount(value);
+  // `Number` здесь — только доля полоски.
+  const share = max > 0 ? Math.min(1, Math.abs(Number(value)) / max) * 50 : 0;
+  return (
+    <span className="inline-grid grid-cols-[120px_110px] items-center gap-2.5 max-[1340px]:grid-cols-[70px_100px]">
+      <span
+        aria-hidden
+        className="relative block h-2 before:absolute before:-top-1.5 before:-bottom-1.5 before:left-1/2 before:w-px before:bg-border-default before:content-['']"
+      >
+        {amount.sign !== 0 && (
+          <i
+            data-bar={amount.sign > 0 ? "up" : "down"}
+            style={{ width: `${share.toFixed(1)}%` }}
+            className={cn(
+              "absolute top-0 h-2 min-w-px",
+              amount.sign > 0 ? "left-1/2 rounded-r-sm bg-delta-up-bar" : "right-1/2 rounded-l-sm bg-delta-down-bar",
+            )}
+          />
+        )}
+      </span>
+      <span data-testid={testId} className={signClass(amount.sign)}>
+        <ExactTip exact={exactMoney(value, printedView(contribution.value, view))}>{amount.text}</ExactTip>
+      </span>
+    </span>
   );
 }
