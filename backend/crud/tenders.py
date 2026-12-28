@@ -36,7 +36,7 @@ from crud.references import (
     work_type_ref,
 )
 from crud.tender_card_money import load_card_money
-from crud.tender_participants import participant_numbers
+from crud.tender_participants import participant_no
 from models import (
     TERMINAL_IMPORT_JOB_STATUSES,
     Contract,
@@ -180,10 +180,12 @@ def get_tender_card(db: Session, tender_id: int) -> dict:
 
     rounds = db.execute(sa.select(TenderRound).where(TenderRound.tender_id == tender_id)
                         .order_by(TenderRound.stage_no)).scalars().all()
-    packages = db.execute(
-        sa.select(OfferPackage, Contractor).join(Contractor, Contractor.id == OfferPackage.contractor_id)
+    participants = db.execute(
+        sa.select(OfferPackage, Contractor, participant_no())
+        .join(Contractor, Contractor.id == OfferPackage.contractor_id)
         .where(OfferPackage.tender_id == tender_id).order_by(Contractor.title)
     ).all()
+    packages = [(package, contractor) for package, contractor, _ in participants]
     offers = db.execute(
         sa.select(Offer, Estimate.id).outerjoin(Estimate, Estimate.offer_id == Offer.id)
         .where(Offer.tender_id == tender_id)
@@ -211,12 +213,11 @@ def get_tender_card(db: Session, tender_id: int) -> dict:
 
     baseline_ids = [r["baseline_estimate_id"] for r in rounds_out if r["baseline_estimate_id"] is not None]
     money = load_card_money(db, [eid for _, eid in offer_by_cell.values() if eid is not None] + baseline_ids)
-    numbers = participant_numbers(db, tender_id)
     fragment = award_card_fragment(db, tender_id)
     award = fragment["award"]
     result = compute_tender_card(
         [CardRound(rnd["id"], rnd["stage_no"], money.get(rnd["baseline_estimate_id"])) for rnd in rounds_out],
-        [CardParticipant(package.id, numbers[package.id]) for package, _ in packages],
+        [CardParticipant(package.id, no) for package, _, no in participants],
         {key: money[eid] for key, (_, eid) in offer_by_cell.items() if eid is not None},
         None if award is None else (award["round_id"], award["package_id"]),
     )

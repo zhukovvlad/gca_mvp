@@ -107,6 +107,28 @@ describe("layoutScheme", () => {
     expect(ys[1] - ys[0]).toBeGreaterThanOrEqual(18);
   });
 
+  it.each([2, 9, 14])("%i выбывших с одной нижней ценой: кружки целиком внутри строки и не налезают", (count) => {
+    const base = richCard();
+    const ids = Array.from({ length: count }, (_, i) => 600 + i);
+    const card: TenderCard = {
+      ...base,
+      participants: [...ids, 700].map((package_id, i) => ({ ...base.participants[0], package_id, no: i + 1 })),
+      cells: [
+        ...ids.map((id, i) => cell(3001, id, 100 + i, "100.00", "100.00")),
+        cell(3002, 700, 200, "200.00", "200.00"),
+      ],
+      verdict: null,
+    };
+    const ys = layout(card)
+      .labels.filter((l) => l.packageId !== 700)
+      .map((l) => l.y)
+      .sort((a, b) => a - b);
+    expect(ys).toHaveLength(count);
+    expect(ys[0] - 8.5).toBeGreaterThanOrEqual(0);
+    expect(ys.at(-1)! + 8.5).toBeLessThanOrEqual(schemeHeight(card));
+    for (let i = 1; i < ys.length; i += 1) expect(ys[i] - ys[i - 1]).toBeGreaterThanOrEqual(18 - 1e-9);
+  });
+
   it("все суммы равны и станций нет — без NaN", () => {
     const equal = crowd(["5000000", "5000000", "5000000"]);
     const result = layout(equal, our("5000000", "5000000"));

@@ -684,7 +684,15 @@ class Flow:
                         and (node.args or node.keywords) and self.writes_jobs(node.func.value, scope):
                     found += [(v, "") for v in self.keyword_values(node, scope)]
                     found += [(v, "") for arg in node.args for v in self.entries(arg, scope)]
+                elif name in ("execute", "scalars", "scalar", "bulk_update_mappings", "bulk_insert_mappings") \
+                        and node.args and self.targets_jobs(node.args[0], scope):
+                    rows = [*node.args[1:2], *(k.value for k in node.keywords if k.arg in ("params", "mappings"))]
+                    found += [(v, "") for arg in rows for v in self.entries(arg, scope)]
         return found
+
+    def targets_jobs(self, target: ast.expr, scope: Scope) -> bool:
+        """Первый аргумент `execute(…, строки)` или `bulk_*_mappings(…, строки)` — таблица заданий."""
+        return chain(target) == "ImportJob" or self.writes_jobs(target, scope)
 
     def writes_jobs(self, statement: ast.expr, scope: Scope) -> bool:
         """Выражение `.values()`/`.update()` относится к таблице заданий."""
@@ -710,7 +718,11 @@ class Flow:
         return found
 
     def entries(self, expr: ast.expr, scope: Scope) -> list[ast.expr]:
-        """Значения ключа `warnings` в словаре, уходящем в UPDATE или INSERT."""
+        """Значения ключа `warnings` в словаре или списке словарей, уходящем в UPDATE или INSERT."""
+        if isinstance(expr, ast.List | ast.Tuple):
+            return [v for row in expr.elts for v in self.entries(row, scope)]
+        if isinstance(expr, ast.ListComp | ast.GeneratorExp):
+            return self.entries(expr.elt, scope)
         if isinstance(expr, ast.Dict):
             found = []
             for key, value in zip(expr.keys, expr.values, strict=True):
@@ -760,7 +772,7 @@ class Flow:
                     raise self.fail(parent)
                 if key == "warnings":
                     values.append(self.parents[parent].value)
-            elif isinstance(parent, ast.Attribute) and parent.attr == "update":
+            elif isinstance(parent, ast.Attribute) and parent.attr in ("update", "append", "extend"):
                 for arg in self.parents[parent].args:
                     values += self.entries(arg, owner)
         return values
@@ -880,6 +892,22 @@ REPLACE = "    replace_round_estimates(db, tender_round.id, replace, outcome.war
     pytest.param(
         ROUND, REPLACE, REPLACE + '    db.execute(sa.insert(ImportJob).values({"warnings": []}))  # ПРОБА\n',
         "новый путь записи", id="new-write-insert-dict"),
+    pytest.param(
+        ROUND, REPLACE, REPLACE + '    db.execute(sa.update(ImportJob), [{"id": 1, "warnings": ["Новый текст"]}])  # ПРОБА\n',
+        "новый путь записи", id="new-write-execute-rows"),
+    pytest.param(
+        ROUND, REPLACE, REPLACE + '    db.execute(sa.insert(ImportJob), params={"warnings": []})  # ПРОБА\n',
+        "новый путь записи", id="new-write-execute-params"),
+    pytest.param(
+        ROUND, REPLACE, REPLACE + '    stmt = sa.update(ImportJob)\n    rows = []\n'
+        '    rows.append({"id": 1, "warnings": []})  # ПРОБА\n    db.execute(stmt, rows)\n',
+        "новый путь записи", id="new-write-execute-rows-by-name"),
+    pytest.param(
+        ROUND, REPLACE, REPLACE + "    db.execute(sa.update(ImportJob), external.rows())  # ПРОБА\n",
+        "выражение не разобрано", id="execute-rows-unparsed"),
+    pytest.param(
+        ROUND, REPLACE, REPLACE + '    db.bulk_update_mappings(ImportJob, [{"id": 1, "warnings": []}])  # ПРОБА\n',
+        "новый путь записи", id="new-write-bulk-mappings"),
     pytest.param(
         ROUND, REPLACE, REPLACE + "    job.warnings = []  # ПРОБА\n",
         "новый путь записи", id="new-write-attribute"),

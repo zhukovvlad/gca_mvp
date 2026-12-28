@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, aliased
 from crud.common import DomainError, iso
 from crud.estimate_totals import estimate_totals_including_vat
 from crud.project_passport import CATEGORY_TOTALS
-from crud.tender_participants import participant_numbers
+from crud.tender_participants import participant_no
 from models import (
     Contractor,
     Estimate,
@@ -347,8 +347,8 @@ def build_stage_summary(db: Session, tender_id: int, offer_ids: Sequence[int]) -
     selection = validate_selection(db, tender_id, offer_ids)
     columns = load_inputs(db, selection)
     package_id = selection[0][0].package_id
-    package, contractor = db.execute(
-        sa.select(OfferPackage, Contractor).join(Contractor, Contractor.id == OfferPackage.contractor_id)
+    package, contractor, participant_number = db.execute(
+        sa.select(OfferPackage, Contractor, participant_no()).join(Contractor, Contractor.id == OfferPackage.contractor_id)
         .where(OfferPackage.id == package_id)
     ).one()
     selected_offer_ids = {offer.id for offer, _, _ in selection}
@@ -381,7 +381,7 @@ def build_stage_summary(db: Session, tender_id: int, offer_ids: Sequence[int]) -
     return {
         "tender": {"id": tender.id, "tender_number": tender.tender_number, "title": tender.title,
                    "object_title": tender.object.title},
-        "participant": {"package_id": package.id, "no": participant_numbers(db, tender.id)[package.id],
+        "participant": {"package_id": package.id, "no": participant_number,
                         "contractor_id": contractor.id, "title": contractor.title,
                         "inn": contractor.inn, "rounds_with_estimate": rounds_with_estimate, "stages": stages},
         "columns": [{

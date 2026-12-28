@@ -226,6 +226,23 @@ describe("Свод по этапам — страница", () => {
     await waitFor(() => expect(screen.queryByTestId("recalc-overlay")).toBeNull());
   });
 
+  it("«Разбор КП» ведёт к КП нового выбора, пока ответ ещё прежний", async () => {
+    const user = userEvent.setup();
+    renderSummary();
+    await screen.findByRole("table");
+    const held = holdRequests("get", SUMMARY_PATH);
+    await user.click(screen.getByRole("combobox", { name: "Участник" }));
+    await user.click(await screen.findByRole("option", { name: "ООО Гамма" }));
+    expect(await screen.findByTestId("recalc-overlay")).toBeInTheDocument();
+    const own = summaryCard().cells.find((c) => c.offer_id === 7202)!;
+    const stageNo = summaryCard().rounds.find((r) => r.id === own.round_id)!.stage_no;
+    expect(screen.getByRole("link", { name: `Разбор КП этапа ${stageNo}` })).toHaveAttribute(
+      "href",
+      `/tenders/300/rounds/${own.round_id}/our-price/offers/7202`,
+    );
+    held.release();
+  });
+
   it("смена участника переписывает КП на все его КП со сметой", async () => {
     const user = userEvent.setup();
     renderSummary();

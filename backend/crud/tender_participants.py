@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import sqlalchemy as sa
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import aliased
 
 from models import OfferPackage
 
 
-def participant_numbers(db: Session, tender_id: int) -> dict[int, int]:
-    """`{package_id: no}` — место пакета участника по возрастанию `OfferPackage.id`, с единицы.
-    Номер нигде не хранится: после удаления участника следующие получают меньший."""
-    package_ids = db.execute(
-        sa.select(OfferPackage.id).where(OfferPackage.tender_id == tender_id).order_by(OfferPackage.id)
-    ).scalars()
-    return {package_id: no for no, package_id in enumerate(package_ids, start=1)}
+def participant_no() -> sa.ScalarSelect[int]:
+    """Столбец номера для выборки из `OfferPackage`: место пакета среди пакетов тендера по возрастанию
+    `id`, с единицы. Номер нигде не хранится: после удаления участника следующие получают меньший.
+
+    Читается одним запросом с самими участниками: между двумя запросами участника могут удалить, и
+    номера для него не нашлось бы."""
+    earlier = aliased(OfferPackage)
+    return (
+        sa.select(sa.func.count(earlier.id))
+        .where(earlier.tender_id == OfferPackage.tender_id, earlier.id <= OfferPackage.id)
+        .correlate(OfferPackage)
+        .scalar_subquery()
+    )

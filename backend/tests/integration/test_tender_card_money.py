@@ -12,8 +12,8 @@ import sqlalchemy as sa
 
 from crud import tenders as crud_tenders
 from crud.tender_card_money import load_card_money
-from crud.tender_participants import participant_numbers
-from models import Estimate, Lot, Offer, PositionItem, Proposal, ProposalSummaryLine, TenderRound
+from crud.tender_participants import participant_no
+from models import Estimate, Lot, Offer, OfferPackage, PositionItem, Proposal, ProposalSummaryLine, TenderRound
 from parser.constants import JSON_KEY_TOTAL_COST_INCLUDING_VAT
 from tests.integration.test_our_price_load import World
 from tests.integration.test_our_price_offer_api import _ok as _offer_ok
@@ -245,12 +245,45 @@ class TestParticipantNumbers:
         foreign = factories.OfferPackageFactory.create(tender=factories.TenderFactory.create())
         db_session.flush()
 
-        numbers = participant_numbers(db_session, stage.tender.id)
+        numbers = dict(db_session.execute(
+            sa.select(OfferPackage.id, participant_no()).where(OfferPackage.tender_id == stage.tender.id)
+        ).all())
 
         assert numbers[ya1.offer.package_id] == 1
         assert numbers[a1.offer.package_id] == 3
         assert sorted(numbers.values()) == [1, 2, 3]
         assert foreign.id not in numbers
+
+    def test_participant_removed_after_the_list_was_read_does_not_break_the_card(self, stage, db_session, monkeypatch):
+        """Удаление ложится сразу за чтением участников: карточка отвечает тем набором, который прочла."""
+        self._scene(stage)
+        align(db_session, stage)
+        gone = db_session.execute(
+            sa.select(OfferPackage.id).where(OfferPackage.tender_id == stage.tender.id).order_by(OfferPackage.id)
+        ).scalars().first()
+        removed = []
+
+        def remove(state):
+            if removed or "offer_packages" not in str(state.statement):
+                return None
+            result = state.invoke_statement().freeze()
+            removed.append(gone)
+            db_session.execute(sa.delete(Offer).where(Offer.package_id == gone).execution_options(
+                synchronize_session=False))
+            db_session.execute(sa.delete(OfferPackage).where(OfferPackage.id == gone).execution_options(
+                synchronize_session=False))
+            return result()
+
+        sa.event.listen(db_session, "do_orm_execute", remove)
+        try:
+            body = crud_tenders.get_tender_card(db_session, stage.tender.id)
+        finally:
+            sa.event.remove(db_session, "do_orm_execute", remove)
+
+        assert removed == [gone]
+        assert {p["title"]: p["no"] for p in body["participants"]} == {
+            "Подрядчик А": 3, "Подрядчик Б": 2, "Подрядчик Я": 1,
+        }
 
     def test_one_number_on_the_card_the_stage_the_offer_and_the_summary(self, member_client, stage):
         (_, r2), (ya1, ya2), (a1, a2) = self._scene(stage)

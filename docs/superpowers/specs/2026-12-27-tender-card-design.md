@@ -135,7 +135,7 @@
 
 ## 3. Номер участника
 
-`participant_numbers(db, tender_id) → {package_id: no}`: место пакета по возрастанию `OfferPackage.id`. Номер нигде не
+`participant_no()` — столбец той же выборки, что читает участников: место пакета по возрастанию `OfferPackage.id`. Номер нигде не
 хранится. Он стоит:
 
 - в `participants[]` карточки;

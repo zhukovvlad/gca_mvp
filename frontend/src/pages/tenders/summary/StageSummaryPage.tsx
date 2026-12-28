@@ -197,7 +197,15 @@ export default function StageSummaryPage() {
   const participant = card.participants.find((p) => p.package_id === packageId);
   const selected = packageId === undefined ? [] : estimateCells(card, packageId).map((c) => c.offer_id!);
   const unit = cardUnit(card.cells.flatMap((c) => [c.kp_total?.shown ?? null, c.total_including_vat]));
-  const lastColumn = summary?.columns[summary.columns.length - 1];
+  // По карточке, а не по своду: пока идёт новый ответ, в `summary` прежний выбор.
+  const lastStage = enough
+    ? card.rounds
+        .flatMap((round) => {
+          const cell = card.cells.find((c) => c.round_id === round.id && c.offer_id !== null && offers.includes(c.offer_id));
+          return cell ? [{ roundId: round.id, stageNo: round.stage_no, offerId: cell.offer_id! }] : [];
+        })
+        .sort((a, b) => b.stageNo - a.stageNo)[0]
+    : undefined;
 
   return (
     <div className={PAGE_CLASS}>
@@ -223,12 +231,12 @@ export default function StageSummaryPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           {backLink}
-          {lastColumn && (
+          {lastStage && (
             <Link
-              to={`/tenders/${id}/rounds/${lastColumn.round_id}/our-price/offers/${lastColumn.offer_id}`}
+              to={`/tenders/${id}/rounds/${lastStage.roundId}/our-price/offers/${lastStage.offerId}`}
               className={cn(buttonVariants(), HEADER_BUTTON_CLASS)}
             >
-              {copy.openLastKp(lastColumn.stage_no)}
+              {copy.openLastKp(lastStage.stageNo)}
               <ArrowRight aria-hidden className="size-4" />
             </Link>
           )}

@@ -65,7 +65,7 @@ from crud.section_scene import (
 )
 from crud.stage_summary import pct_str
 from crud.suspicious_lines import analog_suspicions
-from crud.tender_participants import participant_numbers
+from crud.tender_participants import participant_no
 from crud.volume_verdict_view import volume_parts_view, volume_verdict_view
 from models import (
     Contractor,
@@ -349,7 +349,7 @@ def _load_participants(db: Session, round_id: int) -> list[tuple[int, int, str, 
     """Все офферы этапа: `(offer_id, contractor_id, название, estimate_id | None, номер в тендере)`
     в порядке названия подрядчика."""
     rows = db.execute(
-        sa.select(Offer.id, Contractor.id, Contractor.title, Estimate.id, Offer.package_id, Offer.tender_id)
+        sa.select(Offer.id, Contractor.id, Contractor.title, Estimate.id, participant_no())
         .select_from(Offer)
         .join(OfferPackage, OfferPackage.id == Offer.package_id)
         .join(Contractor, Contractor.id == OfferPackage.contractor_id)
@@ -357,8 +357,7 @@ def _load_participants(db: Session, round_id: int) -> list[tuple[int, int, str, 
         .where(Offer.round_id == round_id)
         .order_by(Contractor.title, Offer.id)
     ).all()
-    numbers = participant_numbers(db, rows[0][5]) if rows else {}
-    return [(r[0], r[1], r[2], r[3], numbers[r[4]]) for r in rows]
+    return [(offer_id, contractor_id, title, estimate_id, no) for offer_id, contractor_id, title, estimate_id, no in rows]
 
 
 def _history_sums(

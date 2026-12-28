@@ -31,15 +31,32 @@ const TOP = 30;
 const BOTTOM = 16;
 const NAME_STEP = 23;
 const TAG_STEP = 18;
+/** Радиус кружка выбывшего 8,5 — ближе этого к краю строки его середина не стоит. */
+const TAG_EDGE = 9;
 
 function participantsOnFinal(card: TenderCard): number {
   const final = rankedRound(card);
   return card.cells.filter((c) => c.round_id === final?.id && c.estimate_id !== null && c.kp_total !== null).length;
 }
 
+/** Сколько участников закончило торг на одном этапе, не дойдя до последнего: самый плотный столбик кружков. */
+function densestExit(card: TenderCard): number {
+  const final = rankedRound(card);
+  const stageNo = new Map(card.rounds.map((r) => [r.id, r.stage_no]));
+  const exits = new Map<number, number>();
+  for (const { package_id } of card.participants) {
+    const priced = card.cells.filter((c) => c.package_id === package_id && c.estimate_id !== null && c.kp_total !== null);
+    if (priced.length === 0) continue;
+    const last = priced.reduce((a, b) => (stageNo.get(b.round_id)! > stageNo.get(a.round_id)! ? b : a)).round_id;
+    if (last !== final?.id) exits.set(last, (exits.get(last) ?? 0) + 1);
+  }
+  return Math.max(0, ...exits.values());
+}
+
 /** Высота строки схемы известна до измерения ширины: таблица не прыгает, когда схема дорисовывается. */
 export function schemeHeight(card: TenderCard): number {
-  return Math.max(210, 40 + participantsOnFinal(card) * 25);
+  const tags = 2 * TAG_EDGE + (densestExit(card) - 1) * TAG_STEP;
+  return Math.max(210, 40 + participantsOnFinal(card) * 25, tags);
 }
 
 export function layoutScheme(
@@ -92,18 +109,23 @@ export function layoutScheme(
 
   return {
     lines,
-    labels: [...spreadNames(names, height), ...spreadTags(lines.filter((l) => l.endsEarly), lastY)],
+    labels: [...spreadNames(names, height), ...spreadTags(lines.filter((l) => l.endsEarly), lastY, height)],
     classLine: ours.length > 0 ? ours.map(({ x, value }) => ({ x, y: yOf(value) })) : null,
   };
 }
 
 /** Имена разводятся в обе стороны от своих цен, порядок цен сохраняется. */
 function spreadNames(labels: { packageId: number; y: number }[], height: number) {
+  const step = Math.min(NAME_STEP, (height - 24) / Math.max(1, labels.length - 1));
+  return spread(labels, step, 12, height - 10);
+}
+
+/** Сдвиг вниз от цены, затем вверх от нижнего края: шаг выдержан, все подписи между `top` и `bottom`. */
+function spread(labels: { packageId: number; y: number }[], step: number, top: number, bottom: number) {
   const sorted = [...labels].sort((a, b) => a.y - b.y);
-  const step = Math.min(NAME_STEP, (height - 24) / Math.max(1, sorted.length - 1));
-  let previous = 12 - step;
+  let previous = top - step;
   for (const label of sorted) previous = label.y = Math.max(label.y, previous + step);
-  let limit = height - 10;
+  let limit = bottom;
   for (let i = sorted.length - 1; i >= 0; i -= 1) {
     sorted[i].y = Math.min(sorted[i].y, limit);
     limit = sorted[i].y - step;
@@ -111,16 +133,12 @@ function spreadNames(labels: { packageId: number; y: number }[], height: number)
   return sorted;
 }
 
-/** Номера выбывших: у каждой станции свой столбик кружков, вниз от цены. */
-function spreadTags(lines: SchemeLine[], lastY: (line: SchemeLine) => number) {
-  const bottom = new Map<number, number>();
-  return [...lines]
-    .sort((a, b) => lastY(a) - lastY(b))
-    .map((line) => {
-      const roundId = line.points[line.points.length - 1].roundId;
-      const previous = bottom.get(roundId);
-      const y = Math.max(lastY(line), previous === undefined ? 9 : previous + TAG_STEP);
-      bottom.set(roundId, y);
-      return { packageId: line.packageId, y };
-    });
+/** Номера выбывших: у каждой станции свой столбик кружков в пределах строки. */
+function spreadTags(lines: SchemeLine[], lastY: (line: SchemeLine) => number, height: number) {
+  const byRound = new Map<number, { packageId: number; y: number }[]>();
+  for (const line of lines) {
+    const { roundId } = line.points[line.points.length - 1];
+    byRound.set(roundId, [...(byRound.get(roundId) ?? []), { packageId: line.packageId, y: lastY(line) }]);
+  }
+  return [...byRound.values()].flatMap((tags) => spread(tags, TAG_STEP, TAG_EDGE, height - TAG_EDGE));
 }
