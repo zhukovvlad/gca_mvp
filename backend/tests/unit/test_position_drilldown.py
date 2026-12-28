@@ -5,6 +5,10 @@ from __future__ import annotations
 import datetime as dt
 from decimal import Decimal
 
+import pytest
+
+from crud import position_drilldown as crud_pd
+from money.vat import quantize_money
 from services import position_drilldown as pd
 from services import stage_summary as ss
 
@@ -15,6 +19,10 @@ def col(idx: int, rate: str | None = "20") -> pd.DrillColumn:
     return pd.DrillColumn(offer_id=idx, estimate_id=100 + idx, round_id=10 + idx, stage_no=idx + 1,
                           label=None, held_on=dt.date(2026, 3, 1 + idx),
                           vat_rate_base=None if rate is None else D(rate))
+
+
+def _money(cell: pd.DrillCell) -> Decimal:
+    return cell.shown or D(0)
 
 
 COLS4 = [col(0), col(1), col(2), col(3)]
@@ -87,12 +95,11 @@ class TestGroupCells:
         assert cells[1].state == "removed"
         assert cells[2].change.kind == "reappeared"
 
-    def test_money_at_is_zero_for_absent_and_zero_states(self):
-        g = grp(s0=pd.GroupStage(D("0"), 1), s3=pd.GroupStage(D("90"), 1))
-        cells = pd.group_cells(g, COLS4, BASIS)
-        assert pd.money_at(cells[0]) == D("0")   # not_evaluated
-        assert pd.money_at(cells[1]) == D("0")   # absent
-        assert pd.money_at(cells[3]) == D("90")
+    def test_absent_and_zero_ends_count_as_zero_money_in_the_contribution(self):
+        groups = [grp(cpid=1, s0=pd.GroupStage(D("0"), 1), s3=pd.GroupStage(D("90"), 1)),
+                  grp(cpid=2, s3=pd.GroupStage(D("5"), 1))]
+        rows = pd.compute_drilldown(COLS4, groups).rows
+        assert [(r.catalog_position_id, r.contribution.value) for r in rows] == [(1, D("90")), (2, D("5"))]
 
 
 def one_stage_grp(idx_amounts: dict[int, str], *, kind=pd.KIND_POSITION, cpid=1, ref=None,
@@ -231,7 +238,7 @@ class TestComputeDrilldown:
         rest = out.rows[-1]
         assert rest.kind == pd.KIND_REST
         for conv, idx in zip(out.convergence, range(2), strict=True):
-            shown = sum(pd.money_at(r.cells[idx]) for r in out.rows)
+            shown = sum(_money(r.cells[idx]) for r in out.rows)
             assert conv.converged is True and conv.shown_sum == conv.article_amount == shown
 
     def test_net_axis_multi_group_convergence_is_exact(self):
@@ -379,9 +386,48 @@ class TestTwoViews:
         for out, total in ((net, D("135") / D("1.2")), (gross, D("135"))):
             article = out.convergence[0].article_amount
             assert abs(article - total) < D("1e-20") and out.convergence[0].converged is True
-            assert abs(sum(pd.money_at(r.cells[0]) for r in out.rows) - article) < D("1e-20")
+            assert abs(sum(_money(r.cells[0]) for r in out.rows) - article) < D("1e-20")
         assert net.convergence[0].article_amount != gross.convergence[0].article_amount
 
     def test_refusals_have_no_layout(self):
         assert pd.compute_drilldown(COLS2, []).layout is None
 
+
+class TestNetDividesFileSumsOnce:
+    def test_money_moved_between_works_shows_the_same_rows(self):
+        groups = [one_stage_grp({0: a, 1: b}, cpid=i) for i, (a, b) in
+                  enumerate((("100", "150"), ("200", "130"), ("70", "90"), ("10", "10")), start=1)]
+        net = pd.compute_drilldown(COLS2, groups, basis=_view(ss.TAX_NET))
+        assert [r.kind for r in net.rows] == [pd.KIND_REST]
+        assert net.layout == pd.compute_drilldown(COLS2, groups, basis=_view(ss.TAX_GROSS)).layout
+
+    def test_periodic_parts_of_a_stage_converge(self):
+        groups = [one_stage_grp({0: a, 1: b}, cpid=i) for i, (a, b) in
+                  enumerate((("0.73", "10"), ("1.81", "20"), ("1.51", "30")), start=1)]
+        out = pd.compute_drilldown(COLS2, groups, basis=_view(ss.TAX_NET))
+        stage = out.convergence[0]
+        assert stage.converged is True
+        assert quantize_money(stage.article_amount) == quantize_money(stage.shown_sum) == D("3.38")
+
+    def test_remainder_equal_to_the_threshold_is_not_explained_further(self):
+        """Вклады 9 и 1 из 10: порог — ровно 1, и хвост деления не должен вытянуть вторую работу."""
+        groups = [one_stage_grp({0: "1", 1: "10"}, cpid=1), one_stage_grp({0: "1", 1: "2"}, cpid=2)]
+        for basis in (ss.TAX_GROSS, ss.TAX_NET):
+            out = pd.compute_drilldown(COLS2, groups, basis=_view(basis))
+            assert out.layout == pd.DrillLayout((0,), (), (1,))
+
+
+class TestThresholdAcrossRates:
+    def test_remainder_equal_to_the_threshold_is_not_explained_further(self):
+        """Остаток после первой работы — ровно десятая часть движения, оба — периодические дроби."""
+        groups = [one_stage_grp({0: "10.2", 1: "19.22"}, cpid=1), one_stage_grp({0: "1", 1: "2"}, cpid=2)]
+        out = pd.compute_drilldown([col(0, "20"), col(3, "22")], groups, basis=_view(ss.TAX_NET))
+        assert out.layout == pd.DrillLayout((0,), (), (1,))
+
+
+class TestConvergenceAcrossViews:
+    @pytest.mark.parametrize("net, gross, verdict", [(True, True, True), (True, False, False), (False, True, False)])
+    def test_article_converges_only_on_every_view(self, net, gross, verdict):
+        def view(converged):
+            return pd.DrillConvergence(1, D(1), D(1), converged, None)
+        assert crud_pd._convergence_json(view(net), view(gross))["converged"] is verdict

@@ -708,6 +708,22 @@ class TestEndpointContract:
         assert data["display"]["shown_available"] is False
         assert single["n"] == mixed["n"] == 12
 
+    def test_second_pass_gets_the_layout_chosen_in_net(self, db_session, drill_grid, monkeypatch):
+        calls = []
+        compute = pd_service.compute_drilldown
+
+        def spy(columns, groups, **kwargs):
+            out = compute(columns, groups, **kwargs)
+            calls.append((kwargs.get("basis"), kwargs.get("layout"), out.layout))
+            return out
+
+        monkeypatch.setattr(pd_service, "compute_drilldown", spy)
+        crud_pd.build_position_drilldown(db_session, drill_grid.tender.id, category_id(db_session, "6"),
+                                         drill_grid.path)
+        (net_basis, _, chosen), (gross_basis, passed, _) = calls
+        assert (net_basis.basis, gross_basis.basis) == (ss.TAX_NET, ss.TAX_GROSS)
+        assert chosen is not None and passed is chosen
+
     def test_extras_money_is_inside_the_rows_or_totals_do_not_converge(self, db_session, drill_grid):
         """§1.5: сумма статьи в своде = позиции ПЛЮС допработы; в grid у статьи 6
         на этапе 2 допработы 24.00 — без их строки сходимость упала бы."""
@@ -720,7 +736,7 @@ class TestEndpointContract:
         """Регресс на найденный дефект: до фикса неконечная сумма допработ
         доходила необёрнутой до `article_delta` в `services/position_drilldown
         .py`. `_row_from_group` считает `contribution.value` ТОЛЬКО по ПЕРВОЙ
-        и ПОСЛЕДНЕЙ показанным колонкам (`money_at(last) - money_at(first)`) —
+        и ПОСЛЕДНЕЙ показанным колонкам (разница их сумм) —
         поэтому воспроизвести падение НЕ получилось бы на `drill_grid`, где
         допработы статьи «6» живут лишь на СРЕДНЕМ этапе трассы: NaN там не
         касается ни первой, ни последней колонки, `article_delta` остаётся
@@ -916,7 +932,7 @@ class TestTaxAxis:
         ОДИНАКОВОЙ валовой сумме (120.00) на обоих этапах.
 
         Поправка к брифу: несмотря на равную валовую сумму, вклад строки
-        считается в ПОКАЗАННЫХ (нетто) деньгах (`money_at` берёт `cell.shown`,
+        считается в ПОКАЗАННЫХ (нетто) деньгах (`_endpoint_delta`,
         `services/position_drilldown.py`), а 120/1.20 != 120/1.22 — движение
         статьи НЕНУЛЕВОЕ, единственная группа становится объяснителем
         (`compute_drilldown`, покрытие 90% достигается первой же строкой) и

@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
+from money.vat import quantize_money
 from services import stage_summary as ss
 from services.category_rollup import SOURCE_ADDITIONAL_WORKS, SOURCE_POSITIONS, CategoryRef, DirectTotals
 
@@ -495,9 +496,9 @@ def _basis(name):
     return ss.TaxBasis(name, ss.TAX_REASON_SINGLE, None)
 
 
-#: Точные величины ядра сравниваются с запасом, на много порядков меньшим копейки:
-#: нетто при 20 % — периодическая дробь, и побайтного равенства у неё нет.
-_EXACT = D("1e-20")
+#: Допуск равенства в нетто: вклады и изменение «Итого» — разные частные, и побайтно
+#: периодические дроби не складываются. В брутто равенство точное.
+_EXACT = D("1e-12")
 
 
 def _moved_total(r):
@@ -507,6 +508,13 @@ def _moved_total(r):
 def _explained(r):
     values = [row.contribution.value for row in [*r.rows, r.unallocated] if row.contribution.value is not None]
     return sum(values, D(0)) + r.remainder.amount
+
+
+def _assert_explained(r, basis):
+    if basis == ss.TAX_GROSS:
+        assert _moved_total(r) == _explained(r)
+    else:
+        assert abs(_moved_total(r) - _explained(r)) < _EXACT
 
 
 class TestExplicitBasis:
@@ -549,7 +557,7 @@ class TestRemainder:
         r = ss.compute_summary(cols, self.CATS3, basis=_basis(basis))
         # строк «Нераспределённого» нет ни на одном конце: вклад не посчитан, доля нулевая
         assert r.remainder == ss.Remainder(D(0), D(0))
-        assert abs(_moved_total(r) - _explained(r)) < _EXACT
+        _assert_explained(r, basis)
 
     def test_appeared_article_and_vanished_unallocated(self):
         cols = [col(1, 1, "20", {6: {SOURCE_POSITIONS: dt_("10")}, None: {SOURCE_POSITIONS: dt_("3")}}),
@@ -564,7 +572,7 @@ class TestRemainder:
         for basis in (ss.TAX_GROSS, ss.TAX_NET):
             r = ss.compute_summary(cols, self.CATS3, basis=_basis(basis))
             assert r.remainder.unallocated is not None
-            assert abs(_moved_total(r) - _explained(r)) < _EXACT
+            _assert_explained(r, basis)
         assert ss.compute_summary(cols, self.CATS3).remainder == ss.Remainder(D("-6"), D("1"))
 
     def test_counted_unallocated_is_not_named(self):
@@ -636,3 +644,35 @@ class TestRollupGroupCounts:
         counts = ss.rollup_group_counts([root, a, b], own_keys)
 
         assert counts[1] == 1
+
+
+class TestNetDividesFileSumsOnce:
+    def cats(self, count):
+        return [ref(i, str(i), sort_order=i) for i in range(1, count + 1)]
+
+    def columns(self, rate, *stages):
+        return [col(n, n, rate, {i + 1: {SOURCE_POSITIONS: dt_(a)} for i, a in enumerate(amounts)})
+                for n, amounts in enumerate(stages, start=1)]
+
+    def test_money_moved_between_articles_leaves_the_total_flat(self):
+        cols = self.columns("22", ("382000", "316000", "20000", "896000"), ("426000", "272000", "20000", "896000"))
+        r = ss.compute_summary(cols, self.cats(4), basis=_basis(ss.TAX_NET))
+        for change in (r.total_cells[1].change, r.columns[1].total_change, r.kpi.first_to_last):
+            assert (change.direction, change.value, change.delta) == (ss.DIR_FLAT, D(0), D(0))
+        assert r.remainder.amount == D(0)
+
+    def test_total_is_the_file_sum_divided_once(self):
+        parts = ("922975.9", "26663357.1", "1203071.91", "8145017.47", "11207434.75", "2792429.03",
+                 "6304536.15", "3840208.35", "5770173.26", "6645923.04", "442065.13", "2262627.52")
+        r = ss.compute_summary(self.columns("20", parts, parts), self.cats(12), basis=_basis(ss.TAX_NET))
+        assert quantize_money(r.total_cells[0].shown) == D("63499849.68")
+
+    def test_equal_rates_divide_the_difference_of_file_sums(self):
+        net = _basis(ss.TAX_NET)
+        assert ss.shown_delta(D("1"), D("20"), D("2"), D("20"), net) == ss.to_shown(D("1"), D("20"), net)
+
+    def test_different_rates_keep_the_difference_of_quotients(self):
+        cols = [col(1, 1, "20", {1: {SOURCE_POSITIONS: dt_("120")}}), col(2, 2, "22", {1: {SOURCE_POSITIONS: dt_("244")}})]
+        r = ss.compute_summary(cols, self.cats(1), basis=_basis(ss.TAX_NET))
+        change = r.total_cells[1].change
+        assert (change.delta, change.value, change.direction) == (D(100), D(100), ss.DIR_UP)

@@ -18,7 +18,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
-from money.vat import quantize_money
 from services import stage_summary as ss
 
 KIND_POSITION = "position"
@@ -91,7 +90,7 @@ class DrillContribution:
 class DrillConvergence:
     stage_no: int
     article_amount: Decimal | None   # сумма поддерева в показанных величинах
-    shown_sum: Decimal | None        # сумма показанных строк (money_at)
+    shown_sum: Decimal | None        # сумма показанных строк
     converged: bool | None           # None при недоступной колонке
     reason: str | None               # unknown_vat_base | None
 
@@ -134,13 +133,6 @@ class DrilldownResult:
     layout: DrillLayout | None
 
 
-def money_at(cell: DrillCell) -> Decimal:
-    """Денежное значение ячейки для арифметики вклада и сходимости: 0 у всех
-    состояний без суммы (§2.6 — вклад от нуля на концах; РАСХОЖДЕНИЕ с
-    contribution_between фичи 3 сознательное и ограничено уровнем строк)."""
-    return cell.shown if cell.state == ss.STATE_AMOUNT and cell.shown is not None else Decimal(0)
-
-
 def group_cells(group: GroupInput, columns: Sequence[DrillColumn], basis: ss.TaxBasis) -> list[DrillCell]:
     gross = [group.stages[i].gross if i in group.stages else None for i in range(len(columns))]
     states = ss.cell_states(gross)
@@ -162,7 +154,9 @@ def group_cells(group: GroupInput, columns: Sequence[DrillColumn], basis: ss.Tax
         prev = cells[idx - 1] if idx else None
         change = (ss.Change(ss.KIND_NONE, None, None, ss.REASON_FIRST_COLUMN) if idx == 0
                   else ss.change_between(prev.state, state, prev.shown, shown,
-                                         unavailable_reason=reason or prev.unavailable_reason))
+                                         unavailable_reason=reason or prev.unavailable_reason,
+                                         delta=ss.shown_delta(gross[idx - 1], columns[idx - 1].vat_rate_base,
+                                                              gross[idx], column.vat_rate_base, basis)))
         cells.append(DrillCell(state, shown, reason, quantities, stage.unit if stage else None,
                                changed, stage.rows if stage else 0, change))
     return cells
@@ -194,11 +188,25 @@ def row_key(kind: str, key: tuple) -> str:
     return ":".join([kind, *(str(part) for part in key)])
 
 
-def _row_from_group(g: GroupInput, cells: list[DrillCell]) -> DrillRow:
+def _file_sum(groups: Sequence[GroupInput], column: int) -> Decimal:
+    """Отсутствие на этапе — ноль денег (§2.6): вклад и сходимость считаются от нуля,
+    РАСХОЖДЕНИЕ с contribution_between фичи 3 сознательное и ограничено уровнем строк."""
+    return sum((g.stages[column].gross for g in groups if column in g.stages), Decimal(0))
+
+
+def _endpoint_delta(start: Decimal, end: Decimal, columns: Sequence[DrillColumn],
+                    basis: ss.TaxBasis) -> Decimal:
+    """Разница сумм файла первой и последней колонки; их ставки здесь известны."""
+    return ss.shown_delta(start, columns[0].vat_rate_base, end, columns[-1].vat_rate_base, basis)
+
+
+def _row_from_group(g: GroupInput, cells: list[DrillCell], columns: Sequence[DrillColumn],
+                    basis: ss.TaxBasis) -> DrillRow:
     first, last = cells[0], cells[-1]
     reason = first.unavailable_reason or last.unavailable_reason
-    bargain = ss.change_between(first.state, last.state, first.shown, last.shown, unavailable_reason=reason)
-    value = money_at(last) - money_at(first)
+    value = _endpoint_delta(_file_sum([g], 0), _file_sum([g], len(columns) - 1), columns, basis)
+    bargain = ss.change_between(first.state, last.state, first.shown, last.shown,
+                                unavailable_reason=reason, delta=value)
     return DrillRow(g.kind, row_key(g.kind, g.key), g.catalog_position_id, g.chapter_ref_raw,
                     lot_key=g.key[0] if g.kind == KIND_ADDITIONAL_WORKS else None,
                     title=g.title,
@@ -221,7 +229,8 @@ def _collapsed_row(kind: str, members: list[DrillRow], amounts: list[Decimal],
                     contribution=DrillContribution(None, None))
 
 
-def _choose_layout(pairs: Sequence[tuple[GroupInput, DrillRow]], columns_count: int) -> DrillLayout:
+def _choose_layout(pairs: Sequence[tuple[GroupInput, DrillRow]], columns: Sequence[DrillColumn],
+                   basis: ss.TaxBasis) -> DrillLayout:
     # Разбиение на три класса — ПО ИНДЕКСАМ отсортированного списка, а не по
     # `id()` уже собранных строк: у свёрнутой строки свой объект, её участники в
     # `shown_rows` не попадают, и проверка «не показан» пропустила бы их в
@@ -231,17 +240,19 @@ def _choose_layout(pairs: Sequence[tuple[GroupInput, DrillRow]], columns_count: 
     # порядка, без пересечений.
     order = sorted(range(len(pairs)), key=lambda i: _order_key(pairs[i][1].contribution.value, pairs[i][0]))
 
-    article_delta = sum((r.contribution.value for _, r in pairs), Decimal(0))
-    floor = (1 - COVERAGE) * abs(article_delta)
-    cumulative = Decimal(0)
+    last = len(columns) - 1
+    left_first = _file_sum([g for g, _ in pairs], 0)
+    left_last = _file_sum([g for g, _ in pairs], last)
+    floor = (1 - COVERAGE) * abs(_endpoint_delta(left_first, left_last, columns, basis))
     taken = 0
-    while taken < len(order) and abs(article_delta - cumulative) > floor:
-        cumulative += pairs[order[taken]][1].contribution.value
+    while taken < len(order) and abs(_endpoint_delta(left_first, left_last, columns, basis)) > floor:
+        left_first -= _file_sum([pairs[order[taken]][0]], 0)
+        left_last -= _file_sum([pairs[order[taken]][0]], last)
         taken += 1
     explainer_idx = order[:taken]
     tail_idx = order[taken:]
 
-    partial_idx = [i for i in tail_idx if len(pairs[i][0].stages) < columns_count]
+    partial_idx = [i for i in tail_idx if len(pairs[i][0].stages) < len(columns)]
     named_idx, folded_idx = partial_idx[:PARTIAL_CAP], partial_idx[PARTIAL_CAP:]
     rest_idx = [i for i in tail_idx if i not in set(partial_idx)]
     return DrillLayout(tuple(explainer_idx + named_idx), tuple(folded_idx), tuple(rest_idx))
@@ -260,59 +271,41 @@ def compute_drilldown(columns: Sequence[DrillColumn], groups: Sequence[GroupInpu
         return DrilldownResult([], [], ss.REASON_UNKNOWN_VAT_BASE, basis, None)
 
     unavailable = [ss.REASON_UNKNOWN_VAT_BASE if c.vat_rate_base is None else None for c in columns]
-    pairs = [(g, _row_from_group(g, group_cells(g, columns, basis))) for g in groups]
+    pairs = [(g, _row_from_group(g, group_cells(g, columns, basis), columns, basis)) for g in groups]
     if layout is None:
-        layout = _choose_layout(pairs, len(columns))
+        layout = _choose_layout(pairs, columns, basis)
+
+    # Все суммы ниже — суммы файла, поделённые один раз: частные не складываются.
+    def shown_of(amount: Decimal, i: int) -> Decimal | None:
+        return ss.to_shown(amount, columns[i].vat_rate_base, basis)
+
+    def members(indices: Sequence[int]) -> list[GroupInput]:
+        return [pairs[j][0] for j in indices]
+
+    named_groups = members(layout.shown + layout.folded)
+    named = [_file_sum(named_groups, i) for i in range(len(columns))]
+    article = [_file_sum(groups, i) for i in range(len(columns))]
+    article_shown = [None if unavailable[i] else shown_of(article[i], i) for i in range(len(columns))]
 
     shown_rows = [pairs[i][1] for i in layout.shown]
     if layout.folded:
-        folded_rows = [pairs[i][1] for i in layout.folded]
-        amounts = [sum(money_at(r.cells[i]) for r in folded_rows) for i in range(len(columns))]
-        shown_rows.append(_collapsed_row(KIND_COLLAPSED, folded_rows, amounts, columns, unavailable))
+        amounts = [shown_of(_file_sum(members(layout.folded), i), i) for i in range(len(columns))]
+        shown_rows.append(_collapsed_row(KIND_COLLAPSED, [pairs[j][1] for j in layout.folded],
+                                         amounts, columns, unavailable))
 
-    rest_members = [pairs[i][1] for i in layout.rest]
-    article_gross = [sum((g.stages[i].gross for g in groups if i in g.stages), Decimal(0))
-                     for i in range(len(columns))]
-    article_shown = [None if unavailable[i] else ss.to_shown(article_gross[i], columns[i].vat_rate_base, basis)
-                     for i in range(len(columns))]
-    if rest_members:
-        remainder = [Decimal(0) if article_shown[i] is None
-                     else article_shown[i] - sum(money_at(r.cells[i]) for r in shown_rows)
-                     for i in range(len(columns))]
-        shown_rows.append(_collapsed_row(KIND_REST, rest_members, remainder, columns, unavailable))
+    # «Прочие» — остаток суммы статьи после поимённых и свёрнутых.
+    rest = [article[i] - named[i] if layout.rest else Decimal(0) for i in range(len(columns))]
+    if layout.rest:
+        shown_rows.append(_collapsed_row(KIND_REST, [pairs[j][1] for j in layout.rest],
+                                         [shown_of(rest[i], i) for i in range(len(columns))],
+                                         columns, unavailable))
 
     convergence = []
     for i, column in enumerate(columns):
         if unavailable[i]:
             convergence.append(DrillConvergence(column.stage_no, None, None, None, unavailable[i]))
             continue
-        shown_sum = sum(money_at(r.cells[i]) for r in shown_rows)
-        # Сравнение — КВАНТОВАННОЕ, не сырых `Decimal`: `to_shown`/`gross_to_net`
-        # намеренно не округляют (`money/vat.py`) и считают в высокоточном
-        # `_VAT_CONTEXT` (100 знаков), а builtin `sum()` здесь стартует с
-        # `Decimal(0)` под АМБИЕНТНЫМ контекстом (28 знаков по умолчанию) —
-        # то самое «0 + x тихо срезает точность», уже описанное для
-        # `crud/comparison.py::_resolve_cell`. На нетто-оси с реальной, не
-        # подобранной вручную ставкой (120.00 / 1.22 — периодическая дробь)
-        # `article_shown[i]` и `shown_sum` — два МАТЕМАТИЧЕСКИ равных, но
-        # ПО-РАЗНОМУ округлённых на 100-м/28-м знаке представления одной и той
-        # же величины; сырое `==` ложно даёт `converged: false`, хотя обе стороны
-        # печатаются ОДНИМ и тем же `money_str` в один и тот же вид (найдено
-        # интеграционным тестом Task 6, юнит-тесты Task 3 избегали дела
-        # ставками, дающими конечную дробь). Квантование здесь — ТА ЖЕ
-        # операция, что `money_str` уже делает на границе ответа для обоих
-        # полей, просто применённая чуть раньше — ради самого булева вердикта.
-        #
-        # НЕ чинить накоплением `shown_sum` в высокой точности (`_VAT_CONTEXT`)
-        # вместо квантования: при БОЛЬШЕ ЧЕМ ОДНОЙ показанной строке это не
-        # восстанавливает точное равенство — Σ отдельно округлённых на пределе
-        # точности слагаемых не совпадает поразрядно с округлением их суммы
-        # (тест `test_net_axis_multi_group_convergence_is_exact`,
-        # `tests/unit/test_position_drilldown.py`). Квантование выбрано не как
-        # ослабленный допуск, а как сравнение НА ТОЙ ТОЧНОСТИ, в которой оба
-        # числа реально показаны читателю: иначе вердикт мог бы противоречить
-        # напечатанным рядом `article_amount`/`shown_sum` (оба через
-        # `money_str`) — false при внешне одинаковых "98.36" и "98.36".
-        converged = quantize_money(article_shown[i]) == quantize_money(shown_sum)
-        convergence.append(DrillConvergence(column.stage_no, article_shown[i], shown_sum, converged, None))
+        shown_sum = shown_of(named[i] + rest[i], i)
+        convergence.append(DrillConvergence(column.stage_no, article_shown[i], shown_sum,
+                                            article_shown[i] == shown_sum, None))
     return DrilldownResult(shown_rows, convergence, None, basis, layout)
