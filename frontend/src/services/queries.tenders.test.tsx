@@ -15,11 +15,13 @@ import {
   useOurPriceOffer,
   useRoundImportJobs,
   useRoundUnallocated,
+  useSetOfferVatBase,
   useSetRoundCategoryOverride,
   useStagePositions,
   useStageSummary,
   useTender,
   useTenderChangesExport,
+  useTenderOurClass,
   useUpdateRound,
   useUpdateTender,
   useUploadRound,
@@ -495,12 +497,11 @@ describe("useImportJob: инвалидация для раундового за�
   /**
    * Договорный путь (`ownerRef.contractId`) этим finding'ом не тронут ни на
    * строку: тот же набор ключей, что и до фикса — карточка договора, история
-   * загрузок договора, очередь ручного матчинга, корень паспорта, — и НИЧЕГО
-   * из тендерного мира. Три отдельные задачи уже защищали контрактные экраны
-   * от коллизии с тендерным контуром; это ревью явно требует не сдвигать их
-   * поведение.
+   * загрузок договора, очередь ручного матчинга, корень паспорта. Из тендерного
+   * мира — только экраны с медианой класса (смета договора меняет её), а не
+   * карточка, свод или история загрузок этапа.
    */
-  it("done-задание договора инвалидирует ровно контрактный набор ключей — без qk.tenders.*", async () => {
+  it("done-задание договора из ключей тендера инвалидирует только экраны с медианой класса", async () => {
     server.use(
       http.get("/api/v1/import-jobs/:id", () =>
         HttpResponse.json({
@@ -542,7 +543,9 @@ describe("useImportJob: инвалидация для раундового за�
     expect(keys).toContain(JSON.stringify(qk.contracts.importJobs(12)));
     expect(keys).toContain(JSON.stringify(qk.review.all));
     expect(keys).toContain(JSON.stringify(qk.passport.all));
-    expect(keys.some((k) => k.includes('"tenders"'))).toBe(false);
+    expect(keys.filter((k) => k.includes('"tenders"'))).toEqual(
+      [qk.tenders.ourPriceAll, qk.tenders.kpFilePreviewsAll].map((key) => JSON.stringify(key))
+    );
   });
 
   /**
@@ -942,5 +945,46 @@ describe("useImportJob: разборы КП после импорта", () => {
     expect(again.result.current.isFetching).toBe(false);
     expect(again.result.current.data?.response.round_offers).toEqual(before);
     expect(stale).toEqual([false, false, false]);
+  });
+});
+
+/** Смена ставки НДС КП меняет суммы тендера: карточку, медиану класса, свод и раскрытия статей. */
+describe("useSetOfferVatBase: суммы тендера", () => {
+  afterEach(() => {
+    server.events.removeAllListeners();
+    resetHandlerState();
+  });
+
+  it("после смены ставки заново запрошены карточка, our-class, свод и раскрытия", async () => {
+    const seen: string[] = [];
+    server.events.on("request:start", ({ request }) => {
+      if (request.method === "GET") seen.push(new URL(request.url).pathname);
+    });
+    const count = (path: string) => seen.filter((p) => p === `/api/v1/tenders/300${path}`).length;
+    const paths = ["", "/our-class", "/stage-summary", "/stage-summary/22"];
+    const queryClient = createTestQueryClient();
+    const { result } = renderHook(
+      () => ({
+        card: useTender(300),
+        ourClass: useTenderOurClass(300),
+        summary: useStageSummary(300, [7001, 7002]),
+        positions: useStagePositions(300, 22, [7001, 7002], true),
+        setVat: useSetOfferVatBase(300, 3001),
+      }),
+      { wrapper: wrapperFor(queryClient) }
+    );
+    await waitFor(() => {
+      expect(result.current.card.isSuccess).toBe(true);
+      expect(result.current.ourClass.isSuccess).toBe(true);
+      expect(result.current.summary.isSuccess).toBe(true);
+      expect(result.current.positions.isSuccess).toBe(true);
+    });
+    expect(paths.map(count)).toEqual([1, 1, 1, 1]);
+
+    await act(async () => {
+      await result.current.setVat.mutateAsync({ estimateId: 8001, baseOverride: "22" });
+    });
+
+    await waitFor(() => expect(paths.map(count)).toEqual([2, 2, 2, 2]));
   });
 });

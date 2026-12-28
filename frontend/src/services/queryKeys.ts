@@ -326,6 +326,8 @@ export const qk = {
       ["tenders", "kp-file", "preview", tenderId, roundId, offerId] as const,
     kpFilePreview: (tenderId: number, roundId: number, offerId: number, seriesId: number | null) =>
       ["tenders", "kp-file", "preview", tenderId, roundId, offerId, seriesId] as const,
+    /** «Наш договор класса» на карточке: под префиксом `ourPriceAll`, медиана та же, что у этапа. */
+    ourClass: (tenderId: number) => ["tenders", "our-price", "our-class", tenderId] as const,
     /** Все экраны «Против нашей цены» разом (решения лестницы меняют аналоги везде). */
     ourPriceAll: ["tenders", "our-price"] as const,
     /** Все предпросмотры файла подрядчику, без списка отправленных. */

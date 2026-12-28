@@ -37,6 +37,7 @@ import {
   sampleTenderAward,
   sampleTenderBasis,
   sampleTenderCard,
+  sampleTenderOurClass,
   sampleTenders,
   sampleWorkPriceCard,
   sampleWorkPriceContexts,
@@ -4627,6 +4628,12 @@ export const handlers = [
       return HttpResponse.json({ detail: "Тендер не найден." }, { status: 404 });
     }
     return HttpResponse.json(tenderCardWithAward());
+  }),
+  http.get("/api/v1/tenders/:id/our-class", ({ params }) => {
+    if (Number(params.id) !== sampleTenderCard.id) {
+      return HttpResponse.json({ detail: "Тендер не найден." }, { status: 404 });
+    }
+    return HttpResponse.json(sampleTenderOurClass);
   }),
   // Команды отметки победителя (спека Б2 §2.6): отвечают карточкой тендера и
   // меняют состояние «сервера», как менял бы он сам.

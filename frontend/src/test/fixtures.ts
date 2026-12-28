@@ -103,6 +103,7 @@ import type {
   ChangeKind,
   Direction,
   TenderCard,
+  TenderOurClass,
   TenderRow,
   WorkType,
   WorkPriceCloudPoint,
@@ -1958,6 +1959,18 @@ export const sampleTenderCard: TenderCard = {
   award: null,
   award_history: [],
   verdict: { kind: "lowest", round_id: 3001, package_id: 501, ranked: 1, unranked: 0, second: null },
+};
+
+/** «Наш договор класса» тендера 300: этап 3001 в одной ставке, участник 7001 с процентом. */
+export const sampleTenderOurClass: TenderOurClass = {
+  reason: null,
+  contracts: 2,
+  area: "1000.00",
+  rounds: [
+    { round_id: 3001, whole: { net: "900.00", shown: "1080.00" } },
+    { round_id: 3002, whole: { net: "900.00", shown: null } },
+  ],
+  cells: [{ offer_id: 7001, pct: "11.1" }],
 };
 
 /** Основание договора 100: отметка 7 тендера 300, финальный этап 2 (спека Б2 §2.6). */

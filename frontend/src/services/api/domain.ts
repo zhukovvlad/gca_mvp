@@ -153,6 +153,7 @@ import type {
   StagePositions,
   StageSummary,
   TenderCard,
+  TenderOurClass,
   TenderInput,
   TenderRow,
   TransferProposalResponse,
@@ -539,6 +540,9 @@ export const tendersApi = {
     api.delete(`/v1/tenders/${tenderId}/participants/${packageId}`, {
       params: confirmationToken ? { confirmation_token: confirmationToken } : undefined,
     }).then(() => undefined),
+  /** «Наш договор класса» по этапам и участникам тендера. */
+  ourClass: (tenderId: number): Promise<TenderOurClass> =>
+    api.get<TenderOurClass>(`/v1/tenders/${tenderId}/our-class`).then((r) => r.data),
   /** Свод по этапам одного участника (спека §2.16). */
   stageSummary: (tenderId: number, offerIds: number[]): Promise<StageSummary> =>
     api

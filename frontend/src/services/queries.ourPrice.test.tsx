@@ -1,5 +1,6 @@
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { handlerState } from "@/test/handlers";
@@ -9,13 +10,27 @@ import {
   OUR_PRICE_ROUND_ID,
   OUR_PRICE_SERIES_ID,
   OUR_PRICE_TENDER_ID,
+  sampleContractCard,
+  sampleImportJobs,
+  sampleObjects,
+  sampleTenderOurClass,
 } from "@/test/fixtures";
+import { server } from "@/test/server";
 
 import { tendersApi } from "./api/domain";
 import { qk } from "./queryKeys";
 import {
   apiErrorCode,
   OUR_PRICE_POLL_MS,
+  useCreateContract,
+  useCreateContractFromAward,
+  useDeleteContract,
+  useImportJob,
+  useKpFilePreview,
+  useSetEstimateVat,
+  useTenderOurClass,
+  useUpdateContract,
+  useUpdateObject,
   useOurPriceLine,
   useOurPriceOffer,
   useOurPriceRound,
@@ -517,5 +532,127 @@ describe("отказы приведения", () => {
     await vi.waitFor(() => expect(result.current.nominal.isSuccess).toBe(true));
     await vi.waitFor(() => expect(result.current.withSeries.isError).toBe(true));
     expect(apiErrorCode(result.current.withSeries.error)).toBe(code);
+  });
+});
+
+describe("useTenderOurClass", () => {
+  it("запрашивает медиану класса тендера под префиксом «Против нашей цены»", async () => {
+    const queryClient = makeClient();
+    const { result } = renderHook(() => useTenderOurClass(T), { wrapper: wrapperFor(queryClient) });
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toEqual(sampleTenderOurClass);
+    expect(queryClient.getQueryData(["tenders", "our-price", "our-class", T])).toEqual(sampleTenderOurClass);
+  });
+
+  it("без id тендера не запрашивает", () => {
+    const { result } = renderHook(() => useTenderOurClass(undefined), { wrapper: wrapperFor(makeClient()) });
+    expect(result.current.fetchStatus).toBe("idle");
+  });
+});
+
+/**
+ * Медиана класса зависит от договоров, их смет и площадей объектов: каждая такая мутация обязана
+ * перечитать прогретые `our-class`, разбор этапа и предпросмотр файла подрядчику.
+ */
+describe("сброс медианы класса мутациями договоров, смет и объектов", () => {
+  afterEach(() => server.events.removeAllListeners());
+
+  /** Счётчики запросов трёх прогретых экранов. */
+  async function warm(queryClient: QueryClient) {
+    const seen: string[] = [];
+    server.events.on("request:start", ({ request }) => {
+      if (request.method === "GET") seen.push(new URL(request.url).pathname);
+    });
+    const ofTender = `/api/v1/tenders/${T}`;
+    const ofOffer = `${ofTender}/rounds/${R}/our-price/offers/${O}`;
+    const counts = () =>
+      [`${ofTender}/our-class`, ofOffer, `${ofOffer}/export-preview`].map(
+        (path) => seen.filter((p) => p === path).length
+      );
+    const { result } = renderHook(
+      () => ({
+        ourClass: useTenderOurClass(T),
+        offer: useOurPriceOffer(T, R, O, null, null),
+        preview: useKpFilePreview(T, R, O, null),
+      }),
+      { wrapper: wrapperFor(queryClient) }
+    );
+    await vi.waitFor(() => {
+      expect(result.current.ourClass.isSuccess).toBe(true);
+      expect(result.current.offer.isSuccess).toBe(true);
+      expect(result.current.preview.isSuccess).toBe(true);
+    });
+    expect(counts()).toEqual([1, 1, 1]);
+    return counts;
+  }
+
+  const contractInput = {
+    object_id: 10,
+    contractor_id: 20,
+    contract_number: "Д-1",
+    signed_date: "2026-07-01",
+    work_type_id: 5,
+  };
+  const object = sampleObjects[0];
+
+  const mutations: [string, () => { mutateAsync: (input: never) => Promise<unknown> }, unknown][] = [
+    ["НДС сметы договора", useSetEstimateVat, { estimateId: 11, contractId: 5, input: { target: "16" } }],
+    ["договор создан", useCreateContract, contractInput],
+    ["договор из отметки", () => useCreateContractFromAward(T), { awardId: 7, input: contractInput }],
+    ["договор изменён", useUpdateContract, { id: sampleContractCard.id, input: { title: "Иное" } }],
+    ["договор удалён", useDeleteContract, sampleContractCard.id],
+    ["название объекта", useUpdateObject, { id: object.id, input: { title: "Иное" } }],
+    ["площадь объекта", useUpdateObject, { id: object.id, input: { area_aboveground_sp: "900" } }],
+    ["класс объекта", useUpdateObject, { id: object.id, input: { rate_class_id: 2 }, classChanged: true }],
+  ];
+
+  it.each(mutations)("%s: прогретые запросы перечитаны", async (_name, useMutationHook, input) => {
+    const queryClient = makeClient();
+    const counts = await warm(queryClient);
+    const { result } = renderHook(() => useMutationHook(), { wrapper: wrapperFor(queryClient) });
+
+    await act(async () => {
+      await result.current.mutateAsync(input as never);
+    });
+
+    await vi.waitFor(() => expect(counts()).toEqual([2, 2, 2]));
+  });
+
+  const jobOf = (status: string, contractId: number | null) =>
+    http.get("/api/v1/import-jobs/:id", () =>
+      HttpResponse.json({ ...sampleImportJobs[0], id: 77, contract_id: contractId, status })
+    );
+
+  it.each([
+    ["карточка договора", { contractId: 12 }],
+    ["карточка объекта", { objectId: 4 }],
+    ["без владельца", undefined],
+  ] as const)("импорт договора на done, владелец - %s", async (_name, owner) => {
+    server.use(jobOf("done", 12));
+    const queryClient = makeClient();
+    const counts = await warm(queryClient);
+
+    renderHook(() => useImportJob(77, owner), { wrapper: wrapperFor(queryClient) });
+
+    await vi.waitFor(() => expect(counts()).toEqual([2, 2, 2]));
+  });
+
+  it.each([
+    ["error", 12],
+    ["processing", 12],
+    ["done", null],
+  ] as const)("задание %s с contract_id = %s медиану не сбрасывает", async (status, contractId) => {
+    server.use(jobOf(status, contractId));
+    const queryClient = makeClient();
+    const counts = await warm(queryClient);
+    const { result } = renderHook(() => useImportJob(77, { contractId: 12 }), {
+      wrapper: wrapperFor(queryClient),
+    });
+
+    await vi.waitFor(() => expect(result.current.data?.status).toBe(status));
+
+    // сброс переводит запрос в `fetching` синхронно, ещё до ответа задания
+    expect(queryClient.getQueryState(qk.tenders.ourClass(T))?.fetchStatus).toBe("idle");
+    expect(counts()).toEqual([1, 1, 1]);
   });
 });

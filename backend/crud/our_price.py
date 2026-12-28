@@ -819,15 +819,18 @@ def _on_area(value: Decimal | None, area: Decimal | None) -> Decimal | None:
         return value * area
 
 
-def _ours_class_view(scene: _Scene, rate: Decimal | None) -> dict | None:
-    """Медиана ₽/м² договоров класса по итогу сметы, она же на площадь объекта и число договоров."""
-    found = [value for contract_id, value in scene.history.total.items() if contract_id in scene.class_contracts]
+def ours_class_view(
+    totals: Mapping[int, Decimal], class_contracts: set[int], area: Decimal | None, rate: Decimal | None
+) -> dict | None:
+    """Медиана ₽/м² договоров класса по итогу сметы (`totals` — ₽/м² по договорам), она же на площадь
+    объекта и число договоров."""
+    found = [value for contract_id, value in totals.items() if contract_id in class_contracts]
     if not found:
         return None
     median = _median(found)
     return {
         "per_sqm": money_pair(median, rate, unit=True),
-        "whole": money_pair(_on_area(median, scene.head.area), rate, unit=False),
+        "whole": money_pair(_on_area(median, area), rate, unit=False),
         "contracts": len(found),
     }
 
@@ -1223,7 +1226,7 @@ def build_round_view(
             scene.kp_lines, {pid: res for ev in evaluations.values() for pid, res in ev.lines.items()}
         ),
         "history": _history_view(scene, history_rate),
-        "ours_class": _ours_class_view(scene, history_rate),
+        "ours_class": ours_class_view(scene.history.total, scene.class_contracts, head.area, history_rate),
         "participants": participant_views,
         "articles": articles,
         "total": total_row,

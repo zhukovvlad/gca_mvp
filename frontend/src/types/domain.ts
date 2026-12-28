@@ -377,6 +377,18 @@ export interface TenderCell {
   change: (MoneyChange & { from_round_id: number }) | null;
 }
 
+/** Почему у тендера нет «нашего договора класса»; `null` — числа есть. */
+export type TenderOurClassReason = "by_volume" | "no_contracts" | "no_area";
+
+/** `GET /v1/tenders/{id}/our-class`: медиана договоров класса; при причине `rounds` и `cells` пусты. */
+export interface TenderOurClass {
+  reason: TenderOurClassReason | null;
+  contracts: number;
+  area: Decimal | null;
+  rounds: { round_id: number; whole: MoneyPair }[];
+  cells: { offer_id: number; pct: string | null }[];
+}
+
 export interface TenderCard extends Omit<TenderRow, "rounds_count" | "participants_count"> {
   notes: string | null;
   object_address: string | null;
