@@ -3207,8 +3207,23 @@ export function jobPayload(status: ImportJobStatus) {
 /** Карточка тендера с текущей «серверной» отметкой победителя и историей (спека Б2 §2.6). */
 function tenderCardWithAward(): TenderCard {
   const { award, history } = handlerState.tenderAwardState;
-  return { ...tenderCardFor(handlerState.tenderRoundState), award, award_history: history };
+  const card = tenderCardFor(handlerState.tenderRoundState);
+  // С действующей отметкой вывод сервера — о победителе на его этапе.
+  const verdict =
+    award === null || card.verdict === null
+      ? card.verdict
+      : { ...card.verdict, kind: "winner" as const, round_id: award.round_id, package_id: award.package_id, second: null };
+  return { ...card, verdict, award, award_history: history };
 }
+
+/** Деньги ячейки, где смета появилась по состоянию: брутто — итог файла, ставка 20 %. */
+const stateCell = (offerId: number, estimateId: number, net: string, shown: string) => ({
+  offer_id: offerId,
+  estimate_id: estimateId,
+  total_including_vat: shown,
+  kp_total: { net, shown },
+  vat_rate: "20",
+});
 
 /**
  * Карточка тендера, приведённая к одному из граничных случаев `HandlerState.
@@ -3261,9 +3276,10 @@ function tenderCardFor(state: HandlerState["tenderRoundState"]): TenderCard {
         rounds: [round1, { ...round2, unallocated_pending_sections: 0 }],
         cells: sampleTenderCard.cells.map((cell) =>
           cell.round_id === round2.id && cell.package_id === 501
-            ? { ...cell, offer_id: 7003, estimate_id: 8003, total_including_vat: "1100.00" }
+            ? { ...cell, ...stateCell(7003, 8003, "916.67", "1100.00") }
             : cell
         ),
+        verdict: { kind: "lowest", round_id: round2.id, package_id: 501, ranked: 1, unranked: 0, second: null },
       };
 
     case "both-loaded-with-beta":
@@ -3276,13 +3292,28 @@ function tenderCardFor(state: HandlerState["tenderRoundState"]): TenderCard {
         rounds: [round1, { ...round2, unallocated_pending_sections: 0 }],
         cells: sampleTenderCard.cells.map((cell) => {
           if (cell.round_id === round2.id && cell.package_id === 501) {
-            return { ...cell, offer_id: 7003, estimate_id: 8003, total_including_vat: "1100.00" };
+            return { ...cell, ...stateCell(7003, 8003, "916.67", "1100.00") };
           }
           if (cell.round_id === round2.id && cell.package_id === 502) {
-            return { ...cell, offer_id: 7002, estimate_id: 8002, total_including_vat: "1300.00" };
+            return { ...cell, ...stateCell(7002, 8002, "1083.33", "1300.00") };
           }
           return cell;
         }),
+        participants: sampleTenderCard.participants.map((participant) => ({
+          ...participant,
+          final:
+            participant.package_id === 501
+              ? { rank: 1, to_lowest: { pct: "0.0", amount: { net: "0.00", shown: "0.00" } } }
+              : { rank: 2, to_lowest: { pct: "18.2", amount: { net: "166.66", shown: "200.00" } } },
+        })),
+        verdict: {
+          kind: "lowest",
+          round_id: round2.id,
+          package_id: 501,
+          ranked: 2,
+          unranked: 0,
+          second: { package_id: 502, rank: 2, pct: "18.2", amount: { net: "166.66", shown: "200.00" } },
+        },
       };
 
     case "second-round-no-estimate":

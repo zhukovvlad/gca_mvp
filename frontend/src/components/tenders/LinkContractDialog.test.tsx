@@ -10,8 +10,8 @@ import { server } from "@/test/server";
 import { renderWithProviders, waitForDialogFocus } from "@/test/utils";
 
 /**
- * «Привязать существующий договор» (макет, экран 5): кандидаты радиогруппой,
- * сумма «… млн с НДС» либо «итог недоступен», пустой список — своим текстом.
+ * «Привязать существующий договор»: кандидаты радиогруппой, сумма — «Итого с НДС» сметы самого договора
+ * либо «итог недоступен», пустой список — своим текстом.
  */
 async function openDialog(onOpenChange: (open: boolean) => void = () => {}) {
   const user = userEvent.setup();
@@ -21,13 +21,16 @@ async function openDialog(onOpenChange: (open: boolean) => void = () => {}) {
 }
 
 describe("LinkContractDialog", () => {
-  it("кандидаты — радиогруппа: номер, дата, объект, подрядчик, сумма с НДС", async () => {
+  it("кандидаты — радиогруппа: номер, дата, объект, подрядчик, сумма сметы договора", async () => {
     await openDialog();
 
     const first = await screen.findByRole("radio", { name: /№ 45\/2026-ГП от 26\.06\.2026/ });
     expect(first).toHaveAttribute("aria-checked", "false");
     const dialog = screen.getByRole("dialog", { name: "Привязать существующий договор" });
-    expect(within(dialog).getByText(/ЖК Южный · ТОО Монолит · 9\s701 млн с НДС/)).toBeInTheDocument();
+    // Не сумма КП отметки (9,72 млрд), а итог сметы договора.
+    expect(
+      within(dialog).getByText(/ЖК Южный · ТОО Монолит · 9,70\sмлрд\s₽, «Итого с НДС» сметы договора/)
+    ).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /№ 12\/2024 от 03\.04\.2024/ })).toBeInTheDocument();
     expect(within(dialog).getByText(/ЖК Южный · ТОО Монолит · итог недоступен/)).toBeInTheDocument();
   });
@@ -37,7 +40,7 @@ describe("LinkContractDialog", () => {
     await screen.findAllByRole("radio");
 
     expect(
-      screen.getByText(/«Итог недоступен» — у договора нет сметы либо итог «с НДС» в файле не определён/)
+      screen.getByText(/«Итог недоступен»: у договора нет сметы или «Итого с НДС» в частях файла разное\./)
     ).toBeInTheDocument();
   });
 
@@ -74,13 +77,16 @@ describe("LinkContractDialog", () => {
     await waitFor(() => expect(closed).toContain(false));
   });
 
-  it("список пуст — «Нет подходящих договоров», выбирать нечего", async () => {
+  it("список пуст — «Нет подходящих договоров», выбирать нечего: только «Закрыть»", async () => {
     handlerState.awardCandidates = [];
     await openDialog();
 
     expect(await screen.findByText("Нет подходящих договоров")).toBeInTheDocument();
     expect(screen.queryByRole("radio")).toBeNull();
-    expect(screen.getByRole("button", { name: "Привязать" })).toBeDisabled();
+    expect(screen.getByText(/договор можно создать из КП/)).toHaveTextContent(sampleTenderAward.contractor_title);
+    expect(screen.queryByRole("button", { name: "Привязать" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Отмена" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Закрыть" }).length).toBeGreaterThan(0);
   });
 
   // Ревью задачи 9: повторная привязка, пока первая идёт, недоступна.

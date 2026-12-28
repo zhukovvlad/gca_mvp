@@ -12,28 +12,32 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { formatDate, formatMillionsVat } from "@/lib/format";
+import { formatDate } from "@/lib/format";
+import { cardUnit, formatInUnit, type MoneyUnit } from "@/lib/moneyUnit";
 import { useContractCandidates, useLinkContract } from "@/services/queries";
 import type { TenderAward } from "@/types/domain";
 
 interface LinkContractDialogProps {
   tenderId: number;
   award: TenderAward;
+  /** Единица сумм карточки; без неё — по самому большому договору списка. */
+  unit?: MoneyUnit;
   onOpenChange: (open: boolean) => void;
 }
 
 /**
  * «Привязать существующий договор» (спека Б2 §2.8, макет экран 5): кандидаты —
  * договоры того же объекта с тем же подрядчиком и без основания, один выбор
- * радиогруппой. Сумма — «… млн с НДС», `null` — «итог недоступен». Смета
- * договора не меняется. Отказ сервера уже показан тостом — окно и выбор
+ * радиогруппой. Сумма — «Итого с НДС» из файла сметы самого договора (от КП она не
+ * зависит), `null` — «итог недоступен». Смета договора не меняется. Отказ сервера уже показан тостом — окно и выбор
  * остаются.
  */
-export function LinkContractDialog({ tenderId, award, onOpenChange }: LinkContractDialogProps) {
+export function LinkContractDialog({ tenderId, award, unit, onOpenChange }: LinkContractDialogProps) {
   const [selected, setSelected] = useState<string>("");
   const candidatesQ = useContractCandidates(tenderId, award.id);
   const link = useLinkContract(tenderId);
   const candidates = candidatesQ.data;
+  const money = unit ?? cardUnit(candidates?.map((c) => c.base_total_including_vat) ?? []);
 
   async function handleLink() {
     try {
@@ -62,7 +66,7 @@ export function LinkContractDialog({ tenderId, award, onOpenChange }: LinkContra
         {candidates && candidates.length === 0 && (
           <div className="py-4 text-center text-sm text-fg-secondary">
             <b className="block text-base text-fg">Нет подходящих договоров</b>
-            У подрядчика нет договоров на этом объекте: договор можно создать из КП.
+            У подрядчика {award.contractor_title} нет договоров на этом объекте: договор можно создать из КП.
           </div>
         )}
         {candidates && candidates.length > 0 && (
@@ -85,7 +89,9 @@ export function LinkContractDialog({ tenderId, award, onOpenChange }: LinkContra
                     </span>
                     <span className="text-xs font-normal text-fg-secondary">
                       {candidate.object_title} · {candidate.contractor_title} ·{" "}
-                      {formatMillionsVat(candidate.base_total_including_vat)}
+                      {candidate.base_total_including_vat === null
+                        ? "итог недоступен"
+                        : `${formatInUnit(candidate.base_total_including_vat, money)}, «Итого с НДС» сметы договора`}
                     </span>
                   </span>
                 </Label>
@@ -93,8 +99,7 @@ export function LinkContractDialog({ tenderId, award, onOpenChange }: LinkContra
             </RadioGroup>
             {candidates.some((c) => c.base_total_including_vat === null) && (
               <p className="text-xs text-fg-tertiary">
-                «Итог недоступен» — у договора нет сметы либо итог «с НДС» в файле не определён (лоты
-                расходятся).
+                «Итог недоступен»: у договора нет сметы или «Итого с НДС» в частях файла разное.
               </p>
             )}
           </>
@@ -102,11 +107,13 @@ export function LinkContractDialog({ tenderId, award, onOpenChange }: LinkContra
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-            Отмена
+            {candidates?.length === 0 ? "Закрыть" : "Отмена"}
           </Button>
-          <Button type="button" disabled={selected === "" || link.isPending} onClick={handleLink}>
-            Привязать
-          </Button>
+          {candidates?.length !== 0 && (
+            <Button type="button" disabled={selected === "" || link.isPending} onClick={handleLink}>
+              Привязать
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -46,16 +46,16 @@ describe("TopNav: ширина контейнера", () => {
     narrow.unmount();
   });
 
-  it("этап, КП участника и файл подрядчику — container-wide; карточка тендера и свод — container-page", () => {
+  it("этап, КП участника и файл подрядчику — container-wide; карточка тендера и свод — тоже, список тендеров — нет", () => {
     const stage = "/tenders/5/rounds/31/our-price";
     const offer = `${stage}/offers/7001`;
-    for (const route of [stage, offer, `${offer}/file`]) {
+    for (const route of [stage, offer, `${offer}/file`, "/tenders/5", "/tenders/5/summary"]) {
       const { container, unmount } = renderWithProviders(<TopNav />, { initialRoute: route });
       expect(wrapper(container)).toHaveClass("container-wide");
       unmount();
     }
 
-    for (const route of ["/tenders/5", "/tenders/5/summary", `${stage}/offers/abc`, `${stage}/file`]) {
+    for (const route of ["/tenders", "/tenders/abc", `${stage}/offers/abc`, `${stage}/file`]) {
       const { container, unmount } = renderWithProviders(<TopNav />, { initialRoute: route });
       expect(wrapper(container)).toHaveClass("container-page");
       unmount();
