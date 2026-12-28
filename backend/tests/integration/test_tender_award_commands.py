@@ -482,10 +482,10 @@ class TestAwardCardFragment:
         assert card["award"] is None
         assert card["award_history"] == []
 
-    def test_the_card_gets_two_keys_and_loses_none(self, scene):
+    def test_the_card_gets_its_new_keys_and_loses_none(self, scene):
         with scene.sf() as db:
             card = crud_tenders.get_tender_card(db, scene.tender_id)
-        assert set(card) == CARD_KEYS_BEFORE_AWARDS | {"award", "award_history"}
+        assert set(card) == CARD_KEYS_BEFORE_AWARDS | {"award", "award_history", "verdict"}
 
     def test_the_active_award_has_the_documented_shape(self, scene):
         card = _award(scene, scene.offer_a)
@@ -526,7 +526,7 @@ class TestAwardCardFragment:
         assert closed["note"] == "Причина"
         event_keys = {
             "award_id", "kind", "package_id", "contractor_title", "awarded_at", "not_concluded_on",
-            "note", "by_email", "is_active",
+            "note", "by_email", "is_active", "round_id", "stage_no",
         }
         assert set(awarded) == event_keys and set(closed) == event_keys
         assert isinstance(awarded["awarded_at"], str)
