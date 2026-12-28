@@ -105,14 +105,17 @@ describe("ArticlesMatrix", () => {
     expect(head[4]).toContain("Подрядчик В");
   });
 
-  it("номер в шапке колонки — из ответа, а не место колонки", () => {
+  it("кружок в шапке колонки: место из ответа, цвет по участнику, а не по колонке", () => {
     const base = roundWith([article(11, 1, [pair("150", "183")])]);
     const [a, b, c] = base.participants;
-    renderMatrix({ ...base, participants: [{ ...a, no: 5 }, { ...b, no: 2 }, { ...c, no: 4 }] });
-    const numbers = [7001, 7002, 7003].map(
-      (id) => within(screen.getByTestId(`col-${id}`)).getByTestId("participant-badge").textContent
+    renderMatrix({ ...base, participants: [{ ...a, no: 5, rank: 2 }, b, { ...c, no: 4, state: "ok", rank: 1 }] });
+    const badges = [7001, 7002, 7003].map((id) =>
+      within(screen.getByTestId(`col-${id}`)).getByTestId("participant-badge")
     );
-    expect(numbers).toEqual(["5", "2", "4"]);
+    expect(badges.map((badge) => badge.querySelector("[aria-hidden]")?.textContent)).toEqual(["2", "?", "1"]);
+    expect(badges[0]).toHaveClass("bg-kp-5");
+    expect(badges[2]).toHaveClass("bg-kp-4");
+    expect(badges[0]).toHaveAttribute("title", `2-е место по цене из 2 на этапе ${base.round.stage_no}`);
   });
 
   it("net показывает нетто, shown — поле в ставке участника", () => {

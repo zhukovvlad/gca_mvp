@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Check, TriangleAlert } from "lucide-react";
 
@@ -33,6 +33,7 @@ import {
   knownRates,
   orderedRows,
   pickView,
+  placeOf,
   rankedRound,
   stageRates,
   tieLabel,
@@ -52,13 +53,22 @@ import {
   SEGMENT_CLASS,
   SEGMENTS_CLASS,
 } from "./cardParts";
+import { PlacesHeadCell, SchemeTitleCell } from "./SchemeHead";
 import * as copy from "./tenderCopy";
 import { lockReason } from "./tenderLocks";
+import { useSchemeColumns } from "./useSchemeColumns";
 
-/** Участник под курсором: в строке таблицы, на линии или на имени схемы. */
+/** Что таблица сообщает схеме: кого выделить и сколько места под именами справа. */
 export interface SchemeHover {
+  /** Участник под курсором, а без него — в строке с фокусом. */
   packageId: number | null;
+  /** Закреплённый щелчком по схеме. */
+  pinned: number | null;
   onHover: (packageId: number | null) => void;
+  /** Повторный вызов с тем же участником снимает закрепление. */
+  onPin: (packageId: number) => void;
+  /** Ширина самого длинного имени, когда справа есть места по этапам; иначе `null`. */
+  nameColumn: number | null;
 }
 
 export interface BiddingTableProps {
@@ -118,9 +128,21 @@ export function BiddingTable(props: BiddingTableProps) {
   } = props;
   const withScheme = schemeRow !== undefined;
   const [hover, setHover] = useState<{ packageId: number; from: "row" | "scheme" } | null>(null);
+  const [focused, setFocused] = useState<number | null>(null);
+  const [pinned, setPinned] = useState<number | null>(null);
+  const [pinnedCard, setPinnedCard] = useState(card.id);
+  if (pinnedCard !== card.id) {
+    setPinnedCard(card.id);
+    setPinned(null);
+  }
+  const frame = useRef<HTMLDivElement>(null);
+  const widths = useSchemeColumns(frame, card, our, withScheme);
   const schemeHover: SchemeHover = {
-    packageId: hover?.packageId ?? null,
+    packageId: hover?.packageId ?? focused,
+    pinned,
     onHover: (packageId) => setHover(packageId === null ? null : { packageId, from: "scheme" }),
+    onPin: (packageId) => setPinned((previous) => (previous === packageId ? null : packageId)),
+    nameColumn: widths?.places ? widths.nameWidth : null,
   };
   const { data: user } = useCurrentUser();
   const isAdmin = user?.role === "admin";
@@ -274,6 +296,57 @@ export function BiddingTable(props: BiddingTableProps) {
         </span>
         <span className="mt-1 block empty:hidden">{stageTag(round)}</span>
       </TableHead>
+    );
+  }
+
+  function participantHead() {
+    return (
+      <TableHead scope="col" className={cn(HEAD, "align-bottom", FIRST_COLUMN)}>
+        {copy.PARTICIPANT_HEAD}
+        {final && <span className={SUB}>{copy.participantPlaceSub(final.stage_no)}</span>}
+        {/* Под схемой вид НДС называют заголовки этапов, без неё — только эта подпись. */}
+        {!withScheme && <span className={SUB}>{copy.participantHeadSub(gross)}</span>}
+      </TableHead>
+    );
+  }
+
+  function totalHeads() {
+    return (
+      <>
+        <TableHead scope="col" className={cn(HEAD, "border-l border-l-border-default align-bottom")}>
+          {copy.GAP_HEAD}
+          {final && <span className={SUB}>{copy.onStage(final.stage_no)}</span>}
+        </TableHead>
+        <TableHead scope="col" className={cn(HEAD, "align-bottom")}>
+          {copy.BARGAIN_HEAD}
+          <span className={SUB}>{copy.BARGAIN_HEAD_SUB}</span>
+        </TableHead>
+        {showOur && (
+          <TableHead scope="col" className={cn(HEAD, "align-bottom")}>
+            {copy.OUR_HEAD}
+            {final && <span className={SUB}>{copy.onStage(final.stage_no)}</span>}
+          </TableHead>
+        )}
+        <TableHead scope="col" className={cn(HEAD, "w-11 align-bottom")}>
+          <span className="sr-only">{copy.ACTIONS_HEAD}</span>
+        </TableHead>
+      </>
+    );
+  }
+
+  /** Заголовки столбцов под схемой: над своими числами. */
+  function columnHeadRow() {
+    return (
+      <TableRow data-testid="column-heads" className="border-0 hover:bg-transparent">
+        {participantHead()}
+        {rounds.map((round) => (
+          <TableHead key={round.id} scope="col" className={cn(HEAD, "align-bottom", round.id === final?.id && FIN)}>
+            {copy.stageTitle(round.stage_no)}
+            <span className={SUB}>{copy.viewWord(gross)}</span>
+          </TableHead>
+        ))}
+        {totalHeads()}
+      </TableRow>
     );
   }
 
@@ -435,6 +508,10 @@ export function BiddingTable(props: BiddingTableProps) {
     return <b className={cn("font-semibold", pct.tone && TONE_CLASS[pct.tone])}>{pct.text}</b>;
   }
 
+  function leaveRow(event: FocusEvent<HTMLTableRowElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null);
+  }
+
   function participantRow(participant: TenderParticipant) {
     const won = card.award?.package_id === participant.package_id;
     const estimates = estimateCells(card, participant.package_id);
@@ -443,7 +520,8 @@ export function BiddingTable(props: BiddingTableProps) {
     const selectedCell = estimates.find((c) => c.round_id === selectedRoundId);
     const isPicked = pickedParticipant?.package_id === participant.package_id;
     const lit = hover?.from === "scheme" && hover.packageId === participant.package_id;
-    const background = lit ? "bg-surface-hover" : won || isPicked ? "bg-accent-soft" : undefined;
+    const marked = lit || (withScheme && pinned === participant.package_id);
+    const background = marked ? "bg-surface-hover" : won || isPicked ? "bg-accent-soft" : undefined;
     const cellClass = cn(CELL, "group-hover:bg-surface-hover");
     return (
       <TableRow
@@ -451,13 +529,16 @@ export function BiddingTable(props: BiddingTableProps) {
         data-winner={won ? "true" : undefined}
         data-participant={participant.package_id}
         data-lit={lit ? "true" : undefined}
+        data-pinned={withScheme && pinned === participant.package_id ? "true" : undefined}
         className="group border-0 hover:bg-transparent"
         onMouseEnter={withScheme ? () => setHover({ packageId: participant.package_id, from: "row" }) : undefined}
         onMouseLeave={withScheme ? () => setHover(null) : undefined}
+        onFocus={withScheme ? () => setFocused(participant.package_id) : undefined}
+        onBlur={withScheme ? leaveRow : undefined}
       >
         <TableCell className={cn(cellClass, FIRST_COLUMN, "whitespace-normal", background)}>
           <div className="flex items-start gap-2.5 text-left">
-            <ParticipantBadge no={participant.no} />
+            <ParticipantBadge no={participant.no} place={placeOf(card, participant.package_id)} />
             <div>
               {several ? (
                 <Button
@@ -721,36 +802,38 @@ export function BiddingTable(props: BiddingTableProps) {
         </div>
       )}
 
-      <div className="rounded-lg border border-border-subtle bg-surface">
-        <Table className="text-base">
+      <div ref={frame} data-testid="scheme-frame" className="rounded-lg border border-border-subtle bg-surface">
+        <Table className="text-base" style={widths ? { tableLayout: "fixed" } : undefined}>
+          {widths && (
+            <colgroup>
+              <col style={{ width: widths.first }} />
+              {rounds.map((round) => (
+                <col key={round.id} style={{ width: widths.stage }} />
+              ))}
+              {widths.totals.map((width, i) => (
+                <col key={i} style={{ width }} />
+              ))}
+              <col style={{ width: widths.actions }} />
+            </colgroup>
+          )}
           <TableHeader>
             <TableRow className="border-0 hover:bg-transparent">
-              <TableHead className={cn(HEAD, FIRST_COLUMN, withScheme && HEAD_SCHEME)}>
-                {copy.PARTICIPANT_HEAD}
-                <span className={SUB}>{copy.participantHeadSub(gross)}</span>
-              </TableHead>
-              {rounds.map(stageHead)}
-              <TableHead className={cn(HEAD, "border-l border-l-border-default", withScheme && HEAD_SCHEME)}>
-                {copy.GAP_HEAD}
-                {final && <span className={SUB}>{copy.onStage(final.stage_no)}</span>}
-              </TableHead>
-              <TableHead className={cn(HEAD, withScheme && HEAD_SCHEME)}>
-                {copy.BARGAIN_HEAD}
-                <span className={SUB}>{copy.BARGAIN_HEAD_SUB}</span>
-              </TableHead>
-              {showOur && (
-                <TableHead className={cn(HEAD, withScheme && HEAD_SCHEME)}>
-                  {copy.OUR_HEAD}
-                  {final && <span className={SUB}>{copy.onStage(final.stage_no)}</span>}
-                </TableHead>
+              {withScheme ? (
+                <SchemeTitleCell ourLine={our?.reason === null} net={netOnly} />
+              ) : (
+                participantHead()
               )}
-              <TableHead className={cn(HEAD, "w-11", withScheme && HEAD_SCHEME)}>
-                <span className="sr-only">{copy.ACTIONS_HEAD}</span>
-              </TableHead>
+              {rounds.map(stageHead)}
+              {withScheme ? (
+                <PlacesHeadCell card={card} span={columns - rounds.length} nameWidth={schemeHover.nameColumn} />
+              ) : (
+                totalHeads()
+              )}
             </TableRow>
           </TableHeader>
           <TableBody>
             {schemeRow?.(columns, schemeHover)}
+            {withScheme && columnHeadRow()}
             {ourRow()}
             {baselineRow()}
             {rows.ranked.map(participantRow)}

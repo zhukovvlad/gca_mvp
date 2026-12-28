@@ -126,3 +126,12 @@ describe("Выбор участника свода", () => {
     expect(onSelect).toHaveBeenCalledWith(503);
   });
 });
+
+describe("Кружок участника свода", () => {
+  it("место по цене на последнем этапе с КП, порядок участника в него не идёт", () => {
+    const card = summaryCard();
+    card.verdict = null;
+    renderWithProviders(<ParticipantSelect card={card} packageId={503} onSelect={vi.fn()} />);
+    expect(screen.getByTestId("participant-badge")).toHaveTextContent("Нет КП на этапе 4");
+  });
+});

@@ -8,6 +8,7 @@ import { compareDecimalStrings } from "@/lib/decimal";
 import { cn } from "@/lib/utils";
 import type { Decimal, MoneyPair, OurPriceParticipant, OurPriceRound, VolumeVerdict } from "@/types/domain";
 
+import { participantPlace } from "./participantPlace";
 import { breakdownGroups, shareOf, stripParts, stripShareMode } from "./breakdownModel";
 import { formatMoney, formatPct, formatPrice, formatShort, pick, type VatView } from "./money";
 import {
@@ -272,7 +273,7 @@ export function ParticipantsTable({ round, view, singleRate = null, offerHref, o
       >
         <TableCell className={cn(CELL_CLASS, "text-left whitespace-normal")}>
           <span className="flex items-center gap-[9px]">
-            <ParticipantBadge no={no} />
+            <ParticipantBadge no={no} place={participantPlace(participants, participant, round.round.stage_no)} />
             <span className="max-w-[215px] min-w-0 max-[1340px]:max-w-[150px]">
               <b className="font-semibold break-words">{participant.contractor.title}</b>
               <span className={SUB_CLASS}>

@@ -16,6 +16,7 @@ import { apiErrorDetail, useOurPriceOffer, useSectionKinds } from "@/services/qu
 import type { OurPriceOffer } from "@/types/domain";
 import { qk } from "@/services/queryKeys";
 
+import { participantPlace } from "./participantPlace";
 import { AllContractsTable } from "./AllContractsTable";
 import { CatalogProgressAlert } from "./CatalogProgressAlert";
 import { InflationRefusalSection } from "./InflationRefusalSection";
@@ -231,7 +232,7 @@ export default function OurPriceOfferPage() {
   const fileHref = `${stagePath}/offers/${offerId}/file${query}`;
   const baseUnknown = participant.state === "unknown_vat_base";
 
-  // Номера — из ответа: участник без сметы не показан, и номера остальных не сдвигаются.
+  // Участник без сметы не показан; места и цвета остальных — из ответа и от этого не сдвигаются.
   const switcher = data.round_offers.filter((item) => item.state !== "no_estimate");
 
   const subtitle = offerSubtitle(round.stage_no, {
@@ -322,7 +323,7 @@ export default function OurPriceOfferPage() {
             const total = pick(item.kp_total, view);
             const content = (
               <>
-                <ParticipantBadge no={item.no} />
+                <ParticipantBadge no={item.no} place={participantPlace(data.round_offers, item, round.stage_no)} />
                 <span className="min-w-0 truncate">{item.contractor.title}</span>
                 <b
                   className={cn("flex-none whitespace-nowrap", current ? "font-semibold text-fg" : "font-medium text-fg-secondary")}

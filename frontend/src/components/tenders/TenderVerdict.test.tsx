@@ -93,6 +93,13 @@ describe("Вывод: победитель не отмечен", () => {
     expect(screen.queryByText("Победитель")).toBeNull();
   });
 
+  it("в кружке — место по цене на последнем этапе с КП, а не порядок участника", () => {
+    renderVerdict(cardWith(null));
+    const badge = within(verdict()).getByTestId("participant-badge");
+    expect(badge).toHaveTextContent("1-е место по цене из 3 на этапе 2");
+    expect(badge.querySelector("[aria-hidden]")).toHaveTextContent("1");
+  });
+
   it("member подсказки про меню не получает; точная сумма — на фокусе", async () => {
     const user = userEvent.setup();
     renderVerdict(cardWith(null), {}, { initialUser: MEMBER });

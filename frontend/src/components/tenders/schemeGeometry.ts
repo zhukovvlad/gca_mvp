@@ -19,7 +19,7 @@ export interface SchemeLine {
 }
 export interface SchemeLayout {
   lines: SchemeLine[];
-  /** У дошедшего до последнего этапа — имя справа, у выбывшего — номер у конца линии. */
+  /** Имена справа: участники последнего этапа и «Наш договор класса». Выбывших ставит `placeExitNames`. */
   labels: { packageId: number; y: number }[];
   classLine: { x: number; y: number }[] | null;
 }
@@ -31,7 +31,7 @@ const TOP = 30;
 const BOTTOM = 16;
 const NAME_STEP = 23;
 const TAG_STEP = 18;
-/** Радиус кружка выбывшего 8,5 — ближе этого к краю строки его середина не стоит. */
+/** Полувысота имени выбывшего с запасом — ближе этого к краю строки столбик имён не стоит. */
 const TAG_EDGE = 9;
 
 function participantsOnFinal(card: TenderCard): number {
@@ -39,7 +39,7 @@ function participantsOnFinal(card: TenderCard): number {
   return card.cells.filter((c) => c.round_id === final?.id && c.estimate_id !== null && c.kp_total !== null).length;
 }
 
-/** Сколько участников закончило торг на одном этапе, не дойдя до последнего: самый плотный столбик кружков. */
+/** Сколько участников закончило торг на одном этапе, не дойдя до последнего: самый плотный столбик имён. */
 function densestExit(card: TenderCard): number {
   const final = rankedRound(card);
   const stageNo = new Map(card.rounds.map((r) => [r.id, r.stage_no]));
@@ -109,7 +109,7 @@ export function layoutScheme(
 
   return {
     lines,
-    labels: [...spreadNames(names, height), ...spreadTags(lines.filter((l) => l.endsEarly), lastY, height)],
+    labels: spreadNames(names, height),
     classLine: ours.length > 0 ? ours.map(({ x, value }) => ({ x, y: yOf(value) })) : null,
   };
 }
@@ -133,12 +133,301 @@ function spread(labels: { packageId: number; y: number }[], step: number, top: n
   return sorted;
 }
 
-/** Номера выбывших: у каждой станции свой столбик кружков в пределах строки. */
-function spreadTags(lines: SchemeLine[], lastY: (line: SchemeLine) => number, height: number) {
-  const byRound = new Map<number, { packageId: number; y: number }[]>();
-  for (const line of lines) {
-    const { roundId } = line.points[line.points.length - 1];
-    byRound.set(roundId, [...(byRound.get(roundId) ?? []), { packageId: line.packageId, y: lastY(line) }]);
+export interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Занятое на картинке: отрезок толщиной `2 * radius`; узел линии — отрезок нулевой длины. */
+export interface Obstacle {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  radius: number;
+}
+
+export type Measure = (text: string) => number;
+
+export const boxesOverlap = (a: Box, b: Box) =>
+  a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+/** Пересекает ли отрезок прямоугольник, расширенный на радиус отрезка. */
+export function segmentHitsBox({ x1, y1, x2, y2, radius }: Obstacle, box: Box): boolean {
+  let from = 0;
+  let to = 1;
+  const sides: [number, number][] = [
+    [x1 - x2, x1 - (box.left - radius)],
+    [x2 - x1, box.right + radius - x1],
+    [y1 - y2, y1 - (box.top - radius)],
+    [y2 - y1, box.bottom + radius - y1],
+  ];
+  for (const [speed, room] of sides) {
+    if (speed === 0) {
+      if (room < 0) return false;
+    } else if (speed < 0) from = Math.max(from, room / speed);
+    else to = Math.min(to, room / speed);
   }
-  return [...byRound.values()].flatMap((tags) => spread(tags, TAG_STEP, TAG_EDGE, height - TAG_EDGE));
+  return from <= to;
+}
+
+/** Линии участников с узлами, точки пунктира и выноски к именам справа. */
+export function schemeObstacles(layout: SchemeLayout, hot: number | undefined, leaders: Obstacle[] = []): Obstacle[] {
+  const dot = (p: { x: number; y: number }, radius: number) => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y, radius });
+  const lines = layout.lines.flatMap((line) => {
+    const isHot = line.packageId === hot;
+    return [
+      ...line.points.map((p) => dot(p, isHot ? 9.5 : 6)),
+      ...line.points.slice(1).map((p, i) => ({
+        x1: line.points[i].x,
+        y1: line.points[i].y,
+        x2: p.x,
+        y2: p.y,
+        radius: isHot ? 4 : 2,
+      })),
+    ];
+  });
+  const ours = (layout.classLine ?? []).map((p, i, all) => {
+    const previous = all[Math.max(0, i - 1)];
+    return { x1: previous.x, y1: previous.y, x2: p.x, y2: p.y, radius: 3 };
+  });
+  return [...lines, ...ours, ...leaders];
+}
+
+/** Имя без формы собственности и внешних кавычек. */
+export function shortName(title: string): string {
+  return title
+    .replace(/^(ООО|ОАО|АО|ПАО|ЗАО|ИП)\s+/, "")
+    .replace(/^[«"](.*)[»"]$/, "$1");
+}
+
+export function cutToWidth(text: string, width: number, measure: Measure): string {
+  if (measure(text) <= width) return text;
+  let kept = text;
+  while (kept.length > 1 && measure(`${kept}…`) > width) kept = kept.slice(0, -1);
+  return `${kept.trimEnd()}…`;
+}
+
+export interface ExitName {
+  packageId: number;
+  text: string;
+  /** Начало подписи и её середина по высоте. */
+  x: number;
+  y: number;
+  /** Конец линии участника. */
+  end: { roundId: number; x: number; y: number };
+  /** Имя отодвинуто от конца линии — к нему идёт выноска. */
+  shifted: boolean;
+  box: Box;
+}
+
+const NAME_HALF = 8;
+const EXIT_GAP = 13;
+const SHIFT_X = 14;
+const SHIFTS = [0, -14, 14, -20, 20, -28, 28, -38, 38, -50, 50, -64, 64, -80, 80];
+
+/**
+ * Имена выбывших у конца их линии: сначала рядом, затем всё дальше по высоте. Друг на друга и на выноски имя
+ * не садится никогда, на линии — только когда чище места нет. `taken` — занятое под имена и выноски.
+ */
+export function placeExitNames(
+  lines: readonly SchemeLine[],
+  stations: readonly SchemeStation[],
+  options: { width: number; height: number; obstacles: readonly Obstacle[]; measure: Measure; nameOf: (packageId: number) => string },
+): { names: ExitName[]; taken: Box[] } {
+  const { width, height, obstacles, measure, nameOf } = options;
+  const columns = stations.map((s) => s.x).sort((a, b) => a - b);
+  const exits = lines
+    .filter((line) => line.endsEarly)
+    .map((line) => ({ packageId: line.packageId, end: line.points[line.points.length - 1] }))
+    .sort((a, b) => a.end.x - b.end.x || a.end.y - b.end.y);
+
+  const taken: Box[] = [];
+  const names: ExitName[] = [];
+  const rounds = [...new Set(exits.map((e) => e.end.roundId))];
+  for (const roundId of rounds) {
+    const column = exits
+      .filter((e) => e.end.roundId === roundId)
+      .map(({ packageId, end }) => {
+        const next = columns.find((x) => x > end.x) ?? width;
+        const text = cutToWidth(shortName(nameOf(packageId)), next - end.x - 48, measure);
+        return { packageId, end, text, width: measure(text) };
+      });
+    const near = nearestSpots(column, taken, obstacles, height);
+    // Поодиночке столбик оставил щели и кому-то места не хватило — тогда все имена равным шагом.
+    const placed = near.length === column.length ? near : evenSpots(column, height);
+    for (const name of placed) {
+      const { end, x, y, shifted, box } = name;
+      taken.push(box);
+      if (shifted) taken.push(leaderBox(end, x, y));
+      names.push(name);
+    }
+  }
+  return { names, taken };
+}
+
+interface ExitDraft {
+  packageId: number;
+  text: string;
+  width: number;
+  end: ExitName["end"];
+}
+
+function exitName({ packageId, text, width, end }: ExitDraft, shift: number, x: number): ExitName {
+  const y = end.y + shift;
+  const box = { left: x - 2, top: y - NAME_HALF, right: x + width + 2, bottom: y + NAME_HALF };
+  return { packageId, text, x, y, end, shifted: shift !== 0, box };
+}
+
+/** Выноска от конца линии к отодвинутому имени: наклонная и короткая полка перед именем. */
+export function exitLeader(end: { x: number; y: number }, x: number, y: number): Obstacle[] {
+  const from = { x: end.x + 6, y: end.y + Math.sign(y - end.y) * 4 };
+  return [
+    { x1: from.x, y1: from.y, x2: x - 6, y2: y, radius: 1 },
+    { x1: x - 6, y1: y, x2: x - 3, y2: y, radius: 1 },
+  ];
+}
+
+/** Выноска кончается за 3 px до имени: соседнее отодвинутое имя встаёт вровень с ним. */
+const leaderBox = (end: { x: number; y: number }, x: number, y: number): Box => ({
+  left: end.x + 4,
+  top: Math.min(end.y, y) - 1,
+  right: x - 3,
+  bottom: Math.max(end.y, y) + 1,
+});
+
+/** Каждому имени — ближайшее к концу его линии и самое чистое место; кому не нашлось, того в ответе нет. */
+function nearestSpots(
+  column: readonly ExitDraft[],
+  before: readonly Box[],
+  obstacles: readonly Obstacle[],
+  height: number,
+): ExitName[] {
+  const taken = [...before];
+  const placed: Box[] = [];
+  const shifts = [...SHIFTS];
+  for (let far = 96; far < height; far += 16) shifts.push(-far, far);
+  return column.flatMap((draft) => {
+    let best: { cost: number; name: ExitName } | null = null;
+    for (const shift of shifts) {
+      const name = exitName(draft, shift, draft.end.x + EXIT_GAP + (shift ? SHIFT_X : 0));
+      const { box } = name;
+      if (box.top < 0 || box.bottom > height || taken.some((other) => boxesOverlap(box, other))) continue;
+      // И наоборот: выноска к этому имени не идёт через уже поставленные.
+      if (name.shifted && exitLeader(name.end, name.x, name.y).some((part) => placed.some((other) => segmentHitsBox(part, other)))) continue;
+      const cost = obstacles.filter((o) => segmentHitsBox(o, box)).length * 100 + Math.abs(shift);
+      if (!best || cost < best.cost) best = { cost, name };
+    }
+    if (!best) return [];
+    const { name } = best;
+    taken.push(name.box);
+    placed.push(name.box);
+    if (name.shifted) taken.push(leaderBox(name.end, name.x, name.y));
+    return [name];
+  });
+}
+
+/** Все имена столбика отодвинуты и разведены равным шагом; высота строки это вмещает. */
+function evenSpots(column: readonly ExitDraft[], height: number): ExitName[] {
+  const spots = spread(
+    column.map((draft) => ({ packageId: draft.packageId, y: draft.end.y })),
+    2 * NAME_HALF,
+    NAME_HALF,
+    height - NAME_HALF,
+  );
+  return spots.map(({ packageId, y }) => {
+    const draft = column.find((d) => d.packageId === packageId)!;
+    return { ...exitName(draft, y - draft.end.y, draft.end.x + EXIT_GAP + SHIFT_X), shifted: true };
+  });
+}
+
+export interface SchemeSum {
+  roundId: number;
+  text: string;
+  /** Начало подписи и её базовая линия. */
+  x: number;
+  y: number;
+  box: Box;
+}
+
+/** Суммы выделенной линии — только на свободном месте; не нашлось — суммы нет, она есть в таблице. */
+export function placeSums(
+  sums: readonly { roundId: number; x: number; y: number; text: string; final: boolean }[],
+  options: { height: number; obstacles: readonly Obstacle[]; taken: readonly Box[]; measure: Measure },
+): SchemeSum[] {
+  const { height, obstacles, measure } = options;
+  const taken = [...options.taken];
+  return sums.flatMap(({ roundId, x, y, text, final }) => {
+    const w = measure(text);
+    const spots = [[-w - 13, -12], [-w - 13, 24], [13, -12], [13, 24], [-w / 2, -17], [-w / 2, 29]];
+    for (const [dx, dy] of spots) {
+      // Правее последнего этапа идут выноски и имена.
+      if (final && dx > 0) continue;
+      const box = { left: x + dx - 2, top: y + dy - 13, right: x + dx + w + 2, bottom: y + dy + 3 };
+      if (box.top < 0 || box.bottom > height) continue;
+      if (obstacles.some((o) => segmentHitsBox(o, box)) || taken.some((other) => boxesOverlap(box, other))) continue;
+      taken.push(box);
+      return [{ roundId, text, x: x + dx, y: y + dy, box }];
+    }
+    return [];
+  });
+}
+
+/** Ширина столбца мест одного этапа. */
+export const PLACE_WIDTH = 46;
+/** Середина станции левее правого края столбца этапа на 28 px: имена начинаются на 12 px правее столбца. */
+export const NAMES_FROM_STAGE_EDGE = 12;
+/** От начала зоны имён до имени и от имени до мест. */
+export const NAME_INSET = 26;
+const ACTIONS_WIDTH = 44;
+const MAX_STAGE = 440;
+/** Уже этого сумма с флажком в столбец этапа не входит: раскладку отдаём браузеру. */
+const MIN_FIXED_STAGE = 120;
+
+export interface SchemeColumns {
+  first: number;
+  stage: number;
+  totals: number[];
+  actions: number;
+  /** Справа помещаются имена целиком и места по этапам. */
+  places: boolean;
+}
+
+/**
+ * Ширины столбцов при схеме: справа — под имена и места, этапу — не шире 440, остальное первому столбцу.
+ * `null` — раскладку решает браузер (узкое окно или тесный стол).
+ */
+export function schemeColumns(input: {
+  width: number;
+  viewport: number;
+  stages: number;
+  placeStages: number;
+  nameWidth: number;
+  /** Есть ли столбец «К нашему договору». */
+  showOur: boolean;
+}): SchemeColumns | null {
+  const { width, viewport, stages, placeStages, nameWidth, showOur } = input;
+  if (viewport <= 1000 || width <= 0 || stages === 0) return null;
+  const scale = viewport >= 1700 ? 1.14 : 1;
+  const base = (showOur ? [118, 118, 140] : [118, 118]).map((w) => w * scale);
+  const sum = base.reduce((a, b) => a + b, 0);
+  const min = Math.max(sum + ACTIONS_WIDTH, nameWidth + NAME_INSET + 28);
+  const full = Math.max(min, nameWidth + 2 * NAME_INSET + 14 + placeStages * PLACE_WIDTH + 12);
+  const minStage = viewport < 1341 ? 138 : 165;
+  const minFirst = viewport < 1341 ? 250 : 290;
+  const places = width - full - minFirst >= stages * minStage;
+  const zone = places ? full : min;
+  const wanted = Math.max(minStage, Math.min(MAX_STAGE, (width - zone - 320) / stages));
+  const first = Math.max(minFirst, width - zone - stages * wanted);
+  const stage = (width - zone - first) / stages;
+  if (stage < MIN_FIXED_STAGE) return null;
+  return {
+    first,
+    stage,
+    totals: base.map((w) => w + ((zone - ACTIONS_WIDTH - sum) * w) / sum),
+    actions: ACTIONS_WIDTH,
+    places,
+  };
 }

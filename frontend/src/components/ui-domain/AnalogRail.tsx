@@ -9,7 +9,7 @@ import { ParticipantBadge } from "./ParticipantBadge";
 export interface AnalogRailProps {
   /** Станции договоров; `target` — на эту станцию указывает цель. Равные цены остаются разными станциями. */
   stations: { id: number; net: Decimal; node: ReactNode; target?: boolean }[];
-  /** КП на своём месте по цене; `no` — номер участника. */
+  /** КП на своём месте по цене; `no` — порядок участника, задаёт цвет кольца. */
   kp: { net: Decimal; node: ReactNode; no?: number } | null;
   text: string;
   /** Спрятанные станции: пунктирный участок линии на месте первой из них. */

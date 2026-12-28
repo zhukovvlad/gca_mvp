@@ -1947,14 +1947,14 @@ export const sampleTenderCard: TenderCard = {
   ],
   cells: [
     { round_id: 3001, package_id: 501, offer_id: 7001, estimate_id: 8001, total_including_vat: "1200.00",
-      kp_total: { net: "1000.00", shown: "1200.00" }, vat_rate: "20",
+      kp_total: { net: "1000.00", shown: "1200.00" }, vat_rate: "20", rank: 1,
       file_check: { state: "converged", delta: "0.00", reason: null }, change: null },
     { round_id: 3001, package_id: 502, offer_id: null, estimate_id: null, total_including_vat: null,
-      kp_total: null, vat_rate: null, file_check: null, change: null },
+      kp_total: null, vat_rate: null, rank: null, file_check: null, change: null },
     { round_id: 3002, package_id: 501, offer_id: null, estimate_id: null, total_including_vat: null,
-      kp_total: null, vat_rate: null, file_check: null, change: null },
+      kp_total: null, vat_rate: null, rank: null, file_check: null, change: null },
     { round_id: 3002, package_id: 502, offer_id: 7002, estimate_id: null, total_including_vat: null,
-      kp_total: null, vat_rate: null, file_check: null, change: null },
+      kp_total: null, vat_rate: null, rank: null, file_check: null, change: null },
   ],
   award: null,
   award_history: [],
@@ -3087,6 +3087,7 @@ export function ourPriceRoundFixture(
       {
         offer_id: 7001,
         no: 1,
+        rank: 1,
         estimate_id: 9001,
         contractor: { id: 401, title: "Подрядчик А" },
         vat_rate: "22",
@@ -3104,6 +3105,7 @@ export function ourPriceRoundFixture(
       {
         offer_id: 7002,
         no: 2,
+        rank: null,
         estimate_id: null,
         contractor: { id: 402, title: "Подрядчик Б" },
         vat_rate: null,
@@ -3121,6 +3123,7 @@ export function ourPriceRoundFixture(
       {
         offer_id: 7003,
         no: 3,
+        rank: null,
         estimate_id: 9003,
         contractor: { id: 403, title: "Подрядчик В" },
         vat_rate: null,
@@ -3440,6 +3443,7 @@ export function ourPriceOfferFixture(
     round_offers: round.participants.map((participant) => ({
       offer_id: participant.offer_id,
       no: participant.no,
+      rank: participant.rank,
       contractor: participant.contractor,
       state: participant.state,
       vat_rate: participant.vat_rate,

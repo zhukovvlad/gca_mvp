@@ -14,6 +14,7 @@ from crud.stage_summary import pct_str
 from money.vat import quantize_money
 from services.our_price import _CONTEXT
 from services.our_price_money import money_pair
+from services.price_rank import price_ranks
 from services.stage_summary import file_convergence, percent_change
 
 _ZERO = Decimal(0)
@@ -93,7 +94,7 @@ def _file_check(money: EstimateMoney) -> dict:
     return {"state": state, "delta": quantize_money(found.delta), "reason": found.reason}
 
 
-def _cell(money: EstimateMoney | None, previous: tuple[int, _Kp] | None) -> dict:
+def _cell(money: EstimateMoney | None, previous: tuple[int, _Kp] | None, rank: int | None) -> dict:
     kp = _kp(money)
     change = None
     if kp is not None and previous is not None:
@@ -102,6 +103,7 @@ def _cell(money: EstimateMoney | None, previous: tuple[int, _Kp] | None) -> dict
         "kp_total": None if kp is None else kp.pair,
         "vat_rate": None if kp is None else kp.rate,
         "file_check": None if money is None else _file_check(money),
+        "rank": rank,
         "change": change,
     }
 
@@ -131,13 +133,17 @@ def compute_tender_card(
     ordered = sorted(rounds, key=lambda r: r.stage_no)
     cells: dict[tuple[int, int], dict] = {}
     offers: dict[int, list[tuple[int, _Kp | None]]] = {}
+    ranks: dict[int, dict[int, int]] = {}  # round_id -> package_id -> место на этапе
+    for rnd in ordered:
+        found_kp = {p.package_id: _kp(money.get((rnd.round_id, p.package_id))) for p in participants}
+        ranks[rnd.round_id] = price_ranks({k: None if kp is None else kp.pair["net"] for k, kp in found_kp.items()})
     for participant in participants:
         previous: tuple[int, _Kp] | None = None
         offers[participant.package_id] = []
         for rnd in ordered:
             key = (rnd.round_id, participant.package_id)
             found = money.get(key)
-            cells[key] = _cell(found, previous)
+            cells[key] = _cell(found, previous, ranks[rnd.round_id].get(participant.package_id))
             if found is None:
                 continue
             kp = _kp(found)
@@ -155,10 +161,7 @@ def compute_tender_card(
             for p in participants
             if (kp := _kp(money.get((last.round_id, p.package_id)))) is not None
         }
-        nets = [kp.pair["net"] for kp in ranked.values()]
-        standings = {
-            p.package_id: (1 + sum(net < kp.pair["net"] for net in nets), kp) for p, kp in ranked.items()
-        }
+        standings = {p.package_id: (ranks[last.round_id][p.package_id], kp) for p, kp in ranked.items()}
         order = [p.package_id for p in sorted(ranked, key=lambda p: (standings[p.package_id][0], p.no))]
 
     out: dict[int, dict] = {}

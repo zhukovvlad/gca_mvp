@@ -986,7 +986,7 @@ describe("Состояния страницы, вид НДС и наш дого�
     await user.click(screen.getByRole("button", { name: "Без НДС" }));
     expect(currentSearch()).toBe("?vat=net");
     expect(screen.getByRole("button", { name: "Без НДС" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText("в этапах — сумма КП без НДС")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /^Этап 1\s*без НДС$/ })).toBeInTheDocument();
     // Единица от переключения не меняется.
     expect(within(rowOf("ООО Альфа")).getByRole("link", { name: /этап 1:/ }).parentElement).toHaveTextContent("млн ₽");
     // Повторный клик по нажатой кнопке вид не снимает.

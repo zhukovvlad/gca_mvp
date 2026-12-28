@@ -325,7 +325,7 @@ export interface TenderParticipant {
   contractor_id: number;
   title: string;
   inn: string;
-  /** Номер участника в тендере. */
+  /** Порядок участника в тендере: ключ цвета, на экран не выходит. */
   no: number;
   /** Первое КП с известной ставкой против последнего; `null` — КП нет ни на одном этапе. */
   bargain: (MoneyChange & {
@@ -373,6 +373,8 @@ export interface TenderCell {
   kp_total: MoneyPair | null;
   vat_rate: Decimal | null;
   file_check: FileCheck | null;
+  /** Место участника по цене на этапе; `null` - КП нет или ставка НДС неизвестна. */
+  rank: number | null;
   /** Изменение к предыдущему КП участника с известной ставкой. */
   change: (MoneyChange & { from_round_id: number }) | null;
 }
@@ -3836,8 +3838,10 @@ export interface OurPriceTotals {
 
 export interface OurPriceParticipant {
   offer_id: number;
-  /** Номер участника в тендере. */
+  /** Порядок участника в тендере: ключ цвета, на экран не выходит. */
   no: number;
+  /** Место по цене на этапе; `null` - КП нет или ставка НДС неизвестна. */
+  rank: number | null;
   estimate_id: number | null;
   contractor: { id: number; title: string };
   vat_rate: Decimal | null;
@@ -4766,10 +4770,12 @@ export interface OurPriceRound {
   section_requests?: SectionRequests;
 }
 
-/** Участник этапа в разборе одного КП: номер тот же, что на экране этапа. */
+/** Участник этапа в разборе одного КП: цвет и место те же, что на экране этапа. */
 export interface RoundOffer {
   offer_id: number;
   no: number;
+  /** Место по цене на этапе; `null` - КП нет или ставка НДС неизвестна. */
+  rank: number | null;
   contractor: { id: number; title: string };
   state: OurPriceParticipantState;
   vat_rate: Decimal | null;

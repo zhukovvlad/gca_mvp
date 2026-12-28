@@ -39,6 +39,11 @@ describe("Окно подтверждения отметки", () => {
     ]);
   });
 
+  it("в кружке — место на отмечаемом этапе", () => {
+    renderDialog(501, { roundId: 3001 });
+    expect(within(dialog()).getByTestId("participant-badge")).toHaveTextContent("2-е место по цене из 3 на этапе 1");
+  });
+
   it("не первая цена — номер места и разрыв с самой низкой; сумма в виде «без НДС»", () => {
     renderDialog(501, { view: "net" });
     expect(plain(dialog())).toContain("Это 3-я цена из 3, +5,0 % к самой низкой.");

@@ -202,7 +202,8 @@ describe("LinePanel: два вместилища", () => {
     render();
     await loaded();
     const rail = within(screen.getByTestId("analogs-table"));
-    expect(rail.getByTestId("rail-kp")).toHaveTextContent("2");
+    const ring = within(rail.getByTestId("rail-kp")).getByTestId("participant-badge");
+    expect(ring).toBeEmptyDOMElement();
     expect(rail.getByTestId("rail-kp")).toHaveTextContent("Подрядчик Б");
     expect(rail.getAllByTestId("rail-station")).toHaveLength(rail.getAllByTestId(/^analog-menu-/).length);
   });

@@ -70,7 +70,11 @@ export const VAT_LABEL = "НДС";
 export const VAT_NET = "Без НДС";
 export const VAT_GROSS = "С НДС";
 export const PARTICIPANT_HEAD = "Участник";
+export const participantPlaceSub = (stageNo: number) => `номер — место по цене на этапе ${stageNo}`;
 export const participantHeadSub = (gross: boolean) => `в этапах — сумма КП ${gross ? "с НДС" : "без НДС"}`;
+export const viewWord = (gross: boolean) => (gross ? "с НДС" : "без НДС");
+export const PLACES_HEAD = "Место по цене";
+export const placesOf = (ranked: number) => `из ${ranked}`;
 export const stageTitle = (stageNo: number) => `Этап ${stageNo}`;
 export const SHOW_STAGE_FILE = "Показать файл этапа";
 export const stageRate = (rate: string) => `НДС ${rate} %`;
@@ -185,11 +189,11 @@ export const LOCK = {
 export const SCHEME_HIDE = "Скрыть схему";
 export const SCHEME_SHOW = "Показать схему";
 export const SCHEME_TITLE = "Схема торга";
-export const SCHEME_HINT = "Линия — участник, станция — его КП на этапе. Чем выше, тем дороже.";
+export const SCHEME_HINT = "Линия — участник, выше — дороже.";
 export const SCHEME_OUR_HINT = "Пунктир — наш договор класса.";
 export const SCHEME_NET_LEAD = "Схема без НДС:";
 export const SCHEME_NET_WHY = "ставки у КП разные.";
-export const SCHEME_HOVER_HINT = "Наведите на строку или имя, чтобы выделить линию.";
+export const exitTitle = (name: string, stageNo: number) => `${name}: последнее КП на этапе ${stageNo}`;
 export const SCHEME_LABEL = "Схема: цены участников по этапам. Те же числа в таблице ниже";
 
 export const stageFile = (stageNo: number) => `Файл этапа ${stageNo}`;

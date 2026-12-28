@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,7 +12,7 @@ import type { TenderCard } from "@/types/domain";
 import { BiddingScheme } from "./BiddingScheme";
 import { BiddingTable } from "./BiddingTable";
 import { defaultVatView, type VatView } from "./biddingModel";
-import { richCard } from "./cardTestData";
+import { plain, richCard } from "./cardTestData";
 
 let restoreLayout: () => void;
 beforeEach(() => {
@@ -61,6 +61,12 @@ const show = (card = richCard(), view = defaultVatView(card)) =>
   renderWithProviders(<Harness card={card} initialView={view} />);
 
 const scheme = () => screen.getByRole("img");
+const names = () => within(scheme()).getAllByTestId("scheme-name");
+const nameOf = (title: string) => names().find((n) => n.textContent?.includes(title))!;
+const places = (title: string) =>
+  within(nameOf(title))
+    .queryAllByTestId("scheme-place")
+    .map((n) => n.textContent);
 const lineOf = (packageId: number) =>
   within(scheme())
     .getAllByTestId("scheme-line")
@@ -98,25 +104,106 @@ describe("схема торга", () => {
     expect(sums()).toEqual(["17,00", "16,35"]);
   });
 
-  it("разные ставки в виде «С НДС»: сумм на линии нет, схема подписана «без НДС»", () => {
+  it("разные ставки в виде «С НДС»: сумм на линии нет, шапка говорит «без НДС»", () => {
     const card = richCard();
     card.cells = card.cells.map((c) => (c.package_id === 501 && c.kp_total ? { ...c, vat_rate: "22" } : c));
     show(card, "gross");
     expect(within(scheme()).queryAllByTestId("scheme-sum")).toHaveLength(0);
-    expect(screen.getByTestId("scheme-row")).toHaveTextContent("Схема без НДС: ставки у КП разные.");
+    expect(screen.getAllByRole("rowgroup")[0]).toHaveTextContent("Схема без НДС: ставки у КП разные.");
   });
 
-  it("КП без ставки линии не имеет; выбывший подписан номером у конца линии, остальные — именем", () => {
+  it("КП без ставки линии не имеет; выбывший подписан именем у конца линии, остальные — справа", () => {
     show();
-    const names = within(scheme()).getAllByTestId("scheme-name").map((n) => n.textContent);
-    expect(names).toContain("Наш договор класса");
-    expect(names.join()).toContain("ООО Альфа");
-    expect(names.join()).not.toContain("ООО Дельта");
-    expect(within(scheme()).queryByText("ООО Гамма")).toBeNull();
-    const tags = within(scheme()).getAllByTestId("scheme-tag");
-    expect(tags).toHaveLength(1);
-    expect(tags[0]).toHaveTextContent("4");
+    const labels = names().map((n) => n.textContent);
+    expect(labels).toContain("Наш договор класса");
+    expect(labels.join()).toContain("ООО Альфа");
+    expect(labels.join()).not.toContain("Дельта");
+    expect(within(scheme()).queryByText(/Гамма/)).toBeNull();
+    const gone = within(scheme()).getAllByTestId("scheme-gone");
+    expect(gone).toHaveLength(1);
+    expect(gone[0].querySelector("text")!.textContent).toMatch(/^Дельта$/);
+    expect(gone[0].querySelector("title")!.textContent).toBe("ООО Дельта: последнее КП на этапе 1");
     expect(within(scheme()).getByTestId("scheme-class-line")).toBeInTheDocument();
+  });
+
+  it("у имени — место на последнем этапе в кружке и места по этапам справа", () => {
+    show();
+    expect(nameOf("ООО Альфа").querySelector("circle + text")!.textContent).toBe("3");
+    expect(places("ООО Альфа")).toEqual(["2", "3"]);
+    expect(places("ООО Бета")).toEqual(["1", "1"]);
+    expect(places("ООО Эпсилон")).toEqual(["–", "1"]);
+    const head = screen.getByTestId("places-head");
+    expect(head).toHaveTextContent("Место по цене");
+    expect(plain(head)).toContain("Этап 1из 3Этап 2из 3");
+  });
+
+  it("на узкой таблице мест нет, имена остаются", () => {
+    restoreLayout();
+    restoreLayout = mockSchemeLayout(800);
+    show();
+    expect(within(scheme()).queryAllByTestId("scheme-place")).toHaveLength(0);
+    expect(screen.getByTestId("places-head")).toBeEmptyDOMElement();
+    expect(names().map((n) => n.textContent).join()).toContain("Альфа");
+  });
+
+  it("этап без файла столбика мест не даёт и место в кружке не меняет", () => {
+    const card = richCard();
+    card.rounds = [...card.rounds, { ...card.rounds[1], id: 3003, stage_no: 3, current_job_id: null }];
+    show(card);
+    expect(places("ООО Альфа")).toEqual(["2", "3"]);
+    expect(nameOf("ООО Альфа").querySelector("circle + text")!.textContent).toBe("3");
+    expect(screen.getByTestId("places-head")).not.toHaveTextContent("Этап 3");
+  });
+
+  it("щелчок по линии, имени и имени выбывшего закрепляет выделение, второй снимает", async () => {
+    const user = userEvent.setup();
+    show();
+    const gone = () => within(scheme()).getByTestId("scheme-gone");
+
+    for (const [target, id] of [
+      [() => lineOf(501), 501],
+      [() => nameOf("ООО Эпсилон"), 505],
+      [gone, 504],
+    ] as const) {
+      await user.click(target());
+      await user.unhover(target());
+      expect(hotLines()).toEqual([id]);
+      expect(row(id)).toHaveAttribute("data-pinned", "true");
+      await user.click(target());
+      await user.unhover(target());
+      expect(hotLines()).toEqual([502]);
+      expect(row(id)).not.toHaveAttribute("data-pinned");
+    }
+  });
+
+  it("наведение важнее закрепления, а смена карточки закрепление сбрасывает", async () => {
+    const user = userEvent.setup();
+    const view = show();
+    await user.click(lineOf(501));
+    await user.hover(lineOf(505));
+    expect(hotLines()).toEqual([505]);
+    await user.unhover(lineOf(505));
+    expect(hotLines()).toEqual([501]);
+    view.rerender(<Harness card={{ ...richCard(), id: 999 }} initialView="gross" />);
+    expect(hotLines()).toEqual([502]);
+  });
+
+  it("фокус в строке участника выделяет линию, уход фокуса снимает", () => {
+    show();
+    const link = within(row(501)).getAllByRole("link")[0];
+    act(() => link.focus());
+    expect(hotLines()).toEqual([501]);
+    act(() => within(row(501)).getByRole("button", { name: "Действия: ООО Альфа" }).focus());
+    expect(hotLines()).toEqual([501]);
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(hotLines()).toEqual([502]);
+  });
+
+  it("линия ловит указатель полосой 16 px", () => {
+    show();
+    const hit = within(lineOf(501)).getByTestId("scheme-hit");
+    expect(hit).toHaveAttribute("stroke-width", "16");
+    expect(hit).toHaveAttribute("pointer-events", "stroke");
   });
 
   it("без наведения выделен самый дешёвый, а при отметке — победитель", () => {
@@ -141,9 +228,7 @@ describe("схема торга", () => {
     expect(row(504)).toHaveAttribute("data-lit", "true");
     expect(row(501)).not.toHaveAttribute("data-lit");
 
-    const name = within(scheme())
-      .getAllByTestId("scheme-name")
-      .find((n) => n.textContent?.includes("ООО Эпсилон"))!;
+    const name = nameOf("ООО Эпсилон");
     await user.hover(name);
     expect(hotLines()).toEqual([505]);
     expect(row(505)).toHaveAttribute("data-lit", "true");

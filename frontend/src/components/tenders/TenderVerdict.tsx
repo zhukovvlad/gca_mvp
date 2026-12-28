@@ -22,6 +22,7 @@ import {
   formatPctValue,
   knownRates,
   pickView,
+  placeOf,
   tieLabel,
   TONE_CLASS,
   type VatView,
@@ -184,7 +185,7 @@ export function TenderVerdict({ card, view, unit, our, ourPending }: TenderVerdi
             {award !== null ? copy.WINNER : copy.cheapestOn(round?.stage_no ?? 0)}
           </span>
           <div className="flex items-center gap-[9px] text-[19px] max-[1340px]:text-[17px]">
-            {participant && <ParticipantBadge no={participant.no} />}
+            {participant && <ParticipantBadge no={participant.no} place={placeOf(card, participant.package_id)} />}
             <b className="leading-tight font-semibold">{name}</b>
           </div>
         </div>

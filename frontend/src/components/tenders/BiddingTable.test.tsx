@@ -238,6 +238,40 @@ describe("Таблица торга: суммы и изменения", () => {
     expect(screen.getByText(/у объекта нет площади/)).toBeInTheDocument();
   });
 
+  it("без схемы все заголовки в шапке, под «Участник» — что значит номер и вид НДС", () => {
+    renderTable();
+    const [head, body] = screen.getAllByRole("rowgroup");
+    expect(within(head).getByRole("columnheader", { name: /К самой низкой/ })).toBeInTheDocument();
+    expect(within(head).getByRole("columnheader", { name: /^Участник/ })).toHaveTextContent(
+      "номер — место по цене на этапе 2"
+    );
+    expect(head).toHaveTextContent("в этапах — сумма КП с НДС");
+    expect(within(body).queryAllByRole("columnheader")).toHaveLength(0);
+  });
+
+  it("со схемой заголовки стоят под ней и названы один раз", () => {
+    renderTable({ schemeRow: () => <tr data-testid="scheme-stub" /> });
+    const [head, body] = screen.getAllByRole("rowgroup");
+    for (const name of [/^Участник/, /К самой низкой/, /За торг/, /Действия/]) {
+      expect(screen.getAllByRole("columnheader", { name })).toHaveLength(1);
+      expect(within(body).getByRole("columnheader", { name })).toBeInTheDocument();
+    }
+    expect(within(body).getByRole("columnheader", { name: /^Этап 1\s*с НДС$/ })).toHaveAttribute("scope", "col");
+    expect(head).toHaveTextContent("Схема торга");
+    expect(head).toHaveTextContent("Линия — участник, выше — дороже.");
+    expect(within(head).getByRole("button", { name: "Действия с этапом 1" })).toBeInTheDocument();
+    expect(body.firstElementChild).toHaveAttribute("data-testid", "scheme-stub");
+  });
+
+  it("в кружке строки — место на последнем этапе с КП", () => {
+    renderTable();
+    const badge = (name: string) => within(rowOf(name)).getByTestId("participant-badge");
+    expect(badge("ООО Альфа")).toHaveTextContent("3-е место по цене из 3 на этапе 2");
+    expect(badge("ООО Альфа").querySelector("[aria-hidden]")).toHaveTextContent("3");
+    expect(badge("ООО Гамма").querySelector("[aria-hidden]")).toHaveTextContent("?");
+    expect(badge("ООО Дельта").querySelector("[aria-hidden]")).toHaveTextContent("–");
+  });
+
   it("строка схемы встаёт первой в теле таблицы на всю ширину", () => {
     renderTable({
       schemeRow: (columns) => (
