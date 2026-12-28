@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, aliased
 from crud.common import DomainError, iso
 from crud.estimate_totals import estimate_totals_including_vat
 from crud.project_passport import CATEGORY_TOTALS
+from crud.tender_participants import participant_no
 from models import (
     Contractor,
     Estimate,
@@ -247,33 +248,61 @@ def pct_str(v: Decimal | None) -> str | None:
     return None if v is None else str(v.quantize(_PCT, rounding=ROUND_HALF_UP))
 
 
-def change_json(c: ss.Change) -> dict:
-    """Сериализация `ss.Change` — то же правило одно на свод и на разложение
-    статьи, см. докстроку `money_str`."""
-    value = pct_str(c.value) if c.kind == ss.KIND_PERCENT else money_str(c.value)
-    return {"kind": c.kind, "value": value, "direction": c.direction, "reason": c.reason}
+def money_pair(net: Decimal | None, shown: Decimal | None) -> dict | None:
+    """Сумма в двух видах: нетто и в ставке КП. Нет нетто — нет суммы вовсе."""
+    return None if net is None else {"net": money_str(net), "shown": money_str(shown)}
 
 
-def _cell(c: ss.Cell) -> dict:
-    return {"state": c.state, "amount": money_str(c.shown), "amount_unavailable_reason": c.unavailable_reason,
-            "additional_works_amount": money_str(c.additional_works_shown),
+def bases_for(rates: Sequence[Decimal | None]) -> tuple[ss.TaxBasis, ss.TaxBasis, ss.TaxBasis | None]:
+    """Выбор по ставкам и оси проходов ядра: нетто всегда, брутто — только при
+    одной известной ставке."""
+    picked = ss.pick_tax_basis(rates)
+    if picked.basis == ss.TAX_NONE:
+        return picked, picked, None
+    net = ss.TaxBasis(ss.TAX_NET, picked.reason, None)
+    return picked, net, picked if picked.basis == ss.TAX_GROSS else None
+
+
+def display_json(picked: ss.TaxBasis, rates: Sequence[Decimal | None]) -> dict:
+    return {"shown_available": picked.basis == ss.TAX_GROSS, "reason": picked.reason,
+            "rates_by_column": [None if r is None else str(r) for r in rates], "price_level": "nominal"}
+
+
+def beside(net: Sequence, gross: Sequence | None):
+    """Пары «нетто, брутто» по позициям; без прохода брутто второй элемент — `None`."""
+    return zip(net, [None] * len(net) if gross is None else gross, strict=True)
+
+
+def change_json(net: ss.Change, gross: ss.Change | None) -> dict:
+    """Сериализация пары `ss.Change` — то же правило одно на свод и на разложение
+    статьи, см. докстроку `money_str`. Вид, процент и направление — из нетто."""
+    return {"kind": net.kind, "pct": pct_str(net.value) if net.kind == ss.KIND_PERCENT else None,
+            "amount": money_pair(net.delta, None if gross is None else gross.delta),
+            "direction": net.direction, "reason": net.reason}
+
+
+def _cell(c: ss.Cell, gross: ss.Cell | None) -> dict:
+    return {"state": c.state, "amount": money_pair(c.shown, gross and gross.shown),
+            "amount_unavailable_reason": c.unavailable_reason,
+            "additional_works_amount": money_pair(c.additional_works_shown, gross and gross.additional_works_shown),
             "rows": {"row_count": c.rows.row_count, "rows_with_amount": c.rows.rows_with_amount,
                      "rows_not_finite": c.rows.rows_not_finite},
-            "change": change_json(c.change)}
+            "change": change_json(c.change, gross and gross.change)}
 
 
-def _total_cell(c: ss.TotalCell) -> dict:
+def _total_cell(c: ss.TotalCell, gross: ss.TotalCell | None) -> dict:
     """§2.16 (ревизия 28.08.2026): `TotalCell` — АГРЕГАТ, без `state` и без
     `additional_works_amount` (спека перечисляет их отсутствие явно). Отдельный
     сериализатор, а не `_cell`, потому что у типов теперь разные поля, а не
     только разные значения одних и тех же."""
-    return {"amount": money_str(c.shown), "amount_unavailable_reason": c.unavailable_reason,
+    return {"amount": money_pair(c.shown, gross and gross.shown),
+            "amount_unavailable_reason": c.unavailable_reason,
             "rows": {"row_count": c.rows.row_count, "rows_with_amount": c.rows.rows_with_amount,
                      "rows_not_finite": c.rows.rows_not_finite},
-            "change": change_json(c.change)}
+            "change": change_json(c.change, gross and gross.change)}
 
 
-def _row(r: ss.SummaryRow, group_counts: Mapping[int, int]) -> dict:
+def _row(r: ss.SummaryRow, gross: ss.SummaryRow | None, group_counts: Mapping[int, int]) -> dict:
     return {"work_category_id": None if r.ref is None else r.ref.id,
             "code": None if r.ref is None else r.ref.code,
             "title": "Нераспределённое" if r.ref is None else r.ref.title,
@@ -295,11 +324,18 @@ def _row(r: ss.SummaryRow, group_counts: Mapping[int, int]) -> dict:
             # drilldown_group_count`). У «Нераспределённого» — всегда 0: у него
             # нет `work_category_id`, поэтому и точки в дереве группировки нет.
             "drilldown_group_count": (0 if r.ref is None else group_counts.get(r.ref.id, 0)),
-            "cells": [_cell(c) for c in r.cells],
-            "bargain": change_json(r.bargain),
-            "contribution": {"value": money_str(r.contribution.value), "direction": r.contribution.direction,
-                             "reason": r.contribution.reason},
-            "children": [_row(ch, group_counts) for ch in r.children]}
+            "cells": [_cell(c, g) for c, g in beside(r.cells, gross and gross.cells)],
+            "bargain": change_json(r.bargain, gross and gross.bargain),
+            "contribution": {"value": money_pair(r.contribution.value, gross and gross.contribution.value),
+                             "direction": r.contribution.direction, "reason": r.contribution.reason},
+            "children": [_row(ch, g, group_counts) for ch, g in beside(r.children, gross and gross.children)]}
+
+
+def _remainder(net: ss.Remainder | None, gross: ss.Remainder | None) -> dict | None:
+    if net is None:
+        return None
+    return {"amount": money_pair(net.amount, gross and gross.amount),
+            "unallocated": money_pair(net.unallocated, gross and gross.unallocated)}
 
 
 def build_stage_summary(db: Session, tender_id: int, offer_ids: Sequence[int]) -> dict:
@@ -311,8 +347,8 @@ def build_stage_summary(db: Session, tender_id: int, offer_ids: Sequence[int]) -
     selection = validate_selection(db, tender_id, offer_ids)
     columns = load_inputs(db, selection)
     package_id = selection[0][0].package_id
-    package, contractor = db.execute(
-        sa.select(OfferPackage, Contractor).join(Contractor, Contractor.id == OfferPackage.contractor_id)
+    package, contractor, participant_number = db.execute(
+        sa.select(OfferPackage, Contractor, participant_no()).join(Contractor, Contractor.id == OfferPackage.contractor_id)
         .where(OfferPackage.id == package_id)
     ).one()
     selected_offer_ids = {offer.id for offer, _, _ in selection}
@@ -337,34 +373,37 @@ def build_stage_summary(db: Session, tender_id: int, offer_ids: Sequence[int]) -
     own_group_keys = _own_group_keys_by_category(db, estimate_ids)
     group_counts = ss.rollup_group_counts(refs, own_group_keys)
 
-    result = ss.compute_summary(columns, refs)
+    rates = [c.vat_rate_base for c in columns]
+    picked, net_basis, gross_basis = bases_for(rates)
+    result = ss.compute_summary(columns, refs, basis=net_basis)
+    gross = None if gross_basis is None else ss.compute_summary(columns, refs, basis=gross_basis)
 
     return {
         "tender": {"id": tender.id, "tender_number": tender.tender_number, "title": tender.title,
                    "object_title": tender.object.title},
-        "participant": {"package_id": package.id, "contractor_id": contractor.id, "title": contractor.title,
+        "participant": {"package_id": package.id, "no": participant_number,
+                        "contractor_id": contractor.id, "title": contractor.title,
                         "inn": contractor.inn, "rounds_with_estimate": rounds_with_estimate, "stages": stages},
         "columns": [{
             "kind": "round", "offer_id": c.input.offer_id, "estimate_id": c.input.estimate_id,
             "round_id": c.input.round_id, "stage_no": c.input.stage_no, "label": c.input.label,
             "held_on": iso(c.input.held_on), "vat_rate_base": None if c.input.vat_rate_base is None else str(c.input.vat_rate_base),
-            "vat_state": c.vat_state, "total": money_str(c.total_shown), "total_change": change_json(c.total_change),
-            "bar_height_pct": pct_str(c.bar_height_pct),
+            "vat_state": c.vat_state, "total": money_pair(c.total_shown, g and g.total_shown),
+            "total_change": change_json(c.total_change, g and g.total_change),
             "manual_overrides": {"count": c.input.overrides_count, "last_at": iso(c.input.overrides_last_at)},
             "convergence": {"categories_sum": money_str(c.convergence.categories_sum_gross),
                             "file_total": money_str(c.convergence.file_total_gross),
                             "converged": c.convergence.converged, "delta": money_str(c.convergence.delta),
                             "reason": c.convergence.reason},
-        } for c in result.columns],
-        "rows": [_row(r, group_counts) for r in result.rows],
-        "unallocated": _row(result.unallocated, group_counts),
-        "total": {"cells": [_total_cell(c) for c in result.total_cells]},
-        "display": {"tax_basis": result.display.basis, "reason": result.display.reason,
-                    "rates_by_column": None if result.display.rates_by_column is None
-                    else [None if r is None else str(r) for r in result.display.rates_by_column],
-                    "price_level": "nominal"},
+        } for c, g in beside(result.columns, gross and gross.columns)],
+        "rows": [_row(r, g, group_counts) for r, g in beside(result.rows, gross and gross.rows)],
+        "unallocated": _row(result.unallocated, gross and gross.unallocated, group_counts),
+        "total": {"cells": [_total_cell(c, g)
+                            for c, g in beside(result.total_cells, gross and gross.total_cells)]},
+        "display": display_json(picked, rates),
         "kpi": {"stages_selected": result.kpi.stages_selected, "stages_loaded": rounds_with_estimate,
                 "last_stage_positions": last_positions, "categories_with_amount": result.kpi.categories_with_amount,
-                "categories_total": result.kpi.categories_total, "first_to_last": change_json(result.kpi.first_to_last)},
-        "track": {"available": result.track.available, "reason": result.track.reason},
+                "categories_total": result.kpi.categories_total,
+                "first_to_last": change_json(result.kpi.first_to_last, gross and gross.kpi.first_to_last)},
+        "remainder": _remainder(result.remainder, gross and gross.remainder),
     }

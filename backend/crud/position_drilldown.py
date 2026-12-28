@@ -142,28 +142,39 @@ def load_groups(db: Session, estimate_ids: Sequence[int], subtree: Sequence[int]
             for g in groups.values()]
 
 
-def _cell_json(c: pd.DrillCell) -> dict:
+def _cell_json(c: pd.DrillCell, gross: pd.DrillCell | None) -> dict:
     """`quantity` — СТРОКА с сырыми значениями `suggested_quantity` (§2.11:
     пример показывает `"8726.397168"`), несколько — через `+`; `null`, если
     объёма нет вовсе. Разрядность и один знак после запятой — на клиенте
     (Task 9), здесь форматирования НЕТ."""
     quantity = "+".join(str(q) for q in c.quantities) if c.quantities else None
-    return {"state": c.state, "amount": crud_ss.money_str(c.shown),
+    return {"state": c.state, "amount": crud_ss.money_pair(c.shown, gross and gross.shown),
             "amount_unavailable_reason": c.unavailable_reason,
             "quantity": quantity, "quantity_unit": c.quantity_unit,
             "quantity_changed": c.quantity_changed, "estimate_rows": c.estimate_rows,
-            "change": crud_ss.change_json(c.change)}
+            "change": crud_ss.change_json(c.change, gross and gross.change)}
 
 
-def _row_json(r: pd.DrillRow) -> dict:
+def _row_json(r: pd.DrillRow, gross: pd.DrillRow | None) -> dict:
     return {"kind": r.kind, "row_key": r.row_key,
             "catalog_position_id": r.catalog_position_id,
             "chapter_ref_raw": r.chapter_ref_raw, "lot_key": r.lot_key, "title": r.title,
             "ambiguous": r.ambiguous, "group_count": r.group_count,
-            "cells": [_cell_json(c) for c in r.cells],
-            "bargain": crud_ss.change_json(r.bargain),
-            "contribution": {"value": crud_ss.money_str(r.contribution.value),
+            "cells": [_cell_json(c, g) for c, g in crud_ss.beside(r.cells, gross and gross.cells)],
+            "bargain": crud_ss.change_json(r.bargain, gross and gross.bargain),
+            "contribution": {"value": crud_ss.money_pair(r.contribution.value, gross and gross.contribution.value),
                              "direction": r.contribution.direction, "reason": None}}
+
+
+def _convergence_json(v: pd.DrillConvergence, gross: pd.DrillConvergence | None) -> dict:
+    """Статья сходится, когда равенство выполнено на каждой доступной оси."""
+    converged = v.converged
+    if converged is not None and gross is not None:
+        converged = converged and gross.converged
+    return {"stage_no": v.stage_no,
+            "article_amount": crud_ss.money_pair(v.article_amount, gross and gross.article_amount),
+            "shown_sum": crud_ss.money_pair(v.shown_sum, gross and gross.shown_sum),
+            "converged": converged, "reason": v.reason}
 
 
 def build_position_drilldown(db: Session, tender_id: int, work_category_id: int,
@@ -191,16 +202,19 @@ def build_position_drilldown(db: Session, tender_id: int, work_category_id: int,
                               vat_rate_base=c.vat_rate_base) for c in inputs]
     estimate_ids = [c.estimate_id for c in columns]
     groups = load_groups(db, estimate_ids, subtree_ids(db, work_category_id))
-    result = pd.compute_drilldown(columns, groups)
+    rates = [c.vat_rate_base for c in columns]
+    picked, net_basis, gross_basis = crud_ss.bases_for(rates)
+    result = pd.compute_drilldown(columns, groups, basis=net_basis)
+    gross = None if gross_basis is None else pd.compute_drilldown(columns, groups, basis=gross_basis,
+                                                                  layout=result.layout)
     return {
         "work_category": {"id": category.id, "code": category.code, "title": category.title},
         "columns": [{"offer_id": c.offer_id, "estimate_id": c.estimate_id, "round_id": c.round_id,
                      "stage_no": c.stage_no, "label": c.label, "held_on": iso(c.held_on)}
                     for c in columns],
-        "display": {"tax_basis": result.display.basis, "reason": result.display.reason},
-        "rows": [_row_json(r) for r in result.rows],
-        "convergence": [{"stage_no": v.stage_no, "article_amount": crud_ss.money_str(v.article_amount),
-                         "shown_sum": crud_ss.money_str(v.shown_sum),
-                         "converged": v.converged, "reason": v.reason} for v in result.convergence],
+        "display": crud_ss.display_json(picked, rates),
+        "rows": [_row_json(r, g) for r, g in crud_ss.beside(result.rows, gross and gross.rows)],
+        "convergence": [_convergence_json(v, g)
+                        for v, g in crud_ss.beside(result.convergence, gross and gross.convergence)],
         "reason": result.reason,
     }

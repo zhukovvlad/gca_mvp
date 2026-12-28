@@ -25,6 +25,7 @@ from config import settings
 from crud import changes_export as crud_changes_export
 from crud import kp_decisions as crud_kp_decisions
 from crud import kp_sent_files as crud_kp_sent_files
+from crud import our_class as crud_our_class
 from crud import our_price as crud_our_price
 from crud import position_drilldown as crud_position_drilldown
 from crud import reference_search as crud_reference_search
@@ -139,6 +140,15 @@ def get_tender(tender_id: int, db: Session = Depends(get_db)):
         # причина, что у GET §2.3 разноса).
         log.error("Карточка тендера %s: проекции одного из раундов расходятся", tender_id, exc_info=True)
         raise
+
+
+@router.get("/{tender_id}/our-class")
+def our_class(tender_id: int, db: Session = Depends(get_db)):
+    """Медиана договоров класса по этапам и участникам — для карточки тендера. Только чтение."""
+    try:
+        return decimal_json(crud_our_class.build_our_class(db, tender_id))
+    except DomainError as e:
+        raise_domain_error(e)
 
 
 @router.get("/{tender_id}/stage-summary")

@@ -33,6 +33,8 @@ from utils import utcnow_aware
 
 log = logging.getLogger(__name__)
 
+RETENTION_PREFIX = "Исходный файл удалён по ретенции"
+
 RECOVERY_ERROR_TEXT = "Импорт прерван перезапуском приложения, повторите загрузку."
 
 _ACTIVE_STATUS_VALUES = tuple(s.value for s in ACTIVE_IMPORT_JOB_STATUSES)
@@ -111,7 +113,7 @@ def purge_expired_error_job_files(db: Session, storage: Storage, *, retention_da
             continue
         job.warnings = [
             *(job.warnings or []),
-            f"Исходный файл удалён по ретенции ({retention_days} дн.) "
+            f"{RETENTION_PREFIX} ({retention_days} дн.) "
             f"{utcnow_aware().date().isoformat()}; запись задания сохранена как аудит.",
         ]
         purged += 1

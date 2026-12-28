@@ -153,10 +153,10 @@ class TestTenderCard:
         r2 = next(r for r in card["rounds"] if r["stage_no"] == 2)
         assert r2["baseline_estimate_id"] is None
 
-    def test_round_keys_are_the_old_ones_plus_the_counter(self, db_session, rectangular_grid):
+    def test_round_keys_are_the_documented_ones(self, db_session, rectangular_grid):
         card = crud_tenders.get_tender_card(db_session, rectangular_grid.tender.id)
         assert set(card["rounds"][0]) == {"id", "stage_no", "label", "held_on", "latest_job", "current_job_id",
-                                          "baseline_estimate_id", "baseline_total_including_vat",
+                                          "baseline_estimate_id", "baseline_total_including_vat", "baseline_total",
                                           "unallocated_pending_sections"}
         # У раунда ЕСТЬ offer-сметы (§2.6 требует `None` только при их
         # отсутствии) — ведомость `P_A`/`P_B` плоская, без единого раздела,

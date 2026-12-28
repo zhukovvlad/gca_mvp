@@ -1,21 +1,20 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Download, Pencil, Plus, Trash2 } from "lucide-react";
+import { isAxiosError } from "axios";
+import { Plus } from "lucide-react";
 
-import { STATUS_LABEL } from "@/components/imports/jobStatus";
-import { RoundDeleteDialog } from "@/components/tenders/RoundDeleteDialog";
-import { RoundUploadPanel } from "@/components/tenders/RoundUploadPanel";
-import { BaselineStatus } from "@/components/tenders/BaselineStatus";
-import { OfferGrid } from "@/components/tenders/OfferGrid";
+import { BiddingScheme } from "@/components/tenders/BiddingScheme";
+import { BiddingTable } from "@/components/tenders/BiddingTable";
+import { defaultVatView, type VatView } from "@/components/tenders/biddingModel";
+import { RoundFile } from "@/components/tenders/RoundFile";
+import * as copy from "@/components/tenders/tenderCopy";
 import { TenderFormDialog } from "@/components/tenders/TenderFormDialog";
+import { TenderHeader } from "@/components/tenders/TenderHeader";
+import { TenderVerdict } from "@/components/tenders/TenderVerdict";
 import { UnallocatedSheet } from "@/components/tenders/UnallocatedSheet";
-import { WinnerBanner } from "@/components/tenders/WinnerBanner";
 import { Breadcrumbs } from "@/components/ui-domain/Breadcrumbs";
 import { EmptyState } from "@/components/ui-domain/EmptyState";
-import { PageHeader } from "@/components/ui-domain/PageHeader";
 import { Skeleton } from "@/components/ui-domain/Skeleton";
-import { StatusPill } from "@/components/ui-domain/StatusPill";
-import { Surface } from "@/components/ui-domain/Surface";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,7 +25,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
@@ -38,24 +36,21 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCurrentUser } from "@/hooks/useAuth";
-import { formatDate } from "@/lib/format";
-import { OUR_PRICE_ENTRY_LABEL, OUR_PRICE_ENTRY_NO_ESTIMATES } from "@/pages/tenders/our-price/ourPriceCopy";
+import { cardUnit } from "@/lib/moneyUnit";
+import { URL_WRITE } from "@/lib/urlParams";
+import { RECALC_LABEL } from "@/pages/tenders/our-price/ourPriceCopy";
+import { RecalcOverlay } from "@/pages/tenders/our-price/RecalcOverlay";
 import {
   useCreateRound,
   useDeleteTender,
-  useRoundImportJobs,
   useTender,
-  useTenderChangesExport,
+  useTenderOurClass,
 } from "@/services/queries";
-import type { RoundImportJob, TenderCard, TenderRoundRow } from "@/types/domain";
+import type { TenderCard } from "@/types/domain";
 
 /**
- * Карточка тендера (спека §2.13, §2.14): реквизиты, решётка «участник × раунд»
- * и панель выбранного этапа — загрузка, статус расчётной стоимости и история
- * импорта.
+ * Карточка тендера: шапка, вывод о победителе, таблица торга со схемой и «Файл этапа» выбранного этапа.
  *
  * Выбранный раунд живёт в `?round=` (спека §2.14): по умолчанию — последний по
  * `stage_no`, потому что это этап, который обычно интересует сразу после
@@ -73,13 +68,17 @@ export default function TenderCardPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [roundFormOpen, setRoundFormOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [roundToDelete, setRoundToDelete] = useState<TenderRoundRow | null>(null);
   // Выбор предложений для свода по этапам (спека свода §2.1, задача 7):
   // сметы РОВНО одного участника, отсюда и `Set` — порядок выбора неважен.
   const [selectedOfferIds, setSelectedOfferIds] = useState<ReadonlySet<number>>(new Set());
 
   const cardQ = useTender(id);
   const card = cardQ.data;
+  // Наш договор грузится отдельно: таблица его не ждёт.
+  const ourQ = useTenderOurClass(id);
+  const filePanel = useRef<HTMLDivElement>(null);
+  // Раскрытие «Файла этапа» переживает смену этапа.
+  const [fileOpen, setFileOpen] = useState(false);
 
   // Сверка выбора с картой при каждом её обновлении (находка финального
   // ревью, fix round 3): выбор — это id предложений в состоянии СТРАНИЦЫ, и
@@ -119,16 +118,11 @@ export default function TenderCardPage() {
   const nextStageNo = rounds.length === 0 ? 1 : Math.max(...rounds.map((r) => r.stage_no)) + 1;
   const fromUrl = params.get("round") ? Number(params.get("round")) : undefined;
   const selected = rounds.find((r) => r.id === fromUrl) ?? rounds.at(-1);
-  const hasEstimates = selected
-    ? (card?.cells.some((c) => c.round_id === selected.id && c.estimate_id !== null) ?? false)
-    : false;
-
-  const jobsQ = useRoundImportJobs(card?.id, selected?.id);
 
   function selectRound(roundId: number) {
     const next = new URLSearchParams(params);
     next.set("round", String(roundId));
-    setParams(next);
+    setParams(next, { flushSync: true });
   }
 
   // Sheet этапного разноса «Нераспределённого» (спека этапного разноса §2.7):
@@ -148,13 +142,13 @@ export default function TenderCardPage() {
   function openUnallocated(roundId: number) {
     const next = new URLSearchParams(params);
     next.set("unallocated", String(roundId));
-    setParams(next);
+    setParams(next, { flushSync: true });
   }
 
   function closeUnallocated() {
     const next = new URLSearchParams(params);
     next.delete("unallocated");
-    setParams(next);
+    setParams(next, { flushSync: true });
   }
 
   // Находка ревью задачи 12 (D): фоновый рефетч карточки может обнулить
@@ -191,18 +185,11 @@ export default function TenderCardPage() {
     }
   }, [cardQ.isPending, unallocatedParam, unallocatedRound, params, setParams]);
 
-  // Участник, чьи сметы сейчас выбраны — вычисляется из ячеек, а не хранится
-  // отдельным полем: набор offer_id и есть источник истины, второй копии
-  // состояния, с которой он мог бы разойтись, нет.
-  const selectedParticipant = card?.participants.find((p) =>
-    card.cells.some(
-      (c) => c.offer_id !== null && selectedOfferIds.has(c.offer_id) && c.package_id === p.package_id
-    )
-  );
-
+  /** Свод строится по одному участнику: отметка у другого начинает выбор заново. */
   function toggleOffer(offerId: number) {
+    const owner = (id: number) => card?.cells.find((c) => c.offer_id === id)?.package_id;
     setSelectedOfferIds((prev) => {
-      const next = new Set(prev);
+      const next = new Set([...prev].filter((id) => owner(id) === owner(offerId)));
       if (next.has(offerId)) next.delete(offerId);
       else next.add(offerId);
       return next;
@@ -218,222 +205,149 @@ export default function TenderCardPage() {
     setSelectedOfferIds((prev) => (own.length > 0 && own.every((id) => prev.has(id)) ? new Set() : new Set(own)));
   }
 
-  const summaryParams = new URLSearchParams();
-  [...selectedOfferIds].sort((a, b) => a - b).forEach((offerId) => summaryParams.append("offers", String(offerId)));
-  const summaryHref = `/tenders/${card?.id}/summary?${summaryParams.toString()}`;
+  function openFile(roundId: number) {
+    selectRound(roundId);
+    setFileOpen(true);
+    filePanel.current?.scrollIntoView({ block: "center" });
+  }
 
-  // Книга «Изменения КП» (спека 2026-09-16-tender-changes-export-design.md
-  // §2.1, §2.11): собирается по ВСЕМ участникам тендера с двумя и более
-  // сметами, поэтому кнопка НЕ зависит от `selectedOfferIds` — в отличие от
-  // «Свода по этапам» выше, ей нечего выбирать на решётке.
-  const changesExport = useTenderChangesExport();
+  const vatParam = params.get("vat");
+  const schemeOff = params.get("scheme") === "off";
+
+  function toggleScheme() {
+    const next = new URLSearchParams(params);
+    if (schemeOff) next.delete("scheme");
+    else next.set("scheme", "off");
+    setParams(next, URL_WRITE);
+  }
+
+  function setView(view: VatView) {
+    const next = new URLSearchParams(params);
+    next.set("vat", view);
+    setParams(next, URL_WRITE);
+  }
 
   if (cardQ.isPending) {
     return (
-      <div className="container-page py-8">
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="mt-4 h-40 w-full" />
+      <div className="container-wide grid gap-4 pt-5 pb-12" aria-busy="true" aria-label={copy.LOADING}>
+        <Skeleton className="h-4 w-[180px]" />
+        <Skeleton className="h-[30px] w-[420px]" />
+        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-[330px] w-full" />
       </div>
     );
   }
 
-  if (cardQ.isError || !card) {
+  if (!card) {
+    // «Не найден» и «не ответил» — разные состояния: второе лечится повтором.
+    const missing = isAxiosError(cardQ.error) && cardQ.error.response?.status === 404;
     return (
-      <div className="container-page py-8">
-        <EmptyState
-          title="Тендер не найден"
-          description="Возможно, он удалён."
-          action={
-            <Link to="/tenders" className={buttonVariants({ variant: "outline" })}>
-              К списку тендеров
-            </Link>
-          }
-        />
+      <div className="container-wide pt-3.5 pb-12">
+        <Breadcrumbs items={[{ label: copy.BREADCRUMB_TENDERS, to: "/tenders" }, { label: "" }]} />
+        {missing ? (
+          <EmptyState
+            title={copy.NOT_FOUND_TITLE}
+            description={copy.NOT_FOUND_TEXT}
+            action={
+              <Link to="/tenders" className={buttonVariants({ variant: "outline" })}>
+                {copy.TO_LIST}
+              </Link>
+            }
+          />
+        ) : (
+          <EmptyState
+            title={copy.LOAD_FAILED_TITLE}
+            description={copy.LOAD_FAILED_TEXT}
+            action={<Button onClick={() => void cardQ.refetch()}>{copy.RETRY}</Button>}
+          />
+        )}
       </div>
     );
   }
+
+  const view: VatView = vatParam === "net" || vatParam === "gross" ? vatParam : defaultVatView(card);
+  const unit = cardUnit(card.cells.flatMap((c) => [c.kp_total?.shown ?? null, c.total_including_vat]));
+
+  // При одном этапе линию вести не между чем: нет ни схемы, ни кнопки.
+  const hasScheme = rounds.length > 1;
 
   return (
-    <div className="container-page py-8">
-      <Breadcrumbs items={[{ label: "Тендеры", to: "/tenders" }, { label: card.tender_number }]} />
+    <div className="kp-screen container-wide pt-3.5 pb-12 tabular-nums">
+      <Breadcrumbs
+        items={[
+          { label: copy.BREADCRUMB_TENDERS, to: "/tenders" },
+          { label: `${card.tender_number} · ${card.object_title}` },
+        ]}
+      />
+      <TenderHeader
+        card={card}
+        isAdmin={isAdmin}
+        onNewRound={() => setRoundFormOpen(true)}
+        onEdit={() => setEditOpen(true)}
+        onDelete={() => setDeleteOpen(true)}
+      />
 
-      <div className="mt-4">
-        <PageHeader
-          title={card.tender_number}
-          subtitle={`${card.title} · ${card.object_title}`}
-          actions={
-            isAdmin && (
-              <>
-                <Button variant="outline" onClick={() => setEditOpen(true)}>
-                  <Pencil className="size-4" /> Правка
-                </Button>
-                {card.award === null ? (
-                  <Button variant="outline" onClick={() => setRoundFormOpen(true)}>
-                    <Plus className="size-4" /> Новый этап
-                  </Button>
-                ) : (
-                  // Недоступность — `aria-disabled`, а не `disabled`: у нативно
-                  // отключённой кнопки нет наведения, и подсказка не показалась бы.
-                  // Причина — ещё и скрытым для глаза текстом: до `TooltipContent`
-                  // клавиатура и скринридер не добираются.
-                  <>
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            variant="outline"
-                            aria-disabled="true"
-                            aria-describedby="new-round-blocked-reason"
-                            className="opacity-50"
-                          >
-                            <Plus className="size-4" /> Новый этап
-                          </Button>
-                        }
-                      />
-                      <TooltipContent>{NEW_ROUND_BLOCKED_REASON}</TooltipContent>
-                    </Tooltip>
-                    <span id="new-round-blocked-reason" className="sr-only">
-                      {NEW_ROUND_BLOCKED_REASON}
-                    </span>
-                  </>
-                )}
-                <Button variant="outline" onClick={() => setDeleteOpen(true)}>
-                  <Trash2 className="size-4" /> Удалить
-                </Button>
-              </>
-            )
-          }
-        />
-      </div>
-
-      <div className="mt-6">
-        <WinnerBanner card={card} />
-      </div>
-
-      <Surface className="mt-4">
-        <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Класс объекта">
-            <Link to={`/objects/${card.object_id}`} className="text-accent-text hover:underline">
-              {card.rate_class_title}
-            </Link>
-          </Field>
-          <Field label="Объект">
-            <Link to={`/objects/${card.object_id}`} className="text-accent-text hover:underline">
-              {card.object_title}
-            </Link>
-          </Field>
-          <Field label="Вид работ">{card.work_type?.title ?? "—"}</Field>
-          {card.object_address && <Field label="Адрес объекта">{card.object_address}</Field>}
-          {card.notes && <Field label="Примечания">{card.notes}</Field>}
-        </dl>
-      </Surface>
-
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-fg-secondary">
-          {selectedOfferIds.size > 0 && selectedParticipant
-            ? `выбрано ${selectedOfferIds.size} ${estimateWordFor(selectedOfferIds.size)} · ${selectedParticipant.title}`
-            : "Выберите этапы одного участника, чтобы собрать свод"}
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          {selectedOfferIds.size >= 2 ? (
-            <Link to={summaryHref} className={buttonVariants({ variant: "outline" })}>
-              Свод по этапам ({selectedOfferIds.size})
-            </Link>
-          ) : (
-            <Button variant="outline" disabled title="выберите хотя бы два этапа">
-              Свод по этапам ({selectedOfferIds.size})
+      {rounds.length === 0 ? (
+        <section className="mt-3 grid justify-items-start gap-2.5 rounded-lg border border-border-subtle bg-surface px-7 py-11">
+          <h2 className="text-[19px] font-semibold text-fg">{copy.EMPTY_TITLE}</h2>
+          <p className="max-w-[60ch] text-fg-secondary">{copy.EMPTY_TEXT}</p>
+          {isAdmin && (
+            <Button className="rounded-md px-3" onClick={() => setRoundFormOpen(true)}>
+              <Plus aria-hidden />
+              {copy.CREATE_FIRST_ROUND}
             </Button>
           )}
-          <Button
-            variant="outline"
-            disabled={changesExport.isPending}
-            onClick={() => changesExport.mutate({ tenderId: card.id, tenderNumber: card.tender_number })}
-          >
-            <Download className="size-4" />
-            {changesExport.isPending ? "Готовлю файл…" : "Изменения КП"}
-          </Button>
-        </div>
-      </div>
-
-      <div className="mt-3">
-        <OfferGrid
-          card={card}
-          selectedRoundId={selected?.id}
-          onSelectRound={selectRound}
-          selectedOfferIds={selectedOfferIds}
-          onToggleOffer={toggleOffer}
-          onSelectParticipant={selectParticipant}
-          onOpenUnallocated={openUnallocated}
-        />
-      </div>
+        </section>
+      ) : (
+        <RecalcOverlay active={ourQ.isFetching && ourQ.data !== undefined} label={RECALC_LABEL}>
+          <TenderVerdict card={card} view={view} unit={unit} our={ourQ.data} ourPending={ourQ.isPending} />
+          <BiddingTable
+            card={card}
+            view={view}
+            onViewChange={setView}
+            unit={unit}
+            our={ourQ.data}
+            ourFailed={ourQ.isError}
+            onRetryOur={() => void ourQ.refetch()}
+            selectedRoundId={selected?.id}
+            onSelectRound={selectRound}
+            onOpenFile={openFile}
+            onOpenUnallocated={openUnallocated}
+            selectedOfferIds={selectedOfferIds}
+            onToggleOffer={toggleOffer}
+            onSelectParticipant={selectParticipant}
+            onClearSelection={() => setSelectedOfferIds(new Set())}
+            onToggleScheme={hasScheme ? toggleScheme : undefined}
+            schemeRow={
+              hasScheme && !schemeOff
+                ? (columns, hover) => (
+                    <BiddingScheme card={card} our={ourQ.data} view={view} unit={unit} columns={columns} hover={hover} />
+                  )
+                : undefined
+            }
+          />
+        </RecalcOverlay>
+      )}
 
       {selected && (
-        <Surface className="mt-6 grid gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-medium text-fg-secondary">
-              Этап {selected.stage_no}
-              {selected.label ? ` · ${selected.label}` : ""}
-            </h2>
-            <div className="flex flex-wrap items-center gap-2">
-              {hasEstimates ? (
-                <Link
-                  to={`/tenders/${card.id}/rounds/${selected.id}/our-price`}
-                  className={buttonVariants({ variant: "outline", size: "sm" })}
-                >
-                  {OUR_PRICE_ENTRY_LABEL}
-                </Link>
-              ) : (
-                // Недоступность — `aria-disabled`, а не `disabled`: у нативно
-                // отключённой кнопки нет наведения; причина — ещё и скрытым
-                // текстом, как у «Нового этапа» выше.
-                <>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          aria-disabled="true"
-                          aria-describedby="our-price-entry-reason"
-                          className="opacity-50"
-                        >
-                          {OUR_PRICE_ENTRY_LABEL}
-                        </Button>
-                      }
-                    />
-                    <TooltipContent>{OUR_PRICE_ENTRY_NO_ESTIMATES}</TooltipContent>
-                  </Tooltip>
-                  <span id="our-price-entry-reason" className="sr-only">
-                    {OUR_PRICE_ENTRY_NO_ESTIMATES}
-                  </span>
-                </>
-              )}
-              {isAdmin && (
-                <Button variant="outline" size="sm" onClick={() => setRoundToDelete(selected)}>
-                  <Trash2 className="size-3.5" /> Удалить этап
-                </Button>
-              )}
-            </div>
-          </div>
-
-          <BaselineStatus round={selected} hasEstimates={hasEstimates} />
-
-          {/*
-            `key={selected.id}` обязателен: смена `?round=` пересоздаёт панель
-            целиком, иначе она продолжала бы опрашивать job ПРЕЖНЕГО раунда —
-            комментарий с подробностями живёт в самой `RoundUploadPanel`.
-          */}
-          <RoundUploadPanel key={selected.id} tenderId={card.id} roundId={selected.id} round={selected} />
-
-          <RoundImportHistory jobs={jobsQ.data} loading={jobsQ.isPending} />
-        </Surface>
+        <div ref={filePanel}>
+          {/* `key` обязателен: панель читает последнее задание этапа один раз, при монтировании. */}
+          <RoundFile
+            key={selected.id}
+            card={card}
+            round={selected}
+            view={view}
+            unit={unit}
+            open={fileOpen}
+            onOpenChange={setFileOpen}
+          />
+        </div>
       )}
 
       <TenderFormDialog open={editOpen} onOpenChange={setEditOpen} tender={card} />
       {roundFormOpen && (
         <NewRoundDialog tenderId={card.id} nextStageNo={nextStageNo} onOpenChange={setRoundFormOpen} />
       )}
-      <RoundDeleteDialog tenderId={card.id} round={roundToDelete} onOpenChange={() => setRoundToDelete(null)} />
       <UnallocatedSheet
         tenderId={card.id}
         round={unallocatedRound}
@@ -448,87 +362,6 @@ export default function TenderCardPage() {
         onDeleted={() => navigate("/tenders")}
       />
     </div>
-  );
-}
-
-/** Причина, по которой при действующей отметке нельзя добавить этап (спека Б2 §2.8). */
-const NEW_ROUND_BLOCKED_REASON =
-  "В тендере отмечен победитель — снимите отметку или отметьте, что договор не заключён";
-
-/**
- * Русское склонение слова «смета» по числу выбранных предложений (подпись
- * над решёткой). `lib/format.ts` уже несёт `pluralRu` — но тот возвращает
- * ОКОНЧАНИЕ для слов мужского рода вида «объект/объекта/объектов», а «смета»
- * женского рода и меняет не только окончание («смета» → «сметы» → «смет»):
- * тот хелпер сюда не годится, нужна отдельная функция, а не переиспользование
- * не подходящей по роду.
- */
-function estimateWordFor(n: number): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return "смета";
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return "сметы";
-  return "смет";
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <dt className="text-xs text-fg-tertiary">{label}</dt>
-      <dd className="mt-0.5 text-sm text-fg">{children}</dd>
-    </div>
-  );
-}
-
-/**
- * История загрузок раунда (`useRoundImportJobs` — узкий `RoundImportJob[]`,
- * без приведения типов: владелец здесь известен запросу заранее, в отличие от
- * поллинга одного job'а в `RoundUploadPanel`, где владелец приходится
- * узнавать по контексту вызова).
- */
-function RoundImportHistory({ jobs, loading }: { jobs: RoundImportJob[] | undefined; loading: boolean }) {
-  if (loading) return <Skeleton className="h-24 w-full" />;
-  if (!jobs || jobs.length === 0) {
-    return <EmptyState title="Загрузок не было" description="История появится после первой загрузки." />;
-  }
-
-  return (
-    <Surface padding="none" className="overflow-x-auto">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Задание</TableHead>
-            <TableHead>Файл</TableHead>
-            <TableHead>Статус</TableHead>
-            <TableHead>Создано</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {jobs.map((job) => (
-            <TableRow key={job.id}>
-              <TableCell className="tabular-nums">{job.id}</TableCell>
-              <TableCell>
-                <div className="max-w-xs truncate" title={job.filename}>
-                  {job.filename}
-                </div>
-              </TableCell>
-              <TableCell>
-                <StatusPill
-                  tone={job.status === "done" ? "success" : job.status === "error" ? "danger" : "info"}
-                  label={STATUS_LABEL[job.status]}
-                />
-                {job.is_current && (
-                  <Badge className="ml-2" variant="secondary">
-                    актуальный
-                  </Badge>
-                )}
-              </TableCell>
-              <TableCell className="tabular-nums">{formatDate(job.created_at)}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </Surface>
   );
 }
 

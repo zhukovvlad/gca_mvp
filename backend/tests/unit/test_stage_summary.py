@@ -5,11 +5,12 @@
 """
 from __future__ import annotations
 
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
 
+from money.vat import quantize_money
 from services import stage_summary as ss
 from services.category_rollup import SOURCE_ADDITIONAL_WORKS, SOURCE_POSITIONS, CategoryRef, DirectTotals
 
@@ -206,6 +207,11 @@ class TestComputeSummary:
         assert r.columns[1].convergence.converged is False and r.columns[1].convergence.delta == D("-10")
         assert r.columns[0].convergence.converged is True
 
+    def test_column_convergence_is_the_shared_rule(self):
+        for column in ss.compute_summary(self.two_columns(), CATS).columns:
+            found = column.convergence
+            assert found == ss.file_convergence(found.categories_sum_gross, column.input.file_total_gross)
+
     def test_convergence_null_when_file_total_missing(self):
         cols = self.two_columns()
         cols[0] = ss.ColumnInput(**{**cols[0].__dict__, "file_total_gross": None})
@@ -317,32 +323,16 @@ class TestComputeSummary:
         r = ss.compute_summary([c, c], CATS)
         assert r.kpi.categories_with_amount == 2 and r.kpi.categories_total == 2
 
-    def test_track_heights_are_server_side_and_max_is_100(self):
-        r = ss.compute_summary(self.two_columns(), CATS)
-        assert r.track.available is True
-        assert r.columns[0].bar_height_pct == D("100")
-        # RESOLUTION A: RHS `D("120") / D("198") * 100` вычислялась бы в амбиентном
-        # 28-значном контексте decimal, а реализация делит под prec=ARITHMETIC_PRECISION
-        # (=100, см. parser/summary_block.py:154) — хвосты расходятся. Сверяем то, что
-        # реально уходит клиенту: квантование до 0.1 (§2.12).
-        assert r.columns[1].bar_height_pct.quantize(D("0.1"), rounding=ROUND_HALF_UP) == D("60.6")
-
-    def test_track_unavailable_on_non_positive_total(self):
-        c = col(1, 1, "20", {6: {SOURCE_POSITIONS: dt_("-5")}})
-        r = ss.compute_summary([c, c], CATS)
-        assert r.track.available is False and r.track.reason == ss.TRACK_NON_POSITIVE
-
-    def test_unknown_column_does_not_disable_track_but_has_no_bar(self):
+    def test_unknown_column_has_no_total(self):
         cols = self.two_columns()
         cols[1] = ss.ColumnInput(**{**cols[1].__dict__, "vat_rate_base": None})
         r = ss.compute_summary(cols, CATS)
-        assert r.track.available is True
-        assert r.columns[1].bar_height_pct is None and r.columns[1].vat_state == ss.VAT_UNKNOWN
+        assert r.columns[1].vat_state == ss.VAT_UNKNOWN
         assert r.columns[1].total_shown is None
         assert all(cell.unavailable_reason == ss.REASON_UNKNOWN_VAT_BASE for cell in r.rows[0].cells[1:2])
         assert r.columns[1].total_change.kind == ss.KIND_NONE
 
-    def test_all_unknown_means_basis_none_and_no_comparable_totals(self):
+    def test_all_unknown_means_basis_none_and_states_survive(self):
         """Это проверка ФОРМЫ, не значения: состояние ячейки лежит в множестве
         валидных состояний и просто ПЕРЕЖИЛО отсутствие суммы (ни одна ставка не
         известна), а не что это состояние ПРАВИЛЬНОЕ — за правильность состояний
@@ -350,7 +340,6 @@ class TestComputeSummary:
         cols = [ss.ColumnInput(**{**c.__dict__, "vat_rate_base": None}) for c in self.two_columns()]
         r = ss.compute_summary(cols, CATS)
         assert r.display.basis == ss.TAX_NONE
-        assert r.track.available is False and r.track.reason == ss.TRACK_NO_COMPARABLE
         assert r.rows[0].cells[0].state in (ss.STATE_AMOUNT, ss.STATE_NOT_EVALUATED)   # состояния на месте
 
     def test_first_column_change_is_none_with_first_column_reason(self):
@@ -429,10 +418,10 @@ class TestZeroTotalWithRealRows:
         assert r.total_cells[0].change.kind == ss.KIND_NONE
         assert r.total_cells[0].change.reason == ss.REASON_FIRST_COLUMN
 
-    def test_nonzero_total_becoming_zero_is_numeric_percent_and_disables_track(self):
+    def test_nonzero_total_becoming_zero_is_numeric_percent(self):
         """Ненулевой итог, ставший нулём: сумма — ноль, изменение считается
         ЧИСЛЕННО (положительная предыдущая величина — процент, здесь −100 %,
-        не матрицей состояний), трасса выключается неположительным итогом."""
+        не матрицей состояний)."""
         priced_first = col(1, 1, "20", {6: {SOURCE_POSITIONS: dt_("100")}})
         zero_second = col(2, 2, "20", {6: {SOURCE_POSITIONS: dt_("0")}})
         r = ss.compute_summary([priced_first, zero_second], CATS)
@@ -443,7 +432,6 @@ class TestZeroTotalWithRealRows:
         assert r.total_cells[1].change.kind == ss.KIND_PERCENT
         assert r.total_cells[1].change.value == D("-100")
         assert r.total_cells[1].change.direction == ss.DIR_DOWN
-        assert r.track.available is False and r.track.reason == ss.TRACK_NON_POSITIVE
 
     def test_negative_previous_total_becoming_zero_is_abs_only(self):
         """Третий знак базы (§2.6/§2.16, `AGENTS.md` §11 — оба знака у величины,
@@ -504,6 +492,102 @@ class TestZeroTotalWithRealRows:
         assert r.kpi.first_to_last.kind == ss.KIND_PERCENT and r.kpi.first_to_last.value == D("-100")
 
 
+def _basis(name):
+    return ss.TaxBasis(name, ss.TAX_REASON_SINGLE, None)
+
+
+#: Допуск равенства в нетто: вклады и изменение «Итого» — разные частные, и побайтно
+#: периодические дроби не складываются. В брутто равенство точное.
+_EXACT = D("1e-12")
+
+
+def _moved_total(r):
+    return r.total_cells[-1].shown - r.total_cells[0].shown
+
+
+def _explained(r):
+    values = [row.contribution.value for row in [*r.rows, r.unallocated] if row.contribution.value is not None]
+    return sum(values, D(0)) + r.remainder.amount
+
+
+def _assert_explained(r, basis):
+    if basis == ss.TAX_GROSS:
+        assert _moved_total(r) == _explained(r)
+    else:
+        assert abs(_moved_total(r) - _explained(r)) < _EXACT
+
+
+class TestExplicitBasis:
+    def two_columns(self):
+        return [col(1, 1, "20", {6: {SOURCE_POSITIONS: dt_("120")}}),
+                col(2, 2, "20", {6: {SOURCE_POSITIONS: dt_("240")}})]
+
+    def test_net_is_forced_on_a_single_rate(self):
+        r = ss.compute_summary(self.two_columns(), CATS, basis=_basis(ss.TAX_NET))
+        assert r.display.basis == ss.TAX_NET
+        assert [c.total_shown for c in r.columns] == [D("100"), D("200")]
+        six = next(row for row in r.rows if row.ref.id == 6)
+        assert six.contribution.value == D("100")
+
+    def test_percent_change_carries_the_money_delta(self):
+        r = ss.compute_summary(self.two_columns(), CATS, basis=_basis(ss.TAX_GROSS))
+        six = next(row for row in r.rows if row.ref.id == 6)
+        for change in (six.cells[1].change, six.bargain, r.total_cells[1].change, r.kpi.first_to_last):
+            assert change.kind == ss.KIND_PERCENT and change.value == D("100") and change.delta == D("120")
+        assert six.cells[0].change.delta is None
+
+    @pytest.mark.parametrize("start", ["0", "-5"])
+    def test_non_positive_base_total_is_abs_only_with_a_delta(self, start):
+        cols = [col(1, 1, "20", {6: {SOURCE_POSITIONS: dt_(start)}}), col(2, 2, "20", {6: {SOURCE_POSITIONS: dt_("7")}})]
+        change = ss.compute_summary(cols, CATS).total_cells[1].change
+        assert change.kind == ss.KIND_ABS_ONLY and change.delta == D("7") - D(start) == change.value
+
+    def test_structural_change_has_no_delta(self):
+        cols = [col(1, 1, "20", {6: {SOURCE_POSITIONS: dt_("10")}}), col(2, 2, "20", {6: {SOURCE_POSITIONS: dt_("0")}})]
+        six = next(row for row in ss.compute_summary(cols, CATS).rows if row.ref.id == 6)
+        assert six.cells[1].change.kind == ss.KIND_REMOVED and six.cells[1].change.delta is None
+
+
+class TestRemainder:
+    CATS3 = [ref(6, "6", sort_order=6), ref(2, "2", sort_order=2), ref(7, "7", sort_order=7)]
+
+    @pytest.mark.parametrize("basis", [ss.TAX_GROSS, ss.TAX_NET])
+    def test_equality_holds_with_periodic_net_values_and_nothing_lost(self, basis):
+        cols = [col(n, n, "20", {cid: {SOURCE_POSITIONS: dt_(a)} for cid in (2, 6, 7)}) for n, a in ((1, "1"), (2, "2"))]
+        r = ss.compute_summary(cols, self.CATS3, basis=_basis(basis))
+        # строк «Нераспределённого» нет ни на одном конце: вклад не посчитан, доля нулевая
+        assert r.remainder == ss.Remainder(D(0), D(0))
+        _assert_explained(r, basis)
+
+    def test_appeared_article_and_vanished_unallocated(self):
+        cols = [col(1, 1, "20", {6: {SOURCE_POSITIONS: dt_("10")}, None: {SOURCE_POSITIONS: dt_("3")}}),
+                col(2, 2, "20", {6: {SOURCE_POSITIONS: dt_("10")}, 2: {SOURCE_POSITIONS: dt_("5")}})]
+        r = ss.compute_summary(cols, self.CATS3)
+        assert r.remainder.amount == D("2") and r.remainder.unallocated == D("-3")
+        assert _moved_total(r) == _explained(r)
+
+    def test_vanished_article_and_appeared_unallocated_in_both_views(self):
+        cols = [col(1, 1, "20", {6: {SOURCE_POSITIONS: dt_("100")}, 2: {SOURCE_POSITIONS: dt_("7")}}),
+                col(2, 2, "20", {6: {SOURCE_POSITIONS: dt_("101")}, None: {SOURCE_POSITIONS: dt_("1")}})]
+        for basis in (ss.TAX_GROSS, ss.TAX_NET):
+            r = ss.compute_summary(cols, self.CATS3, basis=_basis(basis))
+            assert r.remainder.unallocated is not None
+            _assert_explained(r, basis)
+        assert ss.compute_summary(cols, self.CATS3).remainder == ss.Remainder(D("-6"), D("1"))
+
+    def test_counted_unallocated_is_not_named(self):
+        cols = [col(1, 1, "20", {None: {SOURCE_POSITIONS: dt_("3")}}),
+                col(2, 2, "20", {None: {SOURCE_POSITIONS: dt_("4")}, 2: {SOURCE_POSITIONS: dt_("5")}})]
+        r = ss.compute_summary(cols, self.CATS3)
+        assert r.remainder == ss.Remainder(D("5"), None)
+
+    @pytest.mark.parametrize("unknown", [0, 1])
+    def test_unknown_endpoint_has_no_remainder(self, unknown):
+        cols = [col(1, 1, "20", {6: {SOURCE_POSITIONS: dt_("10")}}), col(2, 2, "20", {2: {SOURCE_POSITIONS: dt_("5")}})]
+        cols[unknown] = ss.ColumnInput(**{**cols[unknown].__dict__, "vat_rate_base": None})
+        assert ss.compute_summary(cols, self.CATS3).remainder is None
+
+
 class TestRollupGroupCounts:
     """`drilldown_group_count` — число ГРУПП разложения поддерева, контрпара
     `has_drilldown_rows` (спека 2026-08-30-position-drilldown-design.md §2.1,
@@ -560,3 +644,35 @@ class TestRollupGroupCounts:
         counts = ss.rollup_group_counts([root, a, b], own_keys)
 
         assert counts[1] == 1
+
+
+class TestNetDividesFileSumsOnce:
+    def cats(self, count):
+        return [ref(i, str(i), sort_order=i) for i in range(1, count + 1)]
+
+    def columns(self, rate, *stages):
+        return [col(n, n, rate, {i + 1: {SOURCE_POSITIONS: dt_(a)} for i, a in enumerate(amounts)})
+                for n, amounts in enumerate(stages, start=1)]
+
+    def test_money_moved_between_articles_leaves_the_total_flat(self):
+        cols = self.columns("22", ("382000", "316000", "20000", "896000"), ("426000", "272000", "20000", "896000"))
+        r = ss.compute_summary(cols, self.cats(4), basis=_basis(ss.TAX_NET))
+        for change in (r.total_cells[1].change, r.columns[1].total_change, r.kpi.first_to_last):
+            assert (change.direction, change.value, change.delta) == (ss.DIR_FLAT, D(0), D(0))
+        assert r.remainder.amount == D(0)
+
+    def test_total_is_the_file_sum_divided_once(self):
+        parts = ("922975.9", "26663357.1", "1203071.91", "8145017.47", "11207434.75", "2792429.03",
+                 "6304536.15", "3840208.35", "5770173.26", "6645923.04", "442065.13", "2262627.52")
+        r = ss.compute_summary(self.columns("20", parts, parts), self.cats(12), basis=_basis(ss.TAX_NET))
+        assert quantize_money(r.total_cells[0].shown) == D("63499849.68")
+
+    def test_equal_rates_divide_the_difference_of_file_sums(self):
+        net = _basis(ss.TAX_NET)
+        assert ss.shown_delta(D("1"), D("20"), D("2"), D("20"), net) == ss.to_shown(D("1"), D("20"), net)
+
+    def test_different_rates_keep_the_difference_of_quotients(self):
+        cols = [col(1, 1, "20", {1: {SOURCE_POSITIONS: dt_("120")}}), col(2, 2, "22", {1: {SOURCE_POSITIONS: dt_("244")}})]
+        r = ss.compute_summary(cols, self.cats(1), basis=_basis(ss.TAX_NET))
+        change = r.total_cells[1].change
+        assert (change.delta, change.value, change.direction) == (D(100), D(100), ss.DIR_UP)

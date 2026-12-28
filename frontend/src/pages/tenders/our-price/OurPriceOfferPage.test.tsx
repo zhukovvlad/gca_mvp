@@ -79,20 +79,20 @@ function tenderCard(): TenderCard {
       { ...sampleTenderCard.rounds[0], id: 32, stage_no: 4 },
     ],
     participants: [
-      { package_id: 501, contractor_id: 401, title: "Подрядчик А", inn: "1" },
-      { package_id: 502, contractor_id: 402, title: "Подрядчик Б", inn: "2" },
-      { package_id: 503, contractor_id: 403, title: "Подрядчик В", inn: "3" },
-      { package_id: 504, contractor_id: 404, title: "Подрядчик Г", inn: "4" },
-      { package_id: 505, contractor_id: 405, title: "Подрядчик Д", inn: "5" },
+      { package_id: 501, contractor_id: 401, title: "Подрядчик А", inn: "1", no: 1, bargain: null, final: null },
+      { package_id: 502, contractor_id: 402, title: "Подрядчик Б", inn: "2", no: 2, bargain: null, final: null },
+      { package_id: 503, contractor_id: 403, title: "Подрядчик В", inn: "3", no: 3, bargain: null, final: null },
+      { package_id: 504, contractor_id: 404, title: "Подрядчик Г", inn: "4", no: 4, bargain: null, final: null },
+      { package_id: 505, contractor_id: 405, title: "Подрядчик Д", inn: "5", no: 5, bargain: null, final: null },
     ],
     // Ячейки чужого этапа стоят первыми: поиск ячейки без проверки этапа нашёл бы их.
     cells: [
-      { round_id: 32, package_id: 501, offer_id: 7009, estimate_id: 9009, total_including_vat: "3.00" },
-      { round_id: 32, package_id: 504, offer_id: 7010, estimate_id: 9010, total_including_vat: "4.00" },
-      { round_id: OUR_PRICE_ROUND_ID, package_id: 501, offer_id: 7001, estimate_id: 9001, total_including_vat: "1.00" },
-      { round_id: OUR_PRICE_ROUND_ID, package_id: 502, offer_id: 7002, estimate_id: null, total_including_vat: null },
-      { round_id: OUR_PRICE_ROUND_ID, package_id: 503, offer_id: 7003, estimate_id: 9003, total_including_vat: "2.00" },
-      { round_id: OUR_PRICE_ROUND_ID, package_id: 504, offer_id: null, estimate_id: null, total_including_vat: null },
+      { round_id: 32, package_id: 501, offer_id: 7009, estimate_id: 9009, total_including_vat: "3.00", kp_total: null, vat_rate: null, file_check: null, change: null },
+      { round_id: 32, package_id: 504, offer_id: 7010, estimate_id: 9010, total_including_vat: "4.00", kp_total: null, vat_rate: null, file_check: null, change: null },
+      { round_id: OUR_PRICE_ROUND_ID, package_id: 501, offer_id: 7001, estimate_id: 9001, total_including_vat: "1.00", kp_total: null, vat_rate: null, file_check: null, change: null },
+      { round_id: OUR_PRICE_ROUND_ID, package_id: 502, offer_id: 7002, estimate_id: null, total_including_vat: null, kp_total: null, vat_rate: null, file_check: null, change: null },
+      { round_id: OUR_PRICE_ROUND_ID, package_id: 503, offer_id: 7003, estimate_id: 9003, total_including_vat: "2.00", kp_total: null, vat_rate: null, file_check: null, change: null },
+      { round_id: OUR_PRICE_ROUND_ID, package_id: 504, offer_id: null, estimate_id: null, total_including_vat: null, kp_total: null, vat_rate: null, file_check: null, change: null },
     ],
   };
 }

@@ -399,7 +399,7 @@ export function ArticlesMatrix({
                   </span>
                 </TableHead>
               )}
-              {round.participants.map((participant, index) => (
+              {round.participants.map((participant) => (
                 <TableHead
                   key={participant.offer_id}
                   data-testid={`col-${participant.offer_id}`}
@@ -411,7 +411,7 @@ export function ArticlesMatrix({
                     onClick={() => onSort(participant.offer_id)}
                     className="ml-auto flex cursor-pointer items-center justify-end gap-[9px] rounded-md text-right text-base text-fg outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-3 [&_svg]:flex-none"
                   >
-                    <ParticipantBadge no={index + 1} />
+                    <ParticipantBadge no={participant.no} />
                     <b className="min-w-0 font-semibold break-words">{participant.contractor.title}</b>
                     {arrow(participant.offer_id)}
                   </button>

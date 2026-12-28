@@ -150,6 +150,14 @@ def _depth(number: str) -> int:
     return len(number.rstrip(".").split("."))
 
 
+UNKNOWN_CODE_PREFIX = "Код статьи «"
+TITLE_MISMATCH_PREFIX = "Название статьи «"
+ARTICLE_CELL_PREFIX = "«Статья СМР» заполнена"
+OUTSIDE_PREFIX = "Строк вне структуры файла"
+UNASSIGNED_PREFIX = "Разделов без статьи: "
+STRUCTURE_PREFIX = "Структура разделов файла не определена"
+
+
 @dataclass
 class _Warnings:
     """Копилка на один вызов. Тексты собираются в конце, в стабильном порядке."""
@@ -168,34 +176,34 @@ class _Warnings:
         out: list[str] = []
         for code, places in sorted(self.unknown_code.items()):
             out.append(
-                f"Код статьи «{code}» не найден в классификаторе (строк: {len(places)}): "
+                f"{UNKNOWN_CODE_PREFIX}{code}» не найден в классификаторе (строк: {len(places)}): "
                 f"{_examples(places)}. Такие разделы и их позиции без своих кодов остались "
                 "без статьи — исправьте код в файле либо добавьте статью в справочник. "
                 "Статьи не создаются автоматически."
             )
         for code, (in_file, in_catalog) in sorted(self.title_mismatch.items()):
             out.append(
-                f"Название статьи «{code}» в файле («{in_file}») не совпадает со "
+                f"{TITLE_MISMATCH_PREFIX}{code}» в файле («{in_file}») не совпадает со "
                 f"справочником («{in_catalog}»). Привязка сделана по коду — он "
                 "авторитетен; расхождение стоит проверить глазами."
             )
         if self.unreadable_prefix:
             out.append(
-                f"«Статья СМР» заполнена, но код из неё не читается (строк: "
+                f"{ARTICLE_CELL_PREFIX}, но код из неё не читается (строк: "
                 f"{len(self.unreadable_prefix)}): {_examples(self.unreadable_prefix)}. "
                 "Такие разделы остались без статьи: файл называет статью, а какую именно "
                 "— определить нельзя, и подставлять статью родителя здесь было бы подменой."
             )
         if self.outside_structure:
             out.append(
-                f"Строк вне структуры файла — без номера позиции и без номера раздела: "
+                f"{OUTSIDE_PREFIX} — без номера позиции и без номера раздела: "
                 f"{len(self.outside_structure)}: {_examples(self.outside_structure)}. "
                 "Они не стоят в структуре файла, поэтому не привязаны ни к одному разделу "
                 "и попадут в «Нераспределённое»."
             )
         if self.article_on_non_chapter:
             out.append(
-                f"«Статья СМР» заполнена на строке, которая не раздел (строк: "
+                f"{ARTICLE_CELL_PREFIX} на строке, которая не раздел (строк: "
                 f"{len(self.article_on_non_chapter)}): "
                 f"{_examples(self.article_on_non_chapter)}. Значение не сохранено в смете: "
                 "статья привязывается только через раздел. Полный текст остался в исходных "
@@ -203,7 +211,7 @@ class _Warnings:
             )
         if counters.chapters_unassigned:
             out.append(
-                f"Разделов без статьи: {counters.chapters_unassigned}; позиций под ними: "
+                f"{UNASSIGNED_PREFIX}{counters.chapters_unassigned}; позиций под ними: "
                 f"{counters.positions_unassigned}: {_examples(self.unassigned_chapters)}. "
                 "Их деньги попадут в «Нераспределённое» — это не ошибка импорта, если в "
                 "файле статья действительно не проставлена."
@@ -555,7 +563,7 @@ def _disabled_message(
         ]
         parts.append(f"структурный конфликт ({len(conflicts)}): {_examples(places)}")
     return (
-        "Структура разделов файла не определена, поэтому статьи не привязаны ни к одной "
+        f"{STRUCTURE_PREFIX}, поэтому статьи не привязаны ни к одной "
         f"строке этого предложения. Причины — {'; '.join(parts)}. Смета загружена целиком, "
         "деньги на месте; чтобы получить разбивку по статьям, исправьте нумерацию разделов "
         "и загрузите файл повторно."

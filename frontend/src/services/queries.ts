@@ -275,6 +275,15 @@ export function useUnits() {
 }
 
 /**
+ * Медиана класса зависит от договоров, их смет и площадей объектов. Она стоит на карточке тендера, на
+ * экранах «Против нашей цены» и в файле подрядчику — перечитываются все три.
+ */
+function invalidateContractPool(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: qk.tenders.ourPriceAll });
+  qc.invalidateQueries({ queryKey: qk.tenders.kpFilePreviewsAll });
+}
+
+/**
  * Карточка объекта («Объект первым», спека §3.4) собрана из тендеров с их этапами и отметками,
  * договоров с сметами и заданиями импорта, названий подрядчиков, классов и видов работ. Мутации
  * соседних экранов не знают объект наверняка (договор может переехать), поэтому помечают
@@ -414,6 +423,8 @@ export function useUpdateObject() {
       qc.invalidateQueries({ queryKey: qk.contracts.all });
       qc.invalidateQueries({ queryKey: qk.passport.all });
       qc.invalidateQueries({ queryKey: qk.matrix.all });
+      // Правка площади идёт той же мутацией, что и правка названия.
+      invalidateContractPool(qc);
     },
     onError: toastApiError,
   });
@@ -637,6 +648,7 @@ export function useCreateContract() {
       // разные деньги на одну площадь (спека Ф6 §2.6, обязательство 3 Ф5).
       // Без инвалидации он ещё минуту показывал бы прежнее N.
       qc.invalidateQueries({ queryKey: qk.passport.all });
+      invalidateContractPool(qc);
       toast.success("Договор создан");
     },
     onError: toastApiError,
@@ -662,6 +674,7 @@ export function useUpdateContract() {
       // объектами меняет ещё и счётчики и `can_delete` в списке и записях обоих объектов —
       // поэтому общий корень объектов, а не только префикс карточек.
       qc.invalidateQueries({ queryKey: qk.objects.all });
+      invalidateContractPool(qc);
       toast.success(`Договор ${contract.contract_number} обновлён`);
     },
     onError: toastApiError,
@@ -695,6 +708,7 @@ export function useDeleteContract() {
       qc.invalidateQueries({ queryKey: qk.rateClasses.all });
       // Плашка победителя берёт наличие договора из карточки тендера.
       qc.invalidateQueries({ queryKey: qk.tenders.cards });
+      invalidateContractPool(qc);
       toast.success("Договор удалён");
     },
     onError: toastApiError,
@@ -721,6 +735,7 @@ export function useCreateContractFromAward(tenderId: number) {
       qc.invalidateQueries({ queryKey: qk.contractors.all });
       qc.invalidateQueries({ queryKey: qk.rateClasses.all });
       qc.invalidateQueries({ queryKey: qk.passport.all });
+      invalidateContractPool(qc);
       toast.success("Договор создан, смета копируется из КП");
     },
     onError: toastApiError,
@@ -903,6 +918,7 @@ export function useImportJob(jobId: number | undefined, ownerRef?: ImportJobOwne
         // объекта ждёт импорт через `{ objectId }`, задание раунда `contract_id` не несёт.
         if (job.contract_id != null) {
           qc.invalidateQueries({ queryKey: qk.contracts.all });
+          invalidateContractPool(qc);
         }
         // Успешный импорт создаёт/обновляет корзины, контексты и членства
         // (спека контура §2.9) — счётчики на карточках и сама очередь
@@ -1264,6 +1280,7 @@ export function useSetEstimateVat() {
       // сметы» §6.3): карточка и список договоров, строки договоров на карточках объектов.
       qc.invalidateQueries({ queryKey: qk.contracts.all });
       invalidateObjectCards(qc);
+      invalidateContractPool(qc);
       toast.success("Ставка НДС обновлена");
     },
     onError: toastApiError,
@@ -1494,6 +1511,14 @@ export function useTender(id: number | undefined) {
   return useQuery({ queryKey: qk.tenders.card(id ?? 0), queryFn: () => tendersApi.get(id as number), enabled: id !== undefined });
 }
 
+export function useTenderOurClass(tenderId: number | undefined) {
+  return useQuery({
+    queryKey: qk.tenders.ourClass(tenderId ?? 0),
+    queryFn: () => tendersApi.ourClass(tenderId as number),
+    enabled: tenderId !== undefined,
+  });
+}
+
 /**
  * Выгрузка «Изменения КП» — книга на всех участников тендера с двумя и более
  * сметами (спека 2026-09-16-tender-changes-export-design.md §2.1, §2.11).
@@ -1545,6 +1570,8 @@ export function useStageSummary(tenderId: number | undefined, offerIds: number[]
     queryFn: () => tendersApi.stageSummary(tenderId as number, offerIds),
     enabled: tenderId !== undefined && offerIds.length >= 1,
     retry: false,
+    // Смена этапов или участника: прежние цифры остаются под слоем пересчёта, а не пропадают.
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -3878,6 +3905,11 @@ export function useSetOfferVatBase(tenderId: number, roundId: number) {
       qc.invalidateQueries({ queryKey: qk.tenders.ourPriceOffersOfRound(tenderId, roundId) });
       qc.invalidateQueries({ queryKey: qk.tenders.ourPriceLinesOfRound(tenderId, roundId) });
       qc.invalidateQueries({ queryKey: qk.tenders.kpFilePreviewsOfRound(tenderId, roundId) });
+      // Суммы тендера тоже считаются от этой ставки: карточка, медиана класса, свод и раскрытия статей.
+      qc.invalidateQueries({ queryKey: qk.tenders.card(tenderId) });
+      qc.invalidateQueries({ queryKey: qk.tenders.ourClass(tenderId) });
+      qc.invalidateQueries({ queryKey: qk.tenders.stageSummaryForTender(tenderId) });
+      qc.invalidateQueries({ queryKey: qk.tenders.stagePositionsForTender(tenderId) });
     },
     onError: toastApiError,
   });

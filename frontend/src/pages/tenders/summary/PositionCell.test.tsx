@@ -10,13 +10,13 @@ import { PositionCell } from "./PositionCell";
 function cell(overrides: Partial<StagePositionsCell>): StagePositionsCell {
   return {
     state: "amount",
-    amount: "1000.00",
+    amount: { net: "1000.00", shown: "1000.00" },
     amount_unavailable_reason: null,
     quantity: null,
     quantity_unit: null,
     quantity_changed: false,
     estimate_rows: 1,
-    change: { kind: "none", value: null, direction: null, reason: "first_column" },
+    change: { kind: "none", pct: null, amount: null, direction: null, reason: "first_column" },
     ...overrides,
   };
 }
@@ -39,14 +39,19 @@ describe("PositionCell — три этажа (§2.4)", () => {
       cell({
         quantity: "8726.397168",
         quantity_unit: "м²",
-        change: { kind: "percent", value: "-5.0", direction: "down", reason: null },
+        change: { kind: "percent", pct: "-5.0", amount: null, direction: "down", reason: null },
       })
     );
     const td = screen.getByRole("cell");
-    expect(td).toHaveTextContent("1 000,00");
+    expect(td).toHaveTextContent("1,0 тыс. ₽");
     expect(td).toHaveTextContent("8 726,4");
     expect(td).toHaveTextContent("м²");
-    expect(td).toHaveTextContent("-5");
+    expect(td).toHaveTextContent("−5,0 %");
+  });
+
+  it("длинное перечисление объёмов переносится и не раздувает колонку", () => {
+    renderCell(cell({ quantity: "471.8+1609.7+2464.6+3397.8", quantity_unit: "м²", estimate_rows: 4 }));
+    expect(screen.getByTestId("cell-quantity")).toHaveClass("whitespace-normal");
   });
 
   it("изменившийся объём выделен тоном, неизменившийся — нет (§6.3)", () => {
@@ -82,7 +87,7 @@ describe("PositionCell — три этажа (§2.4)", () => {
   it("допработа/диагностическая строка без объёма печатает только число строк сметы", () => {
     renderCell(cell({ quantity: null, quantity_unit: null, estimate_rows: 3 }));
     const tier = screen.getByTestId("cell-quantity");
-    expect(tier).toHaveTextContent("3 стр.");
+    expect(tier).toHaveTextContent("3 строки");
     // Разделителя без объёма для него самого нет — иначе на этаже был бы
     // хвост «· » без числа за ним.
     expect(tier.textContent).not.toContain("·");
@@ -110,7 +115,7 @@ describe("PositionCell — три этажа (§2.4)", () => {
     expect(tier.textContent).not.toMatch(/5\s$/);
     // Счётчика строк на этаже нет вовсе — только объём (одна строка,
     // число не менялось).
-    expect(tier.textContent).not.toMatch(/стр\./);
+    expect(tier.textContent).not.toMatch(/строк/);
   });
 
   /**
@@ -126,7 +131,7 @@ describe("PositionCell — три этажа (§2.4)", () => {
   it("число строк сметы группы меняется между этапами при неизменном объёме (макет, строка 461)", () => {
     const { rerender } = renderCell(cell({ quantity: "1", quantity_unit: "компл", estimate_rows: 1 }));
     expect(screen.getByTestId("cell-quantity")).toHaveTextContent("1 компл");
-    expect(screen.getByTestId("cell-quantity").textContent).not.toMatch(/стр\./);
+    expect(screen.getByTestId("cell-quantity").textContent).not.toMatch(/строк/);
     rerender(
       <table>
         <tbody>
@@ -136,7 +141,7 @@ describe("PositionCell — три этажа (§2.4)", () => {
         </tbody>
       </table>
     );
-    expect(screen.getByTestId("cell-quantity")).toHaveTextContent("2 стр. · 1 компл");
+    expect(screen.getByTestId("cell-quantity")).toHaveTextContent("2 строки · 1 компл");
   });
 
   /**
@@ -170,7 +175,7 @@ describe("PositionCell — три этажа (§2.4)", () => {
         state: "absent",
         amount: null,
         estimate_rows: 0,
-        change: { kind: "disappeared", value: null, direction: null, reason: null },
+        change: { kind: "disappeared", pct: null, amount: null, direction: null, reason: null },
       })
     );
     expect(screen.getByRole("cell")).toHaveTextContent(KIND_LABEL.disappeared);
@@ -182,7 +187,7 @@ describe("PositionCell — три этажа (§2.4)", () => {
       cell({
         state: "removed",
         amount: null,
-        change: { kind: "removed", value: null, direction: null, reason: null },
+        change: { kind: "removed", pct: null, amount: null, direction: null, reason: null },
       })
     );
     const matches = screen.getByRole("cell").textContent?.match(/снято/g) ?? [];
@@ -197,7 +202,7 @@ describe("PositionCell — три этажа (§2.4)", () => {
         // Вид изменения выбран заведомо ВИДИМЫМ (процент), чтобы третья
         // проверка что-то значила: если гашение сломать, здесь появится
         // «-5,0%», и assertion его поймает.
-        change: { kind: "percent", value: "-5.0", direction: "down", reason: null },
+        change: { kind: "percent", pct: "-5.0", amount: null, direction: "down", reason: null },
       })
     );
     const td = screen.getByRole("cell");
@@ -222,7 +227,7 @@ describe("PositionCell — видимость счётчика строк сме
     renderCell(cell({ quantity: "248", quantity_unit: "м²", estimate_rows: 1 }), false);
     const tier = screen.getByTestId("cell-quantity");
     expect(tier).toHaveTextContent("248 м²");
-    expect(tier.textContent).not.toMatch(/стр\./);
+    expect(tier.textContent).not.toMatch(/строк/);
   });
 
   it("одна строка сметы без объёма (допработа), число не менялось → этажа нет вовсе", () => {
@@ -230,9 +235,9 @@ describe("PositionCell — видимость счётчика строк сме
     expect(screen.queryByTestId("cell-quantity")).toBeNull();
   });
 
-  it("несколько строк сметы → счётчик и объём вместе, «3 стр. · 248 м²»", () => {
+  it("несколько строк сметы → счётчик и объём вместе, «3 строки · 248 м²»", () => {
     renderCell(cell({ quantity: "248", quantity_unit: "м²", estimate_rows: 3 }), false);
-    expect(screen.getByTestId("cell-quantity")).toHaveTextContent("3 стр. · 248 м²");
+    expect(screen.getByTestId("cell-quantity")).toHaveTextContent("3 строки · 248 м²");
   });
 
   it("падение с нескольких строк до одной → счётчик остаётся и печатается, выделен тоном", () => {
@@ -241,12 +246,23 @@ describe("PositionCell — видимость счётчика строк сме
     // выделена тоном (ниже) без единой цифры, объясняющей выделение.
     renderCell(cell({ quantity: "248", quantity_unit: "м²", estimate_rows: 1 }), true);
     const tier = screen.getByTestId("cell-quantity");
-    expect(tier).toHaveTextContent("1 стр. · 248 м²");
+    expect(tier).toHaveTextContent("1 строка · 248 м²");
     expect(tier).toHaveClass("text-warning-text");
   });
 
   it("ячейка `absent` — по-прежнему без этажа вовсе, правило её не касается", () => {
     renderCell(cell({ state: "absent", amount: null, quantity: null, quantity_unit: null, estimate_rows: 0 }), true);
     expect(screen.queryByTestId("cell-quantity")).toBeNull();
+  });
+});
+
+describe("PositionCell — какая из двух сумм на экране", () => {
+  it.each([
+    ["есть ставка КП", { net: "101.00", shown: "121.00" }, "121,00", "101,00"],
+    ["ставки разные", { net: "101.00", shown: null }, "101,00", "121,00"],
+  ])("%s", (_label, amount, present, absent) => {
+    renderCell(cell({ amount }));
+    expect(screen.getByRole("cell")).toHaveTextContent(present);
+    expect(screen.getByRole("cell")).not.toHaveTextContent(absent);
   });
 });

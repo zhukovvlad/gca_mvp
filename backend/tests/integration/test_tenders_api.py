@@ -351,3 +351,46 @@ class TestContractJobResponseUnchanged:
         assert job["owner_type"] == "contract"
         assert job["estimate_id"] is not None
         assert job["estimates_created"] == 1
+
+
+class TestWarningGroups:
+    def test_round_history_groups_stored_warnings_at_read_time(
+        self, committing_client, committing_db, tender, round_stub
+    ):
+        round_stub(round_payload([P_A()]))
+        job = finished_job(committing_client, upload_round(committing_client, tender, content=xlsx_bytes("w")))
+        # Тексты кладутся в базу напрямую: так выглядит загрузка, сделанная до появления групп.
+        stored = [
+            "Заменён раунд: удалено смет предыдущей загрузки — 1.",
+            "Разделов без статьи: 2; позиций под ними: 5: x.",
+            "Что-то незнакомое",
+            "Разделов без статьи: 2; позиций под ними: 5: x.",
+        ]
+        committing_db.execute(sa.update(ImportJob).where(ImportJob.id == job["id"]).values(warnings=stored))
+        committing_db.commit()
+
+        url = f"{TENDERS}/{tender['id']}/rounds/{tender['round_id']}/import-jobs"
+        [item] = committing_client.get(url).json()
+
+        assert item["warnings"] == stored
+        assert item["warning_groups"] == [
+            {"group": "money", "items": [{"text": stored[1], "count": 2}]},
+            {"group": "file", "items": [
+                {"text": "Заменён этап: удалено смет предыдущей загрузки — 1.", "count": 1}]},
+            {"group": "other", "items": [{"text": "Что-то незнакомое", "count": 1}]},
+        ]
+        committing_db.expire_all()
+        assert committing_db.get(ImportJob, job["id"]).warnings == stored
+
+    def test_contract_history_has_no_groups(self, committing_client, committing_db, committing_factories):
+        contract = committing_factories.ContractFactory.create()
+        committing_db.add(ImportJob(
+            contract_id=contract.id, filename="смета.xlsx", file_key="k", file_sha256="0" * 64,
+            status=ImportJobStatus.error.value, warnings=["Разделов без статьи: 1."],
+        ))
+        committing_db.commit()
+
+        [item] = committing_client.get(f"/api/v1/contracts/{contract.id}/import-jobs").json()
+
+        assert item["warnings"] == ["Разделов без статьи: 1."]
+        assert "warning_groups" not in item

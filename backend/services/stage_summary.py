@@ -68,6 +68,8 @@ class Change:
     value: Decimal | None
     direction: str | None
     reason: str | None
+    #: Разница в деньгах прохода — только у `percent` и `abs_only`.
+    delta: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -113,8 +115,19 @@ def percent_change(start: Decimal, end: Decimal) -> Decimal:
         return (end / start - 1) * _HUNDRED
 
 
+def _money_change(start: Decimal, end: Decimal, delta: Decimal | None) -> Change:
+    """Процент при положительной базе, иначе абсолютная разница. `delta` передаётся,
+    когда разница посчитана точнее, чем вычитанием показанных величин."""
+    if delta is None:
+        delta = end - start
+    if start > 0:
+        pct = percent_change(start, end) if delta else Decimal(0)
+        return Change(KIND_PERCENT, pct, direction_of(delta), None, delta)
+    return Change(KIND_ABS_ONLY, delta, direction_of(delta), None, delta)
+
+
 def change_between(prev_state: str, cur_state: str, prev_shown: Decimal | None, cur_shown: Decimal | None,
-                   *, unavailable_reason: str | None) -> Change:
+                   *, unavailable_reason: str | None, delta: Decimal | None = None) -> Change:
     """§2.6: матрица переходов между состояниями клетки; несёт контракт
     достижимости деления — `percent_change` вызывается только из ветки
     `amount → amount` и только когда `prev_shown > 0`, иначе величина считается
@@ -123,12 +136,7 @@ def change_between(prev_state: str, cur_state: str, prev_shown: Decimal | None, 
         return Change(KIND_NONE, None, None, unavailable_reason)
     if prev_state == STATE_AMOUNT and cur_state == STATE_AMOUNT:
         assert prev_shown is not None and cur_shown is not None
-        if prev_shown > 0:
-            value = percent_change(prev_shown, cur_shown)
-        else:
-            value = cur_shown - prev_shown
-            return Change(KIND_ABS_ONLY, value, direction_of(value), None)
-        return Change(KIND_PERCENT, value, direction_of(cur_shown - prev_shown), None)
+        return _money_change(prev_shown, cur_shown, delta)
     if prev_state == STATE_AMOUNT and cur_state == STATE_REMOVED:
         return Change(KIND_REMOVED, None, None, None)
     if prev_state == STATE_AMOUNT and cur_state == STATE_ABSENT:
@@ -141,13 +149,14 @@ def change_between(prev_state: str, cur_state: str, prev_shown: Decimal | None, 
 
 
 def contribution_between(first_state: str, last_state: str, first_shown: Decimal | None, last_shown: Decimal | None,
-                         *, unavailable_reason: str | None) -> Contribution:
+                         *, unavailable_reason: str | None, delta: Decimal | None = None) -> Contribution:
     """§2.7: `absent` не равен нулю — на любом конце даёт `null`; нулевые состояния — ноль денег."""
     if unavailable_reason is not None:
         return Contribution(None, None, unavailable_reason)
     if first_state == STATE_ABSENT or last_state == STATE_ABSENT:
         return Contribution(None, None, REASON_ABSENT_ENDPOINT)
-    delta = (last_shown or Decimal(0)) - (first_shown or Decimal(0))
+    if delta is None:
+        delta = (last_shown or Decimal(0)) - (first_shown or Decimal(0))
     return Contribution(delta, direction_of(delta), None)
 
 
@@ -159,8 +168,6 @@ TAX_REASON_MIXED = "mixed_rates"
 TAX_REASON_NO_KNOWN = "no_known_rates"
 VAT_KNOWN = "known"
 VAT_UNKNOWN = "unknown_vat_base"
-TRACK_NON_POSITIVE = "non_positive_total"
-TRACK_NO_COMPARABLE = "no_comparable_totals"
 CONV_FILE_TOTAL_UNAVAILABLE = "file_total_unavailable"
 
 
@@ -202,6 +209,21 @@ def to_shown(gross: Decimal | None, rate: Decimal | None, basis: TaxBasis) -> De
     if gross is None or rate is None or basis.basis == TAX_NONE:
         return None
     return gross if basis.basis == TAX_GROSS else gross_to_net(gross, rate)
+
+
+def shown_delta(start_gross: Decimal | None, start_rate: Decimal | None,
+                end_gross: Decimal | None, end_rate: Decimal | None, basis: TaxBasis) -> Decimal | None:
+    """Разница двух сумм файла в виде прохода (отсутствие — ноль); `None` при
+    недоступном конце. При одной ставке делится разница, а не вычитаются частные.
+
+    Складывать можно только суммы файла, не частные: хвост суммы частных становится
+    «ростом» неизменного итога или лишней строкой раскрытия."""
+    if start_rate is None or end_rate is None or basis.basis == TAX_NONE:
+        return None
+    start, end = start_gross or Decimal(0), end_gross or Decimal(0)
+    if start_rate == end_rate:
+        return to_shown(end - start, end_rate, basis)
+    return to_shown(end, end_rate, basis) - to_shown(start, start_rate, basis)
 
 
 @dataclass(frozen=True)
@@ -248,13 +270,20 @@ class Convergence:
     reason: str | None
 
 
+def file_convergence(gross: Decimal, file_total: Decimal | None) -> Convergence:
+    """Сверка суммы статей с итогом файла «с НДС»: допуска нет, `delta` — статьи минус файл."""
+    if file_total is None:
+        return Convergence(gross, None, None, None, CONV_FILE_TOTAL_UNAVAILABLE)
+    delta = gross - file_total
+    return Convergence(gross, file_total, delta == 0, delta, None)
+
+
 @dataclass(frozen=True)
 class ColumnOut:
     input: ColumnInput
     vat_state: str
     total_shown: Decimal | None
     total_change: Change
-    bar_height_pct: Decimal | None
     convergence: Convergence
 
 
@@ -267,9 +296,11 @@ class Kpi:
 
 
 @dataclass(frozen=True)
-class Track:
-    available: bool
-    reason: str | None
+class Remainder:
+    """Часть изменения «Итого», не объяснённая вкладами: статьи, которых нет на
+    одном из концов (отсутствие считается нулём)."""
+    amount: Decimal
+    unallocated: Decimal | None    # доля «Нераспределённого»; None — его вклад посчитан
 
 
 @dataclass(frozen=True)
@@ -280,7 +311,7 @@ class SummaryResult:
     total_cells: list[TotalCell]
     display: TaxBasis
     kpi: Kpi
-    track: Track
+    remainder: Remainder | None
 
 
 def _extra_subtree(node: CategoryNode, direct: Mapping[int | None, Mapping[str, DirectTotals]]) -> Decimal | None:
@@ -324,7 +355,8 @@ def _node_inputs(node: CategoryNode | None, direct_key: int | None,
 
 
 def _change_step(idx: int, *, state: str, shown: Decimal | None, reason: str | None,
-                 prev_state: str | None, prev_shown: Decimal | None, prev_reason: str | None) -> Change:
+                 prev_state: str | None, prev_shown: Decimal | None, prev_reason: str | None,
+                 delta: Decimal | None) -> Change:
     """Один шаг цепочки «изменение к предыдущей выбранной колонке» — общий для
     построчных ячеек (`_cells`) и для пересчитанной строки «Итого»
     (Resolution C): первая колонка всегда `none`/`first_column`, дальше —
@@ -332,7 +364,8 @@ def _change_step(idx: int, *, state: str, shown: Decimal | None, reason: str | N
     ячейки. Вынесен, чтобы не держать эту цепочку в двух местах раздельно."""
     if idx == 0:
         return Change(KIND_NONE, None, None, REASON_FIRST_COLUMN)
-    return change_between(prev_state, state, prev_shown, shown, unavailable_reason=reason or prev_reason)
+    return change_between(prev_state, state, prev_shown, shown, unavailable_reason=reason or prev_reason,
+                          delta=delta)
 
 
 def _cells(inputs: list[CellInput], columns: Sequence[ColumnInput], basis: TaxBasis) -> list[Cell]:
@@ -346,19 +379,28 @@ def _cells(inputs: list[CellInput], columns: Sequence[ColumnInput], basis: TaxBa
         change = _change_step(idx, state=state, shown=shown, reason=reason,
                               prev_state=prev.state if prev else None,
                               prev_shown=prev.shown if prev else None,
-                              prev_reason=prev.unavailable_reason if prev else None)
+                              prev_reason=prev.unavailable_reason if prev else None,
+                              delta=None if prev is None else shown_delta(
+                                  prev.rows.gross, columns[idx - 1].vat_rate_base,
+                                  inp.gross, column.vat_rate_base, basis))
         cells.append(Cell(state, shown, reason, extra, inp, change))
     return cells
 
 
-def _endpoints(cells: list[Cell]) -> tuple[Change, Contribution]:
+def _endpoints(cells: list[Cell], columns: Sequence[ColumnInput],
+               basis: TaxBasis) -> tuple[Change, Contribution]:
     first, last = cells[0], cells[-1]
     reason = first.unavailable_reason or last.unavailable_reason
-    return (change_between(first.state, last.state, first.shown, last.shown, unavailable_reason=reason),
-            contribution_between(first.state, last.state, first.shown, last.shown, unavailable_reason=reason))
+    delta = shown_delta(first.rows.gross, columns[0].vat_rate_base,
+                        last.rows.gross, columns[-1].vat_rate_base, basis)
+    return (change_between(first.state, last.state, first.shown, last.shown,
+                           unavailable_reason=reason, delta=delta),
+            contribution_between(first.state, last.state, first.shown, last.shown,
+                                 unavailable_reason=reason, delta=delta))
 
 
-def _numeric_change(start: Decimal | None, end: Decimal | None, *, reason: str | None) -> Change:
+def _numeric_change(start: Decimal | None, end: Decimal | None, *, reason: str | None,
+                    delta: Decimal | None) -> Change:
     """§2.16 (ревизия 28.08.2026): изменение ИТОГА — числом, не по матрице
     состояний §2.6: у `TotalCell` состояния нет вовсе, а сумма нулей — это ноль,
     не «неизвестно». Недоступный конец с любой стороны — `none` с причиной;
@@ -370,14 +412,12 @@ def _numeric_change(start: Decimal | None, end: Decimal | None, *, reason: str |
     if reason is not None:
         return Change(KIND_NONE, None, None, reason)
     assert start is not None and end is not None
-    delta = end - start
-    if start > 0:
-        return Change(KIND_PERCENT, percent_change(start, end), direction_of(delta), None)
-    return Change(KIND_ABS_ONLY, delta, direction_of(delta), None)
+    return _money_change(start, end, delta)
 
 
 def _total_change_step(idx: int, *, amount: Decimal | None, reason: str | None,
-                       prev_amount: Decimal | None, prev_reason: str | None) -> Change:
+                       prev_amount: Decimal | None, prev_reason: str | None,
+                       delta: Decimal | None) -> Change:
     """Шаг цепочки «Итого» к предыдущей выбранной колонке — числовое правило
     `_numeric_change`, не `change_between`. Первая колонка — как у построчных
     ячеек, `none`/`first_column`; текущая причина недоступности приоритетнее
@@ -385,17 +425,17 @@ def _total_change_step(idx: int, *, amount: Decimal | None, reason: str | None,
     ячеек)."""
     if idx == 0:
         return Change(KIND_NONE, None, None, REASON_FIRST_COLUMN)
-    return _numeric_change(prev_amount, amount, reason=reason or prev_reason)
+    return _numeric_change(prev_amount, amount, reason=reason or prev_reason, delta=delta)
 
 
-def _total_endpoint_change(cells: Sequence[TotalCell]) -> Change:
+def _total_endpoint_change(cells: Sequence[TotalCell], delta: Decimal | None) -> Change:
     """`kpi.first_to_last` — то же числовое правило между КРАЙНИМИ выбранными
     колонками (как `bargain` у строки статьи через `_endpoints`), но без
     состояний: первая причина недоступности приоритетнее последней — тот же
     порядок, что у `_endpoints` построчных ячеек."""
     first, last = cells[0], cells[-1]
     reason = first.unavailable_reason or last.unavailable_reason
-    return _numeric_change(first.shown, last.shown, reason=reason)
+    return _numeric_change(first.shown, last.shown, reason=reason, delta=delta)
 
 
 def rollup_group_counts(categories: Sequence[CategoryRef], own_keys: Mapping[int, set]) -> dict[int, int]:
@@ -459,7 +499,7 @@ def _row(ref: CategoryRef, nodes_by_column: list[CategoryNode | None],
             child_nodes.setdefault(child.ref.id, [None] * len(columns))[idx] = child
     children = [r for cid, cref in child_refs.items()
                 if (r := _row(cref, child_nodes[cid], columns, basis)) is not None]
-    bargain, contribution = _endpoints(cells)
+    bargain, contribution = _endpoints(cells, columns, basis)
     # Сортировка детей НАГРУЖЕНА, в отличие от корневой ниже: `child_refs`
     # склеивает детей по ВСЕМ колонкам через словарь, и его порядок — порядок
     # первой встречи. Колонка, где ребёнка нет, сдвигает союз: если в первой
@@ -474,8 +514,25 @@ def _row(ref: CategoryRef, nodes_by_column: list[CategoryNode | None],
     return row
 
 
-def compute_summary(columns: Sequence[ColumnInput], categories: Sequence[CategoryRef]) -> SummaryResult:
-    basis = pick_tax_basis([c.vat_rate_base for c in columns])
+def _remainder(rows: Sequence[SummaryRow], unallocated: SummaryRow,
+               columns: Sequence[ColumnInput], basis: TaxBasis) -> Remainder | None:
+    first_rate, last_rate = columns[0].vat_rate_base, columns[-1].vat_rate_base
+    if first_rate is None or last_rate is None or basis.basis == TAX_NONE:
+        return None
+
+    def moved(of: Sequence[SummaryRow]) -> Decimal:
+        first = sum((r.cells[0].rows.gross or Decimal(0) for r in of), Decimal(0))
+        last = sum((r.cells[-1].rows.gross or Decimal(0) for r in of), Decimal(0))
+        return shown_delta(first, first_rate, last, last_rate, basis)
+
+    amount = moved([r for r in [*rows, unallocated] if r.contribution.value is None])
+    return Remainder(amount, moved([unallocated]) if unallocated.contribution.value is None else None)
+
+
+def compute_summary(columns: Sequence[ColumnInput], categories: Sequence[CategoryRef], *,
+                    basis: TaxBasis | None = None) -> SummaryResult:
+    if basis is None:
+        basis = pick_tax_basis([c.vat_rate_base for c in columns])
     trees = [build_tree(categories, c.direct) for c in columns]
     roots_by_id = {node.ref.id: [t[i] if i < len(t) else None for t in trees] for i, node in enumerate(trees[0])}
     # build_tree отдаёт корни в одном порядке для всех колонок (общий справочник) — индекс i общий.
@@ -492,16 +549,15 @@ def compute_summary(columns: Sequence[ColumnInput], categories: Sequence[Categor
 
     unalloc_inputs = [_node_inputs(None, None, c.direct) for c in columns]
     unalloc_cells = _cells(unalloc_inputs, columns, basis)
-    _, unalloc_contribution = _endpoints(unalloc_cells)
+    _, unalloc_contribution = _endpoints(unalloc_cells, columns, basis)
     unallocated = SummaryRow(None, True, unalloc_cells, Change(KIND_NONE, None, None, REASON_UNALLOCATED),
                              unalloc_contribution, [])
 
-    totals_shown: list[Decimal | None] = []
     totals_gross: list[Decimal] = []
     total_row_counts: list[int] = []
     total_rows_with_amount: list[int] = []
     total_rows_not_finite: list[int] = []
-    for idx, column in enumerate(columns):
+    for idx in range(len(columns)):
         gross_parts = [r.cells[idx].rows.gross for r in rows] + [unalloc_cells[idx].rows.gross]
         totals_gross.append(sum(p for p in gross_parts if p is not None) or Decimal(0))
         # Счётчики строк итога — НАСТОЯЩИЕ, а не нули: сумма по корням плюс
@@ -514,23 +570,21 @@ def compute_summary(columns: Sequence[ColumnInput], categories: Sequence[Categor
         total_row_counts.append(sum(ri.row_count for ri in row_inputs))
         total_rows_with_amount.append(sum(ri.rows_with_amount for ri in row_inputs))
         total_rows_not_finite.append(sum(ri.rows_not_finite for ri in row_inputs))
-        if column.vat_rate_base is None or basis.basis == TAX_NONE:
-            totals_shown.append(None)
-        else:
-            # §2.16 (ревизия 28.08.2026): сумма при известной оси — ВСЕГДА число,
-            # включая ноль и колонку без единой строки вовсе (`sum([]) or
-            # Decimal(0)` покрывает оба: и «все ячейки сократились до нуля», и
-            # «ячеек, несущих сумму, не было вовсе» — раньше вырожденный
-            # `total_row_counts[idx] == 0` уходил в `None` отдельной веткой,
-            # чего у «Итого»-агрегата, в отличие от статьи, быть не должно.
-            shown_parts = [r.cells[idx].shown for r in rows] + [unalloc_cells[idx].shown]
-            totals_shown.append(sum(p for p in shown_parts if p is not None) or Decimal(0))
 
-    # RESOLUTION C (сохранена): shown «Итого» — сумма ПОКАЗАННЫХ строк
-    # (`totals_shown`), а не отдельная свёртка валового итога колонки — тем
-    # самым `columns[].total_change`, `total.cells[].change` и
-    # `kpi.first_to_last` читают ОДИН ряд чисел, а не «change по валовому ряду +
-    # shown по показанному». У `TotalCell` состояния нет — change считается
+    # §2.16 (ревизия 28.08.2026): сумма при известной оси — ВСЕГДА число, включая
+    # ноль и колонку без единой строки вовсе.
+    totals_shown = [to_shown(gross, column.vat_rate_base, basis)
+                    for gross, column in zip(totals_gross, columns, strict=True)]
+
+    def total_delta(start: int, end: int) -> Decimal | None:
+        return shown_delta(totals_gross[start], columns[start].vat_rate_base,
+                           totals_gross[end], columns[end].vat_rate_base, basis)
+
+    # RESOLUTION C: «Итого» — сумма файла по тем же строкам, что в таблице (корни и
+    # «Нераспределённое»), поделённая один раз, а не сумма частных.
+    # Из тех же сумм файла берётся и изменение (`shown_delta`), поэтому
+    # `columns[].total_change`, `total.cells[].change` и `kpi.first_to_last` читают
+    # ОДИН ряд чисел. У `TotalCell` состояния нет — change считается
     # ЧИСЛЕННО (`_total_change_step`/`_numeric_change`), не через матрицу
     # состояний §2.6: сумма нулей — ноль, а не «неизвестно» (§2.16, ревизия
     # 28.08.2026 по внешнему ревью PR #34 — прежняя редакция типизировала итог
@@ -545,35 +599,20 @@ def compute_summary(columns: Sequence[ColumnInput], categories: Sequence[Categor
         prev = total_cells[idx - 1] if idx > 0 else None
         change = _total_change_step(idx, amount=shown, reason=reason,
                                     prev_amount=prev.shown if prev else None,
-                                    prev_reason=prev.unavailable_reason if prev else None)
+                                    prev_reason=prev.unavailable_reason if prev else None,
+                                    delta=total_delta(idx - 1, idx) if idx > 0 else None)
         total_cells.append(TotalCell(shown, reason, rows_counter, change))
-
-    comparable = [t for t in totals_shown if t is not None]
-    if not comparable:
-        track = Track(False, TRACK_NO_COMPARABLE)
-    elif any(t <= 0 for t in comparable):
-        track = Track(False, TRACK_NON_POSITIVE)
-    else:
-        track = Track(True, None)
-    max_total = max(comparable) if track.available else None
 
     columns_out: list[ColumnOut] = []
     for idx, column in enumerate(columns):
-        file_total = column.file_total_gross
-        if file_total is None:
-            conv = Convergence(totals_gross[idx], None, None, None, CONV_FILE_TOTAL_UNAVAILABLE)
-        else:
-            delta = totals_gross[idx] - file_total
-            conv = Convergence(totals_gross[idx], file_total, delta == 0, delta, None)
-        shown = totals_shown[idx]
-        with localcontext(_DIV_CONTEXT):
-            bar = None if (shown is None or max_total is None) else shown / max_total * _HUNDRED
+        conv = file_convergence(totals_gross[idx], column.file_total_gross)
         columns_out.append(ColumnOut(column, VAT_UNKNOWN if column.vat_rate_base is None else VAT_KNOWN,
-                                     shown, total_cells[idx].change, bar, conv))
+                                     totals_shown[idx], total_cells[idx].change, conv))
 
     last_idx = len(columns) - 1
     kpi = Kpi(stages_selected=len(columns),
               categories_with_amount=sum(1 for r in rows if r.cells[last_idx].rows.gross not in (None, Decimal(0))),
               categories_total=len(rows),
-              first_to_last=_total_endpoint_change(total_cells))
-    return SummaryResult(columns_out, rows, unallocated, total_cells, basis, kpi, track)
+              first_to_last=_total_endpoint_change(total_cells, total_delta(0, last_idx)))
+    return SummaryResult(columns_out, rows, unallocated, total_cells, basis, kpi,
+                         _remainder(rows, unallocated, columns, basis))

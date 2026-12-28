@@ -126,6 +126,34 @@ MAX_LONG_TITLE_EXAMPLES = 10
 LONG_TITLE_PREVIEW_CHARS = 200
 
 
+#: Начала предупреждений: по ним история загрузок раскладывает замечания по группам.
+POSITION_VALUE_PREFIX = "позиция «"
+SUMMARY_VALUE_PREFIX = "итог «"
+LOT_VALUE_PREFIX = "лот «"
+HIDDEN_VALUES_PREFIX = "…и ещё "
+NO_PRICES_PREFIX = "Позиции есть ("
+LOST_ARTICLE_DECISIONS_PREFIX = "Утрачено ручных решений о статьях"
+VAT_OVERRIDE_DROPPED_PREFIX = "Заменена смета с ручной поправкой ставки НДС"
+ESTIMATE_REPLACED_PREFIX = "Заменена смета estimate_id="
+LOST_LUMP_SUM_PREFIX = "Поправки «комплект или ставка»"
+LOST_MARKS_PREFIX = "Отметки «не аналог»"
+BAD_DATE_PREFIX = "Дата составления «"
+UNEXPECTED_BASELINE_PREFIX = "В лоте «"
+UNTITLED_PREFIX = "Позиций без наименования работы"
+LONG_TITLE_PREFIX = "Наименование работы длиннее "
+HEADER_LABEL_OBJECT = "Объект"
+HEADER_LABEL_OBJECT_ADDRESS = "Адрес объекта"
+HEADER_LABEL_CONTRACTOR = "Подрядчик"
+HEADER_LABEL_INN = "ИНН подрядчика"
+HEADER_LABEL_ADDRESS = "Адрес подрядчика"
+HEADER_LABEL_ACCREDITATION = "Аккредитация подрядчика"
+HEADER_LABELS = (
+    HEADER_LABEL_OBJECT, HEADER_LABEL_OBJECT_ADDRESS, HEADER_LABEL_CONTRACTOR,
+    HEADER_LABEL_INN, HEADER_LABEL_ADDRESS, HEADER_LABEL_ACCREDITATION,
+)
+HEADER_MISMATCH_INFIX = " в файле («"
+
+
 class EstimateImportError(Exception):
     """Файл разобран парсером, но импортировать его нельзя.
 
@@ -383,37 +411,37 @@ def compare_header(
 
     def mismatch(label: str, in_file: Any, in_card: Any) -> None:
         warnings.append(
-            f"{label} в файле («{in_file}») не совпадает с карточкой («{in_card}»). "
+            f"{label}{HEADER_MISMATCH_INFIX}{in_file}») не совпадает с карточкой («{in_card}»). "
             "Импортировано по карточке — она источник истины."
         )
 
     file_object = _text(data.get(JSON_KEY_TENDER_OBJECT))
     if file_object and truth.object_title is not None and _loose(file_object) != _loose(truth.object_title):
-        mismatch("Объект", file_object, truth.object_title)
+        mismatch(HEADER_LABEL_OBJECT, file_object, truth.object_title)
 
     file_address = _text(data.get(JSON_KEY_TENDER_ADDRESS))
     if file_address and truth.object_address is not None and _loose(file_address) != _loose(truth.object_address):
-        mismatch("Адрес объекта", file_address, truth.object_address)
+        mismatch(HEADER_LABEL_OBJECT_ADDRESS, file_address, truth.object_address)
 
     if proposal_data and truth.contractor_title is not None:
         file_contractor = _text(proposal_data.get(JSON_KEY_CONTRACTOR_TITLE))
         if file_contractor and _loose(file_contractor) != _loose(truth.contractor_title):
-            mismatch("Подрядчик", file_contractor, truth.contractor_title)
+            mismatch(HEADER_LABEL_CONTRACTOR, file_contractor, truth.contractor_title)
 
         file_inn = canonicalize_inn(proposal_data.get(JSON_KEY_CONTRACTOR_INN))
         card_inn = canonicalize_inn(truth.contractor_inn)
         if file_inn and card_inn and file_inn != card_inn:
-            mismatch("ИНН подрядчика", file_inn, truth.contractor_inn)
+            mismatch(HEADER_LABEL_INN, file_inn, truth.contractor_inn)
 
         # Адрес и аккредитация — только там, где истина их несёт: у предложения
         # раунда (все четыре поля из пакета), у договора они None и не сверяются.
         file_address = _text(proposal_data.get(JSON_KEY_CONTRACTOR_ADDRESS))
         if file_address and truth.contractor_address is not None and _loose(file_address) != _loose(truth.contractor_address):
-            mismatch("Адрес подрядчика", file_address, truth.contractor_address)
+            mismatch(HEADER_LABEL_ADDRESS, file_address, truth.contractor_address)
 
         file_accreditation = _text(proposal_data.get(JSON_KEY_CONTRACTOR_ACCREDITATION))
         if file_accreditation and truth.contractor_accreditation is not None and _loose(file_accreditation) != _loose(truth.contractor_accreditation):
-            mismatch("Аккредитация подрядчика", file_accreditation, truth.contractor_accreditation)
+            mismatch(HEADER_LABEL_ACCREDITATION, file_accreditation, truth.contractor_accreditation)
 
     return warnings
 
@@ -605,7 +633,7 @@ def import_estimate(
             # тем же `.get()` без гейта по версии — гейта по версии проект себе
             # запретил (спека §2.9, Ф4 §2.7, Ф4a §2.12).
             vat_rate=_vat_rate(
-                proposal_data.get(JSON_KEY_VAT_RATE), value_problems, f"лот «{lot_key}», ставка НДС"
+                proposal_data.get(JSON_KEY_VAT_RATE), value_problems, f"{LOT_VALUE_PREFIX}{lot_key}», ставка НДС"
             ),
         )
         db.add(proposal)
@@ -682,7 +710,7 @@ def import_estimate(
     # предупреждений парсера — то есть выглядит как успешный импорт пустой сметы.
     if positions_total and not priced_seen:
         warnings.append(
-            f"Позиции есть ({positions_total}), но ни у одной не заполнена ни одна "
+            f"{NO_PRICES_PREFIX}{positions_total}), но ни у одной не заполнена ни одна "
             "денежная колонка. Вероятная причина — файл сохранён без пересчёта формул: "
             "в нём нет кэшированных значений, и стоимости прочитать неоткуда. "
             "Откройте файл в Excel, пересчитайте (F9), сохраните и загрузите повторно."
@@ -795,7 +823,7 @@ def _replace_existing(
         # (`MAX(assigned_at)`), поэтому «последнее», а не «сделанных до»: «до»
         # занижало бы дату на сутки относительно факта.
         warnings.append(
-            f"Утрачено ручных решений о статьях: {lost[0]} (последнее — "
+            f"{LOST_ARTICLE_DECISIONS_PREFIX}: {lost[0]} (последнее — "
             f"{lost[1]:%d.%m.%Y}). Они относились к заменённой смете и удалены "
             "вместе с ней. Разнос «Нераспределённого» по новой смете нужно "
             "сделать заново."
@@ -815,7 +843,7 @@ def _replace_existing(
         if old_vat_target is not None:
             parts.append(f"показ: {old_vat_target}%")
         warnings.append(
-            "Заменена смета с ручной поправкой ставки НДС (" + ", ".join(parts) + "); "
+            f"{VAT_OVERRIDE_DROPPED_PREFIX} (" + ", ".join(parts) + "); "
             "поправка снята вместе со сметой и не перенесена на новую."
         )
 
@@ -831,7 +859,7 @@ def _replace_existing(
     ).scalar_one()
     if lump_overrides:
         warnings.append(
-            f"Поправки «комплект или ставка» по строкам прежней сметы ({lump_overrides}) "
+            f"{LOST_LUMP_SUM_PREFIX} по строкам прежней сметы ({lump_overrides}) "
             "не перенесены — правило решит заново"
         )
 
@@ -852,13 +880,13 @@ def _replace_existing(
     marks = db.execute(select(func.count()).select_from(marked)).scalar_one()
     if marks:
         warnings.append(
-            f"Отметки «не аналог» и «не ошибка» по строкам прежней сметы ({marks}) "
+            f"{LOST_MARKS_PREFIX} и «не ошибка» по строкам прежней сметы ({marks}) "
             "не перенесены — поставьте заново"
         )
 
     db.execute(delete(Estimate).where(Estimate.id == old_id))
     warnings.append(
-        f"Заменена смета estimate_id={old_id} от {created_at.date().isoformat()}. "
+        f"{ESTIMATE_REPLACED_PREFIX}{old_id} от {created_at.date().isoformat()}. "
         "Прежние задания импорта и их файлы сохранены как аудит замены."
     )
     return old_id
@@ -878,7 +906,7 @@ def _prepared_date(data: dict[str, Any], warnings: list[str]) -> dt.date | None:
     parsed = _parse_iso_date(raw)
     if parsed is None:
         warnings.append(
-            f"Дата составления «{raw}» не распознана; сравнение с нормативом пойдёт "
+            f"{BAD_DATE_PREFIX}{raw}» не распознана; сравнение с нормативом пойдёт "
             "по дате подписания договора."
         )
     return parsed
@@ -895,7 +923,7 @@ def _warn_on_unexpected_baseline(lot_content: Any, lot_key: str, warnings: list[
     title = _text(baseline.get(JSON_KEY_CONTRACTOR_TITLE))
     if title and title != BASELINE_MISSING_TITLE:
         warnings.append(
-            f"В лоте «{lot_key}» найдено предложение расчётной стоимости («{title}»). "
+            f"{UNEXPECTED_BASELINE_PREFIX}{lot_key}» найдено предложение расчётной стоимости («{title}»). "
             "В сметах ГП baseline отсутствует, и он не импортируется — проверьте, "
             "что загружена смета к договору, а не тендерная таблица."
         )
@@ -953,7 +981,7 @@ def _import_summary(
         if not isinstance(line, dict):
             continue
         total = _cost_block(line.get(JSON_KEY_TOTAL_COST))
-        where = f"итог «{summary_key}»"
+        where = f"{SUMMARY_VALUE_PREFIX}{summary_key}»"
         db.add(
             ProposalSummaryLine(
                 proposal_id=proposal_id,
@@ -1173,7 +1201,7 @@ def _import_positions(
         if not isinstance(raw_position, dict):
             continue
 
-        where = f"позиция «{position_key}»"
+        where = f"{POSITION_VALUE_PREFIX}{position_key}»"
         unit_cost = _cost_block(raw_position.get(JSON_KEY_UNIT_COST))
         total_cost = _cost_block(raw_position.get(JSON_KEY_TOTAL_COST))
         unit = unit_resolver.resolve(raw_position.get(JSON_KEY_UNIT))
@@ -1296,7 +1324,7 @@ def _import_positions(
 
     if untitled:
         warnings.append(
-            f"Позиций без наименования работы: {untitled}. Они сохранены в смете, но "
+            f"{UNTITLED_PREFIX}: {untitled}. Они сохранены в смете, но "
             "к матчингу не допущены и в метрику матчинга не входят — сопоставлять "
             "нечего."
         )
@@ -1335,7 +1363,7 @@ def _long_title_warning(found: list[LongTitle], *, with_lot: bool) -> str:
     hidden = len(found) - MAX_LONG_TITLE_EXAMPLES
     tail = f"; …и ещё {hidden}" if hidden > 0 else ""
     return (
-        f"Наименование работы длиннее {LONG_JOB_TITLE_CHARS} символов — таких "
+        f"{LONG_TITLE_PREFIX}{LONG_JOB_TITLE_CHARS} символов — таких "
         f"позиций: {len(found)}; возможно, в поле попала спецификация. Импорт "
         f"продолжен; проверьте указанные позиции. Примеры: {examples}{tail}."
     )
@@ -1351,13 +1379,13 @@ def _preview(title: str) -> str:
 
 #: Хвост `_squash` по умолчанию — для `value_problems`, где непригодное
 #: значение ЗАМЕНЯЕТСЯ на `NULL` (`_money`/`_quantity`/`_vat_rate`).
-_NULLED_TAIL = "…и ещё {hidden} подобных значений записаны как NULL."
+_NULLED_TAIL = f"{HIDDEN_VALUES_PREFIX}{{hidden}} подобных значений записаны как NULL."
 
 #: Хвост для предупреждений `_price_domain_warnings` (спека правила цены
 #: §2.9, `docs/superpowers/specs/2026-09-09-price-predicate-design.md`):
 #: значения там сохраняются ДОСЛОВНО, и текст `_NULLED_TAIL` был бы неправдой
 #: об их собственном поведении.
-_DOMAIN_VALUE_TAIL = "…и ещё {hidden} строк с похожей проблемой цены."
+_DOMAIN_VALUE_TAIL = f"{HIDDEN_VALUES_PREFIX}{{hidden}} строк с похожей проблемой цены."
 
 
 def _squash(problems: list[str], *, tail: str = _NULLED_TAIL) -> list[str]:

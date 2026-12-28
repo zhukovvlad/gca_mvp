@@ -732,6 +732,7 @@ def award_card_fragment(db: Session, tender_id: int) -> dict:
         is_active = a.not_concluded_on is None
         history.append({
             "award_id": a.id, "kind": "awarded", "package_id": a.package_id, "contractor_title": title,
+            "round_id": round_id, "stage_no": stage_no,
             "awarded_at": iso(a.awarded_at), "not_concluded_on": None, "note": None,
             "by_email": emails.get(a.awarded_by), "is_active": is_active,
         })
@@ -739,6 +740,7 @@ def award_card_fragment(db: Session, tender_id: int) -> dict:
             history.append({
                 "award_id": a.id, "kind": "not_concluded", "package_id": a.package_id,
                 "contractor_title": title, "awarded_at": None, "not_concluded_on": iso(a.not_concluded_on),
+                "round_id": round_id, "stage_no": stage_no,
                 "note": a.not_concluded_note, "by_email": emails.get(a.not_concluded_by), "is_active": False,
             })
             continue

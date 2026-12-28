@@ -10,6 +10,17 @@ const BORDER = [
   "border-kp-7",
 ];
 
+const STROKE = [
+  "stroke-kp-1",
+  "stroke-kp-2",
+  "stroke-kp-3",
+  "stroke-kp-4",
+  "stroke-kp-5",
+  "stroke-kp-6",
+  "stroke-kp-7",
+];
+const FILL = ["fill-kp-1", "fill-kp-2", "fill-kp-3", "fill-kp-4", "fill-kp-5", "fill-kp-6", "fill-kp-7"];
+
 /** Цветов семь, участников может быть больше: восьмой берёт цвет первого, номер остаётся своим. */
 function colorIndex(no: number): number {
   return (no - 1) % BG.length;
@@ -21,4 +32,12 @@ export function participantBgClass(no: number): string {
 
 export function participantBorderClass(no: number): string {
   return BORDER[colorIndex(no)];
+}
+
+export function participantStrokeClass(no: number): string {
+  return STROKE[colorIndex(no)];
+}
+
+export function participantFillClass(no: number): string {
+  return FILL[colorIndex(no)];
 }

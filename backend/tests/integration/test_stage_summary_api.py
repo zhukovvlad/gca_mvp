@@ -14,6 +14,7 @@ import sqlalchemy as sa
 
 from crud import stage_summary as crud_ss
 from crud.common import DomainError
+from crud.tender_participants import participant_no
 from models import (
     Contractor,
     Estimate,
@@ -224,6 +225,11 @@ class TestSelectionShape:
         body = crud_ss.build_stage_summary(db_session, grid.tender.id, [grid.a[3], grid.a[0], grid.a[1]])
         assert [c["stage_no"] for c in body["columns"]] == [1, 2, 4]
         assert body["participant"]["rounds_with_estimate"] == 4
+        number = db_session.execute(
+            sa.select(participant_no()).select_from(OfferPackage)
+            .where(OfferPackage.id == body["participant"]["package_id"])
+        ).scalar_one()
+        assert body["participant"]["no"] == number
         assert body["kpi"]["stages_selected"] == 3 and body["kpi"]["stages_loaded"] == 4
 
     def test_participant_stages_list_marks_excluded_stage(self, db_session, grid):
@@ -320,8 +326,8 @@ class TestTwoLotAccumulation:
         article_6 = next(r for r in body["rows"] if r["code"] == "6")
         cell = article_6["cells"][0]
 
-        assert cell["amount"] == "80.00"
-        assert cell["amount"] not in ("30.00", "50.00")
+        assert cell["amount"]["shown"] == "80.00"
+        assert cell["amount"]["shown"] not in ("30.00", "50.00")
 
         # Три счётчика строк — не только деньги — обязаны накопиться по ОБОИМ
         # лотам: 2+3, 1+1, 1+2. Перезапись последней строкой VIEW дала бы
@@ -347,6 +353,10 @@ def _row(body, code):
     return next(r for r in body["rows"] if r["code"] == code)
 
 
+def _no_change(reason):
+    return {"kind": "none", "pct": None, "amount": None, "direction": None, "reason": reason}
+
+
 def _estimate_of(db, offer_id):
     return db.execute(sa.select(Estimate).where(Estimate.offer_id == offer_id)).scalar_one()
 
@@ -368,23 +378,23 @@ def _assert_column_totals_reconcile(body):
     пор не было проверено ни одним тестом на живых числах."""
     for idx, col in enumerate(body["columns"]):
         total = col["total"]
-        total_cell = body["total"]["cells"][idx]["amount"]
-        assert total_cell == total
+        assert body["total"]["cells"][idx]["amount"] == total
         if total is None:
             continue
-        parts = [Decimal(r["cells"][idx]["amount"]) for r in body["rows"] if r["cells"][idx]["amount"] is not None]
-        unalloc = body["unallocated"]["cells"][idx]["amount"]
-        if unalloc is not None:
-            parts.append(Decimal(unalloc))
-        assert sum(parts, Decimal(0)) == Decimal(total)
+        cells = [r["cells"][idx] for r in body["rows"]] + [body["unallocated"]["cells"][idx]]
+        for view in ("net", "shown"):
+            if total[view] is None:
+                continue
+            parts = [Decimal(c["amount"][view]) for c in cells if c["amount"] is not None]
+            assert sum(parts, Decimal(0)) == Decimal(total[view]), view
 
 
 class TestAmounts:
     def test_both_view_branches_and_additional_works_amount(self, db_session, grid):
         body = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
         six = _row(body, "6")
-        assert six["cells"][1]["amount"] == "120.00"                # 96 позиций + 24 допработ (§2.4)
-        assert six["cells"][1]["additional_works_amount"] == "24.00"
+        assert six["cells"][1]["amount"]["shown"] == "120.00"       # 96 позиций + 24 допработ (§2.4)
+        assert six["cells"][1]["additional_works_amount"] == {"net": "20.00", "shown": "24.00"}
         # Аддиция 2 задачи 4: поле для суммы работ и поле для допработ — РАЗНЫЕ
         # числа; транспонирование этой пары (частая ошибка сборки JSON, две
         # соседние Decimal-суммы в одном `_cell`) обязано уронить тест, а не
@@ -490,15 +500,15 @@ class TestAmounts:
         assert [c["state"] for c in two["cells"]] == ["amount", "removed", "absent"]
         assert two["cells"][1]["change"]["kind"] == "removed"
         # removed → absent: отдельной дельты нет (матрица §2.6), факт виден по состояниям
-        assert two["cells"][2]["change"] == {"kind": "none", "value": None, "direction": None, "reason": "no_amounts"}
+        assert two["cells"][2]["change"] == _no_change("no_amounts")
         assert two["contribution"] == {"value": None, "direction": None, "reason": "absent_endpoint"}
 
     def test_excluding_middle_column_changes_neighbours(self, db_session, grid):
         full = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
         short = crud_ss.build_stage_summary(db_session, grid.tender.id, [grid.a[0], grid.a[3]])
-        assert _row(full, "6")["cells"][1]["change"]["value"] == "0.0"      # 120 → 120 (96 + 24 допработ)
-        assert _row(full, "6")["cells"][2]["change"]["value"] == "-25.0"    # 120 → 90 относительно раунда 2
-        assert _row(short, "6")["cells"][1]["change"]["value"] == "-25.0"   # 120 → 90 относительно раунда 1
+        assert _row(full, "6")["cells"][1]["change"]["pct"] == "0.0"      # 120 → 120 (96 + 24 допработ)
+        assert _row(full, "6")["cells"][2]["change"]["pct"] == "-25.0"    # 120 → 90 относительно раунда 2
+        assert _row(short, "6")["cells"][1]["change"]["pct"] == "-25.0"   # 120 → 90 относительно раунда 1
         # путь = выбранные: без раунда 2 статья «2» идёт amount → absent, то есть «нет в файле», а не «снято»
         assert _row(full, "2")["cells"][1]["change"]["kind"] == "removed"
         assert _row(short, "2")["cells"][1]["change"]["kind"] == "disappeared"
@@ -518,7 +528,7 @@ class TestAmounts:
         set_override(db_session, estimate_id=est.id, position_item_id=chapter.id, work_category_id=seven,
                      note=None, user_id=admin_user.id)
         body = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
-        assert _row(body, "7")["cells"][0]["amount"] == "60.00"
+        assert _row(body, "7")["cells"][0]["amount"]["shown"] == "60.00"
         assert _row(body, "2")["cells"][0]["state"] == "absent"
         assert body["columns"][0]["manual_overrides"]["count"] == 1
         assert body["columns"][0]["manual_overrides"]["last_at"] is not None
@@ -584,40 +594,44 @@ class TestVatAxis:
 
     def test_single_rate_is_gross(self, db_session, grid):
         body = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
-        assert body["display"]["tax_basis"] == "gross" and body["display"]["reason"] == "single_rate"
+        assert body["display"]["shown_available"] is True and body["display"]["reason"] == "single_rate"
+        assert body["display"]["rates_by_column"] == ["20", "20", "20"]
         # "Единая ставка — все колонки валовые" — раньше проверялась только
         # колонка 0; здесь заявление проверено на КАЖДОЙ из трёх колонок пути,
         # не на одной.
         assert [c["vat_state"] for c in body["columns"]] == ["known", "known", "known"]
         assert all(c["vat_rate_base"] is not None for c in body["columns"])
-        assert [c["total"] for c in body["columns"]] == ["180.00", "120.00", "90.00"]
-        _assert_column_totals_reconcile(body)   # аддиция 1 — ось gross
+        assert [c["total"] for c in body["columns"]] == [
+            {"net": "150.00", "shown": "180.00"}, {"net": "100.00", "shown": "120.00"},
+            {"net": "75.00", "shown": "90.00"},
+        ]
+        _assert_column_totals_reconcile(body)
 
     def test_mixed_rates_is_net_with_rates_listed(self, db_session, grid):
         self._set_rate(db_session, grid.a[1], Decimal("0"))
         body = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
-        assert body["display"]["tax_basis"] == "net"
+        assert body["display"]["shown_available"] is False and body["display"]["reason"] == "mixed_rates"
         assert [Decimal(r) for r in body["display"]["rates_by_column"]] == [D("20"), D("0"), D("20")]
-        assert body["columns"][0]["total"] == "150.00" and body["columns"][1]["total"] == "120.00"
+        assert body["columns"][0]["total"] == {"net": "150.00", "shown": None}
+        assert body["columns"][1]["total"] == {"net": "120.00", "shown": None}
         assert body["columns"][0]["convergence"]["categories_sum"] == "180.00"   # сходимость в валовых (§2.9)
         # Тот же приём аддиции 2: «показанный» (нетто) итог колонки и валовая
         # сумма категорий из сходимости живут в одном объекте колонки, и это
         # два РАЗНЫХ числа — перестановка полей при сборке JSON обязана упасть.
-        assert body["columns"][0]["total"] != body["columns"][0]["convergence"]["categories_sum"]
-        _assert_column_totals_reconcile(body)   # аддиция 1 — ось net (нет дрейфа округления)
+        assert body["columns"][0]["total"]["net"] != body["columns"][0]["convergence"]["categories_sum"]
+        _assert_column_totals_reconcile(body)   # нет дрейфа округления
 
     def test_twenty_plus_unknown_keeps_known_gross(self, db_session, grid):
         self._set_rate(db_session, grid.a[1], None)
         body = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
-        assert body["display"]["tax_basis"] == "gross"
+        assert body["display"]["shown_available"] is True
         col = body["columns"][1]
-        assert col["vat_state"] == "unknown_vat_base" and col["total"] is None and col["bar_height_pct"] is None
+        assert col["vat_state"] == "unknown_vat_base" and col["total"] is None
         cell = _row(body, "6")["cells"][1]
         assert cell["state"] == "amount" and cell["amount"] is None
         assert cell["amount_unavailable_reason"] == "unknown_vat_base"
-        assert cell["change"] == {"kind": "none", "value": None, "direction": None, "reason": "unknown_vat_base"}
+        assert cell["change"] == _no_change("unknown_vat_base")
         assert _row(body, "6")["cells"][2]["change"]["reason"] == "unknown_vat_base"
-        assert body["track"]["available"] is True
         assert col["convergence"]["converged"] is True      # сходимость от ставки не зависит
 
     def test_mixed_rate_plus_unknown_keeps_known_net(self, db_session, grid):
@@ -639,7 +653,7 @@ class TestVatAxis:
         # Ось — нетто, причина — расхождение ИЗВЕСТНЫХ ставок (10 % и 20 %),
         # а не единственная известная ставка, как у гросс-соседа; в перечне
         # ставок по колонкам — дыра ровно на месте неизвестной колонки.
-        assert body["display"]["tax_basis"] == ss.TAX_NET
+        assert body["display"]["shown_available"] is False
         assert body["display"]["reason"] == ss.TAX_REASON_MIXED
         rates = body["display"]["rates_by_column"]
         assert [None if r is None else Decimal(r) for r in rates] == [D("10"), None, D("20")]
@@ -649,18 +663,18 @@ class TestVatAxis:
         # Известные колонки: итог и суммы ячеек — в нетто по СВОЕЙ ставке.
         # 180.00 и 90.00 — те же валовые суммы фикстуры, что и на гросс-оси
         # (спека §2.2); 163.64 = 180.00 / 1.10, 75.00 = 90.00 / 1.20.
-        assert col0["vat_state"] == ss.VAT_KNOWN and col0["total"] == "163.64"
-        assert col2["vat_state"] == ss.VAT_KNOWN and col2["total"] == "75.00"
+        assert col0["vat_state"] == ss.VAT_KNOWN and col0["total"] == {"net": "163.64", "shown": None}
+        assert col2["vat_state"] == ss.VAT_KNOWN and col2["total"] == {"net": "75.00", "shown": None}
         six, two = _row(body, "6"), _row(body, "2")
-        assert six["cells"][0]["amount"] == "109.09"    # 120.00 / 1.10
-        assert six["cells"][2]["amount"] == "75.00"     # 90.00 / 1.20
-        assert two["cells"][0]["amount"] == "54.55"     # 60.00 / 1.10
+        assert six["cells"][0]["amount"]["net"] == "109.09"    # 120.00 / 1.10
+        assert six["cells"][2]["amount"]["net"] == "75.00"     # 90.00 / 1.20
+        assert two["cells"][0]["amount"]["net"] == "54.55"     # 60.00 / 1.10
 
-        # Неизвестная колонка: ни итога, ни высоты столбика — на ЛЮБОЙ оси
+        # Неизвестная колонка: итога нет на ЛЮБОЙ оси
         # (§2.8). Её ячейки не несут суммы, но состояние своё — у статьи «6»
         # это «amount» (валовая сумма ненулевая), у статьи «2» — «removed»
         # (снята относительно раунда 1), обе с одной и той же причиной.
-        assert col1["vat_state"] == ss.VAT_UNKNOWN and col1["total"] is None and col1["bar_height_pct"] is None
+        assert col1["vat_state"] == ss.VAT_UNKNOWN and col1["total"] is None
         six_unknown, two_unknown = six["cells"][1], two["cells"][1]
         assert six_unknown["state"] == "amount" and six_unknown["amount"] is None
         assert six_unknown["amount_unavailable_reason"] == ss.REASON_UNKNOWN_VAT_BASE
@@ -672,12 +686,8 @@ class TestVatAxis:
         # ИЗВЕСТНА (20 %), и всё же сравнивать не с чем — у предшественника
         # (col1) суммы нет вовсе; будь `change` собран по «своей» базе, а не
         # по предыдущей ячейке, здесь появился бы процент вместо `none`.
-        assert six_unknown["change"] == {"kind": "none", "value": None, "direction": None,
-                                         "reason": ss.REASON_UNKNOWN_VAT_BASE}
+        assert six_unknown["change"] == _no_change(ss.REASON_UNKNOWN_VAT_BASE)
         assert six["cells"][2]["change"]["reason"] == ss.REASON_UNKNOWN_VAT_BASE
-
-        # Одна неизвестная колонка не гасит трассу.
-        assert body["track"]["available"] is True
 
         # Сходимость КАЖДОЙ колонки, включая неизвестную, — в исходных
         # валовых деньгах файла, а не в деньгах оси показа: `categories_sum`
@@ -697,16 +707,37 @@ class TestVatAxis:
         est.vat_rate_base_override = Decimal("0")
         db_session.flush()
         body = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
-        assert body["display"]["tax_basis"] == "net"
+        assert body["display"]["shown_available"] is False
         assert Decimal(body["columns"][1]["vat_rate_base"]) == D("0")
-        assert body["columns"][1]["total"] == "120.00" and body["columns"][0]["total"] == "150.00"
+        assert body["columns"][1]["total"]["net"] == "120.00" and body["columns"][0]["total"]["net"] == "150.00"
 
-    def test_all_unknown_disables_track_and_basis(self, db_session, grid):
+    def test_unknown_rate_between_equal_rates_keeps_the_known_ends_shown(self, db_session, grid):
+        for offer_id, rate in ((grid.a[0], D("22")), (grid.a[1], None), (grid.a[3], D("22"))):
+            self._set_rate(db_session, offer_id, rate)
+        body = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
+
+        assert body["display"] == {"shown_available": True, "reason": "single_rate",
+                                   "rates_by_column": ["22", None, "22"], "price_level": "nominal"}
+        first, middle, last = body["columns"]
+        assert first["total"] == {"net": "147.54", "shown": "180.00"}
+        assert last["total"] == {"net": "73.77", "shown": "90.00"}
+        assert middle["total"] is None and body["total"]["cells"][1]["amount"] is None
+        assert _row(body, "6")["cells"][1]["amount"] is None
+        assert middle["convergence"]["categories_sum"] == "120.00" and middle["convergence"]["converged"] is True
+
+    def test_unknown_rate_at_an_end_leaves_no_remainder(self, db_session, grid):
+        self._set_rate(db_session, grid.a[3], None)
+        body = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
+        assert body["remainder"] is None
+
+    def test_all_unknown_leaves_no_amounts(self, db_session, grid):
         for o in grid.a:
             self._set_rate(db_session, o, None)
         body = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
-        assert body["display"]["tax_basis"] == "none"
-        assert body["track"] == {"available": False, "reason": "no_comparable_totals"}
+        assert body["display"] == {"shown_available": False, "reason": "no_known_rates",
+                                   "rates_by_column": [None, None, None], "price_level": "nominal"}
+        assert all(c["total"] is None for c in body["columns"])
+        assert body["remainder"] is None
         assert _row(body, "6")["cells"][0]["state"] == "amount"
 
 
@@ -719,7 +750,7 @@ class TestConvergenceAndKpi:
         body = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
         assert body["columns"][0]["convergence"]["converged"] is None
         assert body["columns"][0]["convergence"]["reason"] == "file_total_unavailable"
-        assert body["columns"][0]["total"] == "180.00"                # итог колонки — не файловый (§2.9)
+        assert body["columns"][0]["total"]["shown"] == "180.00"       # итог колонки — не файловый (§2.9)
 
     def test_kpi_last_stage_positions_excludes_chapters(self, db_session, grid):
         """`kpi.categories_total` не проверяется против `len(body["rows"])`:
@@ -772,6 +803,7 @@ class TestTotalCellHasNoState:
         for cell in body["total"]["cells"]:
             assert "state" not in cell
             assert set(cell.keys()) == {"amount", "amount_unavailable_reason", "rows", "change"}
+            assert set(cell["change"].keys()) == {"kind", "pct", "amount", "direction", "reason"}
 
     def test_column_without_a_single_row_still_yields_zero_total(self, db_session, factories):
         tender = factories.TenderFactory.create()
@@ -811,7 +843,7 @@ class TestTotalCellHasNoState:
 
         # Раунд 1 — обычная непустая колонка.
         assert total_r1["rows"]["row_count"] > 0
-        assert total_r1["amount"] == "120.00"
+        assert total_r1["amount"]["shown"] == "120.00"
 
         # Раунд 2 — вырожденный случай: ни одной строки ни в одной статье, ни
         # в «Нераспределённом». `TotalCell` не знает состояний — ось известна
@@ -819,12 +851,12 @@ class TestTotalCellHasNoState:
         # Изменение к предыдущей колонке (120 → 0) — численно, процент от
         # положительной базы, не «снято».
         assert total_r2["rows"] == {"row_count": 0, "rows_with_amount": 0, "rows_not_finite": 0}
-        assert total_r2["amount"] == "0.00"
+        assert total_r2["amount"] == {"net": "0.00", "shown": "0.00"}
         assert total_r2["amount_unavailable_reason"] is None
         assert total_r2["change"]["kind"] == "percent"
-        assert total_r2["change"]["value"] == "-100.0"
-        assert body["columns"][1]["total"] == "0.00"
-        assert body["track"] == {"available": False, "reason": "non_positive_total"}
+        assert total_r2["change"]["pct"] == "-100.0"
+        assert total_r2["change"]["amount"] == {"net": "-100.00", "shown": "-120.00"}
+        assert body["columns"][1]["total"]["shown"] == "0.00"
 
     def test_first_column_zero_total_with_real_rows_via_import(self, db_session, factories):
         """Второй названный ревью случай — первая колонка, чей итог ноль при
@@ -859,13 +891,80 @@ class TestTotalCellHasNoState:
         total_r1, total_r2 = body["total"]["cells"]
 
         assert total_r1["rows"]["row_count"] > 0
-        assert total_r1["amount"] == "0.00"
+        assert total_r1["amount"]["shown"] == "0.00"
         assert total_r1["amount_unavailable_reason"] is None
         # первая колонка — `first_column`, даже когда сумма ноль: нет состояния,
         # которое можно было бы перепутать со «снято».
-        assert total_r1["change"] == {"kind": "none", "value": None, "direction": None, "reason": "first_column"}
-        assert body["columns"][0]["total"] == "0.00"
-        assert total_r2["amount"] == "50.00"
+        assert total_r1["change"] == _no_change("first_column")
+        assert body["columns"][0]["total"]["shown"] == "0.00"
+        assert total_r2["amount"]["shown"] == "50.00"
+        # база ноль: процента нет, деньги есть
+        assert total_r2["change"] == {"kind": "abs_only", "pct": None, "amount": {"net": "41.67", "shown": "50.00"},
+                                      "direction": "up", "reason": None}
+
+
+class TestPairs:
+    def test_percent_and_money_of_a_change_and_the_contribution(self, db_session, grid):
+        body = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
+        six = _row(body, "6")
+        assert six["cells"][2]["change"] == {"kind": "percent", "pct": "-25.0",
+                                             "amount": {"net": "-25.00", "shown": "-30.00"},
+                                             "direction": "down", "reason": None}
+        assert six["bargain"]["amount"] == {"net": "-25.00", "shown": "-30.00"}
+        assert six["contribution"] == {"value": {"net": "-25.00", "shown": "-30.00"},
+                                       "direction": "down", "reason": None}
+        assert body["kpi"]["first_to_last"]["amount"] == {"net": "-75.00", "shown": "-90.00"}
+        assert body["columns"][2]["total_change"]["amount"] == {"net": "-25.00", "shown": "-30.00"}
+        # статья «2» есть в раунде 1 и отсутствует в раунде 4: без вклада, целиком в остатке
+        assert body["remainder"] == {"amount": {"net": "-50.00", "shown": "-60.00"},
+                                     "unallocated": {"net": "0.00", "shown": "0.00"}}
+
+    def test_mixed_rates_keep_net_of_change_contribution_and_remainder(self, db_session, grid):
+        TestVatAxis()._set_rate(db_session, grid.a[1], D("0"))
+        body = crud_ss.build_stage_summary(db_session, grid.tender.id, grid.path)
+        six = _row(body, "6")
+        assert six["cells"][1]["amount"] == {"net": "120.00", "shown": None}
+        assert six["contribution"]["value"] == {"net": "-25.00", "shown": None}
+        assert body["kpi"]["first_to_last"]["amount"] == {"net": "-75.00", "shown": None}
+        assert body["remainder"] == {"amount": {"net": "-50.00", "shown": None},
+                                     "unallocated": {"net": "0.00", "shown": None}}
+
+    def test_published_numbers_are_rounded_one_by_one(self, db_session, factories):
+        """20 %, три статьи с 1 до 2 ₽: вклады по 0,83, изменение «Итого» 2,50, остатка нет."""
+        tender = factories.TenderFactory.create()
+        rounds = [factories.TenderRoundFactory.create(tender=tender, stage_no=n) for n in (1, 2)]
+        db_session.flush()
+        for rnd, amount, total in zip(rounds, ("1.00", "2.00"), ("3.00", "6.00"), strict=True):
+            data = round_payload([chaptered({"1": ("6", amount), "2": ("2", amount), "3": ("7", amount)},
+                                            total=total)])
+            import_round(db_session, tender_round=rnd, data=data, parser_version="4.0.0", import_job_id=None,
+                         replace=False, unit_resolver=UnitResolver(db_session),
+                         category_resolver=CategoryResolver.from_db(db_session))
+        db_session.flush()
+        offers = db_session.execute(
+            sa.select(Offer.id).join(TenderRound, TenderRound.id == Offer.round_id)
+            .where(Offer.tender_id == tender.id).order_by(TenderRound.stage_no)
+        ).scalars().all()
+
+        body = crud_ss.build_stage_summary(db_session, tender.id, offers)
+
+        assert [_row(body, c)["contribution"]["value"]["net"] for c in ("6", "2", "7")] == ["0.83"] * 3
+        assert body["kpi"]["first_to_last"]["amount"] == {"net": "2.50", "shown": "3.00"}
+        assert body["remainder"] == {"amount": {"net": "0.00", "shown": "0.00"},
+                                     "unallocated": {"net": "0.00", "shown": "0.00"}}
+
+    def test_second_pass_reads_nothing_from_the_base(self, db_session, grid):
+        """Одна ставка считается двумя проходами ядра, разные — одним: запросов поровну."""
+        db_session.flush()
+        tender_id, path = grid.tender.id, grid.path
+        db_session.expire_all()
+        with count_queries(db_session) as single:
+            crud_ss.build_stage_summary(db_session, tender_id, path)
+        TestVatAxis()._set_rate(db_session, grid.a[1], D("0"))
+        db_session.expire_all()
+        with count_queries(db_session) as mixed:
+            crud_ss.build_stage_summary(db_session, tender_id, path)
+        assert single["n"] == mixed["n"] == 14
 
 
 class TestHttp:
@@ -878,7 +977,7 @@ class TestHttp:
         body = r.json()
         assert [c["stage_no"] for c in body["columns"]] == [1, 2, 4]
         assert body["display"]["price_level"] == "nominal"
-        assert body["columns"][0]["total"] == "180.00"      # фикстура: раунд 1, итог участника А
+        assert body["columns"][0]["total"]["shown"] == "180.00"  # фикстура: раунд 1, итог участника А
 
     def test_422_detail_is_object_with_code_and_offers(self, member_client, grid):
         r = member_client.get(self.URL.format(tid=grid.tender.id), params={"offers": [grid.a[0], grid.b[0]]})

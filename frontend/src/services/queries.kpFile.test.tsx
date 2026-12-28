@@ -465,6 +465,11 @@ describe("useSetOfferVatBase", () => {
       qk.tenders.ourPriceLine(T, R, O, P, null, null, S),
       qk.tenders.kpFilePreview(T, R, O, S),
       qk.tenders.kpFilePreview(T, R, O + 1, null),
+      // суммы тендера считаются от той же ставки
+      qk.tenders.card(T),
+      qk.tenders.ourClass(T),
+      qk.tenders.stageSummary(T, [O, O + 1]),
+      qk.tenders.stagePositions(T, 22, [O, O + 1]),
     ] as const;
   const untouched = () =>
     [
@@ -472,10 +477,11 @@ describe("useSetOfferVatBase", () => {
       qk.tenders.ourPriceOffer(T, R + 1, O, S),
       qk.tenders.kpFilePreview(T, R + 1, O, S),
       qk.passport.project(101),
-      qk.tenders.card(T),
+      qk.tenders.card(T + 1),
+      qk.tenders.ourClass(T + 1),
     ] as const;
 
-  it("шлёт PATCH только с base_override строкой и помечает ключи этапа, не паспорт", async () => {
+  it("шлёт PATCH только с base_override строкой и помечает ключи этапа и суммы тендера, не паспорт", async () => {
     const queryClient = makeClient();
     seed(queryClient, [...marked(), ...untouched()]);
     const { result } = renderHook(() => useSetOfferVatBase(T, R), { wrapper: wrapperFor(queryClient) });

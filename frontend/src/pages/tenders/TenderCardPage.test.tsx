@@ -12,16 +12,15 @@ import {
   sampleRoundUnallocated,
   sampleTenderAward,
   sampleTenderCard,
+  sampleTenderOurClass,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
 import { createTestQueryClient, renderWithProviders, spyOnDownload, waitForDialogFocus } from "@/test/utils";
 
 /**
- * Карточка тендера (спека §2.13, §2.14, задача 12): решётка участник×раунд —
- * ПРЯМОУГОЛЬНИК (у каждого участника есть ячейка в каждом раунде, включая тот,
- * где он впервые появился позже первого этапа), `?round=` выбирает раунд,
- * `BaselineStatus` даёт одно из четырёх состояний §2.14, действия правки и
- * удаления — только `admin`.
+ * Карточка тендера: шапка, вывод, таблица торга «участник × этап» — ПРЯМОУГОЛЬНИК
+ * (у каждого участника есть ячейка в каждом этапе) — и панель выбранного этапа.
+ * `?round=` выбирает этап, `?vat=` — вид НДС, действия администратора — только `admin`.
  */
 /** Зонд текущего URL (задача 12, §2.7): `useLocation` работает у любого узла
  *  внутри `<MemoryRouter>`, ему не нужен собственный совпавший `<Route>` —
@@ -48,56 +47,105 @@ function renderCard(options?: Parameters<typeof renderWithProviders>[1] & { init
   );
 }
 
+type Sent = ReturnType<typeof userEvent.setup>;
+
+/** Таблица торга — первая на странице; ниже история загрузок. */
+const bidding = () => within(screen.getAllByRole("table")[0]);
+const rowOf = (name: string) => bidding().getByText(name, { selector: "button, b" }).closest("tr") as HTMLElement;
+
+async function openMenu(user: Sent, name: string) {
+  await user.click(await screen.findByRole("button", { name }));
+}
+
+async function chooseItem(user: Sent, menu: string, item: string | RegExp) {
+  await openMenu(user, menu);
+  await user.click(await screen.findByRole("menuitem", { name: item }));
+}
+
+const loaded = async () => {
+  await screen.findByRole("button", { name: "С НДС" });
+  return rowOf("ООО Альфа");
+};
+const checked = () => screen.queryAllByRole("checkbox", { checked: true });
+
 describe("Карточка тендера (§2.13, §2.14)", () => {
   it("решётка 2×2: «—» у (этап 1, Бета), «нет сметы» у (этап 2, Бета)", async () => {
     renderCard();
 
-    expect(await screen.findByText("ООО Альфа")).toBeInTheDocument();
-    const betaRow = screen.getByText("ООО Бета").closest("tr") as HTMLElement;
+    expect(await loaded()).toBeInTheDocument();
+    const betaRow = rowOf("ООО Бета");
     const betaCells = within(betaRow).getAllByRole("cell");
     // Участник · этап 1 (3001) · этап 2 (3002) · [удаление]
     expect(betaCells[1]).toHaveTextContent("—");
     expect(betaCells[2]).toHaveTextContent("нет сметы");
   });
 
-  it("«Класс объекта» — ссылка на объект, без бейджа (спека «Класс — свойство объекта» §4.4)", async () => {
+  it("шапка: объект заголовком, номер и предмет, класс с адресом ссылкой на объект, без бейджа", async () => {
     renderCard();
 
-    await screen.findByText("ООО Альфа");
-    const field = screen.getByText("Класс объекта").parentElement as HTMLElement;
-    const link = within(field).getByRole("link", { name: "Жилые дома" });
-    expect(link).toHaveAttribute("href", expect.stringMatching(/^\/objects\/\d+$/));
-    expect(field.querySelector("[data-slot='badge']")).toBeNull();
+    await loaded();
+    expect(screen.getByRole("heading", { level: 1, name: "ЖК Северный" })).toBeInTheDocument();
+    expect(screen.getByText("Т-2026-001", { selector: "b" })).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "Жилые дома, ул. Северная, 1" });
+    expect(link).toHaveAttribute("href", "/objects/10");
+    expect(link.parentElement).toHaveTextContent("Вид работ: Фасады · Жилые дома, ул. Северная, 1");
     expect(screen.queryByText("Класс объектов")).not.toBeInTheDocument();
+  });
+
+  it("примечание и вид работ, совпадающий с предметом тендера", async () => {
+    server.use(
+      http.get("/api/v1/tenders/:id", () =>
+        HttpResponse.json({ ...sampleTenderCard, title: "Фасады", notes: "Переторжка до пятницы" })
+      )
+    );
+    renderCard();
+
+    await loaded();
+    expect(screen.getByText("Примечание: Переторжка до пятницы")).toBeInTheDocument();
+    expect(screen.queryByText(/Вид работ:/)).toBeNull();
   });
 
   it("без ?round выбран последний по stage_no этап", async () => {
     renderCard();
     // Заголовок панели этапа — `<h2>`, отдельно от кнопки выбора раунда в
     // решётке (у неё та же подпись «Этап N»): проверяем именно панель.
-    expect(await screen.findByRole("heading", { name: /Этап 2/, level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Файл этапа 2", level: 2 })).toBeInTheDocument();
   });
 
-  it("?round=3001 выбирает этап 1 и показывает «Расчётная стоимость загружена» при tenderRoundState=loaded", async () => {
+  it("?round=3001 выбирает этап 1 и показывает называет расчётную стоимость при tenderRoundState=loaded", async () => {
     renderCard({ initialRoute: "/tenders/300?round=3001" });
-    expect(await screen.findByRole("heading", { name: /Этап 1/, level: 2 })).toBeInTheDocument();
-    expect(screen.getByText(/Расчётная стоимость загружена/)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Файл этапа 1", level: 2 })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Файл этапа 1" })).toHaveTextContent("расчётная стоимость 0,00")
+    );
   });
 
-  it('tenderRoundState="changed" → «состав изменён после импорта»', async () => {
+  it('tenderRoundState="changed" → «состав этапа изменён»', async () => {
     handlerState.tenderRoundState = "changed";
     renderCard({ initialRoute: "/tenders/300?round=3001" });
-    expect(await screen.findByText(/Состав раунда изменён после импорта/)).toBeInTheDocument();
+    expect(await screen.findByText("Состав этапа изменён после загрузки")).toBeInTheDocument();
   });
 
-  it("member не видит кнопок правки и удаления", async () => {
+  it("member не видит действий администратора, но видит остальное", async () => {
+    const user = userEvent.setup();
     renderCard({ initialUser: { id: 2, email: "member@example.com", role: "member" } });
-    await screen.findByText("ООО Альфа");
+    await loaded();
 
-    expect(screen.queryByRole("button", { name: /Правка/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Новый этап/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Удалить этап/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Удалить участника/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ещё действия с тендером" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Новый этап/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Изменения КП/ })).toBeInTheDocument();
+
+    await openMenu(user, "Действия с этапом 1");
+    expect(await screen.findByRole("menuitem", { name: "Этап против нашей цены" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Удалить этап…" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Заменить файл…" })).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
+
+    await openMenu(user, "Действия: ООО Альфа");
+    expect(await screen.findByRole("menuitem", { name: "Свод по всем этапам" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Отметить победителем…" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Удалить участника…" })).toBeNull();
   });
 
   /**
@@ -118,59 +166,50 @@ describe("Карточка тендера (§2.13, §2.14)", () => {
     );
     renderCard();
 
-    await screen.findByText("ООО Альфа");
-    const betaRow = screen.getByText("ООО Бета").closest("tr") as HTMLElement;
+    await loaded();
+    const betaRow = rowOf("ООО Бета");
     const betaCells = within(betaRow).getAllByRole("cell");
     expect(betaCells[1]).toHaveTextContent("—");
   });
 });
 
-describe("Вход «Против нашей цены» в панели этапа", () => {
+describe("Вход «Против нашей цены»: кнопка шапки и меню этапа", () => {
   const MEMBER = { id: 2, email: "member@example.com", role: "member" } as const;
-  const entry = () => screen.findByText("Против нашей цены", { selector: "a, button" });
 
-  it("у этапа с КП и сметой — ссылка на экран этого этапа без параметров, у admin и member", async () => {
+  it("кнопка шапки — про последний этап с КП, у admin и member", async () => {
     for (const options of [{}, { initialUser: MEMBER }]) {
-      const { unmount } = renderCard({ initialRoute: "/tenders/300?round=3001", ...options });
-      const link = await entry();
+      const { unmount } = renderCard({ initialRoute: "/tenders/300?round=3002", ...options });
+      const link = await screen.findByRole("link", { name: "Этап 1 против нашей цены" });
       expect(link).toHaveAttribute("href", "/tenders/300/rounds/3001/our-price");
-      expect(link).not.toHaveAttribute("aria-disabled");
       unmount();
     }
   });
 
-  it("у этапа без единой сметы — выключена, причина названа, ссылки нет", async () => {
-    // Этап 2 фикстуры: у Беты предложение без сметы, у Альфы пусто.
-    renderCard({ initialRoute: "/tenders/300?round=3002" });
-    const control = await entry();
-
-    expect(control).toHaveAttribute("aria-disabled", "true");
-    expect(control).not.toHaveAttribute("href");
-    expect(control).toHaveAttribute("aria-describedby");
-    const reasonId = control.getAttribute("aria-describedby") as string;
-    expect(document.getElementById(reasonId)).toHaveTextContent("В этапе нет КП со сметой");
-  });
-
-  // Ревью задачи 13: «выключена с подсказкой» — скрытый текст подсказку
-  // наведения не заменяет (тот же урок, что у «Нового этапа»).
-  it("наведение на выключенную кнопку показывает подсказку с причиной", async () => {
+  it("меню этапа с КП ведёт на его экран, у этапа без смет пункт выключен и причина написана", async () => {
     const user = userEvent.setup();
-    renderCard({ initialRoute: "/tenders/300?round=3002" });
+    renderCard();
 
-    await user.hover(await entry());
-
-    await waitFor(() =>
-      expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent("В этапе нет КП со сметой")
+    await openMenu(user, "Действия с этапом 1");
+    expect(await screen.findByRole("menuitem", { name: "Этап против нашей цены" })).toHaveAttribute(
+      "href",
+      "/tenders/300/rounds/3001/our-price"
     );
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
+
+    await openMenu(user, "Действия с этапом 2");
+    const item = await screen.findByRole("menuitem", { name: "Этап против нашей цены" });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).not.toHaveAttribute("href");
+    expect(item).toHaveAccessibleDescription("Файл этапа не загружен");
+    expect(within(item).getByText("Файл этапа не загружен")).not.toHaveClass("sr-only");
   });
 
-  // Ревью задачи 13: пункт меню — элемент Base UI с подставленной ссылкой;
-  // адрес в `href` ещё не доказывает, что нажатие на пункт уводит по нему.
-  it("нажатие на пункт меню ячейки и на кнопку панели уводит на экраны 4а", async () => {
+  it("нажатие на пункт меню участника и на кнопку шапки уводит на экраны 4а", async () => {
     function PathProbe() {
       return <div data-testid="path">{useLocation().pathname}</div>;
     }
-    for (const via of ["menu", "panel"] as const) {
+    for (const via of ["menu", "header"] as const) {
       const user = userEvent.setup();
       const { unmount } = renderWithProviders(
         <>
@@ -182,14 +221,13 @@ describe("Вход «Против нашей цены» в панели этап
         </>,
         { initialRoute: "/tenders/300?round=3001" }
       );
-      const alphaRow = (await screen.findByText("ООО Альфа")).closest("tr") as HTMLElement;
+      await loaded();
       if (via === "menu") {
-        await user.click(within(alphaRow).getByRole("button", { name: /Действия с КП/ }));
-        await user.click(await screen.findByRole("menuitem", { name: "Против нашей цены" }));
+        await chooseItem(user, "Действия: ООО Альфа", "Разбор КП этапа 1 против нашей цены");
         expect(await screen.findByText("экран 4а")).toBeInTheDocument();
         expect(screen.getByTestId("path")).toHaveTextContent("/tenders/300/rounds/3001/our-price/offers/7001");
       } else {
-        await user.click(await entry());
+        await user.click(screen.getByRole("link", { name: "Этап 1 против нашей цены" }));
         expect(await screen.findByText("экран 4а")).toBeInTheDocument();
         expect(screen.getByTestId("path")).toHaveTextContent(/^\/tenders\/300\/rounds\/3001\/our-price$/);
       }
@@ -197,13 +235,19 @@ describe("Вход «Против нашей цены» в панели этап
     }
   });
 
-  it("смена этапа переводит кнопку между состояниями и адресом", async () => {
+  it("смена этапа меняет адрес и пункт разбора в меню участника", async () => {
+    handlerState.tenderRoundState = "both-loaded";
     const user = userEvent.setup();
     renderCard({ initialRoute: "/tenders/300?round=3001" });
-    expect(await entry()).toHaveAttribute("href", "/tenders/300/rounds/3001/our-price");
+    await loaded();
 
-    await user.click(screen.getByRole("button", { name: /^Этап 2/ }));
-    await waitFor(() => expect(screen.getByText("Против нашей цены", { selector: "a, button" })).toHaveAttribute("aria-disabled", "true"));
+    await user.click(screen.getByRole("button", { name: "Этап 2" }));
+    expect(currentSearch()).toBe("?round=3002");
+    expect(screen.getByRole("button", { name: "Этап 2" })).toHaveAttribute("aria-pressed", "true");
+    await openMenu(user, "Действия: ООО Альфа");
+    expect(
+      await screen.findByRole("menuitem", { name: "Разбор КП этапа 2 против нашей цены" })
+    ).toHaveAttribute("href", "/tenders/300/rounds/3002/our-price/offers/7003");
   });
 });
 
@@ -230,7 +274,7 @@ describe("Admin-диалоги карточки тендера — открыт�
     );
     const user = userEvent.setup();
     renderCard();
-    await screen.findByText("ООО Альфа");
+    await loaded();
 
     await user.click(screen.getByRole("button", { name: "Новый этап" }));
     const dialog = await screen.findByRole("dialog");
@@ -275,7 +319,7 @@ describe("Admin-диалоги карточки тендера — открыт�
     );
     const user = userEvent.setup();
     renderCard();
-    await screen.findByText("ООО Альфа");
+    await loaded();
 
     await user.click(screen.getByRole("button", { name: "Новый этап" }));
     const dialog = await screen.findByRole("dialog");
@@ -287,7 +331,7 @@ describe("Admin-диалоги карточки тендера — открыт�
     expect(body!.stage_no).toBe(4);
   });
 
-  it('"Удалить этап" шлёт id ИМЕННО выбранного раунда (?round=3001), а не первого/последнего', async () => {
+  it('"Удалить этап" из меню этапа шлёт id ИМЕННО этого этапа, а не выбранного в адресе', async () => {
     let deletedTenderId: string | undefined;
     let deletedRoundId: string | undefined;
     server.use(
@@ -298,14 +342,11 @@ describe("Admin-диалоги карточки тендера — открыт�
       })
     );
     const user = userEvent.setup();
-    // Этап 1 (id 3001) выбран явно через `?round=` — если бы кнопка панели
-    // слала id какого-то другого раунда (первого в массиве, последнего,
-    // «текущего по умолчанию»), этот тест поймал бы несовпадение, а тест по
-    // умолчанию (последний раунд) — нет.
-    renderCard({ initialRoute: "/tenders/300?round=3001" });
-    await screen.findByRole("heading", { name: /Этап 1/, level: 2 });
+    // Выбран по умолчанию последний этап (3002) — удаляется тот, чьё меню открыто.
+    renderCard();
+    await loaded();
 
-    await user.click(screen.getByRole("button", { name: "Удалить этап" }));
+    await chooseItem(user, "Действия с этапом 1", "Удалить этап…");
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("Удалить этап 1?");
     await user.click(within(dialog).getByRole("button", { name: "Удалить этап" }));
@@ -324,9 +365,9 @@ describe("Admin-диалоги карточки тендера — открыт�
     );
     const user = userEvent.setup();
     renderCard();
-    await screen.findByText("ООО Альфа");
+    await loaded();
 
-    await user.click(screen.getByRole("button", { name: "Удалить" }));
+    await chooseItem(user, "Ещё действия с тендером", "Удалить тендер…");
     const dialog = await screen.findByRole("alertdialog");
     await waitForDialogFocus("alertdialog");
     const confirmBtn = within(dialog).getByRole("button", { name: "Удалить тендер" });
@@ -350,7 +391,7 @@ describe("Admin-диалоги карточки тендера — открыт�
     // маршрут карточки (см. `renderCard`), поэтому вся разметка карточки
     // пропадает; тот же приём, что в `ContractCardPage.test.tsx`.
     await waitFor(() => {
-      expect(screen.queryByRole("heading", { name: sampleTenderCard.tender_number })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
     });
   });
 });
@@ -367,55 +408,64 @@ describe("Admin-диалоги карточки тендера — открыт�
  * поэтому у неактивной кнопки другая роль, а не одна и та же с атрибутом.
  */
 describe("Выбор предложений для свода (спека свода §2.1)", () => {
-  it("плитки есть только у ячеек со сметой; у «—» и «нет сметы» плиток нет", async () => {
+  const boxes = (name: string) => within(rowOf(name)).queryAllByRole("checkbox");
+  const summaryButton = () => screen.getByRole("button", { name: /Свод по этапам/ });
+
+  it("флажки — только у участника с двумя и более КП; без таких участников панели выбора нет", async () => {
     handlerState.tenderRoundState = "both-loaded";
+    const first = renderCard();
+    await loaded();
+    expect(boxes("ООО Альфа")).toHaveLength(2);
+    expect(boxes("ООО Бета")).toHaveLength(0);
+    first.unmount();
+
+    handlerState.tenderRoundState = "loaded";
     renderCard();
-    await screen.findByText("ООО Альфа");
-    // Обе сметы Альфы (этап 1 — 7001, этап 2 — 7003) — плитки; у Беты плиток
-    // нет ни в одном раунде («—» в первом, «нет сметы» во втором).
-    const tiles = screen
-      .getAllByRole("button", { pressed: false })
-      .filter((t) => t.getAttribute("aria-pressed") !== null);
-    expect(tiles).toHaveLength(2);
+    await loaded();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Свод по этапам/ })).toBeNull();
   });
 
-  it("нажатие плитки выбирает; кнопка активна от двух; чужие плитки недоступны", async () => {
-    handlerState.tenderRoundState = "both-loaded-with-beta";
+  it("отметка выбирает; кнопка активна от двух; другой участник начинает выбор заново", async () => {
+    // У обоих участников по две сметы.
+    server.use(
+      http.get("/api/v1/tenders/:id", () =>
+        HttpResponse.json({
+          ...sampleTenderCard,
+          cells: sampleTenderCard.cells.map((c) => {
+            const offers: Record<string, number> = { "3001-501": 7001, "3002-501": 7003, "3001-502": 7004, "3002-502": 7002 };
+            const offerId = offers[`${c.round_id}-${c.package_id}`];
+            return { ...sampleTenderCard.cells[0], ...{ round_id: c.round_id, package_id: c.package_id }, offer_id: offerId, estimate_id: offerId + 1000 };
+          }),
+        })
+      )
+    );
     const user = userEvent.setup();
     renderCard();
-    await screen.findByText("ООО Альфа");
-    expect(screen.getByRole("button", { name: /Свод по этапам/ })).toBeDisabled();
+    await loaded();
+    expect(summaryButton()).toHaveAttribute("aria-disabled", "true");
+    expect(summaryButton()).toHaveAccessibleDescription("Отметьте хотя бы два этапа одного участника");
+    expect(screen.getByRole("status")).toHaveTextContent("Отметьте этапы одного участника, чтобы собрать свод");
 
-    const alfaRow = screen.getByText("ООО Альфа").closest("tr") as HTMLElement;
-    const alfaTiles = within(alfaRow).getAllByRole("button", { pressed: false });
-    await user.click(alfaTiles[0]);
-    expect(alfaTiles[0]).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: /Свод по этапам/ })).toBeDisabled();
-    expect(screen.getByText(/выбрано 1 смета · ООО Альфа/)).toBeInTheDocument();
+    await user.click(boxes("ООО Альфа")[0]);
+    expect(boxes("ООО Альфа")[0]).toBeChecked();
+    expect(screen.getByRole("status")).toHaveTextContent("ООО Альфа: этап 1. Отметьте ещё хотя бы один");
 
-    const betaRow = screen.getByText("ООО Бета").closest("tr") as HTMLElement;
-    const betaTile = within(betaRow).getByRole("button", { pressed: false });
-    // Недоступность — через ARIA, не через нативный `disabled` (fix round 2):
-    // плитка остаётся фокусируемой (не выпадает из Tab), а причину несёт
-    // accessible description, а не только hover-title.
-    expect(betaTile).toBeEnabled();
-    expect(betaTile).toHaveAttribute("aria-disabled", "true");
-    expect(betaTile).toHaveAccessibleDescription("Свод строится по одному участнику");
+    await user.click(boxes("ООО Бета")[1]);
+    expect(checked()).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent("ООО Бета: этап 2");
+    expect(boxes("ООО Альфа")[0]).not.toBeChecked();
 
-    // Раз плитка не задизейблена нативно, нажатие на неё должно игнорироваться
-    // кодом обработчика — иначе то, что раньше давал `disabled` бесплатно,
-    // молча перестало бы работать.
-    await user.click(betaTile);
-    expect(betaTile).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByText(/выбрано 1 смета · ООО Альфа/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Свод по этапам (1)" })).toBeDisabled();
+    await user.click(boxes("ООО Альфа")[0]);
+    await user.click(boxes("ООО Альфа")[1]);
+    expect(screen.getByRole("status")).toHaveTextContent("ООО Альфа: этапы 1, 2");
+    expect(screen.getByRole("link", { name: "Свод по этапам (2)" })).toHaveAttribute(
+      "href",
+      "/tenders/300/summary?offers=7001&offers=7003"
+    );
 
-    await user.click(alfaTiles[1]);
-    // От двух выбранных кнопка становится ссылкой (роль меняется с button на
-    // link) — старую ссылку на `button` из начала теста здесь уже не читаем,
-    // после ре-рендера это другой DOM-узел.
-    const link = screen.getByRole("link", { name: "Свод по этапам (2)" });
-    expect(link).toHaveAttribute("href", "/tenders/300/summary?offers=7001&offers=7003");
+    await user.click(screen.getByRole("button", { name: "Снять выбор" }));
+    expect(checked()).toHaveLength(0);
   });
 
   it("клик по имени участника выбирает все его сметы; повторный снимает", async () => {
@@ -424,70 +474,61 @@ describe("Выбор предложений для свода (спека сво
     renderCard();
     const name = await screen.findByRole("button", { name: "ООО Альфа" });
     await user.click(name);
-    expect(screen.getAllByRole("button", { pressed: true })).toHaveLength(2);
+    expect(checked()).toHaveLength(2);
     await user.click(name);
-    expect(screen.queryAllByRole("button", { pressed: true })).toHaveLength(0);
+    expect(checked()).toHaveLength(0);
   });
 
-  /**
-   * Находка ревью (fix round 1): клик по имени участника обязан брать сметы
-   * ТОЛЬКО там, где есть и offer_id, и estimate_id. У Альфы во втором раунде
-   * offer_id есть, а estimate_id — нет («нет сметы»); без фильтра по обоим id
-   * это предложение молча попало бы в выбор без единой плитки на экране, а
-   * сервер свода отказал бы кодом «у предложения нет сметы». Проверяем
-   * именно ЧИСЛО — а не только факт единственной нажатой плитки — иначе тест
-   * не отличил бы «взяли одну» от «взяли обе, но нарисовали плитку только
-   * одной».
-   */
-  it("клик по имени берёт только сметы с обоими id; предложение без сметы не входит в выбор", async () => {
-    handlerState.tenderRoundState = "second-round-no-estimate";
+  it("предложение без сметы не получает флажка и не входит в выбор по имени", async () => {
+    server.use(
+      http.get("/api/v1/tenders/:id", () =>
+        HttpResponse.json({
+          ...sampleTenderCard,
+          rounds: [...sampleTenderCard.rounds, { ...sampleTenderCard.rounds[1], id: 3003, stage_no: 3 }],
+          cells: [
+            ...sampleTenderCard.cells.map((c) =>
+              c.round_id === 3002 && c.package_id === 501 ? { ...c, offer_id: 7003 } : c
+            ),
+            { ...sampleTenderCard.cells[0], round_id: 3003, offer_id: 7005, estimate_id: 8005 },
+          ],
+        })
+      )
+    );
     const user = userEvent.setup();
     renderCard();
-    const name = await screen.findByRole("button", { name: "ООО Альфа" });
-    await user.click(name);
+    await user.click(await screen.findByRole("button", { name: "ООО Альфа" }));
 
-    expect(screen.getAllByRole("button", { pressed: true })).toHaveLength(1);
-    expect(screen.getByText(/выбрано 1 смета · ООО Альфа/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Свод по этапам (1)" })).toBeDisabled();
+    expect(checked()).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "Свод по этапам (2)" })).toHaveAttribute(
+      "href",
+      "/tenders/300/summary?offers=7001&offers=7005"
+    );
   });
 
   it("без выбора карточка сохраняет факты решётки: «—», «нет сметы», суммы", async () => {
     renderCard();
-    await screen.findByText("ООО Альфа");
-    const betaRow = screen.getByText("ООО Бета").closest("tr") as HTMLElement;
-    expect(within(betaRow).getAllByRole("cell")[1]).toHaveTextContent("—");
-    expect(within(betaRow).getAllByRole("cell")[2]).toHaveTextContent("нет сметы");
-    expect(screen.getByText(/1\s200,00/)).toBeInTheDocument();
+    await loaded();
+    const betaCells = within(rowOf("ООО Бета")).getAllByRole("cell");
+    expect(betaCells[1]).toHaveTextContent("—");
+    expect(betaCells[2]).toHaveTextContent("нет сметы");
+    expect(within(rowOf("ООО Альфа")).getByRole("link", { name: /этап 1/ })).toHaveTextContent("0,00");
   });
 
   /**
-   * Находка финального ревью (fix round 3): выбор — id предложений в
-   * состоянии страницы, и ничто не сверяло его с перезагруженной картой.
-   * Перезалив файла раунда (тот же путь, что в реальности приводит сюда) даёт
-   * этому раунду НОВЫЙ offer_id — старый id из выбора отовсюду исчезает,
-   * участник по нему больше не находится, и КАЖДАЯ плитка вычисляла бы себя
-   * «чужой» — решётка блокировалась бы целиком, а кнопка вела бы на адрес,
-   * который сервер отказал бы.
-   *
-   * Вторую карту доставляем через MSW-хендлер (`server.use`) и инвалидацию
-   * запроса — НЕ трогая состояние компонента напрямую: `queryClient` передан
-   * в `renderCard`, и именно его инвалидация запускает настоящий рефетч.
+   * Выбор — id предложений в состоянии страницы. Перезалив файла этапа даёт этапу новый
+   * offer_id: старый обязан уйти из выбора, живой — остаться.
    */
   it("перезалив раунда с выбранными плитками снимает только устаревший id, а не весь выбор", async () => {
     handlerState.tenderRoundState = "both-loaded";
     const user = userEvent.setup();
     const queryClient = createTestQueryClient();
     renderCard({ queryClient });
-    await screen.findByText("ООО Альфа");
+    await loaded();
 
-    const alfaRow = screen.getByText("ООО Альфа").closest("tr") as HTMLElement;
-    const alfaTiles = within(alfaRow).getAllByRole("button", { pressed: false });
-    await user.click(alfaTiles[0]); // этап 1 — offer_id 7001
-    await user.click(alfaTiles[1]); // этап 2 — offer_id 7003
-    expect(screen.getAllByRole("button", { pressed: true })).toHaveLength(2);
+    await user.click(boxes("ООО Альфа")[0]);
+    await user.click(boxes("ООО Альфа")[1]);
+    expect(checked()).toHaveLength(2);
 
-    // Раунд 2 перезалит: у offer_id 7003 больше нет ячейки — на его месте
-    // новое предложение 9003 с новой сметой. offer_id 7001 (этап 1) не тронут.
     server.use(
       http.get("/api/v1/tenders/:id", () =>
         HttpResponse.json({
@@ -502,26 +543,10 @@ describe("Выбор предложений для свода (спека сво
     );
     await queryClient.invalidateQueries({ queryKey: qk.tenders.card(sampleTenderCard.id) });
 
-    // 1) Ни одна плитка не показывает пропавшее предложение нажатым — а
-    //    нажатых плиток теперь ровно одна (выжившая: offer_id 7001).
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { pressed: true })).toHaveLength(1);
-    });
-    expect(screen.getByText(/1\s?200,00/)).toBeInTheDocument();
-
-    // 2) Счётчик над решёткой и на кнопке совпадает с фактическим числом
-    //    нажатых плиток — не отстаёт и не забегает вперёд.
-    expect(screen.getByText(/выбрано 1 смета · ООО Альфа/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Свод по этапам (1)" })).toBeDisabled();
-
-    // 3) Решётка не заблокирована целиком: ни одна плитка (Альфы — своя же,
-    //    Беты — она вообще без единой сметы в этом состоянии) не отмечена
-    //    недоступной. Раньше здесь ломалось именно так: участник по
-    //    пропавшему id не находился, и КАЖДАЯ плитка считала себя «чужой».
-    const unavailableTiles = screen
-      .getAllByRole("button")
-      .filter((b) => b.getAttribute("aria-disabled") === "true");
-    expect(unavailableTiles).toHaveLength(0);
+    await waitFor(() => expect(checked()).toHaveLength(1));
+    expect(screen.getByRole("status")).toHaveTextContent("ООО Альфа: этап 1");
+    expect(summaryButton()).toHaveTextContent("Свод по этапам (1)");
+    expect(boxes("ООО Альфа")[0]).toBeChecked();
   });
 });
 
@@ -533,14 +558,15 @@ describe("Выбор предложений для свода (спека сво
  */
 describe("Кнопка «Изменения КП» (спека 2026-09-16-tender-changes-export-design.md §2.1, §2.11)", () => {
   it("активна без единого выбранного этапа и запрашивает книгу по id тендера карточки", async () => {
+    handlerState.tenderRoundState = "both-loaded";
     const user = userEvent.setup();
     renderCard();
-    await screen.findByText("ООО Альфа");
+    await loaded();
 
     // Ничего не выбрано на решётке — «Свод по этапам» неактивен, а «Изменения
     // КП» ему не пара в этом смысле: ей нечего выбирать (спека §2.1 — книга
     // на всех участников и все их этапы).
-    expect(screen.getByRole("button", { name: /Свод по этапам/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Свод по этапам/ })).toHaveAttribute("aria-disabled", "true");
     const button = screen.getByRole("button", { name: /Изменения КП/ });
     expect(button).toBeEnabled();
 
@@ -561,7 +587,7 @@ describe("Кнопка «Изменения КП» (спека 2026-09-16-tender
   it("имя скачанного файла несёт номер тендера карточки, а не зашитую строку", async () => {
     const user = userEvent.setup();
     renderCard();
-    await screen.findByText("ООО Альфа");
+    await loaded();
 
     const download = spyOnDownload();
     try {
@@ -578,7 +604,7 @@ describe("Кнопка «Изменения КП» (спека 2026-09-16-tender
     handlerState.changesExportOutcome = "no_comparable";
     const user = userEvent.setup();
     renderCard();
-    await screen.findByText("ООО Альфа");
+    await loaded();
 
     await user.click(screen.getByRole("button", { name: /Изменения КП/ }));
 
@@ -602,45 +628,36 @@ describe("Кнопка «Изменения КП» (спека 2026-09-16-tender
  * невалидный id одинаково не показывают заголовок, пока запрос не ответил).
  */
 describe("Триггер разноса и ?unallocated= (§2.7)", () => {
-  it("три состояния триггера: тёплый бейдж при 24, тихое «разнести» при 0, ничего при null", async () => {
-    // both-loaded трогает только счётчик раунда 3002 (0); 3001 остаётся
-    // дефолтным значением фикстуры — 24 (frontend/src/test/fixtures.ts).
+  it("метка этапа: число разделов без статьи при 24, нет метки при нуле и при null", async () => {
+    // both-loaded трогает только счётчик раунда 3002 (0); у 3001 остаётся 24.
     handlerState.tenderRoundState = "both-loaded";
     renderCard();
     const badge = await screen.findByTestId("unallocated-trigger-3001");
-    expect(badge).toHaveTextContent("⚠ 24 раздела требуют решения — разнести");
-    // Находка B ревью: тёплый и тихий триггер обязаны различаться КЛАССОМ, не
-    // только текстом — иначе безусловный тёплый бокс красил бы и полностью
-    // разнесённый этап тревожным цветом, который спека резервирует за
-    // «больше нуля» (§2.7).
-    expect(badge).toHaveClass("border-warning-border", "bg-warning-soft");
-
-    const quiet = screen.getByTestId("unallocated-trigger-3002");
-    expect(quiet).toHaveTextContent(/^разнести$/);
-    expect(quiet).toHaveClass("text-fg-tertiary");
-    expect(quiet).not.toHaveClass("border-warning-border");
+    expect(badge).toHaveTextContent("24 раздела без статьи");
+    expect(badge).toHaveClass("bg-warning-soft", "text-warning-text");
+    expect(screen.queryByTestId("unallocated-trigger-3002")).toBeNull();
   });
 
-  it("тихий триггер при нуле тоже кликабелен: открывает Sheet и пишет параметр — снять ошибочное решение можно и на полностью разнесённом этапе (A)", async () => {
-    // Находка A ревью: обёртка обработчика в guard "pending > 0" проходила бы
-    // все прежние тесты незамеченной — единственная причина, по которой §2.7
-    // держит триггер живым при нуле, это как раз возможность СНЯТЬ решение на
-    // уже разнесённом этапе.
-    handlerState.tenderRoundState = "both-loaded"; // 3002 -> 0, тихий триггер
+  it("при нуле разнос открывается из меню этапа и пишет параметр (A)", async () => {
+    handlerState.tenderRoundState = "both-loaded"; // 3002 -> 0
     const user = userEvent.setup();
     renderCard();
+    await loaded();
 
-    await user.click(await screen.findByTestId("unallocated-trigger-3002"));
+    await chooseItem(user, "Действия с этапом 2", "Ручной разнос разделов");
     expect(await screen.findByRole("heading", { name: "Разнос статей — Этап 2" })).toBeInTheDocument();
     expect(currentSearch()).toBe("?unallocated=3002");
   });
 
-  it("при null триггера нет", async () => {
-    // Состояние по умолчанию ("loaded"): у раунда 3002 unallocated_pending_sections
-    // — null (нет offer-смет) — кнопки в заголовке этапа не должно быть вовсе.
+  it("при null метки нет, а пункт разноса выключен с причиной", async () => {
+    const user = userEvent.setup();
     renderCard();
-    await screen.findByText("ООО Альфа");
+    await loaded();
     expect(screen.queryByTestId("unallocated-trigger-3002")).toBeNull();
+    await openMenu(user, "Действия с этапом 2");
+    const item = await screen.findByRole("menuitem", { name: "Ручной разнос разделов" });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveAccessibleDescription("Файл этапа не загружен");
   });
 
   it("клик пишет ?unallocated=<round_id>, сохраняя ?round=; закрытие удаляет только unallocated", async () => {
@@ -667,12 +684,12 @@ describe("Триггер разноса и ?unallocated= (§2.7)", () => {
     );
 
     renderCard({ initialRoute: "/tenders/300?unallocated=999" });
-    await screen.findByText("ООО Альфа");
+    await loaded();
     expect(screen.queryByRole("heading", { name: /Разнос статей/ })).toBeNull();
 
     cleanup();
     renderCard({ initialRoute: "/tenders/300?unallocated=3002" });
-    await screen.findByText("ООО Альфа");
+    await loaded();
     expect(hits).toBe(0);
   });
 
@@ -722,42 +739,53 @@ describe("Триггер разноса и ?unallocated= (§2.7)", () => {
  */
 describe("Победитель тендера на карточке (Б2)", () => {
   const FINAL_STATE = "both-loaded-with-beta" as const;
-  const betaMenu = () => screen.findByRole("button", { name: "Действия с КП участника «ООО Бета»" });
-  const NEW_ROUND_BLOCKED =
-    "В тендере отмечен победитель — снимите отметку или отметьте, что договор не заключён";
+  const NEW_ROUND_BLOCKED = "Отмечен победитель. Снимите отметку или запишите, что договор не заключён";
+  const newRound = () => screen.findByRole("button", { name: /Новый этап/ });
 
   function awarded() {
     handlerState.tenderRoundState = FINAL_STATE;
     handlerState.tenderAwardState = { award: sampleTenderAward, history: [sampleAwardHistoryWithNotConcluded[2]] };
   }
 
-  // Ревью задачи 13 фичи 4а: меню «⋯» теперь есть у каждой ячейки с КП, и его
-  // наличие больше не говорит о праве на отметку — проверяется сам пункт.
-  it("победитель не отмечен: подсказка и пункт «Отметить победителем» в меню КП финала", async () => {
+  async function markItem(user: Sent) {
+    await openMenu(user, "Действия: ООО Бета");
+    return screen.findByRole("menuitem", { name: "Отметить победителем…" });
+  }
+
+  it("победитель не отмечен: подсказка в выводе и разрешённый пункт в меню участника", async () => {
     handlerState.tenderRoundState = FINAL_STATE;
     const user = userEvent.setup();
     renderCard();
 
     expect(await screen.findByText(/Победитель не отмечен/)).toBeInTheDocument();
-    await user.click(await betaMenu());
-    expect(await screen.findByRole("menuitem", { name: "Отметить победителем" })).toBeInTheDocument();
+    expect(await markItem(user)).not.toHaveAttribute("aria-disabled", "true");
   });
 
-  it("отметка через меню: плашка появляется, пункт отметки из меню исчезает, «Новый этап» блокируется", async () => {
+  it("отметка: команда только после подтверждения, затем вывод о победителе и запрет нового этапа", async () => {
     handlerState.tenderRoundState = FINAL_STATE;
     const user = userEvent.setup();
     renderCard();
 
-    await user.click(await betaMenu());
-    await user.click(await screen.findByRole("menuitem", { name: "Отметить победителем" }));
+    await user.click(await markItem(user));
+    const dialog = await screen.findByRole("alertdialog", { name: "Отметить победителем?" });
+    await waitForDialogFocus("alertdialog");
+    expect(handlerState.lastAwardCommand).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Отметить победителем" }));
 
-    expect(await screen.findByText("Победитель — ООО Бета")).toBeInTheDocument();
-    expect(screen.getByText(/договора пока нет/)).toBeInTheDocument();
-    // Меню у КП остаётся (там и вход «Против нашей цены»), но отметить второй раз нельзя.
-    await user.click(await betaMenu());
-    expect(await screen.findByRole("menuitem", { name: "Против нашей цены" })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "Отметить победителем" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Новый этап" })).toHaveAttribute("aria-disabled", "true");
+    expect(await screen.findByText(/Договора пока нет/)).toBeInTheDocument();
+    expect(screen.getByText("Победитель")).toBeInTheDocument();
+    expect(handlerState.lastAwardCommand).toEqual({
+      kind: "award",
+      tenderId: 300,
+      awardId: null,
+      body: { offer_id: 7002 },
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    const again = await markItem(user);
+    expect(again).toHaveAttribute("aria-disabled", "true");
+    expect(again).toHaveAccessibleDescription("Победитель уже отмечен");
+    await user.keyboard("{Escape}");
+    expect(await newRound()).toHaveAttribute("aria-disabled", "true");
   });
 
   it("«Новый этап» при отметке недоступен: диалог не открывается, причина названа", async () => {
@@ -765,7 +793,7 @@ describe("Победитель тендера на карточке (Б2)", () =
     const user = userEvent.setup();
     renderCard();
 
-    const button = await screen.findByRole("button", { name: "Новый этап" });
+    const button = await newRound();
     expect(button).toHaveAttribute("aria-disabled", "true");
     await user.click(button);
 
@@ -773,14 +801,12 @@ describe("Победитель тендера на карточке (Б2)", () =
     expect(button).toHaveAccessibleDescription(NEW_ROUND_BLOCKED);
   });
 
-  // Ревью задачи 9: спека требует подсказку (`tooltip`), а скрытый текст
-  // `aria-describedby` её не заменяет — наведение показывает всплывающую.
   it("наведение на недоступный «Новый этап» показывает подсказку с причиной", async () => {
     awarded();
     const user = userEvent.setup();
     renderCard();
 
-    await user.hover(await screen.findByRole("button", { name: "Новый этап" }));
+    await user.hover(await newRound());
 
     await waitFor(() =>
       expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent(NEW_ROUND_BLOCKED)
@@ -793,7 +819,7 @@ describe("Победитель тендера на карточке (Б2)", () =
     const user = userEvent.setup();
     renderCard();
 
-    const button = await screen.findByRole("button", { name: "Новый этап" });
+    const button = await newRound();
     expect(button).not.toHaveAttribute("aria-disabled");
     await user.click(button);
 
@@ -805,7 +831,7 @@ describe("Победитель тендера на карточке (Б2)", () =
     const user = userEvent.setup();
     renderCard();
 
-    await user.click(await screen.findByRole("button", { name: "Договор не заключён" }));
+    await chooseItem(user, "Другие действия с победителем", "Договор не заключён…");
     const dialog = await screen.findByRole("dialog", { name: "Договор не заключён" });
     await waitForDialogFocus();
     await user.type(within(dialog).getByLabelText("Дата"), "2026-01-15");
@@ -816,7 +842,7 @@ describe("Победитель тендера на карточке (Б2)", () =
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Договор не заключён" })).toBeNull());
     const rows = screen.getAllByTestId("award-history-row");
     expect(rows[rows.length - 1]).toHaveTextContent("«Не согласовали размер аванса»");
-    expect(screen.getByRole("button", { name: "Новый этап" })).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("button", { name: /Новый этап/ })).not.toHaveAttribute("aria-disabled");
   });
 
   it("«Снять отметку»: после подтверждения плашка «не отмечен», следа в истории нет", async () => {
@@ -824,7 +850,7 @@ describe("Победитель тендера на карточке (Б2)", () =
     const user = userEvent.setup();
     renderCard();
 
-    await user.click(await screen.findByRole("button", { name: "Снять отметку" }));
+    await chooseItem(user, "Другие действия с победителем", "Снять отметку…");
     const dialog = await screen.findByRole("alertdialog", { name: "Снять отметку?" });
     await waitForDialogFocus("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "Снять отметку" }));
@@ -832,8 +858,7 @@ describe("Победитель тендера на карточке (Б2)", () =
     expect(await screen.findByText(/Победитель не отмечен/)).toBeInTheDocument();
     expect(screen.queryByTestId("award-history-row")).toBeNull();
     // Отметку снова можно поставить: пункт вернулся в меню (само меню есть всегда).
-    await user.click(await betaMenu());
-    expect(await screen.findByRole("menuitem", { name: "Отметить победителем" })).toBeInTheDocument();
+    expect(await markItem(user)).not.toHaveAttribute("aria-disabled", "true");
   });
 
   it("привязка договора: плашка показывает договор, карточка договора перезапрашивается", async () => {
@@ -845,13 +870,13 @@ describe("Победитель тендера на карточке (Б2)", () =
     qc.setQueryData(qk.contracts.card(202), { id: 202 });
     renderCard({ queryClient: qc });
 
-    await user.click(await screen.findByRole("button", { name: "Привязать существующий договор" }));
+    await chooseItem(user, "Другие действия с победителем", "Привязать существующий договор…");
     await user.click(await screen.findByRole("radio", { name: /№ 12\/2024/ }));
     await user.click(screen.getByRole("button", { name: "Привязать" }));
 
-    expect(await screen.findByText(/договор № 12\/2024 от 03\.04\.2024/)).toBeInTheDocument();
+    expect(await screen.findByText(/Договор № 12\/2024/)).toHaveTextContent("от 03.04.2024");
     expect(screen.getByRole("link", { name: "Открыть договор" })).toHaveAttribute("href", "/contracts/202");
-    expect(screen.queryByRole("button", { name: "Снять отметку" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Другие действия с победителем" })).toBeNull();
     expect(qc.getQueryState(qk.contracts.card(202))?.isInvalidated).toBe(true);
   });
 
@@ -893,27 +918,240 @@ describe("Победитель тендера на карточке (Б2)", () =
     const user = userEvent.setup();
     renderCard();
 
-    await user.click(await screen.findByRole("button", { name: "Договор не заключён" }));
+    await chooseItem(user, "Другие действия с победителем", "Договор не заключён…");
     const dialog = await screen.findByRole("dialog", { name: "Договор не заключён" });
     await waitForDialogFocus();
     await user.type(within(dialog).getByLabelText("Дата"), "2026-01-15");
     await user.click(within(dialog).getByRole("button", { name: "Записать" }));
 
     expect(await screen.findByText(/по этой отметке заключён договор № 45\/2026-ГП/)).toBeInTheDocument();
-    expect(screen.getByText("Победитель — ТОО Монолит")).toBeInTheDocument();
+    expect(screen.getByText("ТОО Монолит")).toBeInTheDocument();
+    expect(screen.getByText("Победитель")).toBeInTheDocument();
   });
 });
 
-describe("Ссылки и вид работ (спека «Объект первым» §4.7)", () => {
-  it("поле «Объект» — ссылка на карточку объекта, поле «Вид работ» показывает вид", async () => {
-    renderCard();
+describe("Состояния страницы, вид НДС и наш договор", () => {
+  it("«Тендер не найден» и «Сервер не ответил» — разные состояния, у второго «Повторить»", async () => {
+    const missing = renderCard({ initialRoute: "/tenders/999" });
+    expect(await screen.findByText("Тендер не найден")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Повторить" })).toBeNull();
+    missing.unmount();
 
-    const field = (await screen.findByText("Объект", { selector: "dt" })).parentElement as HTMLElement;
-    expect(within(field).getByRole("link", { name: "ЖК Северный" })).toHaveAttribute(
-      "href",
-      "/objects/10"
+    let fail = true;
+    server.use(
+      http.get("/api/v1/tenders/:id", () =>
+        fail ? HttpResponse.json({ detail: "boom" }, { status: 500 }) : HttpResponse.json(sampleTenderCard)
+      )
     );
-    const workType = screen.getByText("Вид работ", { selector: "dt" }).parentElement as HTMLElement;
-    expect(workType).toHaveTextContent("Фасады");
+    const user = userEvent.setup();
+    renderCard();
+    expect(await screen.findByText("Не удалось загрузить тендер")).toBeInTheDocument();
+    expect(screen.queryByText("Тендер не найден")).toBeNull();
+
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Повторить" }));
+    expect(await loaded()).toBeInTheDocument();
+  });
+
+  it("пока карточка грузится — место занято и названо", () => {
+    renderCard();
+    expect(screen.getByLabelText("Загружаем тендер")).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("тендер без этапов: приглашение создать первый, у member — без кнопки", async () => {
+    server.use(
+      http.get("/api/v1/tenders/:id", () =>
+        HttpResponse.json({ ...sampleTenderCard, rounds: [], participants: [], cells: [], verdict: null })
+      )
+    );
+    const user = userEvent.setup();
+    const admin = renderCard();
+    expect(await screen.findByRole("heading", { name: "Этапов пока нет" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Изменения КП/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Создать этап 1" }));
+    expect(await screen.findByRole("dialog", { name: "Новый этап" })).toHaveTextContent("Этап 1");
+    admin.unmount();
+
+    renderCard({ initialUser: { id: 2, email: "member@example.com", role: "member" } });
+    expect(await screen.findByRole("heading", { name: "Этапов пока нет" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Создать этап 1" })).toBeNull();
+  });
+
+  it("одна ставка — «С НДС»; выбор уходит в адрес и переживает открытие по ссылке", async () => {
+    const user = userEvent.setup();
+    const first = renderCard();
+    await loaded();
+    expect(screen.getByRole("button", { name: "С НДС" })).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(screen.getByRole("button", { name: "Без НДС" }));
+    expect(currentSearch()).toBe("?vat=net");
+    expect(screen.getByRole("button", { name: "Без НДС" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("в этапах — сумма КП без НДС")).toBeInTheDocument();
+    // Единица от переключения не меняется.
+    expect(within(rowOf("ООО Альфа")).getByRole("link", { name: /этап 1:/ }).parentElement).toHaveTextContent("млн ₽");
+    // Повторный клик по нажатой кнопке вид не снимает.
+    await user.click(screen.getByRole("button", { name: "Без НДС" }));
+    expect(currentSearch()).toBe("?vat=net");
+    first.unmount();
+
+    renderCard({ initialRoute: "/tenders/300?vat=net" });
+    await loaded();
+    expect(screen.getByRole("button", { name: "Без НДС" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("две ставки — карточка открывается «Без НДС», «С НДС» из адреса сильнее", async () => {
+    server.use(
+      http.get("/api/v1/tenders/:id", () =>
+        HttpResponse.json({
+          ...sampleTenderCard,
+          cells: sampleTenderCard.cells.map((c) =>
+            c.round_id === 3002 && c.package_id === 502
+              ? { ...c, estimate_id: 8002, kp_total: { net: "1000.00", shown: "1220.00" }, vat_rate: "22" }
+              : c
+          ),
+        })
+      )
+    );
+    const first = renderCard();
+    await loaded();
+    expect(screen.getByRole("button", { name: "Без НДС" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/Ставки НДС у КП разные: 20 и 22 %\./)).toBeInTheDocument();
+    first.unmount();
+
+    renderCard({ initialRoute: "/tenders/300?vat=gross" });
+    await loaded();
+    expect(screen.getByRole("button", { name: "С НДС" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/Разница в рублях есть только там/)).toBeInTheDocument();
+  });
+
+  it("пока наш договор считается — столбец на месте, таблица видна", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("/api/v1/tenders/:id/our-class", async () => {
+        await gate;
+        return HttpResponse.json(sampleTenderOurClass);
+      })
+    );
+    renderCard();
+    try {
+      await loaded();
+      expect(screen.getByRole("columnheader", { name: /К нашему договору/ })).toBeInTheDocument();
+      expect(screen.getByTestId("our-row")).toBeInTheDocument();
+      expect(screen.getAllByText("Считаем", { exact: false }).length).toBeGreaterThan(0);
+    } finally {
+      release();
+    }
+    expect(await screen.findByText("медиана 2 договоров на 1 000 м²")).toBeInTheDocument();
+    expect(screen.queryByText("Считаем", { exact: false })).toBeNull();
+  });
+
+  it("отказ нашего договора не ломает таблицу; «Повторить» повторяет запрос", async () => {
+    let calls = 0;
+    server.use(
+      http.get("/api/v1/tenders/:id/our-class", () => {
+        calls += 1;
+        return calls === 1
+          ? HttpResponse.json({ detail: "boom" }, { status: 500 })
+          : HttpResponse.json(sampleTenderOurClass);
+      })
+    );
+    const user = userEvent.setup();
+    renderCard();
+    const row = await screen.findByTestId("our-row");
+    expect(await within(row).findByText(/не удалось посчитать/)).toBeInTheDocument();
+    expect(within(rowOf("ООО Альфа")).getByRole("link", { name: /этап 1/ })).toBeInTheDocument();
+
+    await user.click(within(row).getByRole("button", { name: "Повторить" }));
+    expect(await screen.findByText("медиана 2 договоров на 1 000 м²")).toBeInTheDocument();
+    expect(calls).toBe(2);
+  });
+
+  it.each([
+    ["by_volume", /Нулевой цикл/],
+    ["no_contracts", /в классе нет наших договоров/],
+    ["no_area", /у объекта нет площади/],
+  ] as const)("причина %s — под таблицей, ни строки, ни столбца", async (reason, text) => {
+    server.use(
+      http.get("/api/v1/tenders/:id/our-class", () =>
+        HttpResponse.json({ reason, contracts: 0, area: null, rounds: [], cells: [] })
+      )
+    );
+    renderCard();
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByTestId("our-row")).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: /К нашему договору/ })).toBeNull();
+  });
+
+  it("панель этапа: загрузка и история остаются на странице", async () => {
+    renderCard({ initialRoute: "/tenders/300?round=3001" });
+    expect(await screen.findByRole("heading", { name: "Файл этапа 1", level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Заменить файл" })).toBeInTheDocument();
+    await userEvent.setup().click(await screen.findByRole("button", { name: /Замечания|история загрузок/ }));
+    expect(screen.getByRole("list", { name: "История загрузок" })).toBeInTheDocument();
+  });
+
+  it("«Файл и замечания» и «Заменить файл…» открывают панель этого этапа", async () => {
+    handlerState.tenderRoundState = "both-loaded";
+    const user = userEvent.setup();
+    renderCard();
+    await loaded();
+
+    await chooseItem(user, "Действия с этапом 1", "Файл и замечания");
+    expect(currentSearch()).toBe("?round=3001");
+    expect(await screen.findByRole("list", { name: "История загрузок" })).toBeInTheDocument();
+    await chooseItem(user, "Действия с этапом 2", "Заменить файл…");
+    expect(currentSearch()).toBe("?round=3002");
+  });
+});
+
+describe("Схема торга на карточке", () => {
+  const schemeRow = () => screen.queryByTestId("scheme-row");
+  const participantRows = () => [...document.querySelectorAll("tr[data-participant]")].map((r) => r.textContent);
+  /** Отрезок линии шапки, на котором стоит станция этапа. */
+  const rail = () => document.querySelector("[data-station]")!.parentElement!;
+
+  it("кнопка убирает и возвращает схему, отметка живёт в адресе, таблица та же", async () => {
+    const user = userEvent.setup();
+    renderCard({ initialRoute: "/tenders/300?vat=net" });
+    await loaded();
+    expect(schemeRow()).toBeInTheDocument();
+    expect(rail()).toHaveClass("before:hidden");
+    const before = participantRows();
+
+    await user.click(screen.getByRole("button", { name: "Скрыть схему" }));
+    expect(schemeRow()).toBeNull();
+    expect(currentSearch()).toBe("?vat=net&scheme=off");
+    expect(rail()).not.toHaveClass("before:hidden");
+    expect(participantRows()).toEqual(before);
+
+    await user.click(screen.getByRole("button", { name: "Показать схему" }));
+    expect(schemeRow()).toBeInTheDocument();
+    expect(currentSearch()).toBe("?vat=net");
+  });
+
+  it("scheme=off из адреса переживает открытие страницы", async () => {
+    renderCard({ initialRoute: "/tenders/300?scheme=off" });
+    await loaded();
+    expect(schemeRow()).toBeNull();
+    expect(screen.getByRole("button", { name: "Показать схему" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("при одном этапе нет ни схемы, ни кнопки", async () => {
+    server.use(
+      http.get("/api/v1/tenders/:id", () =>
+        HttpResponse.json({
+          ...sampleTenderCard,
+          rounds: [sampleTenderCard.rounds[0]],
+          cells: sampleTenderCard.cells.filter((c) => c.round_id === 3001),
+        })
+      )
+    );
+    renderCard();
+    await loaded();
+    expect(schemeRow()).toBeNull();
+    expect(screen.queryByRole("button", { name: /схему/ })).toBeNull();
   });
 });

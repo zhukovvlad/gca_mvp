@@ -656,11 +656,11 @@ class TestPerSqmAndArticles:
         body = _ok(member_client, stage.tender, rnd)
         summary = build_stage_summary(db_session, stage.tender.id, [part.offer.id, later.offer.id])
 
-        assert summary["display"]["tax_basis"] == "gross"
+        assert summary["display"]["shown_available"] is True
         area = D("1000")
         by_category = {row["work_category_id"]: row for row in summary["rows"]}
         for cat in ("R", "R2"):
-            gross = D(by_category[stage.cats[cat].id]["cells"][0]["amount"])
+            gross = D(by_category[stage.cats[cat].id]["cells"][0]["amount"]["shown"])
             ours = _dec(_cell(_article(body, stage, cat), part)["per_sqm"]["net"]) * area
             assert ours == gross * 100 / 120, cat
 

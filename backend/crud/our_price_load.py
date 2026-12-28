@@ -504,22 +504,10 @@ def _line_key(info: _VariantInfo, variant_id: int) -> LineKey:
     return LineKey(family_id=info.family_id, variant_id=variant_id, first_main=info.first_main)
 
 
-def load_history(
-    db: Session, *, exclude_object_id: int | None
-) -> tuple[list[HistoryContract], list[HistoryLine]]:
-    """Последние сметы договоров и их строки с вариантом (спека 4а §2.3).
+def load_history_contracts(db: Session, *, exclude_object_id: int | None) -> list[HistoryContract]:
+    """Договоры истории с их последними сметами; строки смет не читаются.
 
-    В историю не входят смета оферты (`contract_id IS NULL`: её отсекает
-    соединение с договорами) и договоры объекта `exclude_object_id` (`None` — не исключается
-    ни один объект: подозрительные строки смотрят все договоры); дата подписания состав не
-    ограничивает. Строка истории — строка
-    последней сметы без глав, чей контекст несёт вариант и не архивирован; цена
-    и вес проходят предикаты в SQL (у системы — предикат на сумме строки).
-    Строка с неизвестной базой НДС остаётся: она нужна ядру для названия
-    причины выпадения договора. Период договора (`period`) — ценовой период его последней сметы
-    без ряда ИПЦ (`_estimate_period`). Договор несёт объект и вид работ (`object_id`, `work_type_id`,
-    `work_type_title`; без вида — `None`, внешнее соединение). Версия сметы выбирается один раз, первым запросом;
-    строки читаются по её идентификаторам, а не по повторному выбору «последней».
+    Договоры объекта `exclude_object_id` не входят (`None` — не исключается ни один объект).
     """
     latest = latest_estimates()
     contract_query = (
@@ -570,6 +558,27 @@ def load_history(
         )
         for row in contract_rows
     ]
+    return contracts
+
+
+def load_history(
+    db: Session, *, exclude_object_id: int | None
+) -> tuple[list[HistoryContract], list[HistoryLine]]:
+    """Последние сметы договоров и их строки с вариантом (спека 4а §2.3).
+
+    В историю не входят смета оферты (`contract_id IS NULL`: её отсекает
+    соединение с договорами) и договоры объекта `exclude_object_id` (`None` — не исключается
+    ни один объект: подозрительные строки смотрят все договоры); дата подписания состав не
+    ограничивает. Строка истории — строка
+    последней сметы без глав, чей контекст несёт вариант и не архивирован; цена
+    и вес проходят предикаты в SQL (у системы — предикат на сумме строки).
+    Строка с неизвестной базой НДС остаётся: она нужна ядру для названия
+    причины выпадения договора. Период договора (`period`) — ценовой период его последней сметы
+    без ряда ИПЦ (`_estimate_period`). Договор несёт объект и вид работ (`object_id`, `work_type_id`,
+    `work_type_title`; без вида — `None`, внешнее соединение). Версия сметы выбирается один раз, первым запросом;
+    строки читаются по её идентификаторам, а не по повторному выбору «последней».
+    """
+    contracts = load_history_contracts(db, exclude_object_id=exclude_object_id)
 
     is_system = CatalogContext.semantic_kind == "SYSTEM"
     suitable = sa.or_(

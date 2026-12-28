@@ -103,6 +103,7 @@ import type {
   ChangeKind,
   Direction,
   TenderCard,
+  TenderOurClass,
   TenderRow,
   WorkType,
   WorkPriceCloudPoint,
@@ -1932,22 +1933,44 @@ export const sampleTenderCard: TenderCard = {
   rounds: [
     { id: 3001, stage_no: 1, label: "Первичные предложения", held_on: "2026-06-01",
       latest_job: { id: 9101, status: "done", filename: "r1.xlsx", finished_at: "2026-06-02T10:00:00Z", created_at: "2026-06-02T09:00:00Z" },
-      current_job_id: 9101, baseline_estimate_id: 8100, baseline_total_including_vat: "1150.00", unallocated_pending_sections: 24 },
+      current_job_id: 9101, baseline_estimate_id: 8100, baseline_total_including_vat: "1150.00",
+      baseline_total: { net: "958.33", shown: "1150.00" }, unallocated_pending_sections: 24 },
     { id: 3002, stage_no: 2, label: null, held_on: null,
-      latest_job: null, current_job_id: null, baseline_estimate_id: null, baseline_total_including_vat: null, unallocated_pending_sections: null },
+      latest_job: null, current_job_id: null, baseline_estimate_id: null, baseline_total_including_vat: null,
+      baseline_total: null, unallocated_pending_sections: null },
   ],
   participants: [
-    { package_id: 501, contractor_id: 20, title: "ООО Альфа", inn: "7700000001" },
-    { package_id: 502, contractor_id: 21, title: "ООО Бета", inn: "7700000002" },
+    { package_id: 501, contractor_id: 20, title: "ООО Альфа", inn: "7700000001", no: 1,
+      bargain: { from_round_id: null, to_round_id: null, pct: null, amount: null, reason: "single_offer" },
+      final: { rank: 1, to_lowest: { pct: "0.0", amount: { net: "0.00", shown: "0.00" } } } },
+    { package_id: 502, contractor_id: 21, title: "ООО Бета", inn: "7700000002", no: 2, bargain: null, final: null },
   ],
   cells: [
-    { round_id: 3001, package_id: 501, offer_id: 7001, estimate_id: 8001, total_including_vat: "1200.00" },
-    { round_id: 3001, package_id: 502, offer_id: null, estimate_id: null, total_including_vat: null },
-    { round_id: 3002, package_id: 501, offer_id: null, estimate_id: null, total_including_vat: null },
-    { round_id: 3002, package_id: 502, offer_id: 7002, estimate_id: null, total_including_vat: null },
+    { round_id: 3001, package_id: 501, offer_id: 7001, estimate_id: 8001, total_including_vat: "1200.00",
+      kp_total: { net: "1000.00", shown: "1200.00" }, vat_rate: "20",
+      file_check: { state: "converged", delta: "0.00", reason: null }, change: null },
+    { round_id: 3001, package_id: 502, offer_id: null, estimate_id: null, total_including_vat: null,
+      kp_total: null, vat_rate: null, file_check: null, change: null },
+    { round_id: 3002, package_id: 501, offer_id: null, estimate_id: null, total_including_vat: null,
+      kp_total: null, vat_rate: null, file_check: null, change: null },
+    { round_id: 3002, package_id: 502, offer_id: 7002, estimate_id: null, total_including_vat: null,
+      kp_total: null, vat_rate: null, file_check: null, change: null },
   ],
   award: null,
   award_history: [],
+  verdict: { kind: "lowest", round_id: 3001, package_id: 501, ranked: 1, unranked: 0, second: null },
+};
+
+/** «Наш договор класса» тендера 300: этап 3001 в одной ставке, участник 7001 с процентом. */
+export const sampleTenderOurClass: TenderOurClass = {
+  reason: null,
+  contracts: 2,
+  area: "1000.00",
+  rounds: [
+    { round_id: 3001, whole: { net: "900.00", shown: "1080.00" } },
+    { round_id: 3002, whole: { net: "900.00", shown: null } },
+  ],
+  cells: [{ offer_id: 7001, pct: "11.1" }],
 };
 
 /** Основание договора 100: отметка 7 тендера 300, финальный этап 2 (спека Б2 §2.6). */
@@ -2011,6 +2034,8 @@ export const sampleAwardHistoryWithNotConcluded: TenderAwardEvent[] = [
     kind: "awarded",
     package_id: 501,
     contractor_title: "ООО Альфа",
+    round_id: 3002,
+    stage_no: 2,
     awarded_at: "2025-12-22T10:00:00Z",
     not_concluded_on: null,
     note: null,
@@ -2022,6 +2047,8 @@ export const sampleAwardHistoryWithNotConcluded: TenderAwardEvent[] = [
     kind: "not_concluded",
     package_id: 501,
     contractor_title: "ООО Альфа",
+    round_id: 3002,
+    stage_no: 2,
     awarded_at: null,
     not_concluded_on: "2026-01-15",
     note: "Не согласовали размер аванса",
@@ -2033,6 +2060,8 @@ export const sampleAwardHistoryWithNotConcluded: TenderAwardEvent[] = [
     kind: "awarded",
     package_id: 502,
     contractor_title: "ТОО Монолит",
+    round_id: 3002,
+    stage_no: 2,
     awarded_at: "2026-01-20T10:00:00Z",
     not_concluded_on: null,
     note: null,
@@ -2057,6 +2086,77 @@ export function linkedContractCard(estimateOrigin: EstimateOrigin): ContractCard
 // ---------------------------------------------------------------------------
 
 /**
+ * Пара сумм свода при ставке 20 %: литерал фикстуры — сумма «в ставке КП»,
+ * нетто выводится из неё, чтобы два вида не совпадали и подмена одного другим
+ * была видна тестам.
+ */
+function summaryMoney(shown: string | null): MoneyPair | null {
+  return shown === null ? null : { net: (Number(shown) / 1.2).toFixed(2), shown };
+}
+
+function summaryChange(
+  kind: ChangeKind,
+  value: string | null,
+  direction: Direction | null,
+  reason: StageSummaryChangeReason | null
+): StageSummaryChange {
+  return {
+    kind,
+    pct: kind === "percent" ? value : null,
+    amount: kind === "abs_only" ? summaryMoney(value) : null,
+    direction,
+    reason,
+  };
+}
+
+/** Деньги изменения с процентом — разница двух соседних сумм того же вида. */
+function moneyDelta(from: MoneyPair | null, to: MoneyPair | null): MoneyPair | null {
+  if (from === null || to === null) return null;
+  const diff = (a: string, b: string) => (Number(b) - Number(a)).toFixed(2);
+  return {
+    net: diff(from.net, to.net),
+    shown: from.shown === null || to.shown === null ? null : diff(from.shown, to.shown),
+  };
+}
+
+function fillChangeAmounts(summary: StageSummary): StageSummary {
+  const fill = (change: StageSummaryChange, from: MoneyPair | null, to: MoneyPair | null) =>
+    change.kind === "percent" ? { ...change, amount: moneyDelta(from, to) } : change;
+  const fillRow = (row: StageSummaryRow): void => {
+    row.cells = row.cells.map((cell, i) =>
+      i === 0 ? cell : { ...cell, change: fill(cell.change, row.cells[i - 1].amount, cell.amount) }
+    );
+    row.bargain = fill(row.bargain, row.cells[0].amount, row.cells[row.cells.length - 1].amount);
+    row.children.forEach(fillRow);
+  };
+  summary.rows.forEach(fillRow);
+  fillRow(summary.unallocated);
+  const { columns, total } = summary;
+  columns.forEach((column, i) => {
+    if (i > 0) column.total_change = fill(column.total_change, columns[i - 1].total, column.total);
+    total.cells[i].change = column.total_change;
+  });
+  summary.kpi.first_to_last = fill(
+    summary.kpi.first_to_last,
+    columns[0].total,
+    columns[columns.length - 1].total
+  );
+  return summary;
+}
+
+/** Суммы на двух ставках: в ставке КП их нет, литерал фикстуры — нетто. */
+function toNetOnly(value: unknown): void {
+  if (value === null || typeof value !== "object") return;
+  const pair = value as Partial<MoneyPair>;
+  if (typeof pair.net === "string" && typeof pair.shown === "string") {
+    pair.net = pair.shown;
+    pair.shown = null;
+    return;
+  }
+  Object.values(value).forEach(toNetOnly);
+}
+
+/**
  * Вспомогательная функция для создания ячейки свода.
  */
 function stageSummaryCell(
@@ -2072,11 +2172,11 @@ function stageSummaryCell(
 ): StageSummaryCell {
   return {
     state,
-    amount,
+    amount: summaryMoney(amount),
     amount_unavailable_reason: null,
-    additional_works_amount: additionalWorks,
+    additional_works_amount: summaryMoney(additionalWorks),
     rows: { row_count: rowCount, rows_with_amount: rowsWithAmount, rows_not_finite: 0 },
-    change: { kind: changeKind, value: changeValue, direction: changeDirection, reason: changeReason },
+    change: summaryChange(changeKind, changeValue, changeDirection, changeReason),
   };
 }
 
@@ -2139,9 +2239,8 @@ const stageSummaryColumns: StageSummaryColumn[] = [
     held_on: "2026-06-01",
     vat_rate_base: "20",
     vat_state: "known",
-    total: "180.00",
-    total_change: { kind: "none", value: null, direction: null, reason: "first_column" },
-    bar_height_pct: "100.0",
+    total: summaryMoney("180.00"),
+    total_change: summaryChange("none", null, null, "first_column"),
     manual_overrides: { count: 0, last_at: null },
     convergence: {
       categories_sum: "180.00",
@@ -2161,9 +2260,8 @@ const stageSummaryColumns: StageSummaryColumn[] = [
     held_on: null,
     vat_rate_base: "20",
     vat_state: "known",
-    total: "120.00",
-    total_change: { kind: "percent", value: "-33.3", direction: "down", reason: null },
-    bar_height_pct: "66.7",
+    total: summaryMoney("120.00"),
+    total_change: summaryChange("percent", "-33.3", "down", null),
     manual_overrides: { count: 1, last_at: "2026-08-26T10:00:00Z" },
     convergence: {
       categories_sum: "120.00",
@@ -2183,9 +2281,8 @@ const stageSummaryColumns: StageSummaryColumn[] = [
     held_on: null,
     vat_rate_base: "20",
     vat_state: "known",
-    total: "90.00",
-    total_change: { kind: "percent", value: "-25.0", direction: "down", reason: null },
-    bar_height_pct: "50.0",
+    total: summaryMoney("90.00"),
+    total_change: summaryChange("percent", "-25.0", "down", null),
     manual_overrides: { count: 0, last_at: null },
     convergence: {
       categories_sum: "90.00",
@@ -2214,8 +2311,8 @@ const stageSummaryRows: StageSummaryRow[] = [
       stageSummaryCell("removed", null, null, "removed", null, null, null),
       stageSummaryCell("removed", null, null, "none", null, null, "no_amounts"),
     ],
-    bargain: { kind: "removed", value: null, direction: null, reason: null },
-    contribution: { value: "-60.00", direction: "down", reason: null },
+    bargain: summaryChange("removed", null, null, null),
+    contribution: { value: summaryMoney("-60.00"), direction: "down", reason: null },
     children: [],
   },
   {
@@ -2235,8 +2332,8 @@ const stageSummaryRows: StageSummaryRow[] = [
       stageSummaryCell("amount", "120.00", "0.00", "percent", "0.0", "flat", null),
       stageSummaryCell("amount", "90.00", "0.00", "percent", "-25.0", "down", null),
     ],
-    bargain: { kind: "percent", value: "-25.0", direction: "down", reason: null },
-    contribution: { value: "-30.00", direction: "down", reason: null },
+    bargain: summaryChange("percent", "-25.0", "down", null),
+    contribution: { value: summaryMoney("-30.00"), direction: "down", reason: null },
     children: [
       {
         work_category_id: 699,
@@ -2257,7 +2354,7 @@ const stageSummaryRows: StageSummaryRow[] = [
           stageSummaryCell("amount", "24.00", "0.00", "percent", "100.0", "up", null),
           stageSummaryCell("absent", null, null, "disappeared", null, null, null),
         ],
-        bargain: { kind: "disappeared", value: null, direction: null, reason: null },
+        bargain: summaryChange("disappeared", null, null, null),
         contribution: { value: null, direction: null, reason: "absent_endpoint" },
         children: [],
       },
@@ -2308,12 +2405,12 @@ const stageSummaryUnallocated: StageSummaryRow = {
     stageSummaryCell("not_evaluated", null, null, "none", null, null, "no_amounts", 3, 3),
     stageSummaryCell("absent", null, null, "none", null, null, "no_amounts", 0, 0),
   ],
-  bargain: { kind: "none", value: null, direction: null, reason: "unallocated" },
+  bargain: summaryChange("none", null, null, "unallocated"),
   contribution: { value: null, direction: null, reason: "absent_endpoint" },
   children: [],
 };
 
-export const sampleStageSummary: StageSummary = {
+export const sampleStageSummary: StageSummary = fillChangeAmounts({
   tender: {
     id: 300,
     tender_number: "Т-2026-001",
@@ -2322,6 +2419,7 @@ export const sampleStageSummary: StageSummary = {
   },
   participant: {
     package_id: 501,
+    no: 1,
     contractor_id: 20,
     title: "ООО Альфа",
     inn: "7700000001",
@@ -2342,9 +2440,9 @@ export const sampleStageSummary: StageSummary = {
   // строки уже внутри родителя, повторно не считаются) плюс «Нераспределённое».
   total: { cells: deriveTotalCells(stageSummaryColumns, stageSummaryRows, stageSummaryUnallocated) },
   display: {
-    tax_basis: "gross",
+    shown_available: true,
     reason: "single_rate",
-    rates_by_column: null,
+    rates_by_column: ["20", "20", "20"],
     price_level: "nominal",
   },
   kpi: {
@@ -2353,20 +2451,21 @@ export const sampleStageSummary: StageSummary = {
     last_stage_positions: 1,
     categories_with_amount: 1,
     categories_total: 2,
-    first_to_last: { kind: "percent", value: "-50.0", direction: "down", reason: null },
+    first_to_last: summaryChange("percent", "-50.0", "down", null),
   },
-  track: { available: true, reason: null },
-};
+  // Оба корня несут вклад; у «Нераспределённого» его нет (статьи нет на конце), а денег там ноль.
+  remainder: { amount: { net: "0.00", shown: "0.00" }, unallocated: { net: "0.00", shown: "0.00" } },
+});
 
 /**
- * Фикстура свода на нетто-оси (display: net, reason: mixed_rates).
- * Суммы делены на 1.2 (ставка 20%): 150 / 100 / 75.
+ * Фикстура свода на нетто-оси (reason: mixed_rates).
+ * Суммы — только нетто (вида «в ставке КП» нет): 150 / 120 / 75.
  * rates_by_column: ["20", "0", "20"].
  */
 export function stageSummaryNet(): StageSummary {
   const base = JSON.parse(JSON.stringify(sampleStageSummary)) as StageSummary;
   base.display = {
-    tax_basis: "net",
+    shown_available: false,
     reason: "mixed_rates",
     rates_by_column: ["20", "0", "20"],
     price_level: "nominal",
@@ -2377,29 +2476,23 @@ export function stageSummaryNet(): StageSummary {
   base.columns[2].vat_rate_base = "20";
 
   // Обновить все суммы в колонках 1 и 3 (делены на 1.2)
-  base.columns[0].total = "150.00";
-  base.columns[0].total_change = { kind: "none", value: null, direction: null, reason: "first_column" };
-  base.columns[1].total = "120.00"; // колонка 2: ставка 0%, не делится
-  base.columns[1].total_change = { kind: "percent", value: "-20.0", direction: "down", reason: null };
-  base.columns[2].total = "75.00";
-  base.columns[2].total_change = { kind: "percent", value: "-37.5", direction: "down", reason: null };
-
-  // Пересчитать bar_height_pct: на net-оси максимум 150.00 (колонка 1)
-  // Не наследовать от gross — колонка 2 имеет ставку 0%, так что её отношение к максимуму изменилось
-  base.columns[0].bar_height_pct = "100.0"; // 150.00 / 150.00 * 100
-  base.columns[1].bar_height_pct = "80.0";  // 120.00 / 150.00 * 100
-  base.columns[2].bar_height_pct = "50.0";  // 75.00 / 150.00 * 100
+  base.columns[0].total = summaryMoney("150.00");
+  base.columns[0].total_change = summaryChange("none", null, null, "first_column");
+  base.columns[1].total = summaryMoney("120.00"); // колонка 2: ставка 0%, не делится
+  base.columns[1].total_change = summaryChange("percent", "-20.0", "down", null);
+  base.columns[2].total = summaryMoney("75.00");
+  base.columns[2].total_change = summaryChange("percent", "-37.5", "down", null);
 
   // Обновить строки и их contributions (делены на 1.2 для колонок 1 и 3)
   // Порядок массива: rows[0] — статья «2» Котлован, rows[1] — «6» Фасадные.
   base.rows[0].cells[0] = stageSummaryCell("amount", "50.00", "0.00", "none", null, null, "first_column");
   base.rows[0].cells[1] = stageSummaryCell("removed", null, null, "removed", null, null, null);
   base.rows[0].cells[2] = stageSummaryCell("removed", null, null, "none", null, null, "no_amounts");
-  base.rows[0].contribution = { value: "-50.00", direction: "down", reason: null }; // -60 / 1.2
+  base.rows[0].contribution = { value: summaryMoney("-50.00"), direction: "down", reason: null }; // -60 / 1.2
   base.rows[1].cells[0] = stageSummaryCell("amount", "100.00", "0.00", "none", null, null, "first_column");
   base.rows[1].cells[1] = stageSummaryCell("amount", "120.00", "0.00", "percent", "20.0", "up", null);
   base.rows[1].cells[2] = stageSummaryCell("amount", "75.00", "0.00", "percent", "-37.5", "down", null);
-  base.rows[1].contribution = { value: "-25.00", direction: "down", reason: null }; // -30 / 1.2
+  base.rows[1].contribution = { value: summaryMoney("-25.00"), direction: "down", reason: null }; // -30 / 1.2
   base.rows[1].children[0].cells[0] = stageSummaryCell("amount", "10.00", "0.00", "none", null, null, "first_column");
   base.rows[1].children[0].cells[1] = stageSummaryCell("amount", "24.00", "0.00", "percent", "140.0", "up", null);
   base.rows[1].children[0].cells[2] = stageSummaryCell("absent", null, null, "disappeared", null, null, null);
@@ -2411,23 +2504,24 @@ export function stageSummaryNet(): StageSummary {
   // «Итого» пересчитывается из них же, а не переписывается вторым литералом,
   // который может незаметно разойтись при следующей правке этой функции.
   base.total.cells = deriveTotalCells(base.columns, base.rows, base.unallocated);
-  return base;
+  toNetOnly(base);
+  return fillChangeAmounts(base);
 }
 
 /**
  * Фикстура свода со всеми неизвестными базами НДС.
- * display: none, reason: no_known_rates; track: available: false, reason: no_comparable_totals.
+ * reason: no_known_rates; вида «в ставке КП» нет, remainder тоже.
  */
 export function stageSummaryAllUnknown(): StageSummary {
   const base = JSON.parse(JSON.stringify(sampleStageSummary)) as StageSummary;
   base.display = {
-    tax_basis: "none",
+    shown_available: false,
     reason: "no_known_rates",
-    rates_by_column: null,
+    rates_by_column: [null, null, null],
     price_level: "nominal",
   };
-  base.track = { available: false, reason: "no_comparable_totals" };
-  base.kpi.first_to_last = { kind: "none", value: null, direction: null, reason: "unknown_vat_base" };
+  base.remainder = null;
+  base.kpi.first_to_last = summaryChange("none", null, null, "unknown_vat_base");
 
   // Все колонки unknown, но первая остаётся first_column
   for (let i = 0; i < base.columns.length; i++) {
@@ -2435,13 +2529,7 @@ export function stageSummaryAllUnknown(): StageSummary {
     col.vat_state = "unknown_vat_base";
     col.vat_rate_base = null;
     col.total = null;
-    col.total_change = {
-      kind: "none",
-      value: null,
-      direction: null,
-      reason: i === 0 ? "first_column" : "unknown_vat_base",
-    };
-    col.bar_height_pct = null;
+    col.total_change = summaryChange("none", null, null, i === 0 ? "first_column" : "unknown_vat_base");
   }
 
   // Transform cells: null amounts, set unavailability reason, suppress changes
@@ -2452,12 +2540,7 @@ export function stageSummaryAllUnknown(): StageSummary {
     amount_unavailable_reason: "unknown_vat_base",
     additional_works_amount: null,
     rows: original.rows,
-    change: {
-      kind: "none",
-      value: null,
-      direction: null,
-      reason: isFirst ? "first_column" : "unknown_vat_base",
-    },
+    change: summaryChange("none", null, null, isFirst ? "first_column" : "unknown_vat_base"),
   });
 
   // Строки: трансформировать все клетки, синхронизировать bargain/contribution
@@ -2465,26 +2548,26 @@ export function stageSummaryAllUnknown(): StageSummary {
   for (let i = 0; i < base.rows[0].cells.length; i++) {
     base.rows[0].cells[i] = unknownCell(base.rows[0].cells[i], i === 0);
   }
-  base.rows[0].bargain = { kind: "none", value: null, direction: null, reason: "unknown_vat_base" };
+  base.rows[0].bargain = summaryChange("none", null, null, "unknown_vat_base");
   base.rows[0].contribution = { value: null, direction: null, reason: "unknown_vat_base" };
 
   for (let i = 0; i < base.rows[1].cells.length; i++) {
     base.rows[1].cells[i] = unknownCell(base.rows[1].cells[i], i === 0);
   }
-  base.rows[1].bargain = { kind: "none", value: null, direction: null, reason: "unknown_vat_base" };
+  base.rows[1].bargain = summaryChange("none", null, null, "unknown_vat_base");
   base.rows[1].contribution = { value: null, direction: null, reason: "unknown_vat_base" };
 
   for (let i = 0; i < base.rows[1].children[0].cells.length; i++) {
     base.rows[1].children[0].cells[i] = unknownCell(base.rows[1].children[0].cells[i], i === 0);
   }
-  base.rows[1].children[0].bargain = { kind: "none", value: null, direction: null, reason: "unknown_vat_base" };
+  base.rows[1].children[0].bargain = summaryChange("none", null, null, "unknown_vat_base");
   base.rows[1].children[0].contribution = { value: null, direction: null, reason: "unknown_vat_base" };
 
   for (let i = 0; i < base.unallocated.cells.length; i++) {
     base.unallocated.cells[i] = unknownCell(base.unallocated.cells[i], i === 0);
   }
   // Unallocated bargain фиксирован по контракту (backend line 383)
-  base.unallocated.bargain = { kind: "none", value: null, direction: null, reason: "unallocated" };
+  base.unallocated.bargain = summaryChange("none", null, null, "unallocated");
   base.unallocated.contribution = { value: null, direction: null, reason: "unknown_vat_base" };
 
   // «Итого» — производная от columns/rows/unallocated ВЫШЕ (`deriveTotalCells`,
@@ -2509,8 +2592,7 @@ export function stageSummaryWithUnknownSecondColumn(): StageSummary {
   base.columns[1].vat_rate_base = null;
   base.columns[1].vat_state = "unknown_vat_base";
   base.columns[1].total = null;
-  base.columns[1].bar_height_pct = null;
-  base.columns[1].total_change = { kind: "none", value: null, direction: null, reason: "unknown_vat_base" };
+  base.columns[1].total_change = summaryChange("none", null, null, "unknown_vat_base");
 
   // Колонка 1 (stage 2) неизвестна: трансформировать её ячейки
   const unknownCell = (original: StageSummaryCell): StageSummaryCell => ({
@@ -2519,18 +2601,13 @@ export function stageSummaryWithUnknownSecondColumn(): StageSummary {
     amount_unavailable_reason: "unknown_vat_base",
     additional_works_amount: null,
     rows: original.rows,
-    change: { kind: "none", value: null, direction: null, reason: "unknown_vat_base" },
+    change: summaryChange("none", null, null, "unknown_vat_base"),
   });
 
   // Только колонка 1 неизвестна: трансформировать её ячейки
   // Концы (0 и 2) остаются known, поэтому bargain/contribution НЕ подавляются
   // НО: unavailability пропагируется forward (backend line 319: reason or prev_reason)
-  const propagatedChange: StageSummaryChange = {
-    kind: "none",
-    value: null,
-    direction: null,
-    reason: "unknown_vat_base",
-  };
+  const propagatedChange = summaryChange("none", null, null, "unknown_vat_base");
 
   base.rows[0].cells[1] = unknownCell(base.rows[0].cells[1]);
   base.rows[0].cells[2] = {
@@ -2557,10 +2634,9 @@ export function stageSummaryWithUnknownSecondColumn(): StageSummary {
   };
 
   // total_change в колонках также должны отражать пропагацию
-  base.columns[2].total_change = { kind: "none", value: null, direction: null, reason: "unknown_vat_base" };
+  base.columns[2].total_change = summaryChange("none", null, null, "unknown_vat_base");
 
-  // rates_by_column должен быть null для gross axis
-  base.display.rates_by_column = null;
+  base.display.rates_by_column = ["20", null, "20"];
 
   // «Итого» — производная от columns/rows/unallocated ВЫШЕ (`deriveTotalCells`,
   // §2.16): колонка 2 уже несёт пропагированный `total_change` (reason
@@ -2593,7 +2669,7 @@ export function stagePositionsResponse(workCategoryId = 22): StagePositions {
       { offer_id: 7001, estimate_id: 8001, round_id: 3001, stage_no: 1, label: null, held_on: null },
       { offer_id: 7002, estimate_id: 8002, round_id: 3002, stage_no: 2, label: null, held_on: null },
     ],
-    display: { tax_basis: "gross", reason: "single_rate" },
+    display: { shown_available: true, reason: "single_rate", rates_by_column: ["20", "20"], price_level: "nominal" },
     rows: [
       {
         kind: "position",
@@ -2607,32 +2683,32 @@ export function stagePositionsResponse(workCategoryId = 22): StagePositions {
         cells: [
           {
             state: "amount",
-            amount: "60.00",
+            amount: summaryMoney("60.00"),
             amount_unavailable_reason: null,
             quantity: "10",
             quantity_unit: "м²",
             quantity_changed: false,
             estimate_rows: 1,
-            change: { kind: "none", value: null, direction: null, reason: "first_column" },
+            change: summaryChange("none", null, null, "first_column"),
           },
           {
             state: "amount",
-            amount: "60.00",
+            amount: summaryMoney("60.00"),
             amount_unavailable_reason: null,
             quantity: "10",
             quantity_unit: "м²",
             quantity_changed: false,
             estimate_rows: 1,
-            change: { kind: "none", value: "0.0", direction: "flat", reason: null },
+            change: summaryChange("none", "0.0", "flat", null),
           },
         ],
-        bargain: { kind: "none", value: "0.0", direction: "flat", reason: null },
-        contribution: { value: "60.00", direction: "flat", reason: null },
+        bargain: summaryChange("none", "0.0", "flat", null),
+        contribution: { value: summaryMoney("60.00"), direction: "flat", reason: null },
       },
     ],
     convergence: [
-      { stage_no: 1, article_amount: "60.00", shown_sum: "60.00", converged: true, reason: null },
-      { stage_no: 2, article_amount: "60.00", shown_sum: "60.00", converged: true, reason: null },
+      { stage_no: 1, article_amount: summaryMoney("60.00"), shown_sum: summaryMoney("60.00"), converged: true, reason: null },
+      { stage_no: 2, article_amount: summaryMoney("60.00"), shown_sum: summaryMoney("60.00"), converged: true, reason: null },
     ],
     reason: null,
   };
@@ -2668,13 +2744,13 @@ const stagePositionsRows: StagePositionsRow[] = [
     cells: [
       {
         state: "amount",
-        amount: "100.00",
+        amount: summaryMoney("100.00"),
         amount_unavailable_reason: null,
         quantity: "10",
         quantity_unit: "м²",
         quantity_changed: false,
         estimate_rows: 1,
-        change: { kind: "none", value: null, direction: null, reason: "first_column" },
+        change: summaryChange("none", null, null, "first_column"),
       },
       {
         state: "absent",
@@ -2684,11 +2760,11 @@ const stagePositionsRows: StagePositionsRow[] = [
         quantity_unit: null,
         quantity_changed: false,
         estimate_rows: 0,
-        change: { kind: "disappeared", value: null, direction: null, reason: null },
+        change: summaryChange("disappeared", null, null, null),
       },
     ],
-    bargain: { kind: "disappeared", value: null, direction: null, reason: null },
-    contribution: { value: "-100.00", direction: "down", reason: null },
+    bargain: summaryChange("disappeared", null, null, null),
+    contribution: { value: summaryMoney("-100.00"), direction: "down", reason: null },
   },
   {
     kind: "additional_works",
@@ -2702,27 +2778,27 @@ const stagePositionsRows: StagePositionsRow[] = [
     cells: [
       {
         state: "amount",
-        amount: "50.00",
+        amount: summaryMoney("50.00"),
         amount_unavailable_reason: null,
         quantity: null,
         quantity_unit: null,
         quantity_changed: false,
         estimate_rows: 1,
-        change: { kind: "none", value: null, direction: null, reason: "first_column" },
+        change: summaryChange("none", null, null, "first_column"),
       },
       {
         state: "amount",
-        amount: "55.00",
+        amount: summaryMoney("55.00"),
         amount_unavailable_reason: null,
         quantity: null,
         quantity_unit: null,
         quantity_changed: false,
         estimate_rows: 1,
-        change: { kind: "percent", value: "10.0", direction: "up", reason: null },
+        change: summaryChange("percent", "10.0", "up", null),
       },
     ],
-    bargain: { kind: "percent", value: "10.0", direction: "up", reason: null },
-    contribution: { value: "5.00", direction: "up", reason: null },
+    bargain: summaryChange("percent", "10.0", "up", null),
+    contribution: { value: summaryMoney("5.00"), direction: "up", reason: null },
   },
   {
     kind: "collapsed_appeared_disappeared",
@@ -2736,26 +2812,26 @@ const stagePositionsRows: StagePositionsRow[] = [
     cells: [
       {
         state: "amount",
-        amount: "30.00",
+        amount: summaryMoney("30.00"),
         amount_unavailable_reason: null,
         quantity: null,
         quantity_unit: null,
         quantity_changed: false,
         estimate_rows: 3,
-        change: { kind: "none", value: null, direction: null, reason: "first_column" },
+        change: summaryChange("none", null, null, "first_column"),
       },
       {
         state: "amount",
-        amount: "25.00",
+        amount: summaryMoney("25.00"),
         amount_unavailable_reason: null,
         quantity: null,
         quantity_unit: null,
         quantity_changed: false,
         estimate_rows: 3,
-        change: { kind: "none", value: null, direction: null, reason: null },
+        change: summaryChange("none", null, null, null),
       },
     ],
-    bargain: { kind: "none", value: null, direction: null, reason: null },
+    bargain: summaryChange("none", null, null, null),
     contribution: { value: null, direction: null, reason: null },
   },
   {
@@ -2770,26 +2846,26 @@ const stagePositionsRows: StagePositionsRow[] = [
     cells: [
       {
         state: "amount",
-        amount: "20.00",
+        amount: summaryMoney("20.00"),
         amount_unavailable_reason: null,
         quantity: null,
         quantity_unit: null,
         quantity_changed: false,
         estimate_rows: 2,
-        change: { kind: "none", value: null, direction: null, reason: "first_column" },
+        change: summaryChange("none", null, null, "first_column"),
       },
       {
         state: "amount",
-        amount: "15.00",
+        amount: summaryMoney("15.00"),
         amount_unavailable_reason: null,
         quantity: null,
         quantity_unit: null,
         quantity_changed: false,
         estimate_rows: 2,
-        change: { kind: "none", value: null, direction: null, reason: null },
+        change: summaryChange("none", null, null, null),
       },
     ],
-    bargain: { kind: "none", value: null, direction: null, reason: null },
+    bargain: summaryChange("none", null, null, null),
     contribution: { value: null, direction: null, reason: null },
   },
 ];
@@ -2807,11 +2883,11 @@ export const sampleStagePositions: StagePositions = {
     { offer_id: 7001, estimate_id: 8001, round_id: 3001, stage_no: 1, label: null, held_on: null },
     { offer_id: 7002, estimate_id: 8002, round_id: 3002, stage_no: 2, label: null, held_on: null },
   ],
-  display: { tax_basis: "gross", reason: "single_rate" },
+  display: { shown_available: true, reason: "single_rate", rates_by_column: ["20", "20"], price_level: "nominal" },
   rows: stagePositionsRows,
   convergence: [
-    { stage_no: 1, article_amount: "200.00", shown_sum: "200.00", converged: true, reason: null },
-    { stage_no: 2, article_amount: "95.00", shown_sum: "95.00", converged: true, reason: null },
+    { stage_no: 1, article_amount: summaryMoney("200.00"), shown_sum: summaryMoney("200.00"), converged: true, reason: null },
+    { stage_no: 2, article_amount: summaryMoney("95.00"), shown_sum: summaryMoney("95.00"), converged: true, reason: null },
   ],
   reason: null,
 };
@@ -3010,6 +3086,7 @@ export function ourPriceRoundFixture(
     participants: [
       {
         offer_id: 7001,
+        no: 1,
         estimate_id: 9001,
         contractor: { id: 401, title: "Подрядчик А" },
         vat_rate: "22",
@@ -3026,6 +3103,7 @@ export function ourPriceRoundFixture(
       },
       {
         offer_id: 7002,
+        no: 2,
         estimate_id: null,
         contractor: { id: 402, title: "Подрядчик Б" },
         vat_rate: null,
@@ -3042,6 +3120,7 @@ export function ourPriceRoundFixture(
       },
       {
         offer_id: 7003,
+        no: 3,
         estimate_id: 9003,
         contractor: { id: 403, title: "Подрядчик В" },
         vat_rate: null,
@@ -3358,9 +3437,9 @@ export function ourPriceOfferFixture(
     available_work_types: round.available_work_types,
     ...(round.inflation ? { inflation: round.inflation } : {}),
     participants: [round.participants[0]],
-    round_offers: round.participants.map((participant, index) => ({
+    round_offers: round.participants.map((participant) => ({
       offer_id: participant.offer_id,
-      no: index + 1,
+      no: participant.no,
       contractor: participant.contractor,
       state: participant.state,
       vat_rate: participant.vat_rate,

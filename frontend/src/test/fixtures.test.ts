@@ -19,7 +19,9 @@ import {
   stageSummaryNet,
   stageSummaryWithUnknownSecondColumn,
 } from "./fixtures";
+import { shownOrNet } from "@/pages/tenders/summary/moneyView";
 import type {
+  MoneyPair,
   StagePositions,
   StageSummary,
   StageSummaryCell,
@@ -56,14 +58,6 @@ const VALID_BARGAIN_REASONS: Set<BargainReason> = new Set([
   null,
 ]);
 
-// Track reasons: TRACK_NON_POSITIVE, TRACK_NO_COMPARABLE
-type TrackReason = "non_positive_total" | "no_comparable_totals" | null;
-const VALID_TRACK_REASONS: Set<TrackReason> = new Set([
-  "non_positive_total",
-  "no_comparable_totals",
-  null,
-]);
-
 // Convergence reasons: CONV_FILE_TOTAL_UNAVAILABLE (file_total unavailability marker)
 type ConvergenceReason = "file_total_unavailable" | null;
 const VALID_CONVERGENCE_REASONS: Set<ConvergenceReason> = new Set([
@@ -71,6 +65,24 @@ const VALID_CONVERGENCE_REASONS: Set<ConvergenceReason> = new Set([
   null,
 ]);
 
+/** Число из той суммы пары, что попадает на экран. */
+const num = (pair: MoneyPair): number => parseFloat(shownOrNet(pair)!);
+
+/** Все пары сумм фикстуры, где бы они ни лежали. */
+function collectPairs(value: unknown, into: MoneyPair[] = []): MoneyPair[] {
+  if (value === null || typeof value !== "object") return into;
+  if ("net" in value && "shown" in value) into.push(value as MoneyPair);
+  else Object.values(value).forEach((item) => collectPairs(item, into));
+  return into;
+}
+
+const FIRST_COLUMN_CHANGE: StageSummaryChange = {
+  kind: "none",
+  pct: null,
+  amount: null,
+  direction: null,
+  reason: "first_column",
+};
 
 /**
  * Проверить инварианты фикстуры свода по этапам (спека 2026-08-27-stage-summary-design.md §2.16).
@@ -121,8 +133,8 @@ function checkStageSummaryInvariants(fixture: StageSummary, label: string): void
     });
 
     /**
-     * change.kind: "none" → value=null, direction=null, но reason может быть;
-     *             "percent" → value и direction оба не null.
+     * change.kind: "none" → pct, amount и direction равны null, но reason может быть;
+     *             "percent" → pct, amount и direction не null; "abs_only" → без pct.
      */
     it("change валидны структурно", () => {
       for (const row of fixture.rows) {
@@ -162,27 +174,14 @@ function checkStageSummaryInvariants(fixture: StageSummary, label: string): void
           continue; // неизвестная база — своя проверка ниже
         }
 
-        // Сумма от рядов
-        let sum: string | null = null;
-        for (const row of fixture.rows) {
-          const rowAmount = row.cells[i].amount;
-          if (rowAmount !== null) {
-            const parsed = parseFloat(rowAmount);
-            sum = sum === null ? rowAmount : String(parseFloat(sum) + parsed);
-          }
-        }
-
-        // Плюс нераспределённое
-        const unallocAmount = fixture.unallocated.cells[i].amount;
-        if (unallocAmount !== null) {
-          const parsed = parseFloat(unallocAmount);
-          sum = sum === null ? unallocAmount : String(parseFloat(sum) + parsed);
-        }
+        const parts = [...fixture.rows, fixture.unallocated]
+          .map((row) => row.cells[i].amount)
+          .filter((amount) => amount !== null);
 
         // Известная ось — сумма ВСЕГДА число (§2.16): отсутствие известных
         // слагаемых читается как ноль, а не как null.
         expect(totalCell.amount).not.toBeNull();
-        expect(parseFloat(totalCell.amount!)).toBeCloseTo(sum === null ? 0 : parseFloat(sum));
+        expect(num(totalCell.amount!)).toBeCloseTo(parts.reduce((acc, part) => acc + num(part), 0));
       }
     });
 
@@ -196,7 +195,7 @@ function checkStageSummaryInvariants(fixture: StageSummary, label: string): void
      */
     it("columns[i].total совпадает с total.cells[i].amount для каждой колонки", () => {
       for (let i = 0; i < fixture.columns.length; i++) {
-        expect(fixture.columns[i].total).toBe(fixture.total.cells[i].amount);
+        expect(fixture.columns[i].total).toEqual(fixture.total.cells[i].amount);
       }
     });
 
@@ -214,77 +213,37 @@ function checkStageSummaryInvariants(fixture: StageSummary, label: string): void
     });
 
     /**
-     * bar_height_pct ≠ null ⇔ track.available = true AND column.total !== null.
-     * When track is unavailable (e.g., non-positive totals exist), all bar heights become null globally
-     * even if individual columns have positive totals. That case is not exercised today (see
-     * MSW handler stage-summary GET endpoint outcome 'non_positive_track' for when it first matters).
-     * Если bar_height_pct есть, то макс из них = 100.0 (numerically).
-      * backend/services/stage_summary.py, compute_summary (участок bar_height_pct и track availability).
+     * Вид «в ставке КП» — свойство всего ответа: либо он есть у каждой суммы,
+     * либо его нет ни у одной, и тогда причина называет почему.
      */
-    it("bar_height_pct корректны", () => {
-      let maxHeight: number | null = null;
-      for (const col of fixture.columns) {
-        if (!fixture.track.available || col.total === null) {
-          expect(col.bar_height_pct).toBeNull();
-        } else {
-          expect(col.bar_height_pct).not.toBeNull();
-          const height = parseFloat(col.bar_height_pct!);
-          if (maxHeight === null || height > maxHeight) {
-            maxHeight = height;
-          }
-        }
+    it("shown есть у всех сумм ровно когда shown_available", () => {
+      const pairs = collectPairs(fixture);
+      for (const pair of pairs) {
+        expect(pair.shown !== null).toBe(fixture.display.shown_available);
       }
-      if (maxHeight !== null) {
-        expect(maxHeight).toBeCloseTo(100);
-      }
+      expect(fixture.display.shown_available).toBe(fixture.display.reason === "single_rate");
     });
 
-    /**
-     * bar_height_pct = (column.total / max_total) * 100, rounded to one decimal place.
-     * This guards against inherited values that happen to be correct by coincidence (e.g., when
-     * dividing all totals by the same factor preserves ratios but a partial transformation breaks it).
-     * Comparison done as strings with one decimal precision to match server rendering.
-      * backend/services/stage_summary.py, compute_summary: bar_height_pct = total / max_total * 100
-     */
-    it("bar_height_pct ratio equals total / max_total", () => {
-      if (fixture.track.available) {
-        // Find max total among columns with available totals
-        let maxTotal: number | null = null;
-        for (const col of fixture.columns) {
-          if (col.total !== null) {
-            const total = parseFloat(col.total);
-            if (maxTotal === null || total > maxTotal) {
-              maxTotal = total;
-            }
-          }
-        }
-
-        // Check each column's bar height equals its ratio
-        if (maxTotal !== null && maxTotal > 0) {
-          for (const col of fixture.columns) {
-            if (col.bar_height_pct !== null) {
-              expect(col.total).not.toBeNull();
-              const colTotal = parseFloat(col.total!);
-              const expectedRatio = (colTotal / maxTotal) * 100;
-              // Round to one decimal place the same way the server does
-              const expectedHeightStr = expectedRatio.toFixed(1);
-              expect(col.bar_height_pct).toBe(expectedHeightStr);
-            }
-          }
-        }
-      }
+    it("причина вида сумм следует из ставок колонок", () => {
+      const known = new Set(fixture.columns.map((c) => c.vat_rate_base).filter((rate) => rate !== null));
+      const expected = known.size === 0 ? "no_known_rates" : known.size === 1 ? "single_rate" : "mixed_rates";
+      expect(fixture.display.reason).toBe(expected);
     });
 
-    /**
-     * display.tax_basis = "none" ⇔ ALL columns have vat_state = "unknown_vat_base".
-     */
-    it("tax_basis = none ⇔ все колонки unknown", () => {
-      const allUnknown = fixture.columns.every((c) => c.vat_state === "unknown_vat_base");
-      if (fixture.display.tax_basis === "none") {
-        expect(allUnknown).toBe(true);
-      } else {
-        expect(allUnknown).toBe(false);
-      }
+    /** Вклады статей и остаток в сумме дают изменение «Итого» от первого этапа к последнему. */
+    it("изменение Итого = вклады статей + remainder.amount", () => {
+      if (fixture.remainder === null) return;
+      const contributions = [...fixture.rows, fixture.unallocated]
+        .map((row) => row.contribution.value)
+        .filter((value) => value !== null);
+      const explained = contributions.reduce((acc, value) => acc + num(value), num(fixture.remainder.amount));
+      const totals = fixture.columns.map((column) => num(column.total!));
+      expect(totals[totals.length - 1] - totals[0]).toBeCloseTo(explained);
+    });
+
+    it("remainder = null ⇔ итог на конце неизвестен", () => {
+      const ends = [fixture.columns[0], fixture.columns[fixture.columns.length - 1]];
+      expect(fixture.remainder === null).toBe(ends.some((column) => column.total === null));
     });
 
     /**
@@ -320,7 +279,6 @@ function checkStageSummaryInvariants(fixture: StageSummary, label: string): void
         expect(VALID_CHANGE_REASONS.has(col.total_change.reason as ChangeReason)).toBe(true);
         expect(VALID_CONVERGENCE_REASONS.has(col.convergence.reason as ConvergenceReason)).toBe(true);
       }
-      expect(VALID_TRACK_REASONS.has(fixture.track.reason as TrackReason)).toBe(true);
     });
 
     /**
@@ -331,18 +289,8 @@ function checkStageSummaryInvariants(fixture: StageSummary, label: string): void
         checkFirstColumnChanges(row);
       }
       checkFirstColumnChanges(fixture.unallocated);
-      expect(fixture.total.cells[0].change).toEqual({
-        kind: "none",
-        value: null,
-        direction: null,
-        reason: "first_column",
-      });
-      expect(fixture.columns[0].total_change).toEqual({
-        kind: "none",
-        value: null,
-        direction: null,
-        reason: "first_column",
-      });
+      expect(fixture.total.cells[0].change).toEqual(FIRST_COLUMN_CHANGE);
+      expect(fixture.columns[0].total_change).toEqual(FIRST_COLUMN_CHANGE);
     });
 
     /**
@@ -369,15 +317,12 @@ function checkStageSummaryInvariants(fixture: StageSummary, label: string): void
     });
 
     /**
-     * Если rates_by_column заполнен, его элементы совпадают с vat_rate_base колонок.
+     * rates_by_column приходит всегда и совпадает с vat_rate_base колонок.
      */
     it("rates_by_column совпадает с column rate_bases", () => {
-      if (fixture.display.rates_by_column !== null) {
-        expect(fixture.display.rates_by_column).toHaveLength(fixture.columns.length);
-        for (let i = 0; i < fixture.columns.length; i++) {
-          expect(fixture.display.rates_by_column[i]).toBe(fixture.columns[i].vat_rate_base);
-        }
-      }
+      expect(fixture.display.rates_by_column).toEqual(
+        fixture.columns.map((column) => column.vat_rate_base)
+      );
     });
 
     /**
@@ -514,18 +459,6 @@ function checkStageSummaryInvariants(fixture: StageSummary, label: string): void
     });
 
     /**
-     * rates_by_column = null точно когда tax_basis != "net".
-      * backend/services/stage_summary.py, pick_tax_basis возвращает rates только для TAX_NET.
-     */
-    it("rates_by_column is list iff tax_basis = net", () => {
-      if (fixture.display.tax_basis === "net") {
-        expect(fixture.display.rates_by_column).not.toBeNull();
-      } else {
-        expect(fixture.display.rates_by_column).toBeNull();
-      }
-    });
-
-    /**
      * state="amount" без unavailable_reason обязан иметь non-null и ненулевой amount.
       * backend/services/stage_summary.py, cell_states: state="amount" <=> gross !== 0.
      * Инвариант — про `state` ячеек СТАТЕЙ, а не про «Итого»: агрегату ноль —
@@ -633,12 +566,7 @@ function checkReasonCodesInRow(row: StageSummaryRow): void {
  * Проверить, что первая ячейка каждого ряда — none/first_column.
  */
 function checkFirstColumnChanges(row: StageSummaryRow): void {
-  expect(row.cells[0].change).toEqual({
-    kind: "none",
-    value: null,
-    direction: null,
-    reason: "first_column",
-  });
+  expect(row.cells[0].change).toEqual(FIRST_COLUMN_CHANGE);
   for (const child of row.children) {
     checkFirstColumnChanges(child);
   }
@@ -665,8 +593,8 @@ function checkContributionValues(row: StageSummaryRow): void {
       return;
     }
 
-    const firstAmount = firstCell.state === "absent" ? null : (firstCell.amount ? parseFloat(firstCell.amount) : 0);
-    const lastAmount = lastCell.state === "absent" ? null : (lastCell.amount ? parseFloat(lastCell.amount) : 0);
+    const firstAmount = firstCell.state === "absent" ? null : (firstCell.amount ? num(firstCell.amount) : 0);
+    const lastAmount = lastCell.state === "absent" ? null : (lastCell.amount ? num(lastCell.amount) : 0);
 
     if (firstAmount === null || lastAmount === null) {
       expect(row.contribution.value).toBeNull();
@@ -676,7 +604,7 @@ function checkContributionValues(row: StageSummaryRow): void {
       const direction: Direction | null =
         delta > 0 ? "up" : delta < 0 ? "down" : "flat";
       expect(row.contribution.value).not.toBeNull();
-      expect(parseFloat(row.contribution.value!)).toBeCloseTo(delta);
+      expect(num(row.contribution.value!)).toBeCloseTo(delta);
       expect(row.contribution.direction).toBe(direction);
       expect(row.contribution.reason).toBeNull();
     }
@@ -695,8 +623,9 @@ function checkUnallocatedContribution(unalloc: StageSummaryRow): void {
   expect(unalloc.is_unallocated).toBe(true);
   // Contribution должна быть числом для 0→0 пути ЕСЛИ нет неизвестных оснований
   const hasUnavailable = unalloc.cells.some((c) => c.amount_unavailable_reason !== null);
-  if (!hasUnavailable && unalloc.cells[0].amount === "0.00" && unalloc.cells[unalloc.cells.length - 1].amount === "0.00") {
-    expect(unalloc.contribution.value).toBe("0.00");
+  const zeroAt = (cell: StageSummaryCell) => shownOrNet(cell.amount) === "0.00";
+  if (!hasUnavailable && zeroAt(unalloc.cells[0]) && zeroAt(unalloc.cells[unalloc.cells.length - 1])) {
+    expect(shownOrNet(unalloc.contribution.value)).toBe("0.00");
     expect(unalloc.contribution.direction).toBe("flat");
     expect(unalloc.contribution.reason).toBeNull();
   }
@@ -755,12 +684,12 @@ function checkChangesInvariant(row: StageSummaryRow): void {
 }
 
 function checkChangeInvariant(change: StageSummaryChange): void {
+  const hasMoney = change.kind === "percent" || change.kind === "abs_only";
+  expect(change.pct !== null).toBe(change.kind === "percent");
+  expect(change.amount !== null).toBe(hasMoney);
   if (change.kind === "none") {
-    expect(change.value).toBeNull();
-    expect(change.direction).toBeNull();
-    // reason может быть или не быть
-  } else if (change.kind === "percent") {
-    expect(change.value).not.toBeNull();
+    expect(change.direction).toBeNull(); // reason может быть или не быть
+  } else if (hasMoney) {
     expect(change.direction).not.toBeNull();
   }
 }
@@ -768,7 +697,7 @@ function checkChangeInvariant(change: StageSummaryChange): void {
 /**
  * Проверить contribution: value null ⇔ reason есть.
  */
-function checkContributionInvariant(contribution: { value: string | null; direction: Direction | null; reason: string | null }): void {
+function checkContributionInvariant(contribution: { value: MoneyPair | null; direction: Direction | null; reason: string | null }): void {
   const valueIsNull = contribution.value === null;
   const hasReason = contribution.reason !== null;
   expect(valueIsNull).toBe(hasReason);
@@ -888,7 +817,7 @@ function checkAmountStateNonZero(row: StageSummaryRow): void {
   row.cells.forEach((cell) => {
     if (cell.state === "amount" && cell.amount_unavailable_reason === null) {
       expect(cell.amount).not.toBeNull();
-      expect(cell.amount).not.toBe("0.00");
+      expect(shownOrNet(cell.amount)).not.toBe("0.00");
     }
   });
   for (const child of row.children) {
@@ -933,11 +862,11 @@ function checkStagePositionsInvariants(fixture: StagePositions, label: string): 
         if (column.article_amount === null) return; // недоступная база НДС — своя ветка (§2.8), здесь не встречается
         const sum = fixture.rows.reduce((acc, row) => {
           const amount = row.cells[index].amount;
-          return amount === null ? acc : acc + parseFloat(amount);
+          return amount === null ? acc : acc + num(amount);
         }, 0);
-        expect(sum).toBeCloseTo(parseFloat(column.article_amount));
+        expect(sum).toBeCloseTo(num(column.article_amount));
         expect(column.shown_sum).not.toBeNull();
-        expect(parseFloat(column.shown_sum!)).toBeCloseTo(sum);
+        expect(num(column.shown_sum!)).toBeCloseTo(sum);
         expect(column.converged).toBe(true);
       });
     });
