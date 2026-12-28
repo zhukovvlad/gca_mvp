@@ -281,6 +281,15 @@ function exitName({ packageId, text, width, end }: ExitDraft, shift: number, x: 
   return { packageId, text, x, y, end, shifted: shift !== 0, box };
 }
 
+/** Выноска от конца линии к отодвинутому имени: наклонная и короткая полка перед именем. */
+export function exitLeader(end: { x: number; y: number }, x: number, y: number): Obstacle[] {
+  const from = { x: end.x + 6, y: end.y + Math.sign(y - end.y) * 4 };
+  return [
+    { x1: from.x, y1: from.y, x2: x - 6, y2: y, radius: 1 },
+    { x1: x - 6, y1: y, x2: x - 3, y2: y, radius: 1 },
+  ];
+}
+
 /** Выноска кончается за 3 px до имени: соседнее отодвинутое имя встаёт вровень с ним. */
 const leaderBox = (end: { x: number; y: number }, x: number, y: number): Box => ({
   left: end.x + 4,
@@ -297,6 +306,7 @@ function nearestSpots(
   height: number,
 ): ExitName[] {
   const taken = [...before];
+  const placed: Box[] = [];
   const shifts = [...SHIFTS];
   for (let far = 96; far < height; far += 16) shifts.push(-far, far);
   return column.flatMap((draft) => {
@@ -305,12 +315,15 @@ function nearestSpots(
       const name = exitName(draft, shift, draft.end.x + EXIT_GAP + (shift ? SHIFT_X : 0));
       const { box } = name;
       if (box.top < 0 || box.bottom > height || taken.some((other) => boxesOverlap(box, other))) continue;
+      // И наоборот: выноска к этому имени не идёт через уже поставленные.
+      if (name.shifted && exitLeader(name.end, name.x, name.y).some((part) => placed.some((other) => segmentHitsBox(part, other)))) continue;
       const cost = obstacles.filter((o) => segmentHitsBox(o, box)).length * 100 + Math.abs(shift);
       if (!best || cost < best.cost) best = { cost, name };
     }
     if (!best) return [];
     const { name } = best;
     taken.push(name.box);
+    placed.push(name.box);
     if (name.shifted) taken.push(leaderBox(name.end, name.x, name.y));
     return [name];
   });

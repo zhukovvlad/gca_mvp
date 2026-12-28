@@ -10,12 +10,14 @@ import { cellOf, orderedRows, pickView, placeOf, placeRounds, rankedRound, type 
 import {
   CLASS_LABEL_ID,
   cutToWidth,
+  exitLeader,
   layoutScheme,
   NAME_INSET,
   PLACE_WIDTH,
   placeExitNames,
   placeSums,
   schemeObstacles,
+  type Obstacle,
   type SchemeStation,
 } from "./schemeGeometry";
 import * as copy from "./tenderCopy";
@@ -40,6 +42,8 @@ export interface SchemeDrawingProps {
 
 const HALO = "stroke-surface [paint-order:stroke] [stroke-width:4px]";
 const points = (list: { x: number; y: number }[]) => list.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+
+const leaderPath = ([slope, shelf]: Obstacle[]) => `M${slope.x1} ${slope.y1}L${slope.x2} ${slope.y2}H${shelf.x2}`;
 
 export function SchemeDrawing({ card, our, view, unit, hover, height, measured, net }: SchemeDrawingProps) {
   useFontsReady();
@@ -190,7 +194,7 @@ export function SchemeDrawing({ card, our, view, unit, hover, height, measured, 
           <path
             key={packageId}
             data-testid="scheme-exit-leader"
-            d={`M${end.x + 6} ${end.y + Math.sign(y - end.y) * 4}L${x - 6} ${y}H${x - 3}`}
+            d={leaderPath(exitLeader(end, x, y))}
             fill="none"
             strokeWidth={1.5}
             className={participantStrokeClass(layout.lines.find((l) => l.packageId === packageId)!.no)}

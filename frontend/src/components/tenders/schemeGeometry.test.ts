@@ -7,6 +7,7 @@ import {
   boxesOverlap,
   CLASS_LABEL_ID,
   cutToWidth,
+  exitLeader,
   layoutScheme,
   placeExitNames,
   placeSums,
@@ -182,6 +183,62 @@ describe("имена выбывших", () => {
     const { names, taken } = exitsOf(exitsCard(6));
     expect(taken.length).toBe(names.length + names.filter((n) => n.shifted).length);
     expect(overlapping(names.map((n) => n.box))).toEqual([]);
+  });
+
+  /** Имена выбывших по суммам участников на двух этапах, `null` — выбыл после первого. */
+  const columnOf = (nets: [number, number | null][]) => {
+    const height = 210;
+    const base = richCard();
+    const card: TenderCard = {
+      ...base,
+      participants: nets.map((_, i) => ({ ...base.participants[0], package_id: 600 + i, no: i + 1 })),
+      cells: nets.flatMap(([first, last], i) => [
+        cell(3001, 600 + i, 100 + i, `${first}`, `${first}`),
+        ...(last === null ? [] : [cell(3002, 600 + i, 200 + i, `${last}`, `${last}`)]),
+      ]),
+      verdict: null,
+    };
+    const at = [
+      { roundId: 3001, x: 120 },
+      { roundId: 3002, x: 270 },
+    ];
+    const result = layoutScheme(card, undefined, at, height);
+    return placeExitNames(result.lines, at, {
+      width: 600,
+      height,
+      obstacles: schemeObstacles(result, undefined),
+      measure: (text) => text.length * 6,
+      nameOf: (id) => `Участник ${id - 599}`,
+    }).names;
+  };
+  const crossed = (names: ReturnType<typeof columnOf>) =>
+    names.flatMap((a) =>
+      names
+        .filter((b) => a !== b && a.shifted && exitLeader(a.end, a.x, a.y).some((part) => segmentHitsBox(part, b.box)))
+        .map((b) => `${a.packageId}→${b.packageId}`),
+    );
+
+  it("выноска не проходит через имя, поставленное раньше неё", () => {
+    const names = columnOf([[123, null], [175, null], [87, null], [181, null], [55, null], [91, null], [59, 153], [106, 49]]);
+    expect(names).toHaveLength(6);
+    expect(names.some((name) => name.shifted)).toBe(true);
+    expect(crossed(names)).toEqual([]);
+  });
+
+  it("на любом столбике до одиннадцати выбывших имена и выноски не мешают друг другу", () => {
+    let seed = 7;
+    const next = (limit: number) => (seed = (seed * 48271) % 2147483647) % limit;
+    for (let run = 0; run < 400; run += 1) {
+      const nets = Array.from({ length: 2 + next(10) }, (): [number, null] => [50 + next(140), null]);
+      const names = columnOf([...nets, [50 + next(140), 50 + next(140)]]);
+      const overlaps = names.flatMap((a, i) => names.slice(i + 1).filter((b) => boxesOverlap(a.box, b.box)));
+      expect({ nets, count: names.length, crossed: crossed(names), overlaps: overlaps.length }).toEqual({
+        nets,
+        count: nets.length,
+        crossed: [],
+        overlaps: 0,
+      });
+    }
   });
 
   it("имя без формы собственности и кавычек, сокращено до ширины до следующей станции", () => {
