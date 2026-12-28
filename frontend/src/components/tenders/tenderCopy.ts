@@ -74,7 +74,7 @@ export const participantPlaceSub = (stageNo: number) => `номер — мест
 export const participantHeadSub = (gross: boolean) => `в этапах — сумма КП ${gross ? "с НДС" : "без НДС"}`;
 export const viewWord = (gross: boolean) => (gross ? "с НДС" : "без НДС");
 export const PLACES_HEAD = "Место по цене";
-export const placesOf = (ranked: number) => `из ${ranked}`;
+export const placeOutOf = (sign: string, ranked: number) => `${sign} из ${ranked}`;
 export const stageTitle = (stageNo: number) => `Этап ${stageNo}`;
 export const SHOW_STAGE_FILE = "Показать файл этапа";
 export const stageRate = (rate: string) => `НДС ${rate} %`;

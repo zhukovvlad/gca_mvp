@@ -268,7 +268,7 @@ export function SchemeDrawing({ card, our, view, unit, hover, height, measured, 
                           : "fill-fg-secondary",
                     )}
                   >
-                    {placeSign(place)}
+                    {place.rank === null ? placeSign(place) : copy.placeOutOf(placeSign(place), place.ranked)}
                   </text>
                 );
               })}
