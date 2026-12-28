@@ -3,7 +3,7 @@ import { TableCell } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import type { TenderCard } from "@/types/domain";
 
-import { placeRounds, rankedCount } from "./biddingModel";
+import { placeRounds } from "./biddingModel";
 import { FIRST_COLUMN } from "./cardParts";
 import { NAME_INSET, NAMES_FROM_STAGE_EDGE, PLACE_WIDTH } from "./schemeGeometry";
 import * as copy from "./tenderCopy";
@@ -44,8 +44,7 @@ export function PlacesHeadCell({ card, span, nameWidth }: { card: TenderCard; sp
           <span className="flex">
             {rounds.map((round) => (
               <span key={round.id} className="block whitespace-nowrap" style={{ width: PLACE_WIDTH }}>
-                <span className="block">{copy.stageTitle(round.stage_no)}</span>
-                <span className="block">{copy.placesOf(rankedCount(card, round.id))}</span>
+                {copy.stageTitle(round.stage_no)}
               </span>
             ))}
           </span>

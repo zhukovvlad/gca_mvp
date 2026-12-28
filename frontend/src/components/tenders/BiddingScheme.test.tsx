@@ -129,12 +129,13 @@ describe("схема торга", () => {
   it("у имени — место на последнем этапе в кружке и места по этапам справа", () => {
     show();
     expect(nameOf("ООО Альфа").querySelector("circle + text")!.textContent).toBe("3");
-    expect(places("ООО Альфа")).toEqual(["2", "3"]);
-    expect(places("ООО Бета")).toEqual(["1", "1"]);
-    expect(places("ООО Эпсилон")).toEqual(["–", "1"]);
+    expect(places("ООО Альфа")).toEqual(["2 из 3", "3 из 3"]);
+    expect(places("ООО Бета")).toEqual(["1 из 3", "1 из 3"]);
+    expect(places("ООО Эпсилон")).toEqual(["–", "1 из 3"]);
     const head = screen.getByTestId("places-head");
     expect(head).toHaveTextContent("Место по цене");
-    expect(plain(head)).toContain("Этап 1из 3Этап 2из 3");
+    expect(plain(head)).toContain("Этап 1Этап 2");
+    expect(head).not.toHaveTextContent("из");
   });
 
   it("на узкой таблице мест нет, имена остаются", () => {
@@ -150,7 +151,7 @@ describe("схема торга", () => {
     const card = richCard();
     card.rounds = [...card.rounds, { ...card.rounds[1], id: 3003, stage_no: 3, current_job_id: null }];
     show(card);
-    expect(places("ООО Альфа")).toEqual(["2", "3"]);
+    expect(places("ООО Альфа")).toEqual(["2 из 3", "3 из 3"]);
     expect(nameOf("ООО Альфа").querySelector("circle + text")!.textContent).toBe("3");
     expect(screen.getByTestId("places-head")).not.toHaveTextContent("Этап 3");
   });
