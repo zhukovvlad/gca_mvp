@@ -3,11 +3,10 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { isAxiosError } from "axios";
 import { Plus } from "lucide-react";
 
-import { STATUS_LABEL } from "@/components/imports/jobStatus";
-import { BaselineStatus } from "@/components/tenders/BaselineStatus";
+import { BiddingScheme } from "@/components/tenders/BiddingScheme";
 import { BiddingTable } from "@/components/tenders/BiddingTable";
-import { defaultVatView, hasEstimates, type VatView } from "@/components/tenders/biddingModel";
-import { RoundUploadPanel } from "@/components/tenders/RoundUploadPanel";
+import { defaultVatView, type VatView } from "@/components/tenders/biddingModel";
+import { RoundFile } from "@/components/tenders/RoundFile";
 import * as copy from "@/components/tenders/tenderCopy";
 import { TenderFormDialog } from "@/components/tenders/TenderFormDialog";
 import { TenderHeader } from "@/components/tenders/TenderHeader";
@@ -16,8 +15,6 @@ import { UnallocatedSheet } from "@/components/tenders/UnallocatedSheet";
 import { Breadcrumbs } from "@/components/ui-domain/Breadcrumbs";
 import { EmptyState } from "@/components/ui-domain/EmptyState";
 import { Skeleton } from "@/components/ui-domain/Skeleton";
-import { StatusPill } from "@/components/ui-domain/StatusPill";
-import { Surface } from "@/components/ui-domain/Surface";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,7 +25,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
@@ -40,24 +36,20 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCurrentUser } from "@/hooks/useAuth";
-import { formatDate } from "@/lib/format";
 import { cardUnit } from "@/lib/moneyUnit";
 import { RECALC_LABEL } from "@/pages/tenders/our-price/ourPriceCopy";
 import { RecalcOverlay } from "@/pages/tenders/our-price/RecalcOverlay";
 import {
   useCreateRound,
   useDeleteTender,
-  useRoundImportJobs,
   useTender,
   useTenderOurClass,
 } from "@/services/queries";
-import type { RoundImportJob, TenderCard } from "@/types/domain";
+import type { TenderCard } from "@/types/domain";
 
 /**
- * Карточка тендера: шапка, вывод о победителе, таблица торга и панель
- * выбранного этапа — загрузка, статус расчётной стоимости и история импорта.
+ * Карточка тендера: шапка, вывод о победителе, таблица торга со схемой и «Файл этапа» выбранного этапа.
  *
  * Выбранный раунд живёт в `?round=` (спека §2.14): по умолчанию — последний по
  * `stage_no`, потому что это этап, который обычно интересует сразу после
@@ -84,6 +76,8 @@ export default function TenderCardPage() {
   // Наш договор грузится отдельно: таблица его не ждёт.
   const ourQ = useTenderOurClass(id);
   const filePanel = useRef<HTMLDivElement>(null);
+  // Раскрытие «Файла этапа» переживает смену этапа.
+  const [fileOpen, setFileOpen] = useState(false);
 
   // Сверка выбора с картой при каждом её обновлении (находка финального
   // ревью, fix round 3): выбор — это id предложений в состоянии СТРАНИЦЫ, и
@@ -123,8 +117,6 @@ export default function TenderCardPage() {
   const nextStageNo = rounds.length === 0 ? 1 : Math.max(...rounds.map((r) => r.stage_no)) + 1;
   const fromUrl = params.get("round") ? Number(params.get("round")) : undefined;
   const selected = rounds.find((r) => r.id === fromUrl) ?? rounds.at(-1);
-
-  const jobsQ = useRoundImportJobs(card?.id, selected?.id);
 
   function selectRound(roundId: number) {
     const next = new URLSearchParams(params);
@@ -214,10 +206,19 @@ export default function TenderCardPage() {
 
   function openFile(roundId: number) {
     selectRound(roundId);
+    setFileOpen(true);
     filePanel.current?.scrollIntoView({ block: "center" });
   }
 
   const vatParam = params.get("vat");
+  const schemeOff = params.get("scheme") === "off";
+
+  function toggleScheme() {
+    const next = new URLSearchParams(params);
+    if (schemeOff) next.delete("scheme");
+    else next.set("scheme", "off");
+    setParams(next, { replace: true });
+  }
 
   function setView(view: VatView) {
     const next = new URLSearchParams(params);
@@ -266,6 +267,9 @@ export default function TenderCardPage() {
   const view: VatView = vatParam === "net" || vatParam === "gross" ? vatParam : defaultVatView(card);
   const unit = cardUnit(card.cells.flatMap((c) => [c.kp_total?.shown ?? null, c.total_including_vat]));
 
+  // При одном этапе линию вести не между чем: нет ни схемы, ни кнопки.
+  const hasScheme = rounds.length > 1;
+
   return (
     <div className="kp-screen container-wide pt-3.5 pb-12 tabular-nums">
       <Breadcrumbs
@@ -312,29 +316,30 @@ export default function TenderCardPage() {
             onToggleOffer={toggleOffer}
             onSelectParticipant={selectParticipant}
             onClearSelection={() => setSelectedOfferIds(new Set())}
+            onToggleScheme={hasScheme ? toggleScheme : undefined}
+            schemeRow={
+              hasScheme && !schemeOff
+                ? (columns, hover) => (
+                    <BiddingScheme card={card} our={ourQ.data} view={view} unit={unit} columns={columns} hover={hover} />
+                  )
+                : undefined
+            }
           />
         </RecalcOverlay>
       )}
 
       {selected && (
         <div ref={filePanel}>
-          <Surface className="mt-[18px] grid gap-4">
-            <h2 className="text-[16px] font-semibold text-fg">
-              Этап {selected.stage_no}
-              {selected.label ? ` · ${selected.label}` : ""}
-            </h2>
-
-            <BaselineStatus round={selected} hasEstimates={hasEstimates(card, selected.id)} />
-
-            {/*
-              `key={selected.id}` обязателен: смена `?round=` пересоздаёт панель
-              целиком, иначе она продолжала бы опрашивать job ПРЕЖНЕГО раунда —
-              комментарий с подробностями живёт в самой `RoundUploadPanel`.
-            */}
-            <RoundUploadPanel key={selected.id} tenderId={card.id} roundId={selected.id} round={selected} />
-
-            <RoundImportHistory jobs={jobsQ.data} loading={jobsQ.isPending} />
-          </Surface>
+          {/* `key` обязателен: панель читает последнее задание этапа один раз, при монтировании. */}
+          <RoundFile
+            key={selected.id}
+            card={card}
+            round={selected}
+            view={view}
+            unit={unit}
+            open={fileOpen}
+            onOpenChange={setFileOpen}
+          />
         </div>
       )}
 
@@ -356,58 +361,6 @@ export default function TenderCardPage() {
         onDeleted={() => navigate("/tenders")}
       />
     </div>
-  );
-}
-
-/**
- * История загрузок раунда (`useRoundImportJobs` — узкий `RoundImportJob[]`,
- * без приведения типов: владелец здесь известен запросу заранее, в отличие от
- * поллинга одного job'а в `RoundUploadPanel`, где владелец приходится
- * узнавать по контексту вызова).
- */
-function RoundImportHistory({ jobs, loading }: { jobs: RoundImportJob[] | undefined; loading: boolean }) {
-  if (loading) return <Skeleton className="h-24 w-full" />;
-  if (!jobs || jobs.length === 0) {
-    return <EmptyState title="Загрузок не было" description="История появится после первой загрузки." />;
-  }
-
-  return (
-    <Surface padding="none" className="overflow-x-auto">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Задание</TableHead>
-            <TableHead>Файл</TableHead>
-            <TableHead>Статус</TableHead>
-            <TableHead>Создано</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {jobs.map((job) => (
-            <TableRow key={job.id}>
-              <TableCell className="tabular-nums">{job.id}</TableCell>
-              <TableCell>
-                <div className="max-w-xs truncate" title={job.filename}>
-                  {job.filename}
-                </div>
-              </TableCell>
-              <TableCell>
-                <StatusPill
-                  tone={job.status === "done" ? "success" : job.status === "error" ? "danger" : "info"}
-                  label={STATUS_LABEL[job.status]}
-                />
-                {job.is_current && (
-                  <Badge className="ml-2" variant="secondary">
-                    актуальный
-                  </Badge>
-                )}
-              </TableCell>
-              <TableCell className="tabular-nums">{formatDate(job.created_at)}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </Surface>
   );
 }
 

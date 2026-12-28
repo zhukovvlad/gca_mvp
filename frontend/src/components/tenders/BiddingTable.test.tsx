@@ -450,3 +450,48 @@ describe("Таблица торга: отметка победителя из м
     expect(handlerState.lastAwardCommand).toBeNull();
   });
 });
+
+describe("Таблица торга: правая линия сумм и площадь", () => {
+  it("ячейка с флажком не прижата к правой границе", () => {
+    renderTable();
+    for (const checkbox of screen.getAllByRole("checkbox")) {
+      const cell = checkbox.closest("td")!;
+      expect(cell).toHaveClass("[&:has([role=checkbox])]:pr-2.5", "max-[1340px]:[&:has([role=checkbox])]:pr-[7px]");
+      expect(cell).not.toHaveClass("[&:has([role=checkbox])]:pr-0");
+    }
+  });
+
+  it("площадь нашего договора — целые квадратные метры", () => {
+    renderTable({ our: { ...sampleTenderOurClass, reason: null, contracts: 3, area: "120973.60" } });
+    expect(plain(screen.getByTestId("our-row"))).toContain("медиана 3 договоров на 120 974 м²");
+  });
+});
+
+describe("Окно отметки: фокус после закрытия", () => {
+  const trigger = () => screen.getByRole("button", { name: "Действия: ООО Альфа" });
+
+  async function openAward() {
+    const user = await menu("Действия: ООО Альфа");
+    await user.click(item("Отметить победителем…"));
+    const dialog = await screen.findByRole("alertdialog");
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    return user;
+  }
+
+  it("Escape закрывает окно и возвращает фокус на меню участника", async () => {
+    renderTable();
+    const user = await openAward();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(trigger()).toHaveFocus());
+  });
+
+  it("после успешной отметки фокус тоже на меню участника", async () => {
+    server.use(http.post("/api/v1/tenders/:id/awards", () => HttpResponse.json({}, { status: 201 })));
+    renderTable();
+    const user = await openAward();
+    await user.click(screen.getByRole("button", { name: "Отметить победителем" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(trigger()).toHaveFocus());
+  });
+});

@@ -16,7 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCurrentUser } from "@/hooks/useAuth";
-import { formatDate, formatDecimalMoney } from "@/lib/format";
+import { formatDate, formatDecimalMoney, roundDecimal } from "@/lib/format";
 import { formatNumberInUnit, deltaUnit, formatInUnit, type MoneyUnit } from "@/lib/moneyUnit";
 import { cn } from "@/lib/utils";
 import { OUR_PRICE_ENTRY_NO_ESTIMATES } from "@/pages/tenders/our-price/ourPriceCopy";
@@ -42,6 +42,7 @@ import {
 import {
   ChangeValue,
   ExactTip,
+  FIRST_COLUMN,
   MENU_CLASS,
   MenuAction,
   MenuTrigger,
@@ -51,6 +52,12 @@ import {
 } from "./cardParts";
 import * as copy from "./tenderCopy";
 import { lockReason } from "./tenderLocks";
+
+/** Участник под курсором: в строке таблицы, на линии или на имени схемы. */
+export interface SchemeHover {
+  packageId: number | null;
+  onHover: (packageId: number | null) => void;
+}
 
 export interface BiddingTableProps {
   card: TenderCard;
@@ -70,18 +77,20 @@ export interface BiddingTableProps {
   onToggleOffer: (offerId: number) => void;
   onSelectParticipant: (packageId: number) => void;
   onClearSelection: () => void;
-  /** Строка схемы торга над суммами; получает число столбцов правее участника. */
-  schemeRow?: (columns: number) => ReactNode;
+  /** Строка схемы торга над суммами; получает число столбцов правее участника и наведение. */
+  schemeRow?: (columns: number, hover: SchemeHover) => ReactNode;
+  /** Без обработчика кнопки схемы нет: при одном этапе показывать нечего. */
+  onToggleScheme?: () => void;
 }
 
 const HEAD =
   "h-auto border-b border-border-subtle px-2.5 pt-[9px] pb-[9px] text-right align-top text-sm leading-[1.3] font-medium whitespace-normal text-fg-secondary max-[1340px]:px-[7px]";
 const CELL =
-  "border-b border-border-subtle px-2.5 py-[9px] text-right align-middle whitespace-nowrap max-[1340px]:px-[7px] max-[1340px]:py-2";
-const FIRST =
-  "text-left max-[1000px]:sticky max-[1000px]:left-0 max-[1000px]:z-[2] max-[1000px]:bg-surface max-[700px]:max-w-[170px] max-[700px]:min-w-[150px]";
+  "border-b border-border-subtle px-2.5 py-[9px] text-right align-middle whitespace-nowrap max-[1340px]:px-[7px] max-[1340px]:py-2 [&:has([role=checkbox])]:pr-2.5 max-[1340px]:[&:has([role=checkbox])]:pr-[7px]";
 const SUB = "block text-sm font-normal whitespace-normal text-fg-secondary";
 const FIN = "bg-section-header";
+/** Над схемой у шапки нет нижней черты: вертикали станций продолжаются в строку схемы. */
+const HEAD_SCHEME = "border-b-0 pb-1";
 
 const BEST = "rounded-[3px] bg-key px-1.5 py-px font-semibold whitespace-nowrap text-key-fg";
 
@@ -103,7 +112,14 @@ export function BiddingTable(props: BiddingTableProps) {
     onSelectParticipant,
     onClearSelection,
     schemeRow,
+    onToggleScheme,
   } = props;
+  const withScheme = schemeRow !== undefined;
+  const [hover, setHover] = useState<{ packageId: number; from: "row" | "scheme" } | null>(null);
+  const schemeHover: SchemeHover = {
+    packageId: hover?.packageId ?? null,
+    onHover: (packageId) => setHover(packageId === null ? null : { packageId, from: "scheme" }),
+  };
   const { data: user } = useCurrentUser();
   const isAdmin = user?.role === "admin";
   const navigate = useNavigate();
@@ -178,14 +194,15 @@ export function BiddingTable(props: BiddingTableProps) {
         ? copy.FILE_NOT_LOADED
         : OUR_PRICE_ENTRY_NO_ESTIMATES;
     return (
-      <TableHead key={round.id} className={cn(HEAD, isFinal && FIN)}>
+      <TableHead key={round.id} className={cn(HEAD, isFinal && FIN, withScheme && HEAD_SCHEME)}>
         <span
           aria-hidden
           className={cn(
             "relative -mx-2.5 mb-1 block h-[18px] before:absolute before:inset-x-0 before:top-[7px] before:h-1 before:bg-line-track before:content-[''] max-[1340px]:-mx-[7px]",
             index === 0 && "before:left-auto before:w-[39px]",
             index === rounds.length - 1 && "before:right-7",
-            rounds.length === 1 && "before:hidden",
+            (rounds.length === 1 || withScheme) && "before:hidden",
+            withScheme && "mt-1",
           )}
         >
           <span
@@ -423,16 +440,20 @@ export function BiddingTable(props: BiddingTableProps) {
     const selectedRound = rounds.find((r) => r.id === selectedRoundId);
     const selectedCell = estimates.find((c) => c.round_id === selectedRoundId);
     const isPicked = pickedParticipant?.package_id === participant.package_id;
-    const background = won || isPicked ? "bg-accent-soft" : undefined;
+    const lit = hover?.from === "scheme" && hover.packageId === participant.package_id;
+    const background = lit ? "bg-surface-hover" : won || isPicked ? "bg-accent-soft" : undefined;
     const cellClass = cn(CELL, "group-hover:bg-surface-hover");
     return (
       <TableRow
         key={participant.package_id}
         data-winner={won ? "true" : undefined}
         data-participant={participant.package_id}
+        data-lit={lit ? "true" : undefined}
         className="group border-0 hover:bg-transparent"
+        onMouseEnter={withScheme ? () => setHover({ packageId: participant.package_id, from: "row" }) : undefined}
+        onMouseLeave={withScheme ? () => setHover(null) : undefined}
       >
-        <TableCell className={cn(cellClass, FIRST, "whitespace-normal", background)}>
+        <TableCell className={cn(cellClass, FIRST_COLUMN, "whitespace-normal", background)}>
           <div className="flex items-start gap-2.5 text-left">
             <ParticipantBadge no={participant.no} />
             <div>
@@ -528,7 +549,7 @@ export function BiddingTable(props: BiddingTableProps) {
     if (!showOur) return null;
     return (
       <TableRow data-testid="our-row" className="border-0 hover:bg-transparent">
-        <TableCell className={cn(ourCell, FIRST, "whitespace-normal max-[1000px]:bg-surface-sunken")}>
+        <TableCell className={cn(ourCell, FIRST_COLUMN, "whitespace-normal max-[1000px]:bg-surface-sunken")}>
           <div className="flex items-start gap-2.5">
             <span aria-hidden className="m-[3px] size-[18px] flex-none rounded-full border-[5px] border-our bg-surface" />
             <div>
@@ -579,7 +600,7 @@ export function BiddingTable(props: BiddingTableProps) {
     if (!hasBaseline) return null;
     return (
       <TableRow data-testid="baseline-row" className="border-0 hover:bg-transparent">
-        <TableCell className={cn(ourCell, FIRST, "whitespace-normal max-[1000px]:bg-surface-sunken")}>
+        <TableCell className={cn(ourCell, FIRST_COLUMN, "whitespace-normal max-[1000px]:bg-surface-sunken")}>
           <div className="flex items-start gap-2.5">
             <span aria-hidden className="mx-1 my-[3px] size-4 flex-none rounded-md border-[3px] border-our bg-surface" />
             <div>
@@ -623,24 +644,36 @@ export function BiddingTable(props: BiddingTableProps) {
     <section>
       <div className="flex flex-wrap items-center justify-between gap-2 pt-[22px] pb-2.5">
         <h2 className="text-[19px] leading-tight font-semibold text-fg">{copy.TABLE_TITLE}</h2>
-        <ToggleGroup
-          aria-label={copy.VAT_LABEL}
-          variant="outline"
-          spacing={0}
-          value={[view]}
-          onValueChange={(next) => next.length > 0 && onViewChange(next[0] as VatView)}
-          className="ml-auto bg-surface"
-        >
-          {(["net", "gross"] as const).map((value) => (
-            <ToggleGroupItem
-              key={value}
-              value={value}
-              className="h-[30px] rounded-md px-[11px] text-base text-fg-secondary aria-pressed:bg-action aria-pressed:text-action-text dark:aria-pressed:hover:bg-action"
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {onToggleScheme && (
+            <Button
+              type="button"
+              variant="outline"
+              aria-pressed={withScheme}
+              onClick={onToggleScheme}
+              className="rounded-md px-3 text-base"
             >
-              {value === "net" ? copy.VAT_NET : copy.VAT_GROSS}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+              {withScheme ? copy.SCHEME_HIDE : copy.SCHEME_SHOW}
+            </Button>
+          )}
+          <ToggleGroup
+            aria-label={copy.VAT_LABEL}
+            spacing={0}
+            value={[view]}
+            onValueChange={(next) => next.length > 0 && onViewChange(next[0] as VatView)}
+            className="overflow-hidden rounded-md border border-border-default bg-surface"
+          >
+            {(["net", "gross"] as const).map((value) => (
+              <ToggleGroupItem
+                key={value}
+                value={value}
+                className="h-[30px] border-r border-border-subtle text-base text-fg-secondary last:border-r-0 group-data-[spacing=0]/toggle-group:rounded-none group-data-[spacing=0]/toggle-group:px-[11px] group-data-horizontal/toggle-group:data-[spacing=0]:first:rounded-l-none group-data-horizontal/toggle-group:data-[spacing=0]:last:rounded-r-none aria-pressed:bg-action aria-pressed:text-action-text dark:aria-pressed:hover:bg-action"
+              >
+                {value === "net" ? copy.VAT_NET : copy.VAT_GROSS}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </div>
       </div>
 
       {canPick && (
@@ -665,7 +698,7 @@ export function BiddingTable(props: BiddingTableProps) {
               {copy.PICK_CLEAR}
             </Button>
             {count >= 2 ? (
-              <Link to={summaryHref(selectedOfferIds)} className={cn(buttonVariants({ variant: "outline" }), "rounded-md px-3")}>
+              <Link to={summaryHref(selectedOfferIds)} className={cn(buttonVariants({ variant: "outline" }), "rounded-md px-3 text-base")}>
                 {copy.summaryButton(count)}
               </Link>
             ) : (
@@ -674,7 +707,7 @@ export function BiddingTable(props: BiddingTableProps) {
                 aria-disabled="true"
                 aria-describedby="summary-needs"
                 title={copy.SUMMARY_NEEDS}
-                className="cursor-not-allowed rounded-md border-dashed bg-transparent px-3 text-fg-tertiary hover:bg-transparent hover:text-fg-tertiary dark:hover:bg-transparent"
+                className="cursor-not-allowed rounded-md border-dashed bg-transparent px-3 text-base text-fg-tertiary hover:bg-transparent hover:text-fg-tertiary dark:hover:bg-transparent"
               >
                 {copy.summaryButton(count)}
               </Button>
@@ -690,32 +723,32 @@ export function BiddingTable(props: BiddingTableProps) {
         <Table className="text-base">
           <TableHeader>
             <TableRow className="border-0 hover:bg-transparent">
-              <TableHead className={cn(HEAD, FIRST)}>
+              <TableHead className={cn(HEAD, FIRST_COLUMN, withScheme && HEAD_SCHEME)}>
                 {copy.PARTICIPANT_HEAD}
                 <span className={SUB}>{copy.participantHeadSub(gross)}</span>
               </TableHead>
               {rounds.map(stageHead)}
-              <TableHead className={cn(HEAD, "border-l border-l-border-default")}>
+              <TableHead className={cn(HEAD, "border-l border-l-border-default", withScheme && HEAD_SCHEME)}>
                 {copy.GAP_HEAD}
                 {final && <span className={SUB}>{copy.onStage(final.stage_no)}</span>}
               </TableHead>
-              <TableHead className={HEAD}>
+              <TableHead className={cn(HEAD, withScheme && HEAD_SCHEME)}>
                 {copy.BARGAIN_HEAD}
                 <span className={SUB}>{copy.BARGAIN_HEAD_SUB}</span>
               </TableHead>
               {showOur && (
-                <TableHead className={HEAD}>
+                <TableHead className={cn(HEAD, withScheme && HEAD_SCHEME)}>
                   {copy.OUR_HEAD}
                   {final && <span className={SUB}>{copy.onStage(final.stage_no)}</span>}
                 </TableHead>
               )}
-              <TableHead className={cn(HEAD, "w-11")}>
+              <TableHead className={cn(HEAD, "w-11", withScheme && HEAD_SCHEME)}>
                 <span className="sr-only">{copy.ACTIONS_HEAD}</span>
               </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {schemeRow?.(columns)}
+            {schemeRow?.(columns, schemeHover)}
             {ourRow()}
             {baselineRow()}
             {rows.ranked.map(participantRow)}
@@ -744,6 +777,9 @@ export function BiddingTable(props: BiddingTableProps) {
         pending={award.isPending}
         onConfirm={(offerId) => award.mutate(offerId, { onSuccess: () => setToAward(null) })}
         onOpenChange={() => setToAward(null)}
+        returnFocus={(packageId) =>
+          document.querySelector<HTMLElement>(`tr[data-participant="${packageId}"] [aria-haspopup="menu"]`)
+        }
       />
       <RoundDeleteDialog tenderId={card.id} round={roundToDelete} onOpenChange={() => setRoundToDelete(null)} />
       <ParticipantDeleteDialog
@@ -755,10 +791,7 @@ export function BiddingTable(props: BiddingTableProps) {
   );
 }
 
-/** Площадь с разрядами; нулевая дробная часть не печатается. */
+/** Площадь целыми квадратными метрами, с разрядами. */
 function formatArea(area: Decimal): string {
-  const [whole, fraction = ""] = area.split(".");
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
-  const trimmed = fraction.replace(/0+$/, "");
-  return trimmed ? `${grouped},${trimmed}` : grouped;
+  return roundDecimal(area, 0).replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
 }

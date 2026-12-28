@@ -35,7 +35,7 @@ export function lockReason(card: TenderCard, action: TenderAction, target: Tende
 
   switch (action) {
     case "add_round":
-      return award === null ? null : LOCK.newRound;
+      return award === null ? null : signed ? LOCK.newRoundSigned : LOCK.newRound;
     case "replace_file":
       if (activeRound) return LOCK.replaceActive;
       return closedRound ? LOCK.replaceClosed : null;

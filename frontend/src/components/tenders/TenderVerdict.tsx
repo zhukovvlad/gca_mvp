@@ -228,7 +228,7 @@ export function TenderVerdict({ card, view, unit, our, ourPending }: TenderVerdi
                 </span>
                 <Link
                   to={`/contracts/${award.contract.id}`}
-                  className={cn(buttonVariants({ variant: "outline" }), "rounded-md px-3")}
+                  className={cn(buttonVariants({ variant: "outline" }), "rounded-md px-3 text-base")}
                 >
                   {copy.OPEN_CONTRACT}
                 </Link>
@@ -242,7 +242,7 @@ export function TenderVerdict({ card, view, unit, our, ourPending }: TenderVerdi
                 </span>
                 {isAdmin && (
                   <>
-                    <Button className="rounded-md px-3" onClick={() => setOpen("create")}>
+                    <Button className="rounded-md px-3 text-base" onClick={() => setOpen("create")}>
                       {copy.CREATE_CONTRACT}
                     </Button>
                     <DropdownMenu>

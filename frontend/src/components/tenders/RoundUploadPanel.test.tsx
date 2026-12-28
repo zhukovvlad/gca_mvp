@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
@@ -23,13 +23,13 @@ async function dropXlsx(user: ReturnType<typeof userEvent.setup>) {
 
 describe("RoundUploadPanel (спека §2.14)", () => {
   it("загружает раунд и показывает счётчики после done", async () => {
+    handlerState.jobStatuses = ["pending", "done"];
     const user = userEvent.setup();
     renderWithProviders(
-      <RoundUploadPanel tenderId={300} roundId={3001} round={sampleTenderCard.rounds[0]} />
+      <RoundUploadPanel tenderId={300} roundId={3001} round={{ ...sampleTenderCard.rounds[0], latest_job: null }} />
     );
     await dropXlsx(user);
-    expect(await screen.findByText("Готово")).toBeInTheDocument();
-    expect(screen.getByText("Позиций")).toBeInTheDocument();
+    expect(await screen.findByRole("status", {}, { timeout: 5000 })).toHaveTextContent(/^Готово: «.+», 1\s830\sстрок\.$/);
   });
 
   /**
@@ -58,8 +58,10 @@ describe("RoundUploadPanel (спека §2.14)", () => {
       <RoundUploadPanel tenderId={300} roundId={3001} round={sampleTenderCard.rounds[0]} />
     );
     await dropXlsx(user);
-    expect(await screen.findByRole("alertdialog")).toHaveTextContent(/всех участников/);
-    await user.click(screen.getByRole("button", { name: "Заменить раунд" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Заменить файл этапа 1?");
+    expect(dialog).toHaveTextContent(/всех участников/);
+    await user.click(within(dialog).getByRole("button", { name: "Заменить файл" }));
     await waitFor(() => expect(handlerState.lastRoundUploadReplace).toBe(true));
   });
 
@@ -89,8 +91,13 @@ describe("RoundUploadPanel (спека §2.14)", () => {
   it("member на 409 видит отказ, а не диалог", async () => {
     handlerState.uploadOutcome = "conflict";
     const user = userEvent.setup();
+    // Замену сотрудник не начинает вовсе; 409 он встречает на первой загрузке, если его опередили.
     renderWithProviders(
-      <RoundUploadPanel tenderId={300} roundId={3001} round={sampleTenderCard.rounds[0]} />,
+      <RoundUploadPanel
+        tenderId={300}
+        roundId={3001}
+        round={{ ...sampleTenderCard.rounds[0], current_job_id: null, latest_job: null }}
+      />,
       { initialUser: { id: 2, email: "m@example.com", role: "member" } }
     );
     await dropXlsx(user);
@@ -190,8 +197,8 @@ describe("RoundUploadPanel (спека §2.14)", () => {
 
     rerender(<RoundUploadPanel key={round2.id} tenderId={300} roundId={round2.id} round={round2} />);
 
-    expect(await screen.findByText("bad.xlsx")).toBeInTheDocument();
-    expect(screen.queryByText("r1.xlsx")).toBeNull();
+    expect(await screen.findByText(/«bad\.xlsx»/)).toBeInTheDocument();
+    expect(screen.queryByText(/r1\.xlsx/)).toBeNull();
     const switchedAt = polled.indexOf(9103);
     expect(switchedAt).toBeGreaterThan(-1);
     // после переключения 9102 больше не опрашивается

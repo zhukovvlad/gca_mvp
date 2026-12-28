@@ -169,6 +169,7 @@ export const awardConsequences = (stageNo: number) => [
 
 export const LOCK = {
   newRound: "Отмечен победитель. Снимите отметку или запишите, что договор не заключён",
+  newRoundSigned: "По отметке победителя есть договор: новый этап добавить нельзя.",
   replaceActive: "По этому файлу выбран победитель",
   replaceClosed: "По этому файлу выбирали победителя. Для переторжки добавьте новый этап",
   history: "В истории тендера есть отметка победителя, она удаляется только вместе с тендером",
@@ -180,3 +181,80 @@ export const LOCK = {
   awarded: "Победитель уже отмечен",
   notFinal: "Отмечают по КП последнего этапа",
 } as const;
+
+export const SCHEME_HIDE = "Скрыть схему";
+export const SCHEME_SHOW = "Показать схему";
+export const SCHEME_TITLE = "Схема торга";
+export const SCHEME_HINT = "Линия — участник, станция — его КП на этапе. Чем выше, тем дороже.";
+export const SCHEME_OUR_HINT = "Пунктир — наш договор класса.";
+export const SCHEME_NET_LEAD = "Схема без НДС:";
+export const SCHEME_NET_WHY = "ставки у КП разные.";
+export const SCHEME_HOVER_HINT = "Наведите на строку или имя, чтобы выделить линию.";
+export const SCHEME_LABEL = "Схема: цены участников по этапам. Те же числа в таблице ниже";
+
+export const stageFile = (stageNo: number) => `Файл этапа ${stageNo}`;
+export const dropTitle = (stageNo: number) => `Перетащите сводную таблицу этапа ${stageNo} или нажмите для выбора`;
+export const DROP_HINT = "XLSX или XLSM, до 25 МБ";
+export const DROP_ACTIVE = "Отпустите, чтобы загрузить";
+export const DROP_WRONG = "Этот формат не поддерживается";
+export const dropLabel = (stageNo: number) => `Загрузить файл этапа ${stageNo}`;
+export const UPLOAD_SENDING = "Файл передаётся…";
+export const UPLOAD_FAILED = "Не удалось загрузить файл.";
+export const PARSING_LABEL = "Разбор файла";
+export const PARSING_NOTE = "Можно уйти со страницы, загрузка продолжится.";
+export const PARSING_OLD_SUMS = "Пока в таблице прежние суммы.";
+export const uploadDone = (filename: string, rows: string) => `Готово: «${filename}», ${rows}.`;
+export const UPLOAD_SAME_FILE =
+  "Этот файл уже был загружен для этого раунда — ничего не изменилось, показано прежнее задание.";
+export const FILE_REJECTED = "Файл не принят";
+export const rejectedFile = (filename: string, at: string | null) => (at ? `«${filename}», ${at}.` : `«${filename}».`);
+export const OLD_FILE_KEPT = "Действует прежний файл, суммы не изменились.";
+export const FILE_PART_TITLE = "Состав этапа изменён после загрузки";
+export const FILE_PART_TEXT =
+  "Одного из участников файла удалили. Чтобы вернуть полный состав, замените файл этапа целиком.";
+export const FILE_PART_MEMBER = "Заменить файл может администратор.";
+export const REPLACE_FILE = "Заменить файл";
+export const replaceTitle = (stageNo: number) => `Заменить файл этапа ${stageNo}?`;
+export const REPLACE_TEXT =
+  "Сметы всех участников этапа и расчётная стоимость будут удалены и загружены из нового файла. Участники останутся, прежние загрузки останутся в истории.";
+export const replaceLocked = (reason: string) => `${reason}: заменить файл нельзя.`;
+
+export const loadedAt = (at: string) => `загружен ${at}`;
+export const count = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
+export const rowsCount = (n: number) => `${count(n)}\u00a0${plural(n, "строка", "строки", "строк")}`;
+export const BASELINE_PREFIX = "расчётная стоимость ";
+export const BASELINE_MISSING = "расчётной стоимости в файле нет";
+export const BASELINE_NO_VAT = "расчётная стоимость: нет базы НДС";
+
+export const moneyNotes = (need: number, rest: number) => `Замечания о деньгах и НДС: ${need}, прочих ${rest}`;
+export const fileNotes = (count: number) => `Замечания к файлу: ${count}`;
+export const DETAILS_ONLY = "Строки и история загрузок";
+export const WARNING_GROUPS = {
+  money: ["Деньги без статьи", "суммы не потеряны, но в статьи не попали"],
+  vat: ["НДС", "ставку или сумму налога не удалось проверить"],
+  card: ["Файл и карточка расходятся", "взято из карточки"],
+  names: ["Названия статей", "привязаны по коду, делать ничего не нужно"],
+  file: ["Устройство файла", "разобран по фактическим подписям"],
+  other: ["Прочее", "остальные замечания файла"],
+} as const;
+export const repeated = (n: number) => `повторяется ${n}\u00a0${plural(n, "раз", "раза", "раз")}`;
+export const RECOGNITION_TITLE = "Распознавание строк";
+export const RECOGNITION_NOTE = "На момент загрузки. С тех пор каталог могли дополнить.";
+export const RECOGNITION = {
+  positions_total: "Всего строк",
+  matched_cache: "Узнаны по прошлым сметам",
+  matched_exact: "Совпали точно",
+  matched_nonposition: "Не работы",
+  to_review: "Ушли в разбор каталога",
+} as const;
+export const HISTORY_TITLE = "История загрузок";
+export const HISTORY_EMPTY = "Загрузок не было";
+export const HISTORY_CURRENT = "действует";
+export const jobNumber = (id: number) => `№ ${id}`;
+
+function plural(n: number, one: string, few: string, many: string): string {
+  const hundred = n % 100;
+  const ten = n % 10;
+  if (hundred > 10 && hundred < 15) return many;
+  return ten === 1 ? one : ten > 1 && ten < 5 ? few : many;
+}

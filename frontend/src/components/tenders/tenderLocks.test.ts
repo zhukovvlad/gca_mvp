@@ -50,7 +50,7 @@ describe("lockReason: новый этап", () => {
   it("закрыт только действующей отметкой", () => {
     expect(lockReason(base, "add_round")).toBeNull();
     expect(lockReason(marked, "add_round")).toBe(NEW_ROUND);
-    expect(lockReason(signed, "add_round")).toBe(NEW_ROUND);
+    expect(lockReason(signed, "add_round")).toBe("По отметке победителя есть договор: новый этап добавить нельзя.");
     expect(lockReason(closed, "add_round")).toBeNull();
     expect(lockReason(both, "add_round")).toBe(NEW_ROUND);
   });

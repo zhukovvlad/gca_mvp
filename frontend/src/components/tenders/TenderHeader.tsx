@@ -68,7 +68,7 @@ export function TenderHeader({ card, isAdmin, onNewRound, onEdit, onDelete }: Te
           (hasEstimates(card, last.id) ? (
             <Link
               to={`/tenders/${card.id}/rounds/${last.id}/our-price`}
-              className={cn(buttonVariants(), "rounded-md px-3")}
+              className={cn(buttonVariants(), "rounded-md px-3 text-base")}
             >
               {copy.roundAgainstOurs(last.stage_no)}
               <ArrowRight aria-hidden />

@@ -11,6 +11,10 @@ import type { Decimal } from "@/types/domain";
 
 import { exactMoney, TONE_CLASS, type ShownChange, type VatView } from "./biddingModel";
 
+/** Первый столбец таблицы торга: на узком экране остаётся на месте при прокрутке. */
+export const FIRST_COLUMN =
+  "text-left max-[1000px]:sticky max-[1000px]:left-0 max-[1000px]:z-[2] max-[1000px]:bg-surface max-[700px]:max-w-[170px] max-[700px]:min-w-[150px]";
+
 /** Подсказка с точной суммой: открывается и наведением, и фокусом. */
 export function ExactTip({ exact, className, children }: { exact: string; className?: string; children: ReactNode }) {
   return (
@@ -123,7 +127,7 @@ export function MenuAction({
   );
 }
 
-const LOCKED_CLASS =
+export const LOCKED_CLASS =
   "cursor-not-allowed border-dashed bg-transparent text-fg-tertiary hover:bg-transparent hover:text-fg-tertiary dark:hover:bg-transparent";
 
 /**
@@ -134,7 +138,7 @@ export function HeaderButton({ reason, className, children, onClick, ...props }:
   const id = useId();
   if (reason === null) {
     return (
-      <Button className={cn("rounded-md px-3", className)} onClick={onClick} {...props}>
+      <Button className={cn("rounded-md px-3 text-base", className)} onClick={onClick} {...props}>
         {children}
       </Button>
     );
@@ -148,7 +152,7 @@ export function HeaderButton({ reason, className, children, onClick, ...props }:
               variant="outline"
               aria-disabled="true"
               aria-describedby={id}
-              className={cn("rounded-md px-3", LOCKED_CLASS)}
+              className={cn("rounded-md px-3 text-base", LOCKED_CLASS)}
             >
               {children}
             </Button>

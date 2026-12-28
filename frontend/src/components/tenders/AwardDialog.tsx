@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { ParticipantBadge } from "@/components/ui-domain/ParticipantBadge";
 import {
   AlertDialog,
@@ -27,19 +29,27 @@ export interface AwardDialogProps {
   pending: boolean;
   onConfirm: (offerId: number) => void;
   onOpenChange: (open: boolean) => void;
+  /** Куда вернуть фокус: окно открывает пункт меню, а к закрытию его уже нет. */
+  returnFocus: (packageId: number) => HTMLElement | null;
 }
 
 /** Подтверждение отметки: называет КП, его место по цене и последствия. */
 export function AwardDialog({
   card,
-  participant,
+  participant: chosen,
   roundId,
   view,
   unit,
   pending,
   onConfirm,
   onOpenChange,
+  returnFocus,
 }: AwardDialogProps) {
+  // Пока окно закрывается, в нём остаётся прежний участник: закрытие идёт через `open`, и Base UI
+  // возвращает фокус, а содержимое не пустеет на глазах.
+  const [last, setLast] = useState(chosen);
+  if (chosen !== null && chosen !== last) setLast(chosen);
+  const participant = chosen ?? last;
   const round = card.rounds.find((r) => r.id === roundId);
   const cell = participant && round ? cellOf(card, round.id, participant.package_id) : undefined;
   if (!participant || !round || !cell || cell.offer_id === null) return null;
@@ -56,8 +66,8 @@ export function AwardDialog({
   const final = kp ? participant.final : null;
 
   return (
-    <AlertDialog open onOpenChange={(open) => !open && onOpenChange(false)}>
-      <AlertDialogContent>
+    <AlertDialog open={chosen !== null} onOpenChange={(open) => !open && onOpenChange(false)}>
+      <AlertDialogContent finalFocus={() => returnFocus(participant.package_id) ?? true}>
         <AlertDialogHeader>
           <AlertDialogTitle>{copy.AWARD_TITLE}</AlertDialogTitle>
           <AlertDialogDescription render={<div />}>

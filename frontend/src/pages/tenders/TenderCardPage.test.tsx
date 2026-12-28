@@ -109,19 +109,21 @@ describe("Карточка тендера (§2.13, §2.14)", () => {
     renderCard();
     // Заголовок панели этапа — `<h2>`, отдельно от кнопки выбора раунда в
     // решётке (у неё та же подпись «Этап N»): проверяем именно панель.
-    expect(await screen.findByRole("heading", { name: /Этап 2/, level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Файл этапа 2", level: 2 })).toBeInTheDocument();
   });
 
-  it("?round=3001 выбирает этап 1 и показывает «Расчётная стоимость загружена» при tenderRoundState=loaded", async () => {
+  it("?round=3001 выбирает этап 1 и показывает называет расчётную стоимость при tenderRoundState=loaded", async () => {
     renderCard({ initialRoute: "/tenders/300?round=3001" });
-    expect(await screen.findByRole("heading", { name: /Этап 1/, level: 2 })).toBeInTheDocument();
-    expect(screen.getByText(/Расчётная стоимость загружена/)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Файл этапа 1", level: 2 })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Файл этапа 1" })).toHaveTextContent("расчётная стоимость 0,00")
+    );
   });
 
-  it('tenderRoundState="changed" → «состав изменён после импорта»', async () => {
+  it('tenderRoundState="changed" → «состав этапа изменён»', async () => {
     handlerState.tenderRoundState = "changed";
     renderCard({ initialRoute: "/tenders/300?round=3001" });
-    expect(await screen.findByText(/Состав раунда изменён после импорта/)).toBeInTheDocument();
+    expect(await screen.findByText("Состав этапа изменён после загрузки")).toBeInTheDocument();
   });
 
   it("member не видит действий администратора, но видит остальное", async () => {
@@ -1085,9 +1087,10 @@ describe("Состояния страницы, вид НДС и наш дого�
 
   it("панель этапа: загрузка и история остаются на странице", async () => {
     renderCard({ initialRoute: "/tenders/300?round=3001" });
-    expect(await screen.findByRole("heading", { name: /Этап 1/, level: 2 })).toBeInTheDocument();
-    expect(screen.getByText(/Сводная таблица раунда/)).toBeInTheDocument();
-    expect(await screen.findByRole("columnheader", { name: "Задание" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Файл этапа 1", level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Заменить файл" })).toBeInTheDocument();
+    await userEvent.setup().click(await screen.findByRole("button", { name: /Замечания|история загрузок/ }));
+    expect(screen.getByRole("list", { name: "История загрузок" })).toBeInTheDocument();
   });
 
   it("«Файл и замечания» и «Заменить файл…» открывают панель этого этапа", async () => {
@@ -1098,7 +1101,57 @@ describe("Состояния страницы, вид НДС и наш дого�
 
     await chooseItem(user, "Действия с этапом 1", "Файл и замечания");
     expect(currentSearch()).toBe("?round=3001");
+    expect(await screen.findByRole("list", { name: "История загрузок" })).toBeInTheDocument();
     await chooseItem(user, "Действия с этапом 2", "Заменить файл…");
     expect(currentSearch()).toBe("?round=3002");
+  });
+});
+
+describe("Схема торга на карточке", () => {
+  const schemeRow = () => screen.queryByTestId("scheme-row");
+  const participantRows = () => [...document.querySelectorAll("tr[data-participant]")].map((r) => r.textContent);
+  /** Отрезок линии шапки, на котором стоит станция этапа. */
+  const rail = () => document.querySelector("[data-station]")!.parentElement!;
+
+  it("кнопка убирает и возвращает схему, отметка живёт в адресе, таблица та же", async () => {
+    const user = userEvent.setup();
+    renderCard({ initialRoute: "/tenders/300?vat=net" });
+    await loaded();
+    expect(schemeRow()).toBeInTheDocument();
+    expect(rail()).toHaveClass("before:hidden");
+    const before = participantRows();
+
+    await user.click(screen.getByRole("button", { name: "Скрыть схему" }));
+    expect(schemeRow()).toBeNull();
+    expect(currentSearch()).toBe("?vat=net&scheme=off");
+    expect(rail()).not.toHaveClass("before:hidden");
+    expect(participantRows()).toEqual(before);
+
+    await user.click(screen.getByRole("button", { name: "Показать схему" }));
+    expect(schemeRow()).toBeInTheDocument();
+    expect(currentSearch()).toBe("?vat=net");
+  });
+
+  it("scheme=off из адреса переживает открытие страницы", async () => {
+    renderCard({ initialRoute: "/tenders/300?scheme=off" });
+    await loaded();
+    expect(schemeRow()).toBeNull();
+    expect(screen.getByRole("button", { name: "Показать схему" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("при одном этапе нет ни схемы, ни кнопки", async () => {
+    server.use(
+      http.get("/api/v1/tenders/:id", () =>
+        HttpResponse.json({
+          ...sampleTenderCard,
+          rounds: [sampleTenderCard.rounds[0]],
+          cells: sampleTenderCard.cells.filter((c) => c.round_id === 3001),
+        })
+      )
+    );
+    renderCard();
+    await loaded();
+    expect(schemeRow()).toBeNull();
+    expect(screen.queryByRole("button", { name: /схему/ })).toBeNull();
   });
 });
