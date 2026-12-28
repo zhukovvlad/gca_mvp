@@ -478,8 +478,15 @@ export interface RoundInput {
   held_on?: string | null;
 }
 
+/** Замечания файла, разложенные сервером по группам; повторы собраны в один со счётчиком. */
+export interface ImportWarningGroup {
+  group: "money" | "vat" | "card" | "names" | "file" | "other";
+  items: { text: string; count: number }[];
+}
+
 export interface RoundImportJob extends ImportJob {
   is_current: boolean;
+  warning_groups: ImportWarningGroup[];
 }
 
 export interface UploadRoundInput {

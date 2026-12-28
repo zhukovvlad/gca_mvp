@@ -107,6 +107,9 @@ class ParseResult:
     """Некритичные расхождения; фаза 4 кладёт их в `import_jobs.warnings`."""
 
 
+EXTRA_SHEETS_PREFIX = "В книге "
+
+
 def _select_worksheet(wb: openpyxl.Workbook, warnings: list[str]) -> Worksheet:
     """Возвращает лист со сметой, предупреждая о лишних листах."""
     if not wb.sheetnames:
@@ -114,7 +117,7 @@ def _select_worksheet(wb: openpyxl.Workbook, warnings: list[str]) -> Worksheet:
 
     if len(wb.sheetnames) > 1:
         warnings.append(
-            f"В книге {len(wb.sheetnames)} листов ({', '.join(wb.sheetnames)}); "
+            f"{EXTRA_SHEETS_PREFIX}{len(wb.sheetnames)} листов ({', '.join(wb.sheetnames)}); "
             f"разобран первый — «{wb.sheetnames[0]}»."
         )
 

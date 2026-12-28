@@ -266,6 +266,14 @@ def check_arithmetic(lines: Mapping[str, Any]) -> ArithmeticReport:
     return ArithmeticReport(broken=broken, unverified=unverified)
 
 
+NO_SUMMARY_PREFIX = "Блок итогов не найден"
+UNRECOGNIZED_LABELS_PREFIX = "В блоке итогов не распознано меток"
+DUPLICATE_LABEL_PREFIX = "В блоке итогов метка встретилась дважды"
+VAT_AMOUNT_EMPTY_PREFIX = f"В строке «{TABLE_PARSE_SUMMARY_VAT}»"
+NO_GROSS_TOTAL_PREFIX = "Валовое ИТОГО отсутствует"
+VAT_ARITHMETIC_PREFIX = "Арифметика НДС "
+
+
 @dataclass(frozen=True)
 class SummaryBlock:
     """Разобранный блок итогов и всё, что о нём надо сказать человеку."""
@@ -288,7 +296,7 @@ def build_summary_block(rows: Sequence[SummaryRow], *, search_start_row: int) ->
         return SummaryBlock(
             lines={},
             warnings=[
-                f"Блок итогов не найден: от строки {search_start_row} до конца листа "
+                f"{NO_SUMMARY_PREFIX}: от строки {search_start_row} до конца листа "
                 "нет ни одной строки с объединённой ячейкой в колонке A. "
                 "Итоговых сумм у сметы не будет."
             ],
@@ -304,7 +312,7 @@ def build_summary_block(rows: Sequence[SummaryRow], *, search_start_row: int) ->
     if assignment.unrecognized:
         places = [f"строка {row}: «{label}»" for row, label in assignment.unrecognized]
         warnings.append(
-            f"В блоке итогов не распознано меток: {len(places)} — {_examples(places)}. "
+            f"{UNRECOGNIZED_LABELS_PREFIX}: {len(places)} — {_examples(places)}. "
             "Значения сохранены под техническими ключами `merged_<строка>`; "
             "проверьте форму файла."
         )
@@ -315,7 +323,7 @@ def build_summary_block(rows: Sequence[SummaryRow], *, search_start_row: int) ->
             for row, label, first in assignment.duplicated
         ]
         warnings.append(
-            f"В блоке итогов метка встретилась дважды: {len(places)} — {_examples(places)}. "
+            f"{DUPLICATE_LABEL_PREFIX}: {len(places)} — {_examples(places)}. "
             "Вторая строка не перезаписала первую."
         )
 
@@ -323,7 +331,7 @@ def build_summary_block(rows: Sequence[SummaryRow], *, search_start_row: int) ->
     if vat_line is not None and _has_no_money(vat_line):
         row = next(item.row for key, item in zip(assignment.keys, rows, strict=True) if key == JSON_KEY_VAT_AMOUNT)
         warnings.append(
-            f"В строке «{TABLE_PARSE_SUMMARY_VAT}» (строка {row}) суммы не указаны. "
+            f"{VAT_AMOUNT_EMPTY_PREFIX} (строка {row}) суммы не указаны. "
             "Сумма НДС по этой смете неизвестна."
         )
 
@@ -333,7 +341,7 @@ def build_summary_block(rows: Sequence[SummaryRow], *, search_start_row: int) ->
         # текст предупреждения ничем не ограничен.
         present = _examples([f"«{normalized_cell_text(item.label)}»" for item in rows])
         warnings.append(
-            f"Валовое ИТОГО отсутствует: строки «{TABLE_PARSE_SUMMARY_INCLUDING_VAT}» в блоке нет. "
+            f"{NO_GROSS_TOTAL_PREFIX}: строки «{TABLE_PARSE_SUMMARY_INCLUDING_VAT}» в блоке нет. "
             f"В блоке есть: {present}. Сумма не восстанавливалась сложением — "
             "парсер отдаёт только то, что есть в файле."
         )
@@ -341,7 +349,7 @@ def build_summary_block(rows: Sequence[SummaryRow], *, search_start_row: int) ->
     report = check_arithmetic(lines)
     if report.broken:
         warnings.append(
-            f"Арифметика НДС не сходится в колонках: {len(report.broken)} — "
+            f"{VAT_ARITHMETIC_PREFIX}не сходится в колонках: {len(report.broken)} — "
             f"{_examples(report.broken)}. Числа взяты из файла и не исправлялись."
         )
     if report.unverified:
@@ -350,7 +358,7 @@ def build_summary_block(rows: Sequence[SummaryRow], *, search_start_row: int) ->
         # Текст обязан покрывать все три, иначе он уже собственного условия —
         # та же ошибка, что «НДС не заявлен» в §2.7.
         warnings.append(
-            f"Арифметика НДС не проверена из-за неполных, негодных или несравнимых точно данных: "
+            f"{VAT_ARITHMETIC_PREFIX}не проверена из-за неполных, негодных или несравнимых точно данных: "
             f"{len(report.unverified)} — {_examples(report.unverified)}."
         )
 

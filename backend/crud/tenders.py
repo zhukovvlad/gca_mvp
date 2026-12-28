@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from dataclasses import asdict
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session, joinedload
@@ -56,6 +57,7 @@ from models import (
     TenderRound,
     WorkType,
 )
+from services.import_warnings import grouped_warnings
 from services.maintenance import purge_files_best_effort
 from services.semantic_cost import event_cap_from
 from services.semantic_reconcile import contexts_of_estimates, reconcile_semantic_jobs
@@ -257,6 +259,11 @@ def _job_brief(job: ImportJob) -> dict:
             "finished_at": iso(job.finished_at), "created_at": iso(job.created_at)}
 
 
+def _warning_groups(warnings: list[str]) -> list[dict]:
+    return [{"group": group, "items": [asdict(item) for item in items]}
+            for group, items in grouped_warnings(warnings)]
+
+
 def list_round_import_jobs(db: Session, tender_id: int, round_id: int) -> list[dict]:
     get_round(db, tender_id, round_id)
     current = current_round_job(db, round_id)
@@ -270,6 +277,7 @@ def list_round_import_jobs(db: Session, tender_id: int, round_id: int) -> list[d
             "id": job.id, "owner_type": "round", "tender_id": tender_id, "round_id": round_id,
             "filename": job.filename, "file_sha256": job.file_sha256, "status": job.status,
             "error_text": job.error_text, "warnings": job.warnings,
+            "warning_groups": _warning_groups(job.warnings),
             "counters": {
                 "positions_total": job.positions_total, "matched_cache": job.matched_cache,
                 "matched_exact": job.matched_exact, "matched_nonposition": job.matched_nonposition,

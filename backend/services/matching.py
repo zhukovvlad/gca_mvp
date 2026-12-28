@@ -76,6 +76,8 @@ _NON_POSITION_KINDS = (CatalogKind.HEADER.value, CatalogKind.LOT_HEADER.value, C
 #: Сентинел «единицы нет» в уникальном индексе `uq_catalog_positions_norm_hash_unit`.
 NO_UNIT_SENTINEL = -1
 
+EMPTY_NAME_PREFIX = "Позиций, наименование которых"
+
 #: Выражение-арбитр `ON CONFLICT` и ключ выборок по каталогу.
 #:
 #: `literal_column`, а НЕ обычный `-1`: литерал SQLAlchemy отрендерил бы
@@ -253,7 +255,7 @@ def match_positions(
     groups, unidentifiable = _group_positions(positions)
     if unidentifiable:
         outcome.warnings.append(
-            f"Позиций, наименование которых после нормализации становится пустым: "
+            f"{EMPTY_NAME_PREFIX} после нормализации становится пустым: "
             f"{unidentifiable}. Они сохранены в смете, но к матчингу не допущены."
         )
     if not groups:

@@ -120,6 +120,18 @@ def _normalize_key(value: Any) -> str:
 _SVEDENIYA_KEY_NORM = _normalize_key(SVEDENIYA_KEY)
 
 
+SIMILAR_KEY_PREFIX = "Ключ «"
+#: Начало предупреждений о самом тексте «Сведений»: «… заполнены», «… пусты».
+SVEDENIYA_PREFIX = f"«{SVEDENIYA_KEY}» "
+OWNER_PREFIX = "Владелец «"
+NO_TOTAL_PREFIX = "Агрегатная строка «"
+PARSED_EXCEEDS_PREFIX = "Разобранные строки «"
+UNREADABLE_PREFIX = "Нечитаемых строк «"
+NO_REF_PREFIX = "Строк без ссылки на раздел"
+UNRESOLVED_PREFIX = "Ссылка не разрешилась в статью"
+REMAINDER_PREFIX = "Нераспределённый остаток "
+
+
 def svedeniya_text(additional_info: Mapping[str, Any]) -> tuple[str | None, str | None]:
     """Текст расшивки и, отдельно, предупреждение о похожем-но-не-том ключе.
 
@@ -143,7 +155,7 @@ def svedeniya_text(additional_info: Mapping[str, Any]) -> tuple[str | None, str 
     if not similar:
         return None, None
     warning = (
-        f"Ключ «{_examples(similar)}» похож на ожидаемый «{SVEDENIYA_KEY}», но не "
+        f"{SIMILAR_KEY_PREFIX}{_examples(similar)}» похож на ожидаемый «{SVEDENIYA_KEY}», но не "
         "совпадает с ним точно: текст расшивки допработ не прочитан, его деньги "
         "остались нераспределёнными."
     )
@@ -401,7 +413,7 @@ def decide_owner(data: Mapping[str, Any]) -> OwnerDecision:
             # будь у этой сметы владелец.
             line_count = sum(1 for raw_line in text.splitlines() if raw_line.strip())
             warnings.append(
-                f"«{SVEDENIYA_KEY}» заполнены ({line_count} стр.), но агрегатной строки "
+                f"{SVEDENIYA_PREFIX}заполнены ({line_count} стр.), но агрегатной строки "
                 "допработ нет ни у одного предложения этой сметы: текст называет деньги, "
                 "которых нет в таблице позиций, поэтому расшивка не создаёт ни одной записи."
             )
@@ -429,7 +441,7 @@ def decide_owner(data: Mapping[str, Any]) -> OwnerDecision:
         else ""
     )
     warnings.append(
-        f"Владелец «{SVEDENIYA_KEY}» неоднозначен: агрегатная строка допработ есть у "
+        f"{OWNER_PREFIX}{SVEDENIYA_KEY}» неоднозначен: агрегатная строка допработ есть у "
         f"{len(lot_keys_with_row)} предложений этой сметы ({totals_part}). Агрегатные "
         "суммы учтены полностью, каждое предложение получит нераспределённую запись "
         "на свой T; расшивка не применена из-за неоднозначного владельца общего "
@@ -486,7 +498,7 @@ def build_rows(
         return ProposalAdditionalWorks(
             rows=(),
             warnings=(
-                f"Агрегатная строка «{job_title}» предложения «{lot_key}» не несёт "
+                f"{NO_TOTAL_PREFIX}{job_title}» предложения «{lot_key}» не несёт "
                 "суммы (total_cost.total пусто либо не читается как число): это "
                 "предложение не получит ни одной записи допработ.",
             ),
@@ -504,7 +516,7 @@ def build_rows(
         )
         if is_owner:
             warnings: tuple[str, ...] = (
-                f"«{SVEDENIYA_KEY}» пусты, а агрегатная строка «{job_title}» есть: вся "
+                f"{SVEDENIYA_PREFIX}пусты, а агрегатная строка «{job_title}» есть: вся "
                 f"сумма {total} осталась нераспределённой, расшивка не применена.",
             )
         else:
@@ -528,7 +540,7 @@ def build_rows(
             raw_line=None,
         )
         warning = (
-            f"Разобранные строки «{SVEDENIYA_KEY}» дают {parsed_sum}, что БОЛЬШЕ суммы "
+            f"{PARSED_EXCEEDS_PREFIX}{SVEDENIYA_KEY}» дают {parsed_sum}, что БОЛЬШЕ суммы "
             f"агрегатной строки {total}. Расшивка противоречит контрольной сумме — "
             f"записана сумма агрегатной строки {total}, разобранные строки не сохранены."
         )
@@ -560,18 +572,18 @@ def build_rows(
     warnings_list: list[str] = []
     if unreadable:
         warnings_list.append(
-            f"Нечитаемых строк «{SVEDENIYA_KEY}» ({len(unreadable)}): {_examples(unreadable)}. "
+            f"{UNREADABLE_PREFIX}{SVEDENIYA_KEY}» ({len(unreadable)}): {_examples(unreadable)}. "
             "Их деньги не потеряны — они войдут в нераспределённый остаток по разности."
         )
     if no_ref_lines:
         warnings_list.append(
-            f"Строк без ссылки на раздел ({len(no_ref_lines)}): "
+            f"{NO_REF_PREFIX} ({len(no_ref_lines)}): "
             f"{_examples([line.raw_line for line in no_ref_lines])}. Статья не резолвится "
             "без ссылки; сумма строки при этом сохранена, но без привязки."
         )
     if unresolved:
         places = [f"«{ref}» («{title[:60]}»): {reason}" for ref, title, reason in unresolved]
-        warnings_list.append(f"Ссылка не разрешилась в статью ({len(unresolved)}): {_examples(places)}.")
+        warnings_list.append(f"{UNRESOLVED_PREFIX} ({len(unresolved)}): {_examples(places)}.")
 
     remainder = total - parsed_sum
     if remainder > 0:
@@ -589,7 +601,7 @@ def build_rows(
             )
         )
         warnings_list.append(
-            f"Нераспределённый остаток {remainder} = {total} (агрегатная строка) − "
+            f"{REMAINDER_PREFIX}{remainder} = {total} (агрегатная строка) − "
             f"{parsed_sum} (сумма разобранных строк «{SVEDENIYA_KEY}»)."
         )
 

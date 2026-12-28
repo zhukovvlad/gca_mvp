@@ -45,20 +45,20 @@ GP_EXPECTED_KEYS = frozenset(REQUIRED_COLUMN_KEYS) | {
 def contractor_count_warning(found: int) -> str:
     """Предупреждение «подрядчиков не один»; опознаётся `is_contractor_count_warning`."""
     return (
-        f"В смете ГП ожидается один подрядчик, найдено {found}. "
+        f"{CONTRACTOR_COUNT_PREFIX}{found}. "
         "Разобраны все найденные блоки — проверьте файл."
     )
 
 
 def is_contractor_count_warning(text: str) -> bool:
     """Текст — предупреждение `contractor_count_warning` (с любым числом блоков)."""
-    return text.startswith(_CONTRACTOR_COUNT_PREFIX)
+    return text.startswith(CONTRACTOR_COUNT_PREFIX)
 
 
 def column_set_warning(title: object, parts: list[str]) -> str:
     """Предупреждение о наборе колонок блока `title`; опознаётся `column_set_warning_block`."""
     return (
-        f"{_COLUMN_SET_PREFIX}{title}{_COLUMN_SET_INFIX}"
+        f"{COLUMN_SET_PREFIX}{title}{COLUMN_SET_INFIX}"
         f"для сметы ГП — {'; '.join(parts)}. Файл разобран по фактическим "
         "подписям шапки; вес позиции в сквозной матрице берётся из "
         f"«{TABLE_PARSE_SUGGESTED_QUANTITY}», проверьте файл."
@@ -67,17 +67,18 @@ def column_set_warning(title: object, parts: list[str]) -> str:
 
 def column_set_warning_block(text: str) -> str | None:
     """Название блока из предупреждения `column_set_warning` либо `None`, если текст — другой."""
-    if not text.startswith(_COLUMN_SET_PREFIX):
+    if not text.startswith(COLUMN_SET_PREFIX):
         return None
-    end = text.find(_COLUMN_SET_INFIX, len(_COLUMN_SET_PREFIX))
+    end = text.find(COLUMN_SET_INFIX, len(COLUMN_SET_PREFIX))
     if end < 0:
         return None
-    return text[len(_COLUMN_SET_PREFIX):end]
+    return text[len(COLUMN_SET_PREFIX):end]
 
 
-_CONTRACTOR_COUNT_PREFIX = "В смете ГП ожидается один подрядчик, найдено "
-_COLUMN_SET_PREFIX = "Набор колонок блока подрядчика «"
-_COLUMN_SET_INFIX = "» не совпадает с ожидаемым "
+CONTRACTOR_COUNT_PREFIX = "В смете ГП ожидается один подрядчик, найдено "
+LOT_COUNT_PREFIX = "В смете ожидается один лот, найдено "
+COLUMN_SET_PREFIX = "Набор колонок блока подрядчика «"
+COLUMN_SET_INFIX = "» не совпадает с ожидаемым "
 
 
 def check_estimate_layout(
@@ -97,7 +98,7 @@ def check_estimate_layout(
         warnings.append(contractor_count_warning(len(contractors)))
     if len(lot_starts) != 1:
         warnings.append(
-            f"В смете ожидается один лот, найдено {len(lot_starts)}. Проверьте файл."
+            f"{LOT_COUNT_PREFIX}{len(lot_starts)}. Проверьте файл."
         )
 
     for resolved in contractors:

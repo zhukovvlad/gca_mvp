@@ -115,6 +115,7 @@ class TestEqualsTheStage:
         stage.history(D("100"))
         stage.history(D("150"), area=D("800"))
         stage.history(D("999"), rate_class=None)  # другой класс в медиану не входит
+        stage.history(D("999"), vat=None)  # ставка договора неизвестна: ни в медиану, ни в число
 
         one = stage.round()
         a = _kp(stage, one, "Подрядчик А", "150")
@@ -129,6 +130,7 @@ class TestEqualsTheStage:
         bare = stage.round()
 
         body = self._assert_equals_every_stage(member_client, stage, [one, two, unknown, bare])
+        assert body["contracts"] == 2
 
         shown = {r["round_id"]: r["whole"]["shown"] for r in body["rounds"]}
         assert shown[one.id] is not None

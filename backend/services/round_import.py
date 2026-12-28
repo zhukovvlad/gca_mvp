@@ -55,6 +55,12 @@ from services.semantic_reconcile import contexts_of_estimates
 from services.unit_resolution import UnitResolver
 from utils import canonicalize_inn
 
+NEW_CONTRACTOR_PREFIX = "Участник «"
+LOST_OVERRIDES_PREFIX = "Заменой раунда снесён"
+LOST_DECISIONS_PREFIX = "Заменой раунда удалены"
+ROUND_REPLACED_PREFIX = "Заменён раунд"
+BASELINE_PREFIX = "Расчётная стоимость "
+
 
 @dataclass(frozen=True)
 class RoundProjection:
@@ -216,7 +222,7 @@ def get_or_create_contractor(
     contractor = db.execute(sa.select(Contractor).where(Contractor.inn == inn)).scalar_one()
     if inserted is not None:
         warnings.append(
-            f"Участник «{contractor.title}» (ИНН {inn}) заведён в справочник подрядчиков из файла раунда."
+            f"{NEW_CONTRACTOR_PREFIX}{contractor.title}» (ИНН {inn}) заведён в справочник подрядчиков из файла раунда."
         )
     # Расхождения СУЩЕСТВУЮЩЕЙ карточки с файлом (имя, адрес, аккредитация)
     # здесь не проверяются: это делает `compare_header` по истине владельца —
@@ -279,16 +285,16 @@ def replace_round_estimates(db: Session, round_id: int, replace: bool, warnings:
         .where(Lot.estimate_id.in_(ids))
     ).scalar_one()
     if lost:
-        warnings.append(f"Заменой раунда снесён ручной разнос статей; решений потеряно: {lost}.")
+        warnings.append(f"{LOST_OVERRIDES_PREFIX} ручной разнос статей; решений потеряно: {lost}.")
     decisions = count_round_decisions(db, round_id)
     if decisions.total:
         warnings.append(
-            "Заменой раунда удалены решения по строкам КП: "
+            f"{LOST_DECISIONS_PREFIX} решения по строкам КП: "
             f"договорённостей — {decisions.agreements}, комментариев — {decisions.comments}, "
             f"ручных ступеней — {decisions.rungs}, выбранных аналогов — {decisions.targets}."
         )
     db.execute(sa.delete(Estimate).where(Estimate.id.in_(ids)))
-    warnings.append(f"Заменён раунд: удалено смет предыдущей загрузки — {len(ids)}.")
+    warnings.append(f"{ROUND_REPLACED_PREFIX}: удалено смет предыдущей загрузки — {len(ids)}.")
     return ids
 
 
@@ -358,12 +364,12 @@ def import_round(
 
     if baseline is None:
         outcome.warnings.append(
-            "Расчётная стоимость в файле раунда не заполнена ни в одном лоте — baseline-смета не создана."
+            f"{BASELINE_PREFIX}в файле раунда не заполнена ни в одном лоте — baseline-смета не создана."
         )
     else:
         if baseline.lots_without:
             outcome.warnings.append(
-                "Расчётная стоимость заполнена не во всех лотах; без базы: "
+                f"{BASELINE_PREFIX}заполнена не во всех лотах; без базы: "
                 f"{', '.join(baseline.lots_without)}. Baseline-смета создана только по лотам с базой."
             )
         part = import_estimate(

@@ -79,6 +79,12 @@ _UNIT_COST_GROUP_TITLE = "Цена за единицу"
 _TOTAL_COST_GROUP_TITLE = "Стоимость всего"
 
 
+RATE_NOT_OBTAINED_PREFIX = "Ставка НДС не получена"
+RATES_DISAGREE_PREFIX = "Шапки ценового блока заявляют разные ставки НДС"
+RATE_MISMATCH_PREFIX = "Заявленная ставка НДС расходится"
+RATE_UNVERIFIED_PREFIX = "Сверка ставки НДС"
+
+
 @dataclass(frozen=True)
 class LabelReading:
     """Результат разбора одной групповой метки ценового блока."""
@@ -164,7 +170,7 @@ def _rate_not_obtained_warning(unit_reading: LabelReading, total_reading: LabelR
     строится одинаково — по фактическому состоянию каждой стороны.
     """
     return (
-        "Ставка НДС не получена из шапки ценового блока: "
+        f"{RATE_NOT_OBTAINED_PREFIX} из шапки ценового блока: "
         f"«{_UNIT_COST_GROUP_TITLE}» («{unit_reading.shown}») — {_describe_reading(unit_reading)}; "
         f"«{_TOTAL_COST_GROUP_TITLE}» («{total_reading.shown}») — {_describe_reading(total_reading)}."
     )
@@ -173,7 +179,7 @@ def _rate_not_obtained_warning(unit_reading: LabelReading, total_reading: LabelR
 def _rates_disagree_warning(unit_reading: LabelReading, total_reading: LabelReading) -> str:
     """Текст «шапки заявляют разные ставки»: оба значения и обе группы колонок."""
     return (
-        "Шапки ценового блока заявляют разные ставки НДС: "
+        f"{RATES_DISAGREE_PREFIX}: "
         f"«{_UNIT_COST_GROUP_TITLE}» («{unit_reading.shown}») — {unit_reading.rate}%; "
         f"«{_TOTAL_COST_GROUP_TITLE}» («{total_reading.shown}») — {total_reading.rate}%."
     )
@@ -302,12 +308,12 @@ def build_vat_rate(unit_cost_label: Any, total_cost_label: Any, lines: Mapping[s
 
     if report.mismatched:
         warnings.append(
-            f"Заявленная ставка НДС расходится с блоком итогов: {len(report.mismatched)} — "
+            f"{RATE_MISMATCH_PREFIX} с блоком итогов: {len(report.mismatched)} — "
             f"{_examples(report.mismatched)}."
         )
     if report.unverified:
         warnings.append(
-            f"Сверка ставки НДС с блоком итогов не проведена: {len(report.unverified)} — "
+            f"{RATE_UNVERIFIED_PREFIX} с блоком итогов не проведена: {len(report.unverified)} — "
             f"{_examples(report.unverified)}."
         )
 

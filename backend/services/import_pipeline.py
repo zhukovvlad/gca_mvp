@@ -65,6 +65,8 @@ from utils import utcnow_aware
 
 log = logging.getLogger(__name__)
 
+KP_COPY_PREFIX = "Смета — копия КП участника «"
+
 
 class ImportSoftTimeout(Exception):
     """Пайплайн не успел в отведённое время (§3, мягкий таймаут)."""
@@ -259,7 +261,7 @@ def _award_copy_data(
     if projection is None:
         raise EstimateImportError(f"В файле этапа {stage_no} нет КП участника «{title}» (ИНН {award.kp_inn})")
     warning = (
-        f"Смета — копия КП участника «{title}» этапа {stage_no} тендера № {tender_number} "
+        f"{KP_COPY_PREFIX}{title}» этапа {stage_no} тендера № {tender_number} "
         f"(файл «{context.filename}»)"
     )
     return projection.data, warning
