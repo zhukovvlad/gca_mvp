@@ -103,7 +103,7 @@
 9. **Четыре одинаковых потока**, каждый захватывает и исполняет сам. Диспетчер не нужен: захваты и так идут по одному под замком.
 10. **Запись исхода своя**, а не общая с главным объёмом: там удаление запроса уносит попытку, здесь попытка обязана пережить
     запрос. Общими остаются клиент, `_retry_delay`, `_lock_worker_state`, `spent_last_24h`, словарь.
-11. **`AGENTS.md` правится один раз, ревизией v6.47 в задаче 7**, до первого настоящего вызова модели. До мержа в `main` действует
+11. **`AGENTS.md` правится один раз, следующей ревизией в задаче 7**, до первого настоящего вызова модели. До мержа в `main` действует
     прежняя редакция, поэтому код и ревизия приходят вместе.
 12. **Длинные списки** — приём `LongLinesTable`: пачки с `content-visibility`, без новой библиотеки.
 13. **Состояние экрана в адресе**: вид, раздел и открытое замечание; ряд индексов — в адресе ориентира.
@@ -723,7 +723,8 @@ export function nextOpen(groups: SheetFindingGroup[], currentId: string): string
   `docs/devlog/2026-12-29-tender-sheet-check.md`
 - Edit: `frontend/src/pages/sheets/SheetCheckPage.tsx`, `sheetCopy.ts`, `App.tsx`, `services/queries.ts`, `services/api/sheets.ts`,
   `test/handlers.ts`, `test/fixtures.ts`; `AGENTS.md`, `docs/AGENTS-revisions.md`, `docs/reference/schema.md`,
-  `docs/reference/screens.md`, `docs/reference/money-axes.md`, `README.md`, `docs/product-roadmap.md`
+  `docs/reference/screens.md`, `docs/reference/money-axes.md`, `README.md`, `docs/product-roadmap.md`;
+  `backend/scripts/check_agents_index.py` (ожидаемый якорь раздела 11)
 - Test: `ModelStrip.test.tsx`, `OutgoingDialog.test.tsx`, `modelStripModel.test.ts`, `SheetEstimatePage.test.tsx`
 
 **Interfaces**
@@ -749,7 +750,7 @@ export function pollInterval(state: SheetModelState): number | false     // 3000
 - «Повторить» показывает цену и окно не открывает. Замечания готовых частей видны при любом состоянии.
 - *Ориентир.* Полная и частичная подписи; список непосчитанных статей с причинами; разделы без статьи; названные договоры; «сопоставить
   нельзя» не входит в «N из M». Нет площади — форма здесь же. Смена ряда — в адресе, прежние числа под серым слоем.
-- *Документы.* `AGENTS.md` v6.47: исключения §3 и §10 — текстом дизайна, роли, пункт 11 индекса §7; прежняя врезка — в архиве;
+- *Документы.* `AGENTS.md`, следующая ревизия: исключения §3 и §10 — текстом дизайна, роли, пункт 11 индекса §7; прежняя врезка — в архиве;
   `just check-agents-index` зелёный. Справочник, `README.md` и карта — по §8. Перечислены все новые настройки.
 - *Обе темы, клавиатура, 390 точек* — все экраны и окно; ошибок в консоли нет.
 
