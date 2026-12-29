@@ -4519,3 +4519,137 @@ class SectionConfirmation(Base):
         CheckConstraint(CK_SECTION_CONFIRM_VOLUME, name="ck_section_confirmations_volume"),
         CheckConstraint(CK_SECTION_CONFIRM_PRICE, name="ck_section_confirmations_price"),
     )
+
+
+# ---------------------------------------------------------------------------
+#  Проверка ведомости тендера до рассылки (спека `2026-12-29-tender-sheet-check-design.md` §1)
+# ---------------------------------------------------------------------------
+
+CK_SHEET_CHECK_TARGET = "object_id IS NULL OR area_manual IS NULL"
+CK_SHEET_CHECK_AREA = "area_manual > 0"
+CK_SHEET_DECISION_ACTION = "action IN ('accept', 'keep', 'answer')"
+CK_SHEET_DECISION_VALUE = "(value IS NULL) = (action = 'keep')"
+CK_SHEET_REQUEST_STATUS = "status IN ('pending', 'running', 'done', 'failed', 'outdated')"
+CK_SHEET_REQUEST_ANSWER = "(answer IS NOT NULL) = (status = 'done')"
+
+
+class SheetCheck(Base):
+    """Загруженная ведомость. Замечаний здесь нет: они вычисляются из `rows` при чтении."""
+    __tablename__ = "sheet_checks"
+
+    id = Column(BigInteger, primary_key=True)
+    object_id = Column(BigInteger, ForeignKey("objects.id", ondelete="SET NULL"), nullable=True)
+    area_manual = Column(Numeric, nullable=True)
+    filename = Column(Text, nullable=False)
+    file_key = Column(Text, nullable=False)
+    file_sha256 = Column(Text, nullable=False)
+    size_bytes = Column(Integer, nullable=False)
+    sheet_name = Column(Text, nullable=False)
+    layout = Column(JSONB, nullable=False)
+    rows = Column(JSONB, nullable=False)
+    revision = Column(Integer, nullable=False, server_default=sa_text("1"))
+    hidden_words = Column(JSONB, nullable=False, server_default=sa_text("'[]'::jsonb"))
+    skipped_rows = Column(JSONB, nullable=False, server_default=sa_text("'[]'::jsonb"))
+    #: Кто и когда загрузил НЫНЕШНИЙ файл; `created_at` — когда заведена проверка.
+    uploaded_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    uploaded_at = Column(DateTime(timezone=True), nullable=False, server_default=sa_text("now()"))
+    created_at = _created_at()
+
+    __table_args__ = (
+        Index("ix_sheet_checks_object_id", "object_id"),
+        CheckConstraint(CK_SHEET_CHECK_TARGET, name="ck_sheet_checks_target"),
+        CheckConstraint(CK_SHEET_CHECK_AREA, name="ck_sheet_checks_area_manual"),
+    )
+
+
+class SheetDecision(Base):
+    """Решение человека по замечанию в одной строке (§3.3)."""
+    __tablename__ = "sheet_decisions"
+
+    check_id = Column(BigInteger, ForeignKey("sheet_checks.id", ondelete="CASCADE"), nullable=False)
+    item_key = Column(Text, nullable=False)
+    kind = Column(Text, nullable=False)
+    row_no = Column(Integer, nullable=False)
+    cell = Column(Text, nullable=False)
+    fragment = Column(Text, nullable=True)
+    action = Column(Text, nullable=False)
+    value = Column(Text, nullable=True)
+    decided_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    decided_at = Column(DateTime(timezone=True), nullable=False, server_default=sa_text("now()"))
+
+    __table_args__ = (
+        PrimaryKeyConstraint("check_id", "item_key", name="pk_sheet_decisions"),
+        CheckConstraint(CK_SHEET_DECISION_ACTION, name="ck_sheet_decisions_action"),
+        CheckConstraint(CK_SHEET_DECISION_VALUE, name="ck_sheet_decisions_value"),
+    )
+
+
+class SheetModelRequest(Base):
+    """Запрос модели по части ведомости. `answer` есть тогда и только тогда, когда `done`."""
+    __tablename__ = "sheet_model_requests"
+
+    id = Column(BigInteger, primary_key=True)
+    check_id = Column(BigInteger, ForeignKey("sheet_checks.id", ondelete="CASCADE"), nullable=False)
+    request_hash = Column(Text, nullable=False)
+    body = Column(JSONB, nullable=False)
+    status = Column(Text, nullable=False, server_default=sa_text("'pending'"))
+    answer = Column(JSONB(none_as_null=True), nullable=True)
+    attempts = Column(Integer, nullable=False, server_default=sa_text("0"))
+    next_attempt_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=sa_text("now()")
+    )
+    confirmed_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    confirmed_at = Column(DateTime(timezone=True), nullable=False)
+    answered_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = _created_at()
+
+    __table_args__ = (
+        UniqueConstraint("check_id", "request_hash", name="uq_sheet_model_requests_hash"),
+        CheckConstraint(CK_SHEET_REQUEST_STATUS, name="ck_sheet_model_requests_status"),
+        CheckConstraint(CK_SHEET_REQUEST_ANSWER, name="ck_sheet_model_requests_answer"),
+    )
+
+
+class SheetModelAttempt(Base):
+    """Одна строка на вызов провайдера. Переживает запрос: удалённая ведомость не уменьшает
+    суточный расход."""
+    __tablename__ = "sheet_model_attempts"
+
+    id = Column(BigInteger, primary_key=True)
+    request_id = Column(
+        BigInteger, ForeignKey("sheet_model_requests.id", ondelete="SET NULL"), nullable=True
+    )
+    started_at = Column(DateTime(timezone=True), nullable=False, server_default=sa_text("now()"))
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    reserve_usd = Column(Numeric, nullable=False)
+    cost_usd = Column(Numeric, nullable=True)
+    outcome = Column(Text, nullable=True)
+    error_text = Column(Text, nullable=True)
+    raw_response = Column(Text, nullable=True)
+    actual_model = Column(Text, nullable=True)
+    prompt_tokens = Column(Integer, nullable=True)
+    completion_tokens = Column(Integer, nullable=True)
+
+    __table_args__ = (
+        Index("ix_sheet_model_attempts_request_id", "request_id"),
+        Index("ix_sheet_model_attempts_started_at", "started_at"),
+    )
+
+
+class SheetDictionaryRelease(Base):
+    """«Это обычное слово»: запись словаря приватности отпущена для одной ревизии ведомости."""
+    __tablename__ = "sheet_dictionary_releases"
+
+    check_id = Column(BigInteger, ForeignKey("sheet_checks.id", ondelete="CASCADE"), nullable=False)
+    entry_kind = Column(Text, nullable=False)
+    entry_text = Column(Text, nullable=False)
+    revision = Column(Integer, nullable=False)
+    rows_hash = Column(Text, nullable=False)
+    released_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    released_at = Column(DateTime(timezone=True), nullable=False, server_default=sa_text("now()"))
+
+    __table_args__ = (
+        PrimaryKeyConstraint(
+            "check_id", "entry_kind", "entry_text", name="pk_sheet_dictionary_releases"
+        ),
+    )

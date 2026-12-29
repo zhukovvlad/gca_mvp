@@ -519,6 +519,12 @@ def client(db_session) -> Iterator:
 #: НЕ трогаем — их пересоздаёт только миграция, один раз на сессию тестов.
 _DOMAIN_TABLES = (
     "matching_cache",
+    # Проверка ведомости (миграция 0044): попытки переживают запрос, поэтому все пять — ЯВНО.
+    "sheet_dictionary_releases",
+    "sheet_model_attempts",
+    "sheet_model_requests",
+    "sheet_decisions",
+    "sheet_checks",
     # Главный объём статьи (миграция 0041): запросы модели каскадом не очистятся (ссылаются
     # на справочник статей и users), остальное — ЯВНО.
     "section_confirmations",

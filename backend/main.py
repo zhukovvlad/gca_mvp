@@ -35,6 +35,7 @@ from routers import review as review_router
 from routers import section_kinds as section_kinds_router
 from routers import semantic as semantic_router
 from routers import settings as settings_router
+from routers import sheets as sheets_router
 from routers import suspicious_lines as suspicious_lines_router
 from routers import tenders as tenders_router
 from routers import units
@@ -280,6 +281,8 @@ app.include_router(suspicious_lines_router.decisions_router, dependencies=_auth_
 app.include_router(work_prices_router.router, dependencies=_auth_dep)
 # Виды разделов: чтение — любому вошедшему, записи и текст запроса — `require_admin` в роутере.
 app.include_router(section_kinds_router.router, dependencies=_auth_dep)
+# Проверка ведомости тендера до рассылки: любой вошедший, удаление — загрузивший или admin.
+app.include_router(sheets_router.router, dependencies=_auth_dep)
 
 
 @app.get("/api/health")

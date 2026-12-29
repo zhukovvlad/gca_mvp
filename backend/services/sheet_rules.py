@@ -5,6 +5,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import lru_cache
 from typing import Literal
 
 from crud.units import ALIASES_SEED, normalize_unit_key
@@ -59,6 +60,8 @@ def article_label(article: Article) -> str:
     return f"{article.code.strip('.')}. {article.title}"
 
 
+#: Написаний единиц в ведомости десятки, а спрашивают их на каждой строке каждого чтения.
+@lru_cache(maxsize=4096)
 def unit_code(unit: str | None) -> str | None:
     """Код единицы, а для незнакомой — её нормализованное написание."""
     key = normalize_unit_key(unit)
@@ -73,6 +76,7 @@ def _amount(text: str) -> Decimal:
     return Decimal(re.sub(r"[ \u00a0]", "", text).replace(",", "."))
 
 
+@lru_cache(maxsize=4096)
 def _plain(text: str) -> str:
     """Название без учёта регистра и знаков."""
     return "".join(char for char in text.casefold() if char.isalnum())
@@ -91,14 +95,19 @@ def _question(
 
 
 def _article_missing(
-    row: SheetRow, parent: SheetRow | None, articles: Sequence[Article]
+    row: SheetRow,
+    parent: SheetRow | None,
+    articles: Sequence[Article],
+    below_of: dict[str, list[Article]],
 ) -> Finding | None:
     if row.article or parent is None or is_place(row.title):
         return None
     code = article_code(parent.article)
     if code is None or len(code.split(".")) >= 3:
         return None
-    below = [a for a in articles if a.code.strip(".").startswith(f"{code}.")]
+    if code not in below_of:  # классификатор просматривается раз на код, а не на раздел
+        below_of[code] = [a for a in articles if a.code.strip(".").startswith(f"{code}.")]
+    below = below_of[code]
     if not below:
         return None
     named = [
@@ -179,10 +188,11 @@ def run_rules(
 
     found = _quantity_rules(rows)
     numbers: set[str] = set()
-    previous: SheetRow | None = None
+    below_of: dict[str, list[Article]] = {}
+    previous: tuple[int | None, tuple] | None = None  # раздел и состав соседней строки
     for row in rows:
         if row.kind == "section":
-            missing = _article_missing(row, by_row.get(row.parent), articles)
+            missing = _article_missing(row, by_row.get(row.parent), articles, below_of)
             if missing:
                 found.append(missing)
             if row.number in numbers:
@@ -195,9 +205,10 @@ def run_rules(
                 found.append(_question("section_unit", row, "unit", inputs=tuple(units)))
             previous = None
         else:
-            if previous and previous.parent == row.parent and _same(previous) == _same(row):
+            current = (row.parent, _same(row))
+            if previous == current:
                 found.append(_question("same_neighbours", row, "title"))
-            previous = row
+            previous = current
         if card_area is not None and card_area > 0:
             differs = _area_differs(row, card_area)
             if differs:
