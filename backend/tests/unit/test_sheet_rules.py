@@ -35,7 +35,7 @@ FILLER = tuple(W(f"Кладка {n}", "м3", 10 + n) for n in range(4))
 
 
 def test_rules_version():
-    assert RULES_VERSION == 1
+    assert RULES_VERSION == 2
 
 
 # --- article_missing ---------------------------------------------------------
@@ -93,6 +93,33 @@ def test_article_missing_silent_for_a_place():
 
 def test_article_missing_silent_for_a_section_without_parent():
     assert not fired("article_missing", S("1", "Ограждение"))
+
+
+def _header(*below):
+    """Раздел без статьи и то, что стоит под ним."""
+    return S("1", "Подготовка", article="1. Подготовка"), S("1.1", "Въезд и забор"), *below
+
+
+GATES = S("1.1.1", "Ворота", article="1.1. Ограждение")
+
+
+def test_article_missing_silent_for_a_header_of_sections_with_articles():
+    roads = S("1.1.2", "Дороги", article="1.3. Дороги")
+    assert not fired("article_missing", *_header(GATES, W("Монтаж", "шт", 5), roads))
+
+
+@pytest.mark.parametrize(
+    "below",
+    [
+        (),
+        (W("Уборка", "шт", 5), GATES),
+        (GATES, S("1.1.2", "Дороги")),
+        (S("1.1.1", "Въезд"), S("1.1.1.1", "Ворота", article="1.1. Ограждение")),
+    ],
+    ids=["empty", "own_work", "one_without_article", "article_only_deeper"],
+)
+def test_article_missing_fires_when_not_every_section_below_has_an_article(below):
+    assert [f.row_no for f in fired("article_missing", *_header(*below))] == [13]
 
 
 @pytest.mark.parametrize("title", ["МОКАП, фасада!", "мокап фасада"])
