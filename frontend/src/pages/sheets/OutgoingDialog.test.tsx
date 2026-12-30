@@ -226,6 +226,12 @@ describe("Окно «Что уйдёт модели»", () => {
     await waitFor(() => expect(box.contains(document.activeElement), document.activeElement?.outerHTML.slice(0, 200)).toBe(true));
   });
 
+  it("названия заказчика не заданы — причина видна, отправить нельзя", async () => {
+    const { dialog } = await open({ outgoing: () => sampleOutgoing({ customer_names_missing: true }) });
+    expect(await within(dialog).findByText(/не заданы названия заказчика/)).toBeInTheDocument();
+    expect(send(dialog)).toBeDisabled();
+  });
+
   it("409 text_changed — окно остаётся и перечитывает текст", async () => {
     let reads = 0;
     const { user, dialog } = await open({

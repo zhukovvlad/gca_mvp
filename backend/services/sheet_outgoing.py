@@ -430,6 +430,14 @@ def customer_names(settings: Settings) -> list[str]:
     return [name.strip() for name in settings.SHEET_CHECK_CUSTOMER_NAMES.split(",") if name.strip()]
 
 
+def customer_masked(settings: Settings) -> bool:
+    """Есть ли чем заменять имя заказчика. Без этого текст не подтверждают, не захватывают и
+    не выгружают: имя есть во всех сметах, и среди незнакомых слов его не видно."""
+    return any(
+        _patterns(phrase) for name in customer_names(settings) for phrase in _name_phrases(name)
+    )
+
+
 def hidden_key(word: str) -> str:
     """Одно и то же скрытое слово в любом регистре и с любыми знаками между частями."""
     return " ".join(_word_key(token) for token in _TOKEN_RE.findall(word))

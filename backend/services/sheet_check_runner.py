@@ -10,9 +10,13 @@
 отпечаток входов, и годится лишь сборка с тем же отпечатком. Клиенту уходит тело из этой
 сборки, а не сохранённое в запросе.
 
-Ручной прогон (`relay_hashes`) идёт тем же путём, но только по названным частям: ответ даёт
+Ручной прогон (`relay_ids`) идёт тем же путём, но только по названным запросам: ответ даёт
 не провайдер, поэтому пауза по деньгам, отсрочка повтора и суточный бюджет не проверяются, а
 резерв попытки — ноль. Что уйдёт, показывает `pending_bodies`.
+
+Без названий заказчика (`customer_masked`) не захватывается ничего, и ручным прогоном тоже.
+
+`PartsMapRefresher` живёт отдельно от платных потоков и моделью не пользуется.
 
 ЗАВИСИТ ОТ ОДНОГО ПРОЦЕССА uvicorn (AGENTS.md §3): второй вернул бы в очередь запросы,
 которые первый в этот момент выполняет.
@@ -32,6 +36,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from config import Settings
+from crud import sheet_words
 from models import SheetCheck, SheetModelAttempt, SheetModelRequest
 from services import sheet_view
 from services.section_volume_request import AnswerShapeError
@@ -51,13 +56,16 @@ from services.semantic_client import (
 from services.semantic_cost import spent_last_24h
 from services.semantic_worker import BUDGET_PAUSE_FLOOR, _lock_worker_state, _retry_delay
 from services.sheet_answer import parse_answer
-from services.sheet_outgoing import sendable_part
+from services.sheet_outgoing import customer_masked, sendable_part
+from services.sheet_request import minimum_reserve
 from utils import utcnow_aware
 
 logger = logging.getLogger(__name__)
 
 #: Пауза потока, когда захватывать нечего или проход упал, секунды. Тесты подменяют.
 IDLE_INTERVAL_S = 5.0
+#: Как часто проверяется, не устарели ли сборки, секунды: на столько список и отстаёт.
+REFRESH_INTERVAL_S = 30.0
 #: Сколько раз захват пересобирает текст, пока входы меняются под ним.
 _BUILD_ROUNDS = 3
 
@@ -85,31 +93,44 @@ class SheetRecordLost(RuntimeError):
         self.claim = claim
 
 
+class CustomerNamesMissing(RuntimeError):
+    """`SHEET_CHECK_CUSTOMER_NAMES` пуст: имя заказчика ушло бы в тексте."""
+
+
 # ---------------------------------------------------------------------------
 #  Захват
 # ---------------------------------------------------------------------------
 
 
-def _waiting(now: datetime, relay_hashes: frozenset[str] | None):
-    """Ждущие запросы в порядке захвата. Ручному прогону отсрочка не помеха: её ставят
+def _waiting(now: datetime, relay_ids: frozenset[int] | None, skipped: set[int]):
+    """Ждущие запросы в порядке захвата, кроме `skipped`. Ручному прогону отсрочка не помеха: её ставят
     отказ и ошибка провайдера."""
     due = (
         SheetModelRequest.next_attempt_at <= now
-        if relay_hashes is None
-        else SheetModelRequest.request_hash.in_(sorted(relay_hashes))
+        if relay_ids is None
+        else SheetModelRequest.id.in_(sorted(relay_ids))
     )
     return (
         sa.select(SheetModelRequest)
-        .where(SheetModelRequest.status == "pending", due)
+        .where(
+            SheetModelRequest.status == "pending",
+            due,
+            SheetModelRequest.id.not_in(sorted(skipped)),
+        )
         .order_by(SheetModelRequest.next_attempt_at, SheetModelRequest.id)
     )
 
 
 def _prebuild(
-    db: Session, *, settings: Settings, now: datetime, relay_hashes: frozenset[str] | None
+    db: Session,
+    *,
+    settings: Settings,
+    now: datetime,
+    relay_ids: frozenset[int] | None,
+    skipped: set[int],
 ) -> None:
     """Текст первой ждущей ведомости — заранее, без замков."""
-    request = db.execute(_waiting(now, relay_hashes).limit(1)).scalar_one_or_none()
+    request = db.execute(_waiting(now, relay_ids, skipped).limit(1)).scalar_one_or_none()
     if request is not None:
         check = db.get(SheetCheck, request.check_id, populate_existing=True)
         if check is not None:
@@ -118,18 +139,27 @@ def _prebuild(
 
 
 def _claim_locked(
-    db: Session, *, settings: Settings, now: datetime, relay_hashes: frozenset[str] | None
+    db: Session,
+    *,
+    settings: Settings,
+    now: datetime,
+    relay_ids: frozenset[int] | None,
+    skipped: set[int],
 ) -> tuple[SheetClaim | None, bool]:
     """Захват одной транзакцией: замок → пауза → запрос (`SKIP LOCKED`) → сверка текста →
-    бюджет → `running` и попытка с резервом. Второе значение — «нет готовой сборки»."""
+    бюджет → `running` и попытка с резервом. Второе значение — «нет готовой сборки».
+
+    Часть, на резерв которой остатка не хватает, уходит в `skipped`, и очередь доходит до
+    следующей: одна дорогая часть не держит остальные."""
     state = _lock_worker_state(db)
-    paid = relay_hashes is None
+    paid = relay_ids is None
     if paid and state.budget_paused_until is not None and now < state.budget_paused_until:
         db.commit()
         return None, False
+    left = settings.SEMANTIC_DAILY_BUDGET_USD - spent_last_24h(db, now=now) if paid else None
     while True:
         request = db.execute(
-            _waiting(now, relay_hashes)
+            _waiting(now, relay_ids, skipped)
             .limit(1)
             .with_for_update(skip_locked=True)
             .execution_options(populate_existing=True)
@@ -149,9 +179,12 @@ def _claim_locked(
             db.flush()
             continue
         reserve = part.reserve_usd if paid else Decimal(0)
-        if paid and spent_last_24h(db, now=now) + reserve > settings.SEMANTIC_DAILY_BUDGET_USD:
-            db.commit()
-            return None, False
+        if left is not None and reserve > left:
+            if minimum_reserve(settings) > left:  # не хватит ни одной
+                db.commit()
+                return None, False
+            skipped.add(request.id)
+            continue
 
         body = copy.deepcopy(part.body)
         request.status = "running"
@@ -173,26 +206,38 @@ def claim_sheet_request(
     settings: Settings,
     now: datetime,
     should_stop: Callable[[], bool] = lambda: False,
-    relay_hashes: frozenset[str] | None = None,
+    relay_ids: frozenset[int] | None = None,
 ) -> SheetClaim | None:
     """Захват одного запроса; коммитит сама. `None` — пауза по деньгам, нет готовых
-    запросов, не хватает бюджета или поток останавливается."""
-    for _ in range(_BUILD_ROUNDS):
-        _prebuild(db, settings=settings, now=now, relay_hashes=relay_hashes)
+    запросов, не хватает бюджета, не заданы названия заказчика или поток останавливается."""
+    if not customer_masked(settings):
+        return None
+    skipped: set[int] = set()
+    rounds = 0
+    while rounds < _BUILD_ROUNDS:
+        before = len(skipped)
+        _prebuild(db, settings=settings, now=now, relay_ids=relay_ids, skipped=skipped)
         if should_stop():
             return None
         claim, unbuilt = _claim_locked(
-            db, settings=settings, now=now, relay_hashes=relay_hashes
+            db, settings=settings, now=now, relay_ids=relay_ids, skipped=skipped
         )
         if not unbuilt:
             return claim
+        rounds = 0 if len(skipped) > before else rounds + 1
     return None
 
 
 def pending_bodies(db: Session, *, settings: Settings, now: datetime) -> tuple[PendingBody, ...]:
     """Ждущие части, которые ручной прогон взял бы прямо сейчас, в порядке захвата: тело —
     из нынешней сборки. Только чтение. `now` на отбор не влияет: отсрочку ручной прогон не
-    соблюдает."""
+    соблюдает.
+
+    Raises:
+        CustomerNamesMissing: показывать текст нельзя.
+    """
+    if not customer_masked(settings):
+        raise CustomerNamesMissing("не заданы названия заказчика: SHEET_CHECK_CUSTOMER_NAMES")
     found = []
     requests = db.scalars(
         sa.select(SheetModelRequest)
@@ -361,7 +406,7 @@ def process_sheet_request(
     now: datetime,
     clock: Callable[[], datetime] | None = None,
     should_stop: Callable[[], bool] = lambda: False,
-    relay_hashes: frozenset[str] | None = None,
+    relay_ids: frozenset[int] | None = None,
 ) -> bool:
     """Один запрос от захвата до записи итога; `False` — захватывать было нечего. Модель
     вызывается без открытой транзакции. `clock` — время окончания вызова; без него — `now`.
@@ -375,7 +420,7 @@ def process_sheet_request(
             settings=settings,
             now=now,
             should_stop=should_stop,
-            relay_hashes=relay_hashes,
+            relay_ids=relay_ids,
         )
     if claim is None:
         return False
@@ -451,26 +496,31 @@ def recover_sheet_requests(db: Session, *, now: datetime) -> int:
     return len(interrupted)
 
 
-def refresh_parts_map(db: Session, *, settings: Settings) -> bool:
-    """Обновляет одну сборку с ответами, устаревшую по общим входам; `False` — таких нет."""
+def stale_parts_maps(db: Session) -> list[int]:
+    """Проверки с ответами, чья сборка устарела по общим входам."""
     answered = sa.exists().where(
         SheetModelRequest.check_id == SheetCheck.id, SheetModelRequest.status == "done"
     )
-    check = db.scalars(
-        sa.select(SheetCheck)
-        .where(
-            answered,
-            SheetCheck.parts_map["shared"].astext.is_distinct_from(sheet_view.shared_key(db)),
+    if not db.scalar(sa.select(sa.exists().where(SheetModelRequest.status == "done"))):
+        return []  # отпечаток читает весь словарь приватности
+    shared = sheet_view.shared_key(db)
+    return list(
+        db.scalars(
+            sa.select(SheetCheck.id)
+            .where(
+                answered, SheetCheck.parts_map["shared"].astext.is_distinct_from(shared)
+            )
+            .order_by(SheetCheck.id)
         )
-        .order_by(SheetCheck.id)
-        .limit(1)
-        .execution_options(populate_existing=True)
-    ).first()
-    if check is None:
-        return False
+    )
+
+
+def refresh_parts_map(db: Session, check_id: int, *, settings: Settings) -> None:
+    check = db.get(SheetCheck, check_id, populate_existing=True)
+    if check is None:  # удалили после выборки
+        return
     sheet_view.parts_of(db, check, settings=settings)
     sheet_view.save_parts_maps(db)
-    return True
 
 
 # ---------------------------------------------------------------------------
@@ -505,7 +555,6 @@ class SheetCheckRunner:
         self._threads = [
             threading.Thread(
                 target=self._loop,
-                args=(number == 0,),
                 name=f"sheet-check-{number}",
                 daemon=True,
             )
@@ -543,7 +592,7 @@ class SheetCheckRunner:
             lost.append(failure.claim)
             raise
 
-    def _loop(self, refreshes: bool) -> None:
+    def _loop(self) -> None:
         lost: list[SheetClaim] = []
         while not self._stop_event.is_set():
             try:
@@ -553,10 +602,52 @@ class SheetCheckRunner:
                 worked = False
             if worked:
                 continue
-            if refreshes and not self._stop_event.is_set():
-                try:
-                    with self._session_factory() as db:
-                        refresh_parts_map(db, settings=self._settings)
-                except Exception:  # noqa: BLE001 — упавшее обновление не должно убить поток
-                    logger.exception("Очередь ведомостей: сборка не обновлена")
             self._stop_event.wait(IDLE_INTERVAL_S)
+
+
+class PartsMapRefresher:
+    """Поток-демон, который держит свежим то, что иначе ждал бы человек: сборки ведомостей с
+    ответами после смены общих входов — по ним считает список — и набор известных слов окна
+    отправки. Работает и при выключенной платной очереди."""
+
+    def __init__(
+        self,
+        session_factory: Callable[[], Session],
+        *,
+        settings: Settings,
+        clock: Callable[[], datetime] = utcnow_aware,
+    ) -> None:
+        self._session_factory = session_factory
+        self._settings = settings
+        self._clock = clock
+        self._stop_event = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="sheet-parts-map", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self, *, timeout_s: float) -> None:
+        self._stop_event.set()
+        self._thread.join(timeout_s)
+
+    def _guarded(self, work: Callable[[Session], object]) -> object:
+        """Упавшая работа не должна ни убить поток, ни задержать остальные."""
+        try:
+            with self._session_factory() as db:
+                return work(db)
+        except Exception:  # noqa: BLE001
+            logger.exception("Ведомости: фоновое обновление не удалось")
+            return None
+
+    def _loop(self) -> None:
+        while not self._stop_event.is_set():
+            self._guarded(lambda db: sheet_words.warm(db, now=self._clock()))
+            for check_id in self._guarded(stale_parts_maps) or ():
+                if self._stop_event.is_set():
+                    return
+                self._guarded(
+                    lambda db, check_id=check_id: refresh_parts_map(
+                        db, check_id, settings=self._settings
+                    )
+                )
+            self._stop_event.wait(REFRESH_INTERVAL_S)

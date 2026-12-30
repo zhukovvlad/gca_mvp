@@ -236,13 +236,39 @@ class TestApply:
         (part,) = world.hashes(first)
         assert world.hashes(second) == [part]
         relay.answer(first, part, GOOD)
-        other = relay.answer(second, part, _answer())
-        result = relay.run("apply")
-        assert result.exit_code == 1 and other.name in result.output
-        assert world.attempts() == []
-        other.unlink()
         relay.apply()
-        assert [r.status for r in world.requests()] == ["done", "done"]
+        ((mine,), (other,)) = world.requests(first), world.requests(second)
+        assert mine.status == "done" and len(mine.answer["findings"]) == 1
+        assert (other.status, other.attempts, other.answer) == ("pending", 0, None)
+        assert len(world.attempts()) == 1
+        relay.answer(second, part, _answer())
+        relay.apply()
+        (other,) = world.requests(second)
+        assert (other.status, other.answer) == ("done", {"findings": []})
+
+    def test_identical_parts_get_their_own_answers_in_one_run(self, world, relay):  # noqa: F811
+        first, second = _queued(world, *ONE), _queued(world, *ONE)
+        (part,) = world.hashes(first)
+        relay.answer(first, part, _answer())
+        relay.answer(second, part, GOOD)
+        relay.apply()
+        assert [len(r.answer["findings"]) for r in world.requests()] == [0, 1]
+
+    @pytest.mark.parametrize("command", ["dump", "apply"])
+    def test_without_customer_names_it_refuses(
+        self, world, relay, monkeypatch, command  # noqa: F811
+    ):
+        sheet_id = _queued(world, *ONE)
+        relay.answer(sheet_id, world.hashes(sheet_id)[0], _answer())
+        monkeypatch.setattr(
+            sheet_relay,
+            "settings",
+            S.model_copy(update={"DATABASE_URL": URL, "SHEET_CHECK_CUSTOMER_NAMES": " , "}),
+        )
+        result = relay.run(command)
+        assert result.exit_code == 1 and "SHEET_CHECK_CUSTOMER_NAMES" in result.output
+        assert not relay.files()
+        assert [r.status for r in world.requests()] == ["pending"]
 
 
 @pytest.mark.parametrize("command", ["dump", "apply"])

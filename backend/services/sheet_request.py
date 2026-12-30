@@ -175,6 +175,11 @@ def _cost(input_tokens: int, output_tokens: int, settings: Settings) -> Decimal:
     ) / _PER_MILLION
 
 
+def minimum_reserve(settings: Settings) -> Decimal:
+    """Меньше не резервирует ни одна часть: предел ответа без единого байта тела."""
+    return _cost(0, settings.SHEET_CHECK_MAX_TOKENS, settings)
+
+
 def estimate_usd(part: SheetPart, settings: Settings) -> Decimal:
     """Ожидаемая цена части — для окна. Очередь резервирует `reserve_usd`, а не её."""
     answer = min(_ANSWER_TOKENS_PER_ROW * len(part.lines), settings.SHEET_CHECK_MAX_TOKENS)

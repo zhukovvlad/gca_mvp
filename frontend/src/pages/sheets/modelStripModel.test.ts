@@ -27,6 +27,21 @@ describe("Полоса модели: строки", () => {
     expect(titles({ done: 4, queued: 3, running: 1, worker_on: false })).toEqual(["Модель проверяет: готово 4 из 8"]);
   });
 
+  it("названия заказчика не заданы — ждущие стоят, повтор закрыт, причина названа, опроса нет", () => {
+    const state = sampleModelState({
+      done: 3,
+      queued: 4,
+      failed: 1,
+      failed_hashes: ["hash-f"],
+      customer_names_missing: true,
+    });
+    const [waiting, failed] = stripLines(state);
+    expect(waiting.title).toBe("Ждёт запуска: готово 3 из 8");
+    expect(waiting.hint).toContain("не заданы названия заказчика");
+    expect(failed.disabledReason).toContain("не заданы названия заказчика");
+    expect(pollInterval(state)).toBe(false);
+  });
+
   it("ждёт денег — с числом частей и временем", () => {
     const now = new Date();
     now.setHours(9, 40, 0, 0);

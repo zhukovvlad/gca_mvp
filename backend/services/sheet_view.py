@@ -51,7 +51,7 @@ from services import (
 )
 from services.semantic_privacy import build_privacy_dictionary
 from services.sheet_answer import accepted_findings
-from services.sheet_decisions import CellEdit, Decision, build_edits, item_keys
+from services.sheet_decisions import CellEdit, Decision, build_edits, item_keys, standing
 from services.sheet_file import is_editable
 from services.sheet_outgoing import Outgoing, build_outgoing
 from services.sheet_parse import Column, SheetCell, SheetRow, rows_from_json
@@ -568,7 +568,7 @@ def _compute(
     left: list[str] = []
     for group_id, indexes in _grouped(findings, by_row).items():
         found = tuple(findings[index] for index in indexes)
-        made = tuple(decisions.get(keys[index]) for index in indexes)
+        made = tuple(standing(findings[index], decisions.get(keys[index])) for index in indexes)
         if None in made:
             left.append(found[0].kind)
         groups.append(
@@ -600,7 +600,11 @@ def _count(
     decided = set()
     if keyed:
         keys = item_keys([findings[index] for index in keyed], rows, revision=revision)
-        decided = {index for index, key in zip(keyed, keys, strict=True) if key in decisions}
+        decided = {
+            index
+            for index, key in zip(keyed, keys, strict=True)
+            if standing(findings[index], decisions.get(key)) is not None
+        }
     by_row = {row.row_no: row for row in rows}
     grouped = _grouped(findings, by_row).values()
     return _tally(
@@ -846,6 +850,18 @@ def load_counts(
         _remember(_counts, found.fingerprint, counts)
         result[check.id] = counts
     return result
+
+
+def decided_keys(view: SheetView) -> dict[str, int]:
+    """Ключи действующих решений и строка замечания каждого."""
+    return {
+        key: finding.row_no
+        for group in view.groups
+        for finding, key, decision in zip(
+            group.findings, group.keys, group.decisions, strict=True
+        )
+        if decision is not None
+    }
 
 
 def edits_of(view: SheetView, check: SheetCheck) -> tuple[CellEdit, ...]:

@@ -22,6 +22,8 @@ from models import (
 from services.sheet_outgoing import words_of
 
 _TTL = dt.timedelta(hours=1)
+#: За сколько до конца часа фоновое чтение обновляет набор: окно его ждать не должно.
+_WARM_AHEAD = dt.timedelta(minutes=5)
 
 #: Слово → объекты, в чьих сметах и КП оно есть; объект → слова его названия.
 _Index = tuple[dict[str, frozenset[int]], dict[int, frozenset[str]]]
@@ -64,16 +66,21 @@ def _read(db: Session) -> _Index:
     return {word: frozenset(owners) for word, owners in words.items()}, titles
 
 
-def _index(db: Session, now: dt.datetime) -> _Index:
+def _index(db: Session, now: dt.datetime, *, ttl: dt.timedelta = _TTL) -> _Index:
     """Прочитанное держится в памяти час."""
     global _cache
     with _lock:
         found = _cache
-    if found is None or now - found[0] >= _TTL:
+    if found is None or now - found[0] >= ttl:
         found = (now, _read(db))
         with _lock:
             _cache = found
     return found[1]
+
+
+def warm(db: Session, *, now: dt.datetime) -> None:
+    """Читает набор заранее, пока прежний ещё годен."""
+    _index(db, now, ttl=_TTL - _WARM_AHEAD)
 
 
 def known_words(db: Session, *, own_objects: frozenset[int], now: dt.datetime) -> frozenset[str]:

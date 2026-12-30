@@ -44,7 +44,7 @@ from services.maintenance import run_startup_maintenance
 from services.section_volume_runner import SectionVolumeRunner
 from services.semantic_client import ModelClient, OpenRouterClient
 from services.semantic_runner import SemanticRunner
-from services.sheet_check_runner import SheetCheckRunner
+from services.sheet_check_runner import PartsMapRefresher, SheetCheckRunner
 from services.status_cache import status_cache, typical_rates_cache
 from services.work_prices_cache import work_prices_pool_cache
 from storage import get_storage
@@ -83,6 +83,7 @@ async def lifespan(_: FastAPI):
     `RUN_SECTION_VOLUME_WORKER=true`, с теми же требованиями, клиентом того же вида и
     тем же порядком остановки; от `RUN_SEMANTIC_WORKER` не зависит. Так же — очередь
     проверки ведомостей (`SheetCheckRunner`) при `RUN_SHEET_CHECK_WORKER=true`.
+    `PartsMapRefresher` модель не зовёт и работает всегда, кроме тестов.
 
     Отключается настройкой `RUN_STARTUP_MAINTENANCE=false` — так тесты не дают
     `TestClient` мутировать БД приложения: lifespan работает на реальном engine,
@@ -122,6 +123,10 @@ async def lifespan(_: FastAPI):
                 "восстановления при старте задания, прерванные прошлым процессом, "
                 "остались бы в статусе running навсегда"
             )
+    refresher = None
+    if settings.RUN_STARTUP_MAINTENANCE:
+        refresher = PartsMapRefresher(SessionLocal, settings=settings)
+        refresher.start()
     running = []
     for _flag, runner_class in wanted:
         client = _make_semantic_client(settings)
@@ -131,6 +136,8 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        if refresher is not None:
+            refresher.stop(timeout_s=settings.SEMANTIC_SHUTDOWN_WAIT_S)
         for runner, client in running:
             try:
                 runner.stop(timeout_s=settings.SEMANTIC_SHUTDOWN_WAIT_S)

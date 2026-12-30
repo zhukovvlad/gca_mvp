@@ -49,6 +49,8 @@ from services.semantic_client import (
 from services.semantic_cost import budget_frees_at, spent_last_24h
 from services.semantic_worker import claim_next
 from services.sheet_check_runner import (
+    CustomerNamesMissing,
+    PartsMapRefresher,
     SheetCheckRunner,
     claim_sheet_request,
     pending_bodies,
@@ -75,12 +77,14 @@ from tests.sheet_files import W, book
 pytestmark = pytest.mark.integration
 
 TIMEOUT = 15
+#: Без названий заказчика ничего не отправляется.
+CUSTOMER = "Вымысел-Групп"
 FIRST = 12
 
 S = settings.model_copy(
     update={
         "RUN_SHEET_CHECK_WORKER": True,
-        "SHEET_CHECK_CUSTOMER_NAMES": "",
+        "SHEET_CHECK_CUSTOMER_NAMES": CUSTOMER,
         "SHEET_CHECK_PRICE_INPUT_PER_M": Decimal("2"),
         "SHEET_CHECK_PRICE_OUTPUT_PER_M": Decimal("10"),
         "SEMANTIC_DAILY_BUDGET_USD": Decimal("30"),
@@ -265,7 +269,7 @@ def world(committing_session_factory, committing_db, committing_factories, tmp_s
 
     sheet_words.clear_cache()
     sheet_view.clear_cache()
-    monkeypatch.setattr(settings, "SHEET_CHECK_CUSTOMER_NAMES", "")
+    monkeypatch.setattr(settings, "SHEET_CHECK_CUSTOMER_NAMES", CUSTOMER)
     with _client(None, user, tmp_storage) as client:
         app.dependency_overrides[get_db] = override_get_db
         # после входа в клиент: lifespan не должен запускать настоящий поток
@@ -668,7 +672,7 @@ INPUTS = {
     "dict_contract": _factory("ContractFactory", contract_number="ВД-1"),
     "dict_tender": _factory("TenderFactory", tender_number="ВТ-1"),
     "work_types": _factory("WorkTypeFactory", title="Выдуманный вид"),
-    "customer": _mutate_setting("SHEET_CHECK_CUSTOMER_NAMES", "Вымысел"),
+    "customer": _mutate_setting("SHEET_CHECK_CUSTOMER_NAMES", "Выдумка"),
     "model": _mutate_setting("SHEET_CHECK_MODEL", "x/y"),
     "max_tokens": _mutate_setting("SHEET_CHECK_MAX_TOKENS", 100),
     "effort": _mutate_setting("SHEET_CHECK_REASONING_EFFORT", "low"),
@@ -693,6 +697,38 @@ def test_every_input_of_the_assembly_changes_its_fingerprint(world, name):
 # ---------------------------------------------------------------------------
 #  Ответ модели в замечаниях
 # ---------------------------------------------------------------------------
+
+
+def _no_names(value=""):
+    return S.model_copy(update={"SHEET_CHECK_CUSTOMER_NAMES": value})
+
+
+@pytest.mark.parametrize("names", ["", "   ", " , ,, ", "-, .;"])
+class TestWithoutCustomerNames:
+    def test_nothing_is_claimed_and_nothing_is_outdated(self, world, names):
+        sheet_id = _queued(world, *ONE)
+        assert world.run(settings=_no_names(names)).calls == []
+        assert _relay(world, world.hashes(sheet_id), settings=_no_names(names)).calls == []
+        assert world.attempts() == []
+        assert [r.status for r in world.requests()] == ["pending"]
+        state = world.state(sheet_id, settings=_no_names(names))
+        assert state.customer_names_missing
+        assert (state.queued, state.waiting_budget) == (1, 0)
+        with world.factory() as db, pytest.raises(CustomerNamesMissing):
+            pending_bodies(db, settings=_no_names(names), now=_now())
+
+    def test_confirm_and_retry_are_refused_and_the_window_says_why(
+        self, world, monkeypatch, names
+    ):
+        sheet_id = world.make(*ONE)
+        monkeypatch.setattr(settings, "SHEET_CHECK_CUSTOMER_NAMES", names)
+        assert world.window(sheet_id)["customer_names_missing"] is True
+        assert world.get(sheet_id)["model"]["customer_names_missing"] is True
+        for call in (world.confirm, world.retry):
+            response = call(sheet_id, world.hashes(sheet_id))
+            assert response.status_code == 409
+            assert response.json()["detail"]["code"] == "customer_names_missing"
+        assert world.requests() == []
 
 
 class TestOneAssembly:
@@ -856,6 +892,57 @@ class TestAnswers:
         cells = _cells(data)
         assert cells[f"D{old_row + 1}"] == "Вывоз мусора"
         assert cells[f"D{old_row}"] == "Раздел бета"
+
+    def test_an_accepted_question_reopens_when_the_model_offers_another_value(self, world):
+        def ask(now):
+            return _response(_answer(_finding([1], "50 мм", now, kind="question")))
+
+        def decide(action, value=None, revision=1):
+            (group,) = (
+                g for g in world.get(sheet_id)["groups"] if g["rule"] == "question"
+            )
+            body = {
+                "items": [group["rows"][0]["key"]], "action": action, "value": value,
+                "revision": revision,
+            }
+            response = world.client.post(f"{API}/{sheet_id}/decisions", json=body)
+            assert response.status_code == 200, response.text
+            return body["items"]
+
+        def question():
+            sheet = world.get(sheet_id)
+            sheet_view.clear_cache()
+            (listed,) = world.client.get(API).json()
+            assert listed["counts"] == sheet["counts"]
+            (group,) = (g for g in sheet["groups"] if g["rule"] == "question")
+            return group["rows"][0], sheet["counts"]["questions"]
+
+        def cell():
+            return _cells(world.client.get(f"{API}/{sheet_id}/file").content)[f"D{FIRST}"]
+
+        sheet_id = world.make(W("Слой 50 мм"), W("Щит"))
+        world.confirmed(sheet_id)
+        world.run(ask("60 мм"))
+        key = decide("accept")
+        assert question()[1] == 0 and cell() == "Слой 60 мм"
+
+        world.replace(sheet_id, W("Слой 50 мм"), W("Щит новый"))
+        world.confirmed(sheet_id)
+        world.run(ask("70 мм"))
+        row, still_open = question()
+        assert [row["key"]] == key  # ключ прежний, а предлагают другое
+        assert row["decision"] is None and still_open == 1
+        assert cell() == "Слой 50 мм"
+
+        decide("accept", revision=2)
+        assert question()[1] == 0 and cell() == "Слой 70 мм"
+
+        # «Оставить» и свой ответ от предложения не зависят.
+        decide("keep", revision=2)
+        world.replace(sheet_id, W("Слой 50 мм"), W("Щит третий"), revision=2)
+        world.confirmed(sheet_id)
+        world.run(ask("80 мм"))
+        assert question()[0]["decision"]["action"] == "keep"
 
     def test_two_identical_parts_share_one_request_and_price(self, world):
         def part():
@@ -1052,14 +1139,69 @@ class TestPartsMap:
         world.client.get(API)
         assert calls == []
 
-    def test_an_idle_worker_renews_it_after_a_dictionary_change(self, world):
-        sheet_id = self._checked(world)
-        before = self._stored(world, sheet_id)
+    def _refreshed(self, world, monkeypatch, until):
+        monkeypatch.setattr(runner_module, "REFRESH_INTERVAL_S", 0.05)
+        refresher = PartsMapRefresher(
+            world.factory,
+            settings=S.model_copy(update={"RUN_SHEET_CHECK_WORKER": False}),
+        )
+        refresher.start()
+        try:
+            return _wait_until(until)
+        finally:
+            refresher.stop(timeout_s=TIMEOUT)
+
+    def test_list_drops_a_dead_finding_with_the_worker_off_and_no_visit(
+        self, world, monkeypatch
+    ):
+        home = world.f.ObjectFactory.create(title="Дальний")
+        world.f.ObjectFactory._meta.sqlalchemy_session.commit()
+        sheet_id = world.make(W("Вывоз мусра Зелёный Мыс"), W("Щит"), object_id=str(home.id))
+        world.confirmed(sheet_id)
+        world.run(_response(_answer(_finding([1], "мусра", "мусора"))))
+        monkeypatch.setattr(settings, "RUN_SHEET_CHECK_WORKER", False)
+
+        def typos():
+            (listed,) = world.client.get(API).json()
+            return listed["counts"]["typos"]
+
+        world.get(sheet_id)
+        assert typos() == 1
+        _new_contractor(world, sheet_id)  # строка теперь задержана, части с ответом больше нет
+        assert self._refreshed(world, monkeypatch, lambda: typos() == 0)
+        assert world.get(sheet_id)["counts"]["typos"] == 0
+
+    def test_a_sheet_that_fails_to_build_does_not_hold_the_others(self, world, monkeypatch):
+        broken, good = self._checked(world), self._checked(world)
+        before = self._stored(world, good)
         world.add(lambda f: f.ContractorFactory.create(title="Выдуманный подрядчик"))
+        real = sheet_view.build_outgoing
+
+        def _fails(db, check, *, settings):
+            if check.id == broken:
+                raise RuntimeError("не собралась")
+            return real(db, check, settings=settings)
+
+        monkeypatch.setattr(sheet_view, "build_outgoing", _fails)
+        assert self._refreshed(
+            world, monkeypatch, lambda: self._stored(world, good)["shared"] != before["shared"]
+        )
+
+    def test_known_words_are_read_before_the_window_needs_them(self, world, monkeypatch):
+        reads = []
+        real = sheet_words._read
+        monkeypatch.setattr(sheet_words, "_read", lambda db: reads.append(1) or real(db))
+        now = _now()
         with world.factory() as db:
-            assert runner_module.refresh_parts_map(db, settings=S) is True
-            assert runner_module.refresh_parts_map(db, settings=S) is False
-        assert self._stored(world, sheet_id)["shared"] != before["shared"]
+            sheet_words.warm(db, now=now)
+            sheet_words.warm(db, now=now + dt.timedelta(minutes=54))
+            assert len(reads) == 1
+            sheet_words.warm(db, now=now + dt.timedelta(minutes=56))
+            assert len(reads) == 2
+            sheet_words.known_words(
+                db, own_objects=frozenset(), now=now + dt.timedelta(minutes=100)
+            )
+            assert len(reads) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -1554,6 +1696,35 @@ def _refuse(world, claim, *, now) -> None:
     runner_module._record_failure(world.factory, claim, _refusal(), settings=S, now=now)
 
 
+class TestBudgetSkipsAnExpensivePart:
+    def _two(self, world):
+        """Дорогая часть первой ведомости стоит в очереди раньше дешёвой второй."""
+        big = _queued(world, *_section(1, "альфа"))
+        small = _queued(world, W("Кладка столбов"))
+        reserves = [world.built(i).parts[0].reserve_usd for i in (big, small)]
+        assert reserves[0] > reserves[1]
+        return big, small, reserves
+
+    def test_the_part_that_fits_goes_first(self, world):
+        big, small, reserves = self._two(world)
+        sheet_view.clear_cache()  # сборки второй ведомости заранее нет
+        claim = _claim(world, budget=reserves[1])
+        assert claim is not None and claim.request_id == world.requests(small)[0].id
+        assert world.requests(big)[0].status == "pending"
+        assert [a.reserve_usd for a in world.attempts()] == [reserves[1]]
+        assert _claim(world, budget=reserves[1]) is None
+        assert len(world.attempts()) == 1
+
+    def test_more_expensive_parts_than_build_rounds(self, world):
+        for word in ("альфа", "бета", "гамма", "дельта"):
+            _queued(world, *_section(1, word))
+        small = _queued(world, W("Кладка столбов"))
+        budget = world.built(small).parts[0].reserve_usd
+        sheet_view.clear_cache()
+        claim = _claim(world, budget=budget)
+        assert claim is not None and claim.request_id == world.requests(small)[0].id
+
+
 class TestRefusalIsRemembered:
     def test_a_later_answer_of_an_earlier_call_does_not_hide_it(self, world):
         sheet_id = _queued(world, *_parts("альфа", "бета"))
@@ -1769,7 +1940,7 @@ class TestState:
             "total": None, "done": 0, "running": 0, "queued": 0, "waiting_budget": 0,
             "budget_frees_at": None, "needs_confirm": None, "never_sent": True, "failed": 0,
             "failed_hashes": [], "price_usd": None, "retry_price_usd": "0.0000",
-            "worker_on": True,
+            "worker_on": True, "customer_names_missing": False,
         }
         assert Decimal(world.window(sheet_id)["totals"]["price_usd"]) > 0
 
@@ -1876,6 +2047,10 @@ class TestState:
 # ---------------------------------------------------------------------------
 
 
+def _ids(world, hashes) -> frozenset[int]:
+    return frozenset(r.id for r in world.requests() if r.request_hash in set(hashes))
+
+
 def _relay(world, hashes, *script, now=None, settings=S) -> FakeClient:
     client = FakeClient(*script)
     for _ in range(10):
@@ -1884,7 +2059,7 @@ def _relay(world, hashes, *script, now=None, settings=S) -> FakeClient:
             client,
             settings=settings,
             now=now or _now(),
-            relay_hashes=frozenset(hashes),
+            relay_ids=_ids(world, hashes),
         ):
             return client
     raise AssertionError("очередь не кончается")
@@ -1947,7 +2122,7 @@ class TestRelay:
             FakeClient(_response("не JSON", cost=Decimal(0))),
             settings=S,
             now=now,
-            relay_hashes=frozenset(world.hashes(sheet_id)),
+            relay_ids=_ids(world, world.hashes(sheet_id)),
         )
         (row,) = world.requests()
         assert (row.status, row.attempts, row.answer) == ("pending", 1, None)

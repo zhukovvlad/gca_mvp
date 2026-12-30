@@ -1,7 +1,7 @@
 /** Что показывает полоса модели и когда экран переспрашивает сервер (спека проверки ведомости §4.4). */
 import type { SheetModelState } from "@/types/sheets";
 
-import { partsText, waitVerb } from "./sheetCopy";
+import { NO_CUSTOMER_NAMES, partsText, waitVerb } from "./sheetCopy";
 
 export type StripAction = "send" | "review" | "retry";
 
@@ -30,7 +30,14 @@ export function stripLines(state: SheetModelState): StripLine[] {
     title,
     hint,
     action,
-    disabledReason: action === "retry" && state.failed_hashes.length === 0 ? "Повторять нечего." : null,
+    disabledReason:
+      action !== "retry"
+        ? null
+        : state.customer_names_missing
+          ? NO_CUSTOMER_NAMES
+          : state.failed_hashes.length === 0
+            ? "Повторять нечего."
+            : null,
   });
 
   if (state.never_sent) {
@@ -49,13 +56,15 @@ export function stripLines(state: SheetModelState): StripLine[] {
   const lines: StripLine[] = [];
 
   if (state.running + state.queued > 0) {
-    const working = state.worker_on || state.running > 0;
+    const working = (state.worker_on && !state.customer_names_missing) || state.running > 0;
     lines.push(
       line(
         `${working ? "Модель проверяет" : "Ждёт запуска"}: ${ready}`,
         working
           ? "Новые замечания появляются в списке сами, страницу можно закрыть."
-          : "Подтверждённые части ждут, пока на них ответят. Страницу можно закрыть."
+          : state.customer_names_missing
+            ? NO_CUSTOMER_NAMES
+            : "Подтверждённые части ждут, пока на них ответят. Страницу можно закрыть."
       )
     );
   }
@@ -96,7 +105,7 @@ export function stripLines(state: SheetModelState): StripLine[] {
 
 /** Раз в 3 с, пока идут или ждут очереди; раз в 60 с, пока ждут денег. При выключенном потоке опроса нет. */
 export function pollInterval(state: SheetModelState): number | false {
-  if (!state.worker_on) return false;
+  if (!state.worker_on || state.customer_names_missing) return false;
   if (state.running + state.queued > 0) return 3000;
   return state.waiting_budget > 0 ? 60_000 : false;
 }

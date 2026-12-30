@@ -41,7 +41,13 @@ from services.sheet_decisions import (
     check_decision,
     row_composition,
 )
-from services.sheet_outgoing import build_outgoing, hidden_key, sendable_part, word_occurs
+from services.sheet_outgoing import (
+    build_outgoing,
+    customer_masked,
+    hidden_key,
+    sendable_part,
+    word_occurs,
+)
 from services.sheet_parse import (
     NOT_XML_RE,
     ParsedSheet,
@@ -157,18 +163,6 @@ def create_check(
     return check
 
 
-def _decided_keys(view: sheet_view.SheetView) -> dict[str, int]:
-    """Ключи действующих решений и строка замечания каждого."""
-    return {
-        key: finding.row_no
-        for group in view.groups
-        for finding, key, decision in zip(
-            group.findings, group.keys, group.decisions, strict=True
-        )
-        if decision is not None
-    }
-
-
 def replace_file(
     db: Session,
     storage: Storage,
@@ -188,7 +182,7 @@ def replace_file(
     key = None
     try:
         check = _locked_at(db, check_id, revision)
-        before = _decided_keys(sheet_view.load_view(db, check))
+        before = sheet_view.decided_keys(sheet_view.load_view(db, check))
         old_key = check.file_key
         key = storage.save(data)
         _set_file(check, parsed, data=data, filename=filename)
@@ -197,7 +191,7 @@ def replace_file(
         check.uploaded_at = sa.func.now()
         db.flush()
         outdate_requests(db, check, settings=settings or config.settings)
-        after = _decided_keys(sheet_view.load_view(db, check))
+        after = sheet_view.decided_keys(sheet_view.load_view(db, check))
         for item_key, row_no in after.items():
             db.execute(
                 sa.update(SheetDecision)
@@ -481,6 +475,11 @@ def _sendable(db: Session, check: SheetCheck, hashes: Sequence[str], settings: S
     return outgoing, parts
 
 
+def _require_customer_mask(settings: Settings) -> None:
+    if not customer_masked(settings):
+        raise SheetError(409, "customer_names_missing")
+
+
 def confirm_parts(
     db: Session, check_id: int, *, hashes: Sequence[str], settings: Settings, user: User
 ) -> int:
@@ -491,10 +490,11 @@ def confirm_parts(
     `pending`, `running`, `done` и `failed` второй раз не ставятся.
 
     Raises:
-        SheetError: 409 `text_changed`.
+        SheetError: 409 `text_changed` или `customer_names_missing`.
     """
     try:
         check = get_check(db, check_id, lock=True)
+        _require_customer_mask(settings)
         outgoing, parts = _sendable(db, check, hashes, settings)
         requests = _requests_of(db, check_id)
 
@@ -534,10 +534,11 @@ def retry_parts(db: Session, check_id: int, *, hashes: Sequence[str], settings: 
     сохраняется вместе с отказом: иначе повтор всего набора отказывал бы всегда.
 
     Raises:
-        SheetError: 409 `text_changed` или `wrong_status`.
+        SheetError: 409 `text_changed`, `wrong_status` или `customer_names_missing`.
     """
     try:
         check = get_check(db, check_id, lock=True)
+        _require_customer_mask(settings)
         outgoing = sheet_view.cached_outgoing(db, check, settings=settings)
         parts = {request_hash: sendable_part(outgoing, request_hash) for request_hash in hashes}
         requests = _requests_of(db, check_id)
@@ -581,6 +582,8 @@ class ModelState:
     price_usd: Decimal | None  # частей, ждущих подтверждения
     retry_price_usd: Decimal
     worker_on: bool
+    #: Названия заказчика не заданы: ни отправить, ни захватить нельзя.
+    customer_names_missing: bool
 
 
 def model_state(
@@ -588,10 +591,11 @@ def model_state(
 ) -> ModelState:
     """Состояние для экрана. «Ждёт денег» не хранится: пауза каталога, нехватка суточного
     бюджета на резерв или отсрочка после отказа провайдера по деньгам. При выключенном
-    потоке денег никто не ждёт: ждущие части — `queued`.
+    потоке и без названий заказчика денег никто не ждёт: ждущие части — `queued`.
 
     Сборка текста занимает секунды, поэтому без запросов её нет: цену показывает окно
     отправляемого."""
+    missing = not customer_masked(settings)
     requests = {
         request_hash: (status, next_attempt_at)
         for request_hash, status, next_attempt_at in db.execute(
@@ -617,6 +621,7 @@ def model_state(
             price_usd=None,
             retry_price_usd=Decimal(0),
             worker_on=settings.RUN_SHEET_CHECK_WORKER,
+            customer_names_missing=missing,
         )
     parts = sheet_view.parts_of(db, check, settings=settings)
     pause = db.scalar(
@@ -649,7 +654,7 @@ def model_state(
         if status != "pending":
             counts[status] += 1
             continue
-        if not settings.RUN_SHEET_CHECK_WORKER:
+        if missing or not settings.RUN_SHEET_CHECK_WORKER:
             counts["queued"] += 1
             continue
         reserve = part.reserve_usd
@@ -674,5 +679,6 @@ def model_state(
         price_usd=sum(unsent.values(), Decimal(0)),
         retry_price_usd=sum(failed.values(), Decimal(0)),
         worker_on=settings.RUN_SHEET_CHECK_WORKER,
+        customer_names_missing=missing,
         **counts,
     )

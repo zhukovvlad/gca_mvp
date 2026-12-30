@@ -5988,6 +5988,7 @@ export function sampleSheet(patch: Partial<SheetCheck> = {}): SheetCheck {
       price_usd: null,
       retry_price_usd: "0.0000",
       worker_on: false,
+      customer_names_missing: false,
     },
     ...patch,
     groups,
@@ -6063,6 +6064,7 @@ export function sampleModelState(patch: Partial<SheetModelState> = {}): SheetMod
     price_usd: "0.0000",
     retry_price_usd: "0.0000",
     worker_on: true,
+    customer_names_missing: false,
     ...patch,
   };
 }
@@ -6096,6 +6098,7 @@ export function sampleOutgoing(patch: Partial<SheetOutgoing> = {}): SheetOutgoin
   });
   return {
     revision: 1,
+    customer_names_missing: false,
     rows: [
       { ...row(12, "Стены"), kind: "section", number: "1", unit: null, quantity: null },
       row(13, "Кладка [объект] Norden"),

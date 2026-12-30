@@ -21,7 +21,7 @@ import type { SheetCheck, SheetOutgoing, SheetOutgoingChange } from "@/types/she
 
 import { ROW_GRID, RowText, type TextRowData } from "./OutgoingText";
 import { outgoingView } from "./outgoingModel";
-import { MASK_SOURCE, entryText, marksText, partsText, rowsWord, usdText } from "./sheetCopy";
+import { MASK_SOURCE, NO_CUSTOMER_NAMES, entryText, marksText, partsText, rowsWord, usdText } from "./sheetCopy";
 
 const LIST_ITEM = "border-b border-border-subtle px-3.5 py-2.5 sm:px-5";
 /** Строки вне экрана браузер не раскладывает: текст бывает в 1 500 строк. */
@@ -299,6 +299,11 @@ function Body({ sheet, onClose, onSent }: { sheet: SheetCheck; onClose: () => vo
             Показать всю ведомость
           </Label>
         )}
+        {data?.customer_names_missing && (
+          <Alert>
+            <AlertDescription className="text-warning-text">{NO_CUSTOMER_NAMES}</AlertDescription>
+          </Alert>
+        )}
         {stale && (
           <Alert>
             <AlertDescription className="text-warning-text">
@@ -388,7 +393,7 @@ function Body({ sheet, onClose, onSent }: { sheet: SheetCheck; onClose: () => vo
         <Button variant="outline" onClick={onClose}>Отмена</Button>
         <Button
           className="h-auto min-h-8 whitespace-normal"
-          disabled={!view || view.hashes.length === 0 || busy}
+          disabled={!view || view.hashes.length === 0 || busy || data?.customer_names_missing}
           loading={send.isPending}
           onClick={() =>
             send.mutate(view!.hashes, {

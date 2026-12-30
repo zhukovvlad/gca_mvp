@@ -199,6 +199,10 @@ const ENTRY_LABEL: Record<string, string> = {
 export const entryText = (entry: SheetEntry) => `похоже на ${ENTRY_LABEL[entry.kind] ?? "запись базы"} «${entry.text}»`;
 
 /** Откуда взята замена: по метке, которой заменили. */
+/** Без названий имя компании ушло бы в тексте, и сервер не отправляет ничего. */
+export const NO_CUSTOMER_NAMES =
+  "Отправка закрыта: в настройках приложения не заданы названия заказчика. Их вносит администратор.";
+
 export const MASK_SOURCE: Record<string, string> = {
   "[объект]": "название объекта",
   "[адрес]": "адрес объекта",

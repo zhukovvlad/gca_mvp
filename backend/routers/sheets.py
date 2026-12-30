@@ -45,6 +45,7 @@ from services import sheet_estimate, sheet_view
 from services.sheet_file import apply_edits, changes_book
 from services.sheet_outgoing import (
     Outgoing,
+    customer_masked,
     own_objects,
     title_spellings,
     unfamiliar_words,
@@ -82,6 +83,8 @@ _MESSAGES = {
     "word_not_found": "Такого слова в ведомости нет.",
     "text_changed": "Текст изменился. Откройте окно заново.",
     "wrong_status": "Повторить можно только неудавшуюся часть.",
+    "customer_names_missing": "В настройках приложения не заданы названия заказчика — их вносит "
+    "администратор.",
     "series_not_found": "Ряд индексов не найден.",
 }
 
@@ -258,6 +261,8 @@ def _sheet_body(db: Session, check: SheetCheck, user: User) -> dict:
             sa.select(SheetDecision).where(SheetDecision.check_id == check.id)
         )
     }
+    acting = sheet_view.decided_keys(view)
+    decisions = {key: record for key, record in decisions.items() if key in acting}
     emails = _emails(db, [check.uploaded_by, *(r.decided_by for r in decisions.values())])
 
     def chain(row: SheetRow) -> list[str]:
@@ -678,6 +683,8 @@ def download_changes(check_id: int, db: Session = Depends(get_db)):
             sa.select(SheetDecision).where(SheetDecision.check_id == check_id)
         )
     }
+    acting = sheet_view.decided_keys(view)
+    records = {key: record for key, record in records.items() if key in acting}
     emails = _emails(db, [record.decided_by for record in records.values()])
     # Несколько решений по одной ячейке — в списке автор последнего.
     latest: dict[tuple, SheetDecision] = {}
@@ -778,6 +785,7 @@ def _outgoing_body(db: Session, check: SheetCheck) -> dict:
     unique = {part.request_hash: estimate_usd(part, settings) for part in outgoing.parts}
     return {
         "revision": check.revision,
+        "customer_names_missing": not customer_masked(settings),
         "rows": rows,
         "parts": parts,
         "unfamiliar": [

@@ -108,6 +108,18 @@ def item_keys(
     return tuple(keys)
 
 
+def standing(finding: Finding, decision: Decision | None) -> Decision | None:
+    """Решение, если оно ещё относится к замечанию. «Принять» действует, пока предлагают то
+    же самое: у вопроса модели замена в ключ не входит, а новый ответ бывает другим."""
+    if (
+        decision is not None
+        and decision.action == "accept"
+        and decision.value != finding.replacement
+    ):
+        return None
+    return decision
+
+
 # --- Запись решения ---------------------------------------------------------
 
 

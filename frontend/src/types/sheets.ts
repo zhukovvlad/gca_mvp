@@ -132,6 +132,8 @@ export interface SheetModelState {
   price_usd: string | null;
   retry_price_usd: string;
   worker_on: boolean;
+  /** Названия заказчика не заданы: ни отправить, ни повторить нельзя. */
+  customer_names_missing: boolean;
 }
 
 export interface SheetCheck extends SheetHead {
@@ -193,6 +195,7 @@ export interface SheetOutgoingPart {
 
 export interface SheetOutgoing {
   revision: number;
+  customer_names_missing: boolean;
   rows: SheetOutgoingRow[];
   parts: SheetOutgoingPart[];
   unfamiliar: { word: string; rows: number[] }[];

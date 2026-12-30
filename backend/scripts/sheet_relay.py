@@ -33,7 +33,12 @@ from models import SheetModelRequest
 from services.section_volume_request import AnswerShapeError
 from services.semantic_client import ModelResponse, PermanentModelError
 from services.sheet_answer import parse_answer
-from services.sheet_check_runner import PendingBody, pending_bodies, process_sheet_request
+from services.sheet_check_runner import (
+    CustomerNamesMissing,
+    PendingBody,
+    pending_bodies,
+    process_sheet_request,
+)
 from utils import utcnow_aware
 
 #: Что попытка получает вместо имени модели и провайдера.
@@ -42,22 +47,18 @@ _ANSWER_SUFFIX = ".answer.json"
 _NAME_RE = re.compile(r"(\d+)-([0-9a-f]{64})\.answer\.json")
 
 
-def _key(body: dict) -> str:
-    return json.dumps(body, sort_keys=True, ensure_ascii=False)
-
-
 class _FileClient:
-    """Клиент модели, отдающий готовый ответ по телу запроса. Сети не знает."""
+    """Клиент модели с готовым ответом на одну часть. Сети не знает."""
 
-    def __init__(self, answers: dict[str, str]) -> None:
-        self._answers = answers
+    def __init__(self, body: dict | None, content: str | None) -> None:
+        self._body = body
+        self._content = content
 
     def complete(self, body: dict, *, timeout_s: float) -> ModelResponse:
-        content = self._answers.get(_key(body))
-        if content is None:
+        if self._content is None or body != self._body:
             raise PermanentModelError("нет готового ответа на это тело")
         return ModelResponse(
-            content=content,
+            content=self._content,
             actual_model=_LABEL,
             provider=_LABEL,
             prompt_tokens=0,
@@ -70,7 +71,10 @@ class _FileClient:
 
 def _waiting_parts() -> tuple[PendingBody, ...]:
     with SessionLocal() as db:
-        return pending_bodies(db, settings=settings, now=utcnow_aware())
+        try:
+            return pending_bodies(db, settings=settings, now=utcnow_aware())
+        except CustomerNamesMissing as exc:
+            raise click.ClickException(str(exc)) from exc
 
 
 def _requests() -> dict[tuple[int, str], SheetModelRequest]:
@@ -128,8 +132,8 @@ def dump(folder: Path, check_id: int | None) -> None:
     click.echo(f"Выгружено частей: {len(parts)}, папка {folder.resolve()}")
 
 
-def _read_answer(path: Path, row_count: int) -> tuple[str, tuple[dict, ...]]:
-    """Текст ответа и его замечания — той же проверкой, что у ответа модели.
+def _read_answer(path: Path, row_count: int) -> str:
+    """Текст ответа, прошедший ту же проверку, что ответ модели.
 
     Raises:
         AnswerShapeError: не UTF-8, не JSON или не по схеме.
@@ -138,7 +142,8 @@ def _read_answer(path: Path, row_count: int) -> tuple[str, tuple[dict, ...]]:
         content = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as exc:
         raise AnswerShapeError("файл не в UTF-8") from exc
-    return content, parse_answer(content, row_count=row_count)
+    parse_answer(content, row_count=row_count)
+    return content
 
 
 @cli.command()
@@ -149,11 +154,9 @@ def apply(folder: Path) -> None:
     ensure_mutation_allowed(settings.DATABASE_URL, "sheet_relay apply")
 
     requests = _requests()
-    # Тело — функция отпечатка: у двух ведомостей с одинаковой частью оно одно.
-    sendable = {part.request_hash: part for part in _waiting_parts()}
-    accepted: list[tuple[Path, tuple[int, str]]] = []
-    answers: dict[str, str] = {}
-    parsed: dict[str, tuple[Path, tuple[dict, ...]]] = {}
+    # Отпечаток у двух ведомостей бывает один, поэтому ответ держится за пару с ведомостью.
+    sendable = {(part.check_id, part.request_hash): part for part in _waiting_parts()}
+    accepted: list[tuple[Path, tuple[int, str], int, _FileClient]] = []
     errors: list[str] = []
     for path in sorted(folder.glob(f"*{_ANSWER_SUFFIX}")):
         name = _NAME_RE.fullmatch(path.name)
@@ -169,22 +172,16 @@ def apply(folder: Path) -> None:
             said = "уже отвечена" if request.status == "done" else "не в очереди"
             click.echo(f"{path.name}: часть {said} ({request.status}) — пропущен")
             continue
-        part = sendable.get(request.request_hash)
+        part = sendable.get(ident)
+        client = _FileClient(None, None)
         if part is not None:
             try:
-                content, findings = _read_answer(path, part.rows)
+                client = _FileClient(part.body, _read_answer(path, part.rows))
             except AnswerShapeError as exc:
                 errors.append(f"{path.name}: {exc}")
                 continue
-            other = parsed.setdefault(request.request_hash, (path, findings))
-            if other[1] != findings:
-                errors.append(
-                    f"{path.name}: часть совпадает с {other[0].name}, а ответы разные"
-                )
-                continue
-            answers[_key(part.body)] = content
         # Часть без отправляемого текста идёт в захват без ответа: он пометит её outdated.
-        accepted.append((path, ident))
+        accepted.append((path, ident, request.id, client))
 
     if errors:
         raise click.ClickException(
@@ -194,20 +191,18 @@ def apply(folder: Path) -> None:
         click.echo("Ответов нет: проводить нечего.")
         return
 
-    hashes = frozenset(request_hash for _, (_, request_hash) in accepted)
-    client = _FileClient(answers)
-    while process_sheet_request(
-        SessionLocal,
-        client,
-        settings=settings,
-        now=utcnow_aware(),
-        clock=utcnow_aware,
-        relay_hashes=hashes,
-    ):
-        pass
+    for _path, _ident, request_id, client in accepted:
+        process_sheet_request(
+            SessionLocal,
+            client,
+            settings=settings,
+            now=utcnow_aware(),
+            clock=utcnow_aware,
+            relay_ids=frozenset({request_id}),
+        )
 
     after = _requests()
-    for path, ident in accepted:
+    for path, ident, _request_id, _client in accepted:
         request = after.get(ident)
         if request is None:
             said = "ведомость удалена"
