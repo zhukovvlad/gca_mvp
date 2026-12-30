@@ -1126,3 +1126,36 @@ section_confirmations                -- решение администрато�
 `downgrade` удаляет все пять таблиц вместе с данными.
 
 **Способ объёма** — миграция `0043` ([спека](../superpowers/specs/2026-12-26-concrete-section-design.md), раздел 1). `model` — прежний; `rows` — объём складывается из строк семьи вида, запросов к модели у такой статьи нет, вынесенных семей у вида быть не может, единица и её подпись из окна не меняются. Два вида «Генерального подряда» (подземная и надземная части, м³ бетона) заводит та же команда `python -m cli seed-section-kinds`.
+
+## 22. Проверка ведомости до рассылки
+
+Миграция `0044` ([спека](../superpowers/specs/2026-12-29-tender-sheet-check-design.md), раздел 1). Литералы CHECK продублированы из `models.py`, паритет — `test_sheet_schema.py`. Замечаний и счётчиков в базе нет: они вычисляются при чтении из строк, классификатора, площади и ответов модели (`services/sheet_view.py`). Запись в эти таблицы кэш сцен этапа не сбрасывает (`UNRELATED_TABLES` в `services/stage_cache.py`).
+
+```
+sheet_checks                         -- ведомость: один последний файл
+  object_id FK SET NULL, area_manual > 0    # заполнено не больше одного из двух; можно ни одного
+  filename, file_key, file_sha256, size_bytes, sheet_name
+  layout jsonb, rows jsonb           # раскладка граф и разобранные строки; файл читается заново только при скачивании
+  revision                           # растёт при замене файла; запись со старой — 409 sheet_changed
+  hidden_words jsonb, skipped_rows jsonb    # скрытое и убранное человеком в окне отправки
+  parts_map jsonb                    # последняя сборка частей: отпечатки, номера строк, отпечаток входов
+  uploaded_by FK, uploaded_at, created_at   # uploaded_by при замене файла не меняется: от него зависит право удаления
+
+sheet_decisions                      -- PK(check_id, item_key); CASCADE от ведомости
+  item_key                           # хэш замечания и строки: решение само переходит в новый файл, если они те же
+  kind, row_no, cell, fragment
+  action ('accept|keep|answer'), value      # value пуст только у 'keep'
+  decided_by FK, decided_at
+
+sheet_model_requests                 -- часть ведомости; UNIQUE(check_id, request_hash), CASCADE от ведомости
+  body jsonb, answer jsonb           # answer есть тогда и только тогда, когда status = 'done'
+  status ('pending|running|done|failed|outdated')    # outdated: текст изменился, нужно новое подтверждение
+  attempts, next_attempt_at, confirmed_by FK, confirmed_at, answered_at, created_at
+
+sheet_model_attempts                 -- попытки и деньги, как section_volume_attempts
+  request_id FK SET NULL             # удалённая ведомость суточный расход не уменьшает
+
+sheet_dictionary_releases            -- «это обычное слово»; PK(check_id, entry_kind, entry_text)
+  revision, rows_hash                # действует на показанные строки этой ревизии; изменился текст — не действует
+  released_by FK, released_at
+```
