@@ -17,12 +17,13 @@ export interface SheetObjectRef {
   area: string | null;
 }
 
-/** Числа НЕРЕШЁННЫХ групп; сколько всего — длина `groups`. */
+/** Числа НЕРЕШЁННЫХ групп; `total` — все группы вместе с решёнными. */
 export interface SheetCounts {
   questions: number;
   typos: number;
   articles: number;
   open: number;
+  total: number;
 }
 
 export interface SheetAmount {
@@ -153,4 +154,109 @@ export interface SheetReplaceReport {
 export interface SheetTarget {
   object_id?: number;
   area?: string;
+}
+
+// --- Окно «Что уйдёт модели» -------------------------------------------------
+
+export type SheetPartState = "new" | "pending" | "running" | "done" | "failed" | "outdated";
+
+export type SheetHeldReason = "mark" | "dictionary" | "skipped";
+
+export interface SheetEntry {
+  kind: string;
+  text: string;
+}
+
+export interface SheetOutgoingRow {
+  row_no: number;
+  kind: "section" | "work";
+  number: string | null;
+  title: string;
+  unit: string | null;
+  quantity: string | null;
+  comment: string | null;
+  held: SheetHeldReason | null;
+}
+
+export interface SheetOutgoingPart {
+  request_hash: string;
+  header: string;
+  /** Ровно то, что в теле запроса: «№|раздел N или работа|название|единица|количество|комментарий». */
+  lines: string[];
+  row_nos: number[];
+  price_usd: string;
+  reserve_usd: string;
+  blocked: boolean;
+  header_block: { marks: string[]; entries: SheetEntry[] } | null;
+  state: SheetPartState;
+}
+
+export interface SheetOutgoing {
+  revision: number;
+  rows: SheetOutgoingRow[];
+  parts: SheetOutgoingPart[];
+  unfamiliar: { word: string; rows: number[] }[];
+  hidden: { word: string; mask: string; rows: number[]; manual: boolean }[];
+  held: {
+    row_no: number;
+    reason: SheetHeldReason;
+    detail: string;
+    entry: SheetEntry | null;
+    releasable: boolean;
+  }[];
+  releasable: (SheetEntry & { rows: number[]; rows_hash: string })[];
+  blocked_rows: number[];
+  totals: { rows: number; parts: number; price_usd: string };
+}
+
+export interface SheetOutgoingChange {
+  revision: number;
+  hide?: string[];
+  show?: string[];
+  skip?: number[];
+  restore?: number[];
+}
+
+// --- Ориентир стоимости ------------------------------------------------------
+
+export interface SheetRate {
+  contract_id: number;
+  label: string;
+  per_sqm: SheetAmount;
+}
+
+export interface SheetArticleEstimate {
+  code: string;
+  title: string;
+  reason: "excluded" | "few_contracts" | null;
+  contracts: number;
+  median: SheetAmount | null;
+  total: SheetAmount | null;
+  rates: SheetRate[];
+}
+
+export interface SheetPoint extends SheetRate {
+  /** Коды посчитанных статей, которых у договора нет. */
+  missing: string[];
+}
+
+export interface SheetAccuracy {
+  limit: string;
+  compared: number;
+  within: number;
+  contracts: { contract_id: number; label: string; error: string | null; coverage: string }[];
+}
+
+export type SheetSkipReason = "no_area" | "no_vat_base" | "no_date" | "no_index" | "no_estimate";
+
+export interface SheetEstimate extends Omit<SheetEstimateHead, "series"> {
+  area: string | null;
+  series: { id: number; name: string; note: string | null } | null;
+  series_options: { id: number; name: string }[];
+  middle: SheetAmount | null;
+  middle_per_sqm: SheetAmount | null;
+  articles: SheetArticleEstimate[];
+  points: SheetPoint[];
+  accuracy: SheetAccuracy | null;
+  skipped: { contract_id: number; label: string; reason: SheetSkipReason }[];
 }

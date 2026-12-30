@@ -13,6 +13,8 @@ import {
   sampleFailedJob,
   sampleImportJobs,
   sampleRunningJob,
+  sampleEstimate,
+  sampleOutgoing,
   sampleSheet,
   sampleSheetList,
   sampleObjectImages,
@@ -3771,6 +3773,8 @@ export const handlers = [
       ? HttpResponse.json(sampleSheet())
       : HttpResponse.json({ detail: { code: "not_found", message: "Ведомость не найдена." } }, { status: 404 })
   ),
+  http.get("/api/v1/sheets/:id/outgoing", () => HttpResponse.json(sampleOutgoing())),
+  http.get("/api/v1/sheets/:id/estimate", () => HttpResponse.json(sampleEstimate())),
   // Виды разделов: по умолчанию их нет, описание в раскрытии раздела не показывается.
   http.get("/api/v1/section-kinds", () => HttpResponse.json([])),
   ...ladderHandlers,

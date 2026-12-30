@@ -25,7 +25,7 @@ const SUB = "block text-sm font-normal text-fg-secondary";
 
 /** «Осталось разобрать»: вопросы вперёд — они влияют на цену. */
 function Remaining({ counts }: { counts: SheetListItem["counts"] }) {
-  const { questions, open } = counts;
+  const { questions, open, total } = counts;
   const rest = open - questions;
   if (questions > 0) {
     return (
@@ -44,9 +44,12 @@ function Remaining({ counts }: { counts: SheetListItem["counts"] }) {
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 text-delta-down">
-      <Check className="size-4" aria-hidden /> Всё разобрано
-    </span>
+    <>
+      <span className="inline-flex items-center gap-1.5 text-delta-down">
+        <Check className="size-4" aria-hidden /> Всё разобрано
+      </span>
+      {total > 0 && <span className={SUB}>было {total}</span>}
+    </>
   );
 }
 

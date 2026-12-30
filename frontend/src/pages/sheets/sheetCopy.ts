@@ -1,7 +1,14 @@
 /** Все тексты «Ведомостей»: правила сервер отдаёт кодом, слова — здесь (по макету). */
 import { pluralRu } from "@/pages/families/labels";
 import { apiErrorCode, apiErrorContext, apiErrorDetail, apiErrorStatus } from "@/services/queries";
-import type { FindingKind, SheetColumn, SheetFindingGroup, SheetListItem } from "@/types/sheets";
+import type {
+  FindingKind,
+  SheetColumn,
+  SheetEntry,
+  SheetFindingGroup,
+  SheetListItem,
+  SheetSkipReason,
+} from "@/types/sheets";
 
 export const KIND_PLURAL: Record<FindingKind, string> = { question: "Вопросы", typo: "Опечатки", article: "Статьи" };
 export const KIND_ONE: Record<FindingKind, string> = { question: "вопрос", typo: "опечатка", article: "статья" };
@@ -60,7 +67,9 @@ export function headline(group: SheetFindingGroup): string {
 
 export function explanation(group: SheetFindingGroup): string | null {
   if (group.rule === "article_missing") return group.replacement === null ? NO_ARTICLE : null;
-  return RULES[group.rule]?.why ?? group.why;
+  const why = RULES[group.rule]?.why ?? group.why;
+  // Модель иногда называет причиной сам вид замечания — он уже стоит над заголовком.
+  return why?.trim().toLowerCase() === KIND_ONE[group.kind] ? null : why;
 }
 
 /** Есть ли у правила свой заголовок: тогда название строки показывается отдельно. */
@@ -153,4 +162,83 @@ export function uploadErrorText(error: unknown): string {
 export function sheetChoices(error: unknown): string[] | null {
   if (apiErrorCode(error) !== "sheet_choice") return null;
   return apiErrorContext<{ sheets: string[] }>(error)?.sheets ?? null;
+}
+
+export const partsText = (n: number) => `${n} ${pluralRu(n, "часть", "части", "частей")}`;
+export const waitVerb = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? "ждёт" : "ждут");
+
+/** «0,33 $» из десятичной строки. */
+export const usdText = (value: string) =>
+  `${Number(value).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+
+/** «, около 0,06 $» на кнопке; цены нет — ничего. */
+export const priceSuffix = (value: string | null) => (value === null ? "" : `, около ${usdText(value)}`);
+
+const MARK_LABEL: Record<string, string> = {
+  email: "почта",
+  link: "ссылка",
+  phone: "телефон",
+  inn: "ИНН или КПП",
+  ogrn: "ОГРН",
+  account: "номер счёта",
+  address: "адрес",
+  organization: "организация",
+  money: "сумма в рублях",
+  tender_number: "номер тендера",
+};
+
+export const marksText = (codes: string[]) => codes.map((c) => MARK_LABEL[c] ?? "реквизиты").join(", ");
+
+const ENTRY_LABEL: Record<string, string> = {
+  object: "объект",
+  contractor: "подрядчика",
+  contract: "номер договора",
+  tender: "номер тендера",
+};
+
+export const entryText = (entry: SheetEntry) => `похоже на ${ENTRY_LABEL[entry.kind] ?? "запись базы"} «${entry.text}»`;
+
+/** Откуда взята замена: по метке, которой заменили. */
+export const MASK_SOURCE: Record<string, string> = {
+  "[объект]": "название объекта",
+  "[адрес]": "адрес объекта",
+  "[заказчик]": "компания заказчика",
+};
+
+export const SKIP_REASON: Record<SheetSkipReason, string> = {
+  no_area: "нет общей площади",
+  no_vat_base: "нет базы НДС",
+  no_date: "нет даты допсоглашения",
+  no_index: "нет индекса инфляции за нужный год",
+  no_estimate: "нет сметы",
+};
+
+export const NO_ESTIMATE_REASON: Record<"no_work_type" | "no_series", string> = {
+  no_work_type: "Не заведён вид работ «Генеральный подряд», сравнить не с чем.",
+  no_series: "Нет ряда инфляции: цены договоров не к чему привести.",
+};
+
+const MONTHS_DATIVE =
+  "январю февралю марту апрелю маю июню июлю августу сентябрю октябрю ноябрю декабрю".split(" ");
+
+/** «декабрю 2026» из «2026-12». */
+export function monthDative(month: string): string {
+  const [year, number] = month.split("-");
+  return `${MONTHS_DATIVE[Number(number) - 1]} ${year}`;
+}
+
+const fixed = (value: number, digits: number) =>
+  value.toLocaleString("ru-RU", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+
+/** Показ готовой суммы в тысячах, миллионах или миллиардах. Складывать здесь нечего. */
+export const thousands = (value: string, digits = 1) => fixed(Number(value) / 1e3, digits);
+export const millions = (value: string) => fixed(Number(value) / 1e6, 0);
+export const moneyText = (value: string) =>
+  Number(value) >= BILLION ? `${fixed(Number(value) / BILLION, 1)} млрд ₽` : `${millions(value)} млн ₽`;
+
+/** «+29 %», «−36 %»; у самого предела — с десятыми, чтобы не печатать сам предел. */
+export function errorText(error: string, limit: string): string {
+  const percent = Math.abs(Number(error)) * 100;
+  const atLimit = Math.abs(Number(error)) > Number(limit) && Math.round(percent) <= Number(limit) * 100;
+  return `${Number(error) < 0 ? "−" : "+"}${fixed(percent, atLimit ? 1 : 0)} %`;
 }

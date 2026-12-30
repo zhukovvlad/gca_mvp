@@ -165,7 +165,7 @@ describe("TopNav", () => {
     expect(screen.getByRole("link", { name: "Цены работ" })).not.toHaveClass(ACTIVE);
   });
 
-  it.each(["/sheets", "/sheets/7"])("раздел «Ведомости» подсвечен на %s", (route) => {
+  it.each(["/sheets", "/sheets/7", "/sheets/7/estimate"])("раздел «Ведомости» подсвечен на %s", (route) => {
     renderWithProviders(<TopNav />, { initialRoute: route });
     expect(screen.getByRole("link", { name: "Ведомости" })).toHaveClass(ACTIVE);
   });

@@ -295,3 +295,11 @@ describe("Ведомости: список", () => {
     expect(screen.getByText("Ведомость паркинг.xlsx")).toBeInTheDocument();
   });
 });
+
+describe("Ведомости: сколько было замечаний", () => {
+  it("под «Всё разобрано» — «было N»", async () => {
+    renderWithProviders(<SheetsPage />, { initialRoute: "/sheets" });
+    const row = (await screen.findByRole("link", { name: "Ведомость паркинг.xlsx" })).closest("tr")!;
+    expect(row).toHaveTextContent("Всё разобранобыло 31");
+  });
+});

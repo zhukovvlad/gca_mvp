@@ -472,3 +472,23 @@ describe("Проверка: длинный список", () => {
     expect(scrolled).toContain(line("g61"));
   });
 });
+
+describe("Проверка: панель опечатки", () => {
+  it("вид замечания не повторён под заголовком", async () => {
+    const group = sheetGroup({
+      id: "typo-x",
+      kind: "typo",
+      rule: "typo",
+      column: "title",
+      why: "опечатка",
+      replacement: "мусора",
+      fragment: "мусра",
+      rows: [sheetRow({ key: "k-x", row_no: 5, title: "Вывоз мусра", text: "Вывоз мусра" })],
+    });
+    serve(() => sampleSheet({ groups: [group] }));
+    renderCheck();
+    await ready();
+    expect(within(panel()).queryByText("опечатка", { exact: true })).not.toBeInTheDocument();
+    expect(within(panel()).getByText("Опечатка, графа «Наименование»")).toBeInTheDocument();
+  });
+});

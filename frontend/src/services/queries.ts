@@ -124,7 +124,8 @@ import type {
   WorkPricesListResponse,
   WorkFamilyStatus,
 } from "@/types/domain";
-import type { SheetCheck, SheetTarget } from "@/types/sheets";
+import type { SheetCheck, SheetEntry, SheetOutgoing, SheetOutgoingChange, SheetTarget } from "@/types/sheets";
+import { pollInterval } from "@/pages/sheets/modelStripModel";
 
 /** Элемент `detail` при ошибке валидации Pydantic. */
 interface ValidationIssue {
@@ -4427,7 +4428,17 @@ export function useSheet(id: number) {
     queryFn: () => sheetsApi.get(id),
     enabled: Number.isInteger(id) && id > 0,
     staleTime: 0,
+    // Опрос модели (спека §4.4) и один запрос при возврате на вкладку.
+    refetchInterval: (query) => (query.state.data ? pollInterval(query.state.data.model) : false),
+    refetchOnWindowFocus: true,
   });
+}
+
+/** Идущий опрос отменяется: его ответ старше ответа записи и затёр бы его. */
+async function putSheet(qc: ReturnType<typeof useQueryClient>, id: number, sheet: SheetCheck) {
+  await qc.cancelQueries({ queryKey: qk.sheets.one(id), exact: true });
+  qc.setQueryData(qk.sheets.one(id), sheet);
+  void qc.invalidateQueries({ queryKey: qk.sheets.lists });
 }
 
 /** Ответ сервера — вся проверка: кладётся в кэш, списки помечаются устаревшими. */
@@ -4435,10 +4446,7 @@ function useSheetWrite<Input>(id: number, write: (input: Input) => Promise<Sheet
   const qc = useQueryClient();
   return useMutation({
     mutationFn: write,
-    onSuccess: (sheet: SheetCheck) => {
-      qc.setQueryData(qk.sheets.one(id), sheet);
-      void qc.invalidateQueries({ queryKey: qk.sheets.lists });
-    },
+    onSuccess: (sheet: SheetCheck) => putSheet(qc, id, sheet),
     onError: (error: unknown) => {
       const code = apiErrorCode(error);
       if (code === "sheet_changed") {
@@ -4465,7 +4473,12 @@ export function useUndoSheet(id: number) {
 }
 
 export function useSetSheetTarget(id: number) {
-  return useSheetWrite(id, (target: SheetTarget) => sheetsApi.setTarget(id, target));
+  const qc = useQueryClient();
+  return useSheetWrite(id, async (target: SheetTarget) => {
+    const sheet = await sheetsApi.setTarget(id, target);
+    void qc.invalidateQueries({ queryKey: qk.sheets.estimates(id) });
+    return sheet;
+  });
 }
 
 /** Отказ показывает вызывающий экран: файл и форма остаются на месте. */
@@ -4488,6 +4501,7 @@ export function useReplaceSheet(id: number) {
       sheetsApi.replaceFile(id, input.file, input.revision, input.sheetName),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.sheets.lists });
+      void qc.invalidateQueries({ queryKey: qk.sheets.estimates(id) });
       return qc.invalidateQueries({ queryKey: qk.sheets.one(id) });
     },
     onError: (error: unknown) => {
@@ -4514,5 +4528,99 @@ export function useDownloadSheet() {
       what === "file" ? sheetsApi.downloadFile(id) : sheetsApi.downloadChanges(id),
     onSuccess: ({ blob, filename }) => saveBlob(blob, filename ?? "ведомость.xlsx"),
     onError: toastApiError,
+  });
+}
+
+/** Что уйдёт модели. Читается при каждом открытии окна: отпечатки отправляются вместе с этим текстом. */
+export function useSheetOutgoing(id: number) {
+  return useQuery({
+    queryKey: qk.sheets.outgoing(id),
+    queryFn: () => sheetsApi.outgoing(id),
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+/** Отказ окна: что изменилось — перечитывается и текст, и состояние проверки. */
+function useSheetOutgoingRefresh(id: number) {
+  const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: qk.sheets.outgoing(id) });
+    void qc.invalidateQueries({ queryKey: qk.sheets.one(id) });
+  };
+}
+
+function useOutgoingWrite<Input>(id: number, write: (input: Input) => Promise<SheetOutgoing>) {
+  const qc = useQueryClient();
+  const refresh = useSheetOutgoingRefresh(id);
+  return useMutation({
+    mutationFn: write,
+    onSuccess: (outgoing: SheetOutgoing) => {
+      qc.setQueryData(qk.sheets.outgoing(id), outgoing);
+      void qc.invalidateQueries({ queryKey: qk.sheets.one(id) });
+      void qc.invalidateQueries({ queryKey: qk.sheets.lists });
+    },
+    onError: (error: unknown) => {
+      const code = apiErrorCode(error);
+      if (code === "word_not_found") {
+        toast.error("Такого текста в ведомости нет.");
+        return;
+      }
+      if (code === "sheet_changed" || code === "text_changed" || code === "row_not_found") {
+        toast.error("Ведомость изменилась — текст перечитан.");
+        refresh();
+        return;
+      }
+      toastApiError(error);
+    },
+  });
+}
+
+export function useChangeSheetOutgoing(id: number) {
+  return useOutgoingWrite(id, (change: SheetOutgoingChange) => sheetsApi.changeOutgoing(id, change));
+}
+
+export function useReleaseSheetWord(id: number) {
+  return useOutgoingWrite(id, (input: SheetEntry & { revision: number; rows_hash: string }) =>
+    sheetsApi.releaseWord(id, input)
+  );
+}
+
+/** Отправка показанных частей. 409 показывает окно — оно остаётся открытым. */
+export function useSendSheetToModel(id: number) {
+  const qc = useQueryClient();
+  const refresh = useSheetOutgoingRefresh(id);
+  return useMutation({
+    mutationFn: (hashes: string[]) => sheetsApi.sendToModel(id, hashes),
+    onSuccess: (sheet) => putSheet(qc, id, sheet),
+    onError: (error: unknown) => {
+      if (apiErrorCode(error) !== "text_changed") toastApiError(error);
+      refresh();
+    },
+  });
+}
+
+export function useRetrySheetModel(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (hashes: string[]) => sheetsApi.retryModel(id, hashes),
+    onSuccess: (sheet) => putSheet(qc, id, sheet),
+    onError: (error: unknown) => {
+      const code = apiErrorCode(error);
+      if (code === "text_changed" || code === "wrong_status") toast.error("Состояние изменилось — проверка перечитана.");
+      else toastApiError(error);
+      void qc.invalidateQueries({ queryKey: qk.sheets.one(id) });
+    },
+  });
+}
+
+/** Ориентир стоимости. Смена ряда оставляет прежние числа до ответа. */
+export function useSheetEstimate(id: number, seriesId: number | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: qk.sheets.estimate(id, seriesId),
+    queryFn: () => sheetsApi.estimate(id, seriesId),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 0,
   });
 }

@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import type { FindingKind, SheetCheck, SheetSectionCount } from "@/types/sheets";
 
 import { sectionCounts, shortTitle, type FindingsFilter } from "./findingsModel";
+import { hyphenate } from "./hyphenate";
 import { KIND_PLURAL, findingsWord } from "./sheetCopy";
 
 const KINDS: { kind: FindingKind; count: "questions" | "typos" | "articles" }[] = [
@@ -66,7 +67,7 @@ function Station({
             total === 0 && "text-fg-secondary"
           )}
         >
-          {name}
+          {hyphenate(name)}
         </span>
       </Button>
     </li>

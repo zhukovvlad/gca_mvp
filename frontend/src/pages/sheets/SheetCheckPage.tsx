@@ -1,103 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { Download, ListChecks, Upload } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 
-import { Breadcrumbs } from "@/components/ui-domain/Breadcrumbs";
-import { EmptyState } from "@/components/ui-domain/EmptyState";
-import { Skeleton } from "@/components/ui-domain/Skeleton";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { apiErrorStatus, useDecideSheet, useReplaceSheet, useSheet, useUndoSheet } from "@/services/queries";
+import { useDecideSheet, useSheet, useUndoSheet } from "@/services/queries";
+import { qk } from "@/services/queryKeys";
 import { RecalcOverlay } from "@/pages/tenders/our-price/RecalcOverlay";
-import type { FindingKind, SheetCheck, SheetFindingGroup, SheetReplaceReport } from "@/types/sheets";
+import type { FindingKind, SheetCheck, SheetFindingGroup } from "@/types/sheets";
 
 import { FindingPanel } from "./FindingPanel";
 import { FindingsList, type FindingActions } from "./FindingsList";
 import { FindingsSummary } from "./FindingsSummary";
-import { SheetNameChoice } from "./SheetNameChoice";
-import { SheetTargetDialog } from "./SheetTargetDialog";
-import { XLSX_ACCEPT } from "./targetValue";
-import { editableOpenRows, isOpen, listBlocks, nextOpen, openRows, visibleFindings, type FindingsFilter } from "./findingsModel";
-import { formatArea, sectionsText, sheetChoices, uploadErrorText, workRowsText } from "./sheetCopy";
-import { useSheetDownload } from "./useSheetDownload";
+import { ModelStrip } from "./ModelStrip";
+import { OutgoingDialog } from "./OutgoingDialog";
+import { SheetHeader, SheetPlaceholder } from "./SheetHeader";
+import { editableOpenRows, listBlocks, nextOpen, isOpen, openRows, visibleFindings, type FindingsFilter } from "./findingsModel";
+import { useReplaceFile } from "./useReplaceFile";
 
 const KINDS: readonly string[] = ["question", "typo", "article"];
-
-/** Замена файла: выбор, при нескольких листах — вопрос, затем сколько решений перешло. */
-function useReplaceFile(sheet: SheetCheck | undefined, id: number) {
-  const replace = useReplaceSheet(id);
-  const input = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [choices, setChoices] = useState<string[] | null>(null);
-  const [sheetName, setSheetName] = useState<string | null>(null);
-  const [report, setReport] = useState<SheetReplaceReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const send = (chosen: File, name?: string) => {
-    if (!sheet) return;
-    setError(null);
-    setReport(null);
-    setChoices(null);
-    replace.mutate(
-      { file: chosen, revision: sheet.revision, sheetName: name },
-      {
-        onSuccess: setReport,
-        onError: (e) => {
-          const sheets = sheetChoices(e);
-          if (sheets) {
-            setChoices(sheets);
-            setSheetName(sheets[0]);
-          } else {
-            setError(uploadErrorText(e));
-          }
-        },
-      }
-    );
-  };
-
-  const controls = (
-    <>
-      <input
-        ref={input}
-        type="file"
-        accept={XLSX_ACCEPT}
-        className="hidden"
-        onChange={(e) => {
-          const chosen = e.target.files?.[0];
-          // Тот же файл должен выбираться повторно.
-          e.target.value = "";
-          if (!chosen) return;
-          setFile(chosen);
-          send(chosen);
-        }}
-      />
-      <Button variant="outline" onClick={() => input.current?.click()}>
-        <Upload /> Другой файл
-      </Button>
-      <Dialog open={choices !== null} onOpenChange={(open) => !open && setChoices(null)}>
-        <DialogContent showCloseButton={false}>
-          <DialogTitle className="break-words">{file?.name}</DialogTitle>
-          {choices && <SheetNameChoice sheets={choices} value={sheetName} onChange={setSheetName} />}
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setChoices(null)}>Отмена</Button>
-            <Button onClick={() => file && send(file, sheetName ?? undefined)}>Проверить</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
-  );
-
-  return { controls, report, error, pending: replace.isPending };
-}
 
 function Check({ sheet, fetching, replace }: { sheet: SheetCheck; fetching: boolean; replace: ReturnType<typeof useReplaceFile> }) {
   const [params, setParams] = useSearchParams();
   const decide = useDecideSheet(sheet.id);
   const undo = useUndoSheet(sheet.id);
-  const download = useSheetDownload();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [aiming, setAiming] = useState(false);
+  const [sending, setSending] = useState(false);
+  const strip = useRef<HTMLElement>(null);
 
   const rawKind = params.get("kind");
   const filter = useMemo<FindingsFilter>(
@@ -106,7 +33,14 @@ function Check({ sheet, fetching, replace }: { sheet: SheetCheck; fetching: bool
   );
   const visible = useMemo(() => visibleFindings(sheet.groups, filter), [sheet.groups, filter]);
   const blocks = useMemo(() => listBlocks(visible, filter, sheet.sections), [visible, filter, sheet.sections]);
-  const current = visible.find((g) => g.id === params.get("f")) ?? visible.find(isOpen) ?? visible[0];
+  // Замечания приходят и с опросом: без выбора в адресе открытое в панели не переключается само.
+  const [shown, setShown] = useState<string | null>(null);
+  const current =
+    visible.find((g) => g.id === params.get("f")) ??
+    visible.find((g) => g.id === shown) ??
+    visible.find(isOpen) ??
+    visible[0];
+  if (current && current.id !== shown) setShown(current.id);
   const busy = decide.isPending || undo.isPending;
 
   const patch = (changes: Record<string, string | null>) =>
@@ -206,71 +140,10 @@ function Check({ sheet, fetching, replace }: { sheet: SheetCheck; fetching: bool
     patch({ f: next.id });
   };
 
-  const askDownload = () => {
-    const done = sheet.groups.filter((g) => !isOpen(g));
-    const kept = done.filter((g) => g.rows.every((r) => r.decision?.action === "keep")).length;
-    download.request({
-      id: sheet.id,
-      questions: sheet.counts.questions,
-      open: sheet.counts.open,
-      details: {
-        fixed: done.length - kept,
-        kept,
-        important: sheet.groups.filter((g) => g.important && isOpen(g)).length,
-      },
-    });
-  };
-
-  const target = sheet.object?.title ?? (sheet.area ? formatArea(sheet.area) : null);
-
   return (
     <div className="container-wide pt-3.5 pb-12">
-      <Breadcrumbs items={[{ label: "Ведомости", to: "/sheets" }, { label: sheet.filename }]} />
-      <div className="mt-1.5 flex flex-wrap items-start justify-between gap-x-6 gap-y-3 pb-4">
-        <div className="grid min-w-0 flex-[1_1_420px] gap-0.5">
-          <h1 className="text-3xl font-semibold">Проверка ведомости</h1>
-          <p className="max-w-[80ch] text-md [overflow-wrap:anywhere]">{sheet.filename}</p>
-          <p className="text-sm text-fg-secondary [overflow-wrap:anywhere]">
-            {workRowsText(sheet.work_rows)}, {sectionsText(sheet.sections.length)}
-            {target && ` · ${target}`}
-            {" · "}
-            <Button variant="link" className="h-auto p-0 text-sm font-normal text-fg underline" onClick={() => setAiming(true)}>
-              {target ? "Изменить объект или площадь" : "Указать объект или площадь"}
-            </Button>
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2 pt-1">
-          {replace.controls}
-          <Button variant="outline" onClick={() => download.download.mutate({ id: sheet.id, what: "changes" })}>
-            <ListChecks /> Список правок
-          </Button>
-          <Button onClick={askDownload}>
-            <Download /> Скачать ведомость
-          </Button>
-        </div>
-      </div>
-
-      {/* Задача 7: здесь переключатель «Замечания | Ориентир стоимости», под ним — полоса модели. */}
-
-      {sheet.looks_like_offer && (
-        <Alert className="mb-3.5">
-          <AlertDescription className="text-warning-text">
-            Файл похож на КП: в нём есть цены. Проверьте, что это ведомость без цен участников.
-          </AlertDescription>
-        </Alert>
-      )}
-      {replace.error && (
-        <Alert variant="destructive" className="mb-3.5">
-          <AlertDescription>{replace.error}</AlertDescription>
-        </Alert>
-      )}
-      {replace.report && (
-        <Alert className="mb-3.5">
-          <AlertDescription>
-            Файл заменён. Перешло решений: {replace.report.kept}, принять заново: {replace.report.dropped}.
-          </AlertDescription>
-        </Alert>
-      )}
+      <SheetHeader sheet={sheet} replace={replace} />
+      <ModelStrip ref={strip} sheet={sheet} onOpen={() => setSending(true)} />
 
       <RecalcOverlay active={busy || replace.pending || fetching} label="Пересчитываем замечания…">
         <FindingsSummary
@@ -306,8 +179,7 @@ function Check({ sheet, fetching, replace }: { sheet: SheetCheck; fetching: bool
         </div>
       </RecalcOverlay>
 
-      <SheetTargetDialog sheet={aiming ? sheet : null} onClose={() => setAiming(false)} />
-      {download.dialog}
+      <OutgoingDialog sheet={sheet} open={sending} onClose={() => setSending(false)} sentFocus={strip} />
     </div>
   );
 }
@@ -317,29 +189,12 @@ export default function SheetCheckPage() {
   const id = Number(useParams().sheetId);
   const query = useSheet(id);
   const replace = useReplaceFile(query.data, id);
+  // Серый слой — только пока перечитывается устаревшее: фоновый опрос экран не гасит.
+  const stale = useQueryClient().getQueryState(qk.sheets.one(id))?.isInvalidated ?? false;
 
   if (query.data) {
     // `key`: набранные ответы одной ведомости не переезжают в другую.
-    return <Check key={id} sheet={query.data} fetching={query.isFetching} replace={replace} />;
+    return <Check key={id} sheet={query.data} fetching={query.isFetching && stale} replace={replace} />;
   }
-  const missing = !Number.isInteger(id) || apiErrorStatus(query.error) === 404;
-  if (!missing && query.isPending) {
-    return (
-      <div className="container-wide py-8">
-        <Skeleton className="h-10 w-1/2" />
-        <Skeleton className="mt-4 h-40" />
-        <Skeleton className="mt-4 h-96" />
-      </div>
-    );
-  }
-  return (
-    <div className="container-wide py-8">
-      <Breadcrumbs items={[{ label: "Ведомости", to: "/sheets" }, { label: "Проверка" }]} />
-      <EmptyState
-        className="mt-4"
-        title={missing ? "Ведомость не найдена" : "Ошибка загрузки"}
-        description={missing ? "Возможно, её удалили." : "Не удалось получить ведомость."}
-      />
-    </div>
-  );
+  return <SheetPlaceholder id={id} pending={query.isPending} error={query.error} />;
 }

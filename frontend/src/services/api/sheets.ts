@@ -3,7 +3,11 @@ import { isAxiosError } from "axios";
 import api from "@/lib/api";
 import type {
   SheetCheck,
+  SheetEntry,
+  SheetEstimate,
   SheetListItem,
+  SheetOutgoing,
+  SheetOutgoingChange,
   SheetReplaceReport,
   SheetTarget,
 } from "@/types/sheets";
@@ -95,6 +99,28 @@ export const sheetsApi = {
 
   undo: (id: number, items: string[], revision: number): Promise<SheetCheck> =>
     api.delete<SheetCheck>(`${BASE}/${id}/decisions`, { data: { items, revision } }).then((r) => r.data),
+
+  outgoing: (id: number): Promise<SheetOutgoing> =>
+    api.get<SheetOutgoing>(`${BASE}/${id}/outgoing`).then((r) => r.data),
+
+  changeOutgoing: (id: number, change: SheetOutgoingChange): Promise<SheetOutgoing> =>
+    api.put<SheetOutgoing>(`${BASE}/${id}/outgoing`, change).then((r) => r.data),
+
+  releaseWord: (id: number, input: SheetEntry & { revision: number; rows_hash: string }): Promise<SheetOutgoing> =>
+    api.post<SheetOutgoing>(`${BASE}/${id}/outgoing/release`, input).then((r) => r.data),
+
+  sendToModel: (id: number, hashes: string[]): Promise<SheetCheck> =>
+    api.post<SheetCheck>(`${BASE}/${id}/model`, { hashes }).then((r) => r.data),
+
+  retryModel: (id: number, hashes: string[]): Promise<SheetCheck> =>
+    api.post<SheetCheck>(`${BASE}/${id}/model/retry`, { hashes }).then((r) => r.data),
+
+  estimate: (id: number, seriesId?: number): Promise<SheetEstimate> =>
+    api
+      .get<SheetEstimate>(`${BASE}/${id}/estimate`, {
+        params: seriesId === undefined ? undefined : { series_id: seriesId },
+      })
+      .then((r) => r.data),
 
   downloadFile: (id: number): Promise<SheetDownload> => download(`${BASE}/${id}/file`),
 

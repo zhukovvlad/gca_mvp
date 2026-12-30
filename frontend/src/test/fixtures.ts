@@ -122,6 +122,10 @@ import type { Position } from "@/pages/tenders/our-price/ourPriceScreen";
 import type {
   SheetCheck,
   SheetCounts,
+  SheetEstimate,
+  SheetModelState,
+  SheetOutgoing,
+  SheetOutgoingPart,
   SheetFindingGroup,
   SheetFindingRow,
   SheetListItem,
@@ -5858,6 +5862,7 @@ export function sheetCounts(groups: SheetFindingGroup[]): SheetCounts {
     typos: open.filter((g) => g.kind === "typo").length,
     articles: open.filter((g) => g.kind === "article").length,
     open: open.length,
+    total: groups.length,
   };
 }
 
@@ -6000,7 +6005,7 @@ export function sampleSheetListItem(patch: Partial<SheetListItem> = {}): SheetLi
     uploaded_by: { id: 1, email: "test@example.com" },
     uploaded_at: "2026-12-29T14:20:00+03:00",
     can_delete: true,
-    counts: { questions: 2, typos: 2, articles: 2, open: 6 },
+    counts: { questions: 2, typos: 2, articles: 2, open: 6, total: 6 },
     estimate: {
       reason: null,
       month: "2026-12",
@@ -6026,7 +6031,7 @@ export function sampleSheetList(): SheetListItem[] {
       object: null,
       can_delete: false,
       uploaded_by: { id: 2, email: "other@example.com" },
-      counts: { questions: 0, typos: 0, articles: 0, open: 0 },
+      counts: { questions: 0, typos: 0, articles: 0, open: 0, total: 31 },
       estimate: {
         reason: "no_area",
         month: "2026-12",
@@ -6041,4 +6046,163 @@ export function sampleSheetList(): SheetListItem[] {
       },
     }),
   ];
+}
+
+export function sampleModelState(patch: Partial<SheetModelState> = {}): SheetModelState {
+  return {
+    total: 8,
+    done: 8,
+    running: 0,
+    queued: 0,
+    waiting_budget: 0,
+    budget_frees_at: null,
+    needs_confirm: 0,
+    never_sent: false,
+    failed: 0,
+    failed_hashes: [],
+    price_usd: "0.0000",
+    retry_price_usd: "0.0000",
+    worker_on: true,
+    ...patch,
+  };
+}
+
+export function sampleOutgoingPart(patch: Partial<SheetOutgoingPart> = {}): SheetOutgoingPart {
+  return {
+    request_hash: "hash-a",
+    header: "",
+    lines: ["1|раздел 1|Стены|||", "2|работа|Кладка [объект] Norden|шт|5|"],
+    row_nos: [12, 13],
+    price_usd: "0.2500",
+    reserve_usd: "0.3000",
+    blocked: false,
+    header_block: null,
+    state: "new",
+    ...patch,
+  };
+}
+
+/** Окно отправки: две части, по строке на каждый род отказа. */
+export function sampleOutgoing(patch: Partial<SheetOutgoing> = {}): SheetOutgoing {
+  const row = (row_no: number, title: string, held: SheetOutgoing["rows"][number]["held"] = null) => ({
+    row_no,
+    kind: "work" as const,
+    number: null,
+    title,
+    unit: "шт",
+    quantity: "5",
+    comment: null,
+    held,
+  });
+  return {
+    revision: 1,
+    rows: [
+      { ...row(12, "Стены"), kind: "section", number: "1", unit: null, quantity: null },
+      row(13, "Кладка [объект] Norden"),
+      row(14, "Фасад подрядчика", "dictionary"),
+      row(15, "тел. +7 900 000-00-00", "mark"),
+      row(16, "Уборка мусора", "skipped"),
+      row(20, "Покраска Axis"),
+    ],
+    parts: [
+      sampleOutgoingPart(),
+      sampleOutgoingPart({
+        request_hash: "hash-b",
+        header: "Разделы, в которых начинается эта часть: 2 Отделка",
+        lines: ["1|работа|Покраска Axis|шт|5|Комментарий Axis"],
+        row_nos: [20],
+      }),
+    ],
+    unfamiliar: [
+      { word: "Norden", rows: [13] },
+      { word: "Axis", rows: [20] },
+    ],
+    hidden: [
+      { word: "ЖК «Берег»", mask: "[объект]", rows: [13], manual: false },
+      { word: "Вяземский", mask: "[скрыто]", rows: [20], manual: true },
+    ],
+    held: [
+      {
+        row_no: 14,
+        reason: "dictionary",
+        detail: "фасадстрой",
+        entry: { kind: "contractor", text: "фасадстрой" },
+        releasable: true,
+      },
+      { row_no: 15, reason: "mark", detail: "phone", entry: null, releasable: false },
+      { row_no: 16, reason: "skipped", detail: "", entry: null, releasable: false },
+    ],
+    releasable: [{ kind: "contractor", text: "фасадстрой", rows: [14], rows_hash: "rows-hash" }],
+    blocked_rows: [],
+    totals: { rows: 3, parts: 2, price_usd: "0.5000" },
+    ...patch,
+  };
+}
+
+const money = (shown: string) => ({ net: "1.00", shown });
+
+/** Ориентир: три договора, две посчитанные статьи и две непосчитанные. */
+export function sampleEstimate(patch: Partial<SheetEstimate> = {}): SheetEstimate {
+  const rates = (values: [number, string][]) =>
+    values.map(([contract_id, shown]) => ({
+      contract_id,
+      label: `Объект пример ${contract_id}`,
+      per_sqm: money(shown),
+    }));
+  const article = (code: string, title: string) => ({ code, title, reason: null, contracts: 3, rates: [] });
+  return {
+    reason: null,
+    month: "2026-12",
+    vat_rate: "22",
+    series: { id: 1, name: "ИПЦ", note: null },
+    series_options: [
+      { id: 1, name: "ИПЦ" },
+      { id: 2, name: "Фактическая инфляция" },
+    ],
+    area: "30000",
+    low: money("3600000000.00"),
+    high: money("5400000000.00"),
+    middle: money("4500000000.00"),
+    middle_per_sqm: money("150000.00"),
+    counted: 2,
+    total: 4,
+    sections_without_article: 3,
+    is_full: false,
+    articles: [
+      {
+        ...article("1", "Подготовительные работы"),
+        median: money("20000.00"),
+        total: money("600000000.00"),
+        rates: rates([[1, "13200.00"], [2, "20000.00"], [3, "37200.00"]]),
+      },
+      { ...article("2", "Котлован"), reason: "excluded", contracts: 3, median: null, total: null },
+      {
+        ...article("4", "Несущие конструкции"),
+        median: money("130000.00"),
+        total: money("3900000000.00"),
+        rates: rates([[1, "120000.00"], [2, "130000.00"]]),
+      },
+      { ...article("8", "Лифты"), reason: "few_contracts", contracts: 2, median: null, total: null },
+    ],
+    points: [
+      { contract_id: 1, label: "Объект пример 1", per_sqm: money("133200.00"), missing: [] },
+      { contract_id: 2, label: "Объект пример 2", per_sqm: money("150000.00"), missing: [] },
+      { contract_id: 3, label: "Объект пример 3", per_sqm: money("37200.00"), missing: ["4"] },
+    ],
+    accuracy: {
+      limit: "0.2",
+      compared: 2,
+      within: 1,
+      contracts: [
+        { contract_id: 1, label: "Объект пример 1", error: "0.0500", coverage: "1.0000" },
+        { contract_id: 2, label: "Объект пример 2", error: "-0.3600", coverage: "0.9500" },
+        { contract_id: 3, label: "Объект пример 3", error: null, coverage: "0.5000" },
+      ],
+    },
+    skipped: [
+      { contract_id: 7, label: "Объект пример 7", reason: "no_estimate" },
+      { contract_id: 8, label: "Объект пример 8", reason: "no_area" },
+    ],
+    ...patch,
+  };
 }

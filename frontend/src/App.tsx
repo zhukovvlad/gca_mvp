@@ -33,6 +33,7 @@ import ReportsPage from "@/pages/reports/ReportsPage";
 import ReviewPage from "@/pages/review/ReviewPage";
 import SettingsPage from "@/pages/settings/SettingsPage";
 import SheetCheckPage from "@/pages/sheets/SheetCheckPage";
+import SheetEstimatePage from "@/pages/sheets/SheetEstimatePage";
 import SheetsPage from "@/pages/sheets/SheetsPage";
 import StandardsPage from "@/pages/standards/StandardsPage";
 import KpFilePage from "@/pages/tenders/our-price/KpFilePage";
@@ -110,6 +111,7 @@ export const appRoutes = createRoutesFromElements(
         {/* Проверка ведомости до рассылки (спека 2026-12-29 §7): любому вошедшему. */}
         <Route path={SHEETS_ROUTE} element={<SheetsPage />} />
         <Route path={`${SHEETS_ROUTE}/:sheetId`} element={<SheetCheckPage />} />
+        <Route path={`${SHEETS_ROUTE}/:sheetId/estimate`} element={<SheetEstimatePage />} />
         {/* Строка в смете договора: ветка строки, цены считает сервер (спека 2026-12-04). */}
         <Route
           path="/contracts/:contractId/lines/:positionItemId"
