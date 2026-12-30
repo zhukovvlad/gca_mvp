@@ -463,7 +463,7 @@ class TestDetail:
 
         sheet = uploaded(client, *parts_book(article))
 
-        assert sheet["counts"] == {"questions": 1, "typos": 1, "articles": 2, "open": 4}
+        assert sheet["counts"] == {"questions": 1, "typos": 1, "articles": 2, "open": 4, "total": 4}
 
     def test_same_remarks_are_one_group(self, client):
         sheet = uploaded(client, *[W("Кран", "м", 1)] * 6, *[W(f"Р{n}", "м", 9) for n in range(8)])
@@ -499,7 +499,7 @@ class TestList:
         assert item["filename"] == "Ведомость пример.xlsx"
         assert item["object"]["title"] == "ЖК «Берег»"
         assert listed[1]["area"] == "10"
-        assert item["counts"] == {"questions": 1, "typos": 0, "articles": 0, "open": 1}
+        assert item["counts"] == {"questions": 1, "typos": 0, "articles": 0, "open": 1, "total": 1}
         assert item["uploaded_by"]["email"] == client.user.email
         assert item["uploaded_at"] and item["can_delete"] is True
 
@@ -532,7 +532,7 @@ class TestDecisions:
 
         after_write = decided(client, sheet, keys, "answer", "12,50")
 
-        assert after_write["counts"] == {"questions": 0, "typos": 0, "articles": 0, "open": 0}
+        assert after_write["counts"] == {"questions": 0, "typos": 0, "articles": 0, "open": 0, "total": 1}
         assert self._counts(client, sheet, card) == (after_write["counts"],) * 3
         decision = group(after_write, "quantity_one")["rows"][0]["decision"]
         assert (decision["action"], decision["value"]) == ("answer", "12.5")

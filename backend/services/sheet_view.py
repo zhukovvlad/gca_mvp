@@ -104,6 +104,8 @@ class SheetCounts:
     typos: int
     articles: int
     open: int
+    #: Все группы, вместе с решёнными.
+    total: int
     #: Коды статей первого уровня у разделов ведомости.
     article_codes: tuple[str, ...]
     #: Разделы с собственными работами, без статьи и у себя, и выше по цепочке; работы вне
@@ -535,7 +537,9 @@ def _scope(rows: Sequence[SheetRow]) -> tuple[tuple[str, ...], int]:
     return tuple(sorted(codes)), len(missing)
 
 
-def _tally(open_kinds: Sequence[str], scope: tuple[tuple[str, ...], int]) -> SheetCounts:
+def _tally(
+    open_kinds: Sequence[str], total: int, scope: tuple[tuple[str, ...], int]
+) -> SheetCounts:
     return SheetCounts(
         article_codes=scope[0],
         sections_without_article=scope[1],
@@ -543,6 +547,7 @@ def _tally(open_kinds: Sequence[str], scope: tuple[tuple[str, ...], int]) -> She
         typos=open_kinds.count("typo"),
         articles=open_kinds.count("article"),
         open=len(open_kinds),
+        total=total,
     )
 
 
@@ -575,7 +580,7 @@ def _compute(
                 editable=tuple(is_editable(by_row[f.row_no], f.column) for f in found),
             )
         )
-    return SheetView(tuple(groups), _tally(left, _scope(rows)))
+    return SheetView(tuple(groups), _tally(left, len(groups), _scope(rows)))
 
 
 def _count(
@@ -597,12 +602,14 @@ def _count(
         keys = item_keys([findings[index] for index in keyed], rows, revision=revision)
         decided = {index for index, key in zip(keyed, keys, strict=True) if key in decisions}
     by_row = {row.row_no: row for row in rows}
+    grouped = _grouped(findings, by_row).values()
     return _tally(
         [
             findings[indexes[0]].kind
-            for indexes in _grouped(findings, by_row).values()
+            for indexes in grouped
             if not decided.issuperset(indexes)
         ],
+        len(grouped),
         _scope(rows),
     )
 

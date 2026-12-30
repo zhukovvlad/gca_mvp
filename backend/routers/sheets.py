@@ -190,6 +190,7 @@ def _counts(counts: sheet_view.SheetCounts) -> dict:
         "typos": counts.typos,
         "articles": counts.articles,
         "open": counts.open,
+        "total": counts.total,
     }
 
 
