@@ -1,6 +1,9 @@
 """Проверка ведомости тендера: загрузка и замена файла, объект, удаление, решения
 (спека `2026-12-29-tender-sheet-check-design.md` §1, §3.3, §6).
 
+Отправка модели и повтор берут тот же замок, что решения; состояние для экрана
+вычисляется при чтении из нынешних частей и строк очереди (§4.3, §4.4).
+
 Каждая правка берёт замок строки проверки и коммитит сама. Файл пишется в хранилище до
 коммита и убирается при отказе; прежний файл удаляется после коммита.
 """
@@ -10,29 +13,35 @@ import hashlib
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+import config
 from config import Settings
 from models import (
     ObjectModel,
+    SemanticWorkerState,
     SheetCheck,
     SheetDecision,
     SheetDictionaryRelease,
+    SheetModelAttempt,
+    SheetModelRequest,
     User,
     UserRole,
 )
 from services import sheet_view
 from services.maintenance import purge_files_best_effort
+from services.semantic_cost import budget_frees_at
 from services.sheet_decisions import (
     Decision,
     DecisionError,
     check_decision,
     row_composition,
 )
-from services.sheet_outgoing import build_outgoing, hidden_key, word_occurs
+from services.sheet_outgoing import build_outgoing, hidden_key, sendable_part, word_occurs
 from services.sheet_parse import (
     NOT_XML_RE,
     ParsedSheet,
@@ -169,6 +178,7 @@ def replace_file(
     filename: str,
     sheet_name: str | None,
     revision: int,
+    settings: Settings | None = None,
 ) -> ReplaceReport:
     """Другой файл той же проверки. Загрузивший прежний: заменить файл вправе любой, а право
     удаления вместе с файлом не переходит. Решение переходит, если ключ замечания не изменился;
@@ -185,6 +195,8 @@ def replace_file(
         check.file_key = key
         check.revision += 1
         check.uploaded_at = sa.func.now()
+        db.flush()
+        outdate_requests(db, check, settings=settings or config.settings)
         after = _decided_keys(sheet_view.load_view(db, check))
         for item_key, row_no in after.items():
             db.execute(
@@ -203,7 +215,12 @@ def replace_file(
 
 
 def set_target(
-    db: Session, check_id: int, *, object_id: int | None, area: Decimal | None
+    db: Session,
+    check_id: int,
+    *,
+    object_id: int | None,
+    area: Decimal | None,
+    settings: Settings | None = None,
 ) -> SheetCheck:
     try:
         check = get_check(db, check_id, lock=True)
@@ -212,6 +229,8 @@ def set_target(
         _check_target(db, object_id, area)
         check.object_id = object_id
         check.area_manual = area
+        db.flush()
+        outdate_requests(db, check, settings=settings or config.settings)
         db.commit()
     except Exception:
         db.rollback()
@@ -225,6 +244,7 @@ def delete_check(db: Session, storage: Storage, check_id: int, *, user: User) ->
         if not can_delete(check, user):
             raise SheetError(403, "forbidden")
         key = check.file_key
+        _requests_of(db, check_id)  # до каскада: он берёт запросы не по порядку `id`
         db.delete(check)
         db.commit()
     except Exception:
@@ -340,6 +360,7 @@ def change_outgoing(
     show: Sequence[str] = (),
     skip: Sequence[int] = (),
     restore: Sequence[int] = (),
+    settings: Settings | None = None,
 ) -> SheetCheck:
     """Скрыть и вернуть слово, убрать и вернуть строки. Ревизию файла не меняет.
 
@@ -366,10 +387,10 @@ def change_outgoing(
         for row_no in restore:
             skipped.pop(_composition(rows[row_no], rows), None)
 
-        # Единственное место, где меняются скрытые слова и убранные строки: здесь же
-        # очередь переведёт в `outdated` запросы, чьего отпечатка больше нет.
         check.hidden_words = list(words.values())
         check.skipped_rows = list(skipped.values())
+        db.flush()
+        outdate_requests(db, check, settings=settings or config.settings)
         db.commit()
     except Exception:
         db.rollback()
@@ -410,3 +431,248 @@ def release_entry(
         db.rollback()
         raise
     return check
+
+
+# --- Отправка модели --------------------------------------------------------
+
+
+def _requests_of(db: Session, check_id: int) -> dict[str, SheetModelRequest]:
+    """Строки очереди проверки под замком, в порядке `id`."""
+    query = (
+        sa.select(SheetModelRequest)
+        .where(SheetModelRequest.check_id == check_id)
+        .order_by(SheetModelRequest.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return {request.request_hash: request for request in db.scalars(query)}
+
+
+def outdate_requests(db: Session, check: SheetCheck, *, settings: Settings) -> int:
+    """Ждущие и неудавшиеся запросы, чьего отпечатка в нынешней сборке нет, — в
+    `outdated`. Не коммитит: идёт той же транзакцией, что изменение текста."""
+    waiting = db.scalars(
+        sa.select(SheetModelRequest)
+        .where(
+            SheetModelRequest.check_id == check.id,
+            SheetModelRequest.status.in_(("pending", "failed")),
+        )
+        .order_by(SheetModelRequest.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    if not waiting:
+        return 0
+    parts = sheet_view.cached_outgoing(db, check, settings=settings).parts
+    current = {part.request_hash for part in parts}
+    gone = [request for request in waiting if request.request_hash not in current]
+    for request in gone:
+        request.status = "outdated"
+    db.flush()
+    return len(gone)
+
+
+def _sendable(db: Session, check: SheetCheck, hashes: Sequence[str], settings: Settings):
+    """Нынешняя сборка и названные части; задержанная или изменившаяся — отказ."""
+    outgoing = sheet_view.cached_outgoing(db, check, settings=settings)
+    parts = {request_hash: sendable_part(outgoing, request_hash) for request_hash in hashes}
+    if None in parts.values():
+        raise SheetError(409, "text_changed")
+    return outgoing, parts
+
+
+def confirm_parts(
+    db: Session, check_id: int, *, hashes: Sequence[str], settings: Settings, user: User
+) -> int:
+    """Ставит в очередь части, которые человек видел; возвращает их число. Выключенный
+    поток не мешает: части ждут его или ручного прогона.
+
+    Набор названных `new` и `outdated` частей обязан совпасть с нынешним. Части
+    `pending`, `running`, `done` и `failed` второй раз не ставятся.
+
+    Raises:
+        SheetError: 409 `text_changed`.
+    """
+    try:
+        check = get_check(db, check_id, lock=True)
+        outgoing, parts = _sendable(db, check, hashes, settings)
+        requests = _requests_of(db, check_id)
+
+        def waiting(request_hash: str) -> bool:
+            request = requests.get(request_hash)
+            return request is None or request.status == "outdated"
+
+        expected = {
+            part.request_hash
+            for part in outgoing.parts
+            if part.request_hash not in outgoing.blocked_parts and waiting(part.request_hash)
+        }
+        confirmed = [request_hash for request_hash in parts if waiting(request_hash)]
+        if set(confirmed) != expected:
+            raise SheetError(409, "text_changed")
+        for request_hash in confirmed:
+            request = requests.get(request_hash)
+            if request is None:
+                request = SheetModelRequest(check_id=check_id, request_hash=request_hash)
+                db.add(request)
+            request.body = parts[request_hash].body
+            request.status = "pending"
+            request.attempts = 0
+            request.next_attempt_at = sa.func.now()
+            request.confirmed_by = user.id
+            request.confirmed_at = sa.func.now()
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return len(confirmed)
+
+
+def retry_parts(db: Session, check_id: int, *, hashes: Sequence[str], settings: Settings) -> int:
+    """Повтор неудавшихся: текст тот же, подтверждение прежнее, счётчик попыток с нуля.
+    Неудавшаяся часть, задержанная последней проверкой, уходит в `outdated`, и это
+    сохраняется вместе с отказом: иначе повтор всего набора отказывал бы всегда.
+
+    Raises:
+        SheetError: 409 `text_changed` или `wrong_status`.
+    """
+    try:
+        check = get_check(db, check_id, lock=True)
+        outgoing = sheet_view.cached_outgoing(db, check, settings=settings)
+        parts = {request_hash: sendable_part(outgoing, request_hash) for request_hash in hashes}
+        requests = _requests_of(db, check_id)
+        held = [request_hash for request_hash, part in parts.items() if part is None]
+        if held:
+            for request_hash in held:
+                if request_hash in requests and requests[request_hash].status == "failed":
+                    requests[request_hash].status = "outdated"
+            db.commit()
+            raise SheetError(409, "text_changed")
+        if any(h not in requests or requests[h].status != "failed" for h in parts):
+            raise SheetError(409, "wrong_status")
+        for request_hash, part in parts.items():
+            request = requests[request_hash]
+            request.body = part.body
+            request.status = "pending"
+            request.attempts = 0
+            request.next_attempt_at = sa.func.now()
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return len(parts)
+
+
+@dataclass(frozen=True)
+class ModelState:
+    """Счётчики нынешних частей; их сумма без `total` равна `total`. У ведомости без единого
+    запроса части не собираются: `total`, `needs_confirm` и `price_usd` — None."""
+
+    total: int | None
+    done: int
+    running: int
+    queued: int
+    waiting_budget: int
+    budget_frees_at: datetime | None
+    needs_confirm: int | None
+    never_sent: bool
+    failed: int
+    failed_hashes: tuple[str, ...]
+    price_usd: Decimal | None  # частей, ждущих подтверждения
+    retry_price_usd: Decimal
+    worker_on: bool
+
+
+def model_state(
+    db: Session, check: SheetCheck, *, settings: Settings, now: datetime
+) -> ModelState:
+    """Состояние для экрана. «Ждёт денег» не хранится: пауза каталога, нехватка суточного
+    бюджета на резерв или отсрочка после отказа провайдера по деньгам. При выключенном
+    потоке денег никто не ждёт: ждущие части — `queued`.
+
+    Сборка текста занимает секунды, поэтому без запросов её нет: цену показывает окно
+    отправляемого."""
+    requests = {
+        request_hash: (status, next_attempt_at)
+        for request_hash, status, next_attempt_at in db.execute(
+            sa.select(
+                SheetModelRequest.request_hash,
+                SheetModelRequest.status,
+                SheetModelRequest.next_attempt_at,
+            ).where(SheetModelRequest.check_id == check.id)
+        )
+    }
+    if not requests:
+        return ModelState(
+            total=None,
+            done=0,
+            running=0,
+            queued=0,
+            waiting_budget=0,
+            budget_frees_at=None,
+            needs_confirm=None,
+            never_sent=True,
+            failed=0,
+            failed_hashes=(),
+            price_usd=None,
+            retry_price_usd=Decimal(0),
+            worker_on=settings.RUN_SHEET_CHECK_WORKER,
+        )
+    parts = sheet_view.parts_of(db, check, settings=settings)
+    pause = db.scalar(
+        sa.select(SemanticWorkerState.budget_paused_until).where(SemanticWorkerState.id == 1)
+    )
+    paused = pause is not None and now < pause
+    refused = db.scalar(
+        sa.select(SheetModelAttempt.outcome)
+        # Попытка ручного прогона (резерв 0) — не вызов провайдера.
+        .where(SheetModelAttempt.finished_at.is_not(None), SheetModelAttempt.reserve_usd > 0)
+        # Последний начатый: ответ раннего вызова приходит и после отказа позднему.
+        .order_by(SheetModelAttempt.started_at.desc(), SheetModelAttempt.id.desc())
+        .limit(1)
+    ) == "budget_refused"
+
+    counts = dict.fromkeys(("done", "running", "queued", "waiting_budget", "failed"), 0)
+    unsent: dict[str, Decimal] = {}
+    failed: dict[str, Decimal] = {}
+    needs_confirm = 0
+    frees: dict[Decimal, datetime | None] = {}
+    moments: list[datetime] = []
+    for part in parts:
+        status, next_attempt_at = requests.get(part.request_hash, ("outdated", None))
+        if status == "outdated":
+            needs_confirm += 1
+            unsent[part.request_hash] = part.price_usd
+            continue
+        if status == "failed":
+            failed[part.request_hash] = part.price_usd
+        if status != "pending":
+            counts[status] += 1
+            continue
+        if not settings.RUN_SHEET_CHECK_WORKER:
+            counts["queued"] += 1
+            continue
+        reserve = part.reserve_usd
+        if reserve not in frees:
+            frees[reserve] = budget_frees_at(
+                db, reserve=reserve, budget=settings.SEMANTIC_DAILY_BUDGET_USD, now=now
+            )
+        free = frees[reserve]
+        if not (paused or free is None or free > now or (refused and next_attempt_at > now)):
+            counts["queued"] += 1
+            continue
+        counts["waiting_budget"] += 1
+        if free is not None:
+            moments.append(max(free, next_attempt_at, pause if paused else now, now))
+
+    return ModelState(
+        total=len(parts),
+        budget_frees_at=min(moments, default=None),
+        needs_confirm=needs_confirm,
+        never_sent=False,
+        failed_hashes=tuple(failed),
+        price_usd=sum(unsent.values(), Decimal(0)),
+        retry_price_usd=sum(failed.values(), Decimal(0)),
+        worker_on=settings.RUN_SHEET_CHECK_WORKER,
+        **counts,
+    )

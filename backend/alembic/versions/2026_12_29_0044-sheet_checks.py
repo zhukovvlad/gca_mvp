@@ -59,6 +59,7 @@ def upgrade() -> None:
         _column("revision", sa.Integer(), default="1"),
         _column("hidden_words", postgresql.JSONB(), default="'[]'::jsonb"),
         _column("skipped_rows", postgresql.JSONB(), default="'[]'::jsonb"),
+        _column("parts_map", postgresql.JSONB(), True),
         _column("uploaded_by", sa.Integer()),
         _time("uploaded_at"),
         _time("created_at"),

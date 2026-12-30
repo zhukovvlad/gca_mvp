@@ -1,8 +1,8 @@
 """Проверка ведомости до рассылки: адреса `/api/v1/sheets` до списка правок (спека
 `2026-12-29-tender-sheet-check-design.md` §1, §3.3, §3.4, §6, §9 пп. 4, 5, 13, 14).
 
-Все ведомости, объекты и названия вымышленные. Замечаний модели в этой задаче ещё нет:
-опечатки и вопросы модели подставляются вместо `sheet_view._model_findings`.
+Все ведомости, объекты и названия вымышленные. Опечатки и вопросы модели подставляются
+вместо `sheet_view._model_sources`, без очереди.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ from models import (
     WorkCategory,
 )
 from services import sheet_parse, sheet_view
-from services.sheet_parse import parse_sheet, rows_from_json, rows_to_json
+from services.sheet_parse import parse_sheet, rows_to_json
 from services.sheet_rules import Finding
 from storage import get_storage
 from tests.race_helpers import JOIN_TIMEOUT, in_thread
@@ -88,15 +88,14 @@ def model(monkeypatch):
     """Замечания «модели»: функция от строк ведомости."""
     builders: list = []
 
-    def findings(db, checks):
-        return {
-            check.id: tuple(
-                f for build in builders for f in build(rows_from_json(check.rows))
-            )
-            for check in checks
-        }
+    def sources(db, checks, **kwargs):
+        def find(rows, program):
+            return tuple(f for build in builders for f in build(rows))
 
-    monkeypatch.setattr(sheet_view, "_model_findings", findings)
+        key = tuple(id(build) for build in builders)
+        return {check.id: sheet_view._Model(key, find) for check in checks}
+
+    monkeypatch.setattr(sheet_view, "_model_sources", sources)
     return builders
 
 

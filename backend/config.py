@@ -199,6 +199,10 @@ class Settings(BaseSettings):
     SHEET_CHECK_PRICE_INPUT_PER_M: Decimal = Field(Decimal("2"), ge=0)
     SHEET_CHECK_PRICE_OUTPUT_PER_M: Decimal = Field(Decimal("10"), ge=0)
     SHEET_CHECK_CUSTOMER_NAMES: str = ""
+    # Поток очереди ведомостей (§4.4): требует того же, что опросчик очереди. Число вызовов
+    # модели одновременно.
+    RUN_SHEET_CHECK_WORKER: bool = False
+    SHEET_CHECK_CONCURRENCY: int = Field(4, ge=1)
 
     @field_validator(
         "SEMANTIC_AUTO_ACCEPT_THRESHOLD", "SEMANTIC_SYSTEM_AUTO_ACCEPT_THRESHOLD", mode="before"

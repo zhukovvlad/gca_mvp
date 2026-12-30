@@ -4550,6 +4550,8 @@ class SheetCheck(Base):
     revision = Column(Integer, nullable=False, server_default=sa_text("1"))
     hidden_words = Column(JSONB, nullable=False, server_default=sa_text("'[]'::jsonb"))
     skipped_rows = Column(JSONB, nullable=False, server_default=sa_text("'[]'::jsonb"))
+    #: Последняя сборка частей: отпечатки, номера строк, цены и отпечатки входов (§1).
+    parts_map = Column(JSONB(none_as_null=True), nullable=True)
     #: Кто и когда загрузил НЫНЕШНИЙ файл; `created_at` — когда заведена проверка.
     uploaded_by = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     uploaded_at = Column(DateTime(timezone=True), nullable=False, server_default=sa_text("now()"))

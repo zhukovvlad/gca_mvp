@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Sequence
+from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import PurePosixPath
@@ -24,7 +25,7 @@ from crud import sheet_words
 from crud import sheets as crud_sheets
 from crud.common import DomainError, iso
 from database import get_db
-from models import ObjectModel, SheetCheck, SheetDecision, User
+from models import ObjectModel, SheetCheck, SheetDecision, SheetModelRequest, User
 from responses import xlsx_response
 from routers.domain_errors import raise_domain_error
 from routers.estimates import _read_within_limit
@@ -32,7 +33,6 @@ from services import sheet_view
 from services.sheet_file import apply_edits, changes_book
 from services.sheet_outgoing import (
     Outgoing,
-    build_outgoing,
     own_objects,
     title_spellings,
     unfamiliar_words,
@@ -69,6 +69,7 @@ _MESSAGES = {
     "row_not_found": "Строки больше нет. Обновите проверку.",
     "word_not_found": "Такого слова в ведомости нет.",
     "text_changed": "Текст изменился. Откройте окно заново.",
+    "wrong_status": "Повторить можно только неудавшуюся часть.",
 }
 
 
@@ -95,6 +96,10 @@ class OutgoingBody(BaseModel):
     show: list[str] = Field(default_factory=list)
     skip: list[int] = Field(default_factory=list)
     restore: list[int] = Field(default_factory=list)
+
+
+class HashesBody(BaseModel):
+    hashes: list[str] = Field(min_length=1)
 
 
 class ReleaseBody(BaseModel):
@@ -201,8 +206,18 @@ def _choices(finding: Finding, articles: Sequence[Article]) -> list[dict]:
     ]
 
 
+def _model(state: crud_sheets.ModelState) -> dict:
+    return {
+        **asdict(state),
+        "budget_frees_at": iso(state.budget_frees_at),
+        "failed_hashes": list(state.failed_hashes),
+        "price_usd": None if state.price_usd is None else _usd(state.price_usd),
+        "retry_price_usd": _usd(state.retry_price_usd),
+    }
+
+
 def _sheet_body(db: Session, check: SheetCheck, user: User) -> dict:
-    view = sheet_view.load_view(db, check)
+    view = sheet_view.load_view(db, check, settings=settings)
     rows = rows_from_json(check.rows)
     by_row = {row.row_no: row for row in rows}
     position = {row.row_no: index for index, row in enumerate(rows)}
@@ -290,7 +305,7 @@ def _sheet_body(db: Session, check: SheetCheck, user: User) -> dict:
     def section(row: SheetRow) -> dict:
         return {"row_no": row.row_no, "number": row.number, "title": row.title}
 
-    return {
+    body = {
         **_head(check, _objects(db, [check.object_id]), emails, user),
         "sheet_name": check.sheet_name,
         "looks_like_offer": bool(check.layout.get("looks_like_offer")),
@@ -299,7 +314,12 @@ def _sheet_body(db: Session, check: SheetCheck, user: User) -> dict:
         "sections": [{**section(row), "part": row.part} for row in top],
         "counts": _counts(view.counts),
         "groups": groups,
+        "model": _model(
+            crud_sheets.model_state(db, check, settings=settings, now=datetime.now(UTC))
+        ),
     }
+    sheet_view.save_parts_maps(db)
+    return body
 
 
 # --- Адреса -----------------------------------------------------------------
@@ -319,13 +339,15 @@ def list_sheets(
     if object_id is not None:
         query = query.where(SheetCheck.object_id == object_id)
     checks = db.scalars(query).all()
-    counts = sheet_view.load_counts(db, checks)
+    counts = sheet_view.load_counts(db, checks, settings=settings)
     objects = _objects(db, [check.object_id for check in checks])
     emails = _emails(db, [check.uploaded_by for check in checks])
-    return [
+    body = [
         {**_head(check, objects, emails, user), "counts": _counts(counts[check.id])}
         for check in checks
     ]
+    sheet_view.save_parts_maps(db)
+    return body
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -385,6 +407,7 @@ def replace_sheet_file(
             filename=file.filename or "",
             sheet_name=sheet_name or None,
             revision=revision,
+            settings=settings,
         )
     except crud_sheets.SheetError as err:
         _fail(err)
@@ -400,7 +423,7 @@ def set_sheet_target(
 ):
     try:
         check = crud_sheets.set_target(
-            db, check_id, object_id=body.object_id, area=_area(body.area)
+            db, check_id, object_id=body.object_id, area=_area(body.area), settings=settings
         )
     except crud_sheets.SheetError as err:
         _fail(err)
@@ -475,8 +498,10 @@ def download_sheet(
     except StorageFileNotFound as exc:
         log.error("Ведомость %d: файла нет в хранилище", check_id)
         raise HTTPException(status.HTTP_410_GONE, "Файл ведомости больше не хранится.") from exc
-    edits = sheet_view.edits_of(sheet_view.load_view(db, check), check)
-    return xlsx_response(apply_edits(data, check.sheet_name, edits), check.filename)
+    edits = sheet_view.edits_of(sheet_view.load_view(db, check, settings=settings), check)
+    response = xlsx_response(apply_edits(data, check.sheet_name, edits), check.filename)
+    sheet_view.save_parts_maps(db)
+    return response
 
 
 @router.get("/{check_id}/changes")
@@ -485,7 +510,7 @@ def download_changes(check_id: int, db: Session = Depends(get_db)):
         check = crud_sheets.get_check(db, check_id)
     except crud_sheets.SheetError as err:
         _fail(err)
-    view = sheet_view.load_view(db, check)
+    view = sheet_view.load_view(db, check, settings=settings)
     records = {
         record.item_key: record
         for record in db.scalars(
@@ -509,7 +534,9 @@ def download_changes(check_id: int, db: Session = Depends(get_db)):
     }
     stem = PurePosixPath(check.filename).stem
     content = changes_book(sheet_view.edits_of(view, check), authors)
-    return xlsx_response(content, f"Правки — {stem}.xlsx")
+    response = xlsx_response(content, f"Правки — {stem}.xlsx")
+    sheet_view.save_parts_maps(db)
+    return response
 
 
 # --- Что уйдёт модели -------------------------------------------------------
@@ -550,7 +577,16 @@ def _header_block(outgoing: Outgoing, request_hash: str) -> dict | None:
 def _outgoing_body(db: Session, check: SheetCheck) -> dict:
     """Всё, что нужно окну отправки. Строки, заголовки и части — из той же сборки, что тела
     запросов."""
-    outgoing = build_outgoing(db, check, settings=settings)
+    outgoing = sheet_view.cached_outgoing(db, check, settings=settings)
+    states = dict(
+        db.execute(
+            sa.select(SheetModelRequest.request_hash, SheetModelRequest.status).where(
+                SheetModelRequest.check_id == check.id
+            )
+        )
+        .tuples()
+        .all()
+    )
     known = sheet_words.known_words(
         db, own_objects=own_objects(db, check), now=datetime.now(UTC)
     )
@@ -573,8 +609,7 @@ def _outgoing_body(db: Session, check: SheetCheck) -> dict:
             "reserve_usd": _usd(part.reserve_usd),
             "blocked": part.request_hash in outgoing.blocked_parts,
             "header_block": _header_block(outgoing, part.request_hash),
-            # Очереди ещё нет: состояния частей добавит она.
-            "state": "new",
+            "state": states.get(part.request_hash, "new"),
         }
         for part in outgoing.parts
     ]
@@ -645,10 +680,43 @@ def change_outgoing(check_id: int, body: OutgoingBody, db: Session = Depends(get
             show=body.show,
             skip=body.skip,
             restore=body.restore,
+            settings=settings,
         )
     except crud_sheets.SheetError as err:
         _fail(err)
     return _outgoing_body(db, check)
+
+
+@router.post("/{check_id}/model")
+def send_to_model(
+    check_id: int,
+    body: HashesBody,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    try:
+        crud_sheets.confirm_parts(
+            db, check_id, hashes=body.hashes, settings=settings, user=user
+        )
+        check = crud_sheets.get_check(db, check_id)
+    except crud_sheets.SheetError as err:
+        _fail(err)
+    return _sheet_body(db, check, user)
+
+
+@router.post("/{check_id}/model/retry")
+def retry_model(
+    check_id: int,
+    body: HashesBody,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    try:
+        crud_sheets.retry_parts(db, check_id, hashes=body.hashes, settings=settings)
+        check = crud_sheets.get_check(db, check_id)
+    except crud_sheets.SheetError as err:
+        _fail(err)
+    return _sheet_body(db, check, user)
 
 
 @router.post("/{check_id}/outgoing/release")
