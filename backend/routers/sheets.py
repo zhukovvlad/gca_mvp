@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import PurePosixPath
 from typing import Literal
 
@@ -16,8 +18,9 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, Upl
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, defer
 
-from auth import get_current_user
+from auth import get_current_user, require_admin
 from config import settings
+from crud import sheet_words
 from crud import sheets as crud_sheets
 from crud.common import DomainError, iso
 from database import get_db
@@ -27,7 +30,15 @@ from routers.domain_errors import raise_domain_error
 from routers.estimates import _read_within_limit
 from services import sheet_view
 from services.sheet_file import apply_edits, changes_book
+from services.sheet_outgoing import (
+    Outgoing,
+    build_outgoing,
+    own_objects,
+    title_spellings,
+    unfamiliar_words,
+)
 from services.sheet_parse import SheetRow, number_text, parse_number, rows_from_json
+from services.sheet_request import estimate_usd
 from services.sheet_rules import Article, Finding, article_code, article_label
 from storage import Storage, StorageFileNotFound, get_storage
 
@@ -55,6 +66,9 @@ _MESSAGES = {
     "cell_answered": "На эту ячейку уже есть ответ — сначала верните его.",
     "value_invalid": "Значение не подходит для этой графы.",
     "cell_is_formula": "В ячейке расчёт, исправьте в Excel.",
+    "row_not_found": "Строки больше нет. Обновите проверку.",
+    "word_not_found": "Такого слова в ведомости нет.",
+    "text_changed": "Текст изменился. Откройте окно заново.",
 }
 
 
@@ -73,6 +87,21 @@ class DecisionBody(BaseModel):
 class UndoBody(BaseModel):
     items: list[str] = Field(min_length=1)
     revision: int
+
+
+class OutgoingBody(BaseModel):
+    revision: int
+    hide: list[str] = Field(default_factory=list)
+    show: list[str] = Field(default_factory=list)
+    skip: list[int] = Field(default_factory=list)
+    restore: list[int] = Field(default_factory=list)
+
+
+class ReleaseBody(BaseModel):
+    revision: int
+    kind: str
+    text: str
+    rows_hash: str
 
 
 def _fail(err: crud_sheets.SheetError):
@@ -481,3 +510,165 @@ def download_changes(check_id: int, db: Session = Depends(get_db)):
     stem = PurePosixPath(check.filename).stem
     content = changes_book(sheet_view.edits_of(view, check), authors)
     return xlsx_response(content, f"Правки — {stem}.xlsx")
+
+
+# --- Что уйдёт модели -------------------------------------------------------
+
+
+def _usd(value: Decimal) -> str:
+    return str(value.quantize(Decimal("0.0001")))
+
+
+def _outgoing_rows(outgoing: Outgoing) -> list[dict]:
+    held = {item.row_no: item.reason for item in outgoing.held}
+    return [
+        {
+            "row_no": row.row_no,
+            "kind": row.kind,
+            "number": row.number,
+            "title": outgoing.shown[row.row_no].title,
+            "unit": outgoing.shown[row.row_no].unit,
+            "quantity": row.quantity,
+            "comment": outgoing.shown[row.row_no].comment,
+            "held": held.get(row.row_no),
+        }
+        for row in outgoing.rows
+    ]
+
+
+def _header_block(outgoing: Outgoing, request_hash: str) -> dict | None:
+    """Почему часть не прошла из-за заголовка: какие признаки и записи словаря."""
+    block = outgoing.header_blocks.get(request_hash)
+    if block is None:
+        return None
+    return {
+        "marks": list(block.marks),
+        "entries": [{"kind": kind, "text": text} for kind, text in block.entries],
+    }
+
+
+def _outgoing_body(db: Session, check: SheetCheck) -> dict:
+    """Всё, что нужно окну отправки. Строки, заголовки и части — из той же сборки, что тела
+    запросов."""
+    outgoing = build_outgoing(db, check, settings=settings)
+    known = sheet_words.known_words(
+        db, own_objects=own_objects(db, check), now=datetime.now(UTC)
+    )
+    # У задержанной строки нет количества в сборке, а окно его показывает.
+    quantities = {
+        item["row_no"]: None if item["quantity"] is None else number_text(Decimal(item["quantity"]))
+        for item in check.rows
+    }
+    rows = _outgoing_rows(outgoing)
+    for row in rows:
+        row["quantity"] = quantities[row["row_no"]]
+
+    parts = [
+        {
+            "request_hash": part.request_hash,
+            "header": part.header,
+            "lines": list(part.lines),
+            "row_nos": list(part.row_nos),
+            "price_usd": _usd(estimate_usd(part, settings)),
+            "reserve_usd": _usd(part.reserve_usd),
+            "blocked": part.request_hash in outgoing.blocked_parts,
+            "header_block": _header_block(outgoing, part.request_hash),
+            # Очереди ещё нет: состояния частей добавит она.
+            "state": "new",
+        }
+        for part in outgoing.parts
+    ]
+    # Одинаковые части оплачиваются один раз.
+    unique = {part.request_hash: estimate_usd(part, settings) for part in outgoing.parts}
+    return {
+        "revision": check.revision,
+        "rows": rows,
+        "parts": parts,
+        "unfamiliar": [
+            {"word": word, "rows": list(found)}
+            for word, found in unfamiliar_words(
+                outgoing.rows, known, title_spellings(db)
+            ).items()
+        ],
+        "hidden": [
+            {
+                "word": word,
+                "mask": outgoing.masks[word],
+                "rows": list(found),
+                "manual": word in check.hidden_words,
+            }
+            for word, found in outgoing.hidden.items()
+        ],
+        "held": [
+            {
+                "row_no": item.row_no,
+                "reason": item.reason,
+                "detail": item.detail,
+                "entry": None
+                if item.entry is None
+                else {"kind": item.entry[0], "text": item.entry[1]},
+                "releasable": item.entry is not None,
+            }
+            for item in outgoing.held
+        ],
+        "releasable": [
+            {"kind": kind, "text": text, "rows": list(found.row_nos), "rows_hash": found.rows_hash}
+            for (kind, text), found in outgoing.releasable.items()
+            if not found.released
+        ],
+        "blocked_rows": sorted(outgoing.blocked_rows),
+        "totals": {
+            "rows": sum(len(part.lines) for part in outgoing.parts),
+            "parts": len(outgoing.parts),
+            "price_usd": _usd(sum(unique.values(), Decimal(0))),
+        },
+    }
+
+
+@router.get("/{check_id}/outgoing")
+def get_outgoing(check_id: int, db: Session = Depends(get_db)):
+    try:
+        check = crud_sheets.get_check(db, check_id)
+    except crud_sheets.SheetError as err:
+        _fail(err)
+    return _outgoing_body(db, check)
+
+
+@router.put("/{check_id}/outgoing")
+def change_outgoing(check_id: int, body: OutgoingBody, db: Session = Depends(get_db)):
+    try:
+        check = crud_sheets.change_outgoing(
+            db,
+            check_id,
+            revision=body.revision,
+            hide=body.hide,
+            show=body.show,
+            skip=body.skip,
+            restore=body.restore,
+        )
+    except crud_sheets.SheetError as err:
+        _fail(err)
+    return _outgoing_body(db, check)
+
+
+@router.post("/{check_id}/outgoing/release")
+def release_word(
+    check_id: int,
+    body: ReleaseBody,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    try:
+        check = crud_sheets.release_entry(
+            db,
+            check_id,
+            revision=body.revision,
+            kind=body.kind,
+            text=body.text,
+            rows_hash=body.rows_hash,
+            user=user,
+            settings=settings,
+        )
+    except crud_sheets.SheetError as err:
+        _fail(err)
+    return _outgoing_body(db, check)

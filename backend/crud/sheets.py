@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -14,14 +15,29 @@ from decimal import Decimal
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from models import ObjectModel, SheetCheck, SheetDecision, User, UserRole
+from config import Settings
+from models import (
+    ObjectModel,
+    SheetCheck,
+    SheetDecision,
+    SheetDictionaryRelease,
+    User,
+    UserRole,
+)
 from services import sheet_view
 from services.maintenance import purge_files_best_effort
-from services.sheet_decisions import Decision, DecisionError, check_decision
+from services.sheet_decisions import (
+    Decision,
+    DecisionError,
+    check_decision,
+    row_composition,
+)
+from services.sheet_outgoing import build_outgoing, hidden_key, word_occurs
 from services.sheet_parse import (
     NOT_XML_RE,
     ParsedSheet,
     SheetFileError,
+    SheetRow,
     parse_sheet,
     rows_from_json,
     rows_to_json,
@@ -304,3 +320,93 @@ def undo_decisions(db: Session, check_id: int, *, items: Sequence[str], revision
     except Exception:
         db.rollback()
         raise
+
+
+# --- Что уходит модели ------------------------------------------------------
+
+_MAX_HIDDEN = 200
+
+
+def _composition(row: SheetRow, rows: dict[int, SheetRow]) -> str:
+    return json.dumps(row_composition(row, rows), ensure_ascii=False)
+
+
+def change_outgoing(
+    db: Session,
+    check_id: int,
+    *,
+    revision: int,
+    hide: Sequence[str] = (),
+    show: Sequence[str] = (),
+    skip: Sequence[int] = (),
+    restore: Sequence[int] = (),
+) -> SheetCheck:
+    """Скрыть и вернуть слово, убрать и вернуть строки. Ревизию файла не меняет.
+
+    Слово хранится текстом, строка — своим составом, поэтому всё это действует и на новый
+    файл, а одинаковые строки убираются вместе."""
+    try:
+        check = _locked_at(db, check_id, revision)
+        rows = {row.row_no: row for row in rows_from_json(check.rows)}
+        if any(row_no not in rows for row_no in (*skip, *restore)):
+            raise SheetError(404, "row_not_found")
+
+        words = {hidden_key(word): word for word in check.hidden_words}
+        for word in (word.strip() for word in hide):
+            if len(word) > _MAX_HIDDEN or not word_occurs(word, list(rows.values())):
+                raise SheetError(422, "word_not_found")
+            words.setdefault(hidden_key(word), word)
+        for word in show:
+            words.pop(hidden_key(word), None)
+
+        skipped = {json.dumps(item, ensure_ascii=False): item for item in check.skipped_rows}
+        for row_no in skip:
+            text = _composition(rows[row_no], rows)
+            skipped[text] = json.loads(text)
+        for row_no in restore:
+            skipped.pop(_composition(rows[row_no], rows), None)
+
+        # Единственное место, где меняются скрытые слова и убранные строки: здесь же
+        # очередь переведёт в `outdated` запросы, чьего отпечатка больше нет.
+        check.hidden_words = list(words.values())
+        check.skipped_rows = list(skipped.values())
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return check
+
+
+def release_entry(
+    db: Session,
+    check_id: int,
+    *,
+    revision: int,
+    kind: str,
+    text: str,
+    rows_hash: str,
+    user: User,
+    settings: Settings,
+) -> SheetCheck:
+    """«Это обычное слово»: запись словаря отпущена на показанные строки этой ревизии."""
+    try:
+        check = _locked_at(db, check_id, revision)
+        found = build_outgoing(db, check, settings=settings).releasable.get((kind, text))
+        if found is None or found.rows_hash != rows_hash:
+            raise SheetError(409, "text_changed")
+        db.merge(
+            SheetDictionaryRelease(
+                check_id=check_id,
+                entry_kind=kind,
+                entry_text=text,
+                revision=revision,
+                rows_hash=rows_hash,
+                released_by=user.id,
+                released_at=sa.func.now(),
+            )
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return check
