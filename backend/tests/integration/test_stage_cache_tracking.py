@@ -15,11 +15,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from config import settings
 from crud.common import DomainError
-from models import Contractor, KpLineAgreement, KpSentFile
+from models import Contract, Contractor, KpLineAgreement, KpSentFile, SheetCheck, SheetDecision
 from services.context_routing import chapter_steps
 from services.stage_cache import (
     DECISION_TABLES,
     READ_OPTION,
+    UNRELATED_TABLES,
     is_dirty,
     mark_decision_write,
     stage_scene_cache,
@@ -429,6 +430,73 @@ class TestIsDirty:
     def test_list_is_exactly_the_five_tables(self):
         expected = {"kp_line_agreements", "kp_line_comments", "kp_family_rungs", "kp_line_targets", "kp_sent_files"}
         assert expected == DECISION_TABLES
+
+
+def _sheet(world) -> SheetCheck:
+    return SheetCheck(
+        filename="Ведомость.xlsx", file_key="0" * 32, file_sha256="0" * 64, size_bytes=1,
+        sheet_name="Лист1", layout={}, rows=[], uploaded_by=world["user"],
+    )
+
+
+class TestUnrelatedTables:
+    """Таблицы проверки ведомости кэш сцен не касаются (спека проверки ведомости §1)."""
+
+    def test_list_is_exactly_the_sheet_tables(self):
+        assert {
+            "sheet_checks",
+            "sheet_decisions",
+            "sheet_model_requests",
+            "sheet_model_attempts",
+            "sheet_dictionary_releases",
+        } == UNRELATED_TABLES
+
+    def test_sheet_writes_neither_reset_nor_dirty(self, committing_db, world, rates_warm):
+        watch = _Watch()
+        check = _sheet(world)
+        committing_db.add(check)
+        committing_db.flush()
+        committing_db.execute(sa.delete(SheetDecision).where(SheetDecision.check_id == check.id))
+
+        assert not is_dirty(committing_db)
+        committing_db.commit()
+
+        assert not watch.scene_reset
+        assert not _rates_were_reset()
+
+    def test_with_a_marked_decision_write(self, committing_db, world):
+        watch = _Watch()
+        mark_decision_write(committing_db)
+        committing_db.execute(_decision_pg_insert(world).on_conflict_do_nothing())
+        committing_db.add(_sheet(world))
+        committing_db.commit()
+
+        assert not watch.scene_reset
+
+    def test_with_the_same_write_without_the_mark(self, committing_db, world):
+        watch = _Watch()
+        committing_db.execute(_decision_pg_insert(world).on_conflict_do_nothing())
+        committing_db.add(_sheet(world))
+        committing_db.commit()
+
+        assert watch.scene_reset
+
+    def test_with_a_write_to_contracts(self, committing_db, world):
+        watch = _Watch()
+        mark_decision_write(committing_db)
+        committing_db.execute(sa.text("UPDATE contracts SET id = id WHERE false"))
+        committing_db.add(_sheet(world))
+        committing_db.commit()
+
+        assert watch.scene_reset
+
+    def test_with_an_orm_write_to_contracts(self, committing_db, world):
+        watch = _Watch()
+        committing_db.add(_sheet(world))
+        committing_db.execute(sa.update(Contract).where(sa.false()).values(id=Contract.id))
+        committing_db.commit()
+
+        assert watch.scene_reset
 
 
 class TestOtherThread:

@@ -179,3 +179,17 @@ export async function waitForDialogFocus(role: "dialog" | "alertdialog" = "dialo
     expect(screen.getByRole(role).contains(document.activeElement)).toBe(true);
   });
 }
+
+/**
+ * Поля multipart-запроса. `request.formData()` под jsdom падает (`File` не тот, который признаёт undici
+ * внутри msw), поэтому тело читается текстом; у файла остаётся только имя.
+ */
+export async function readMultipart(request: Request): Promise<FormData> {
+  const body = await request.text();
+  const form = new FormData();
+  const part = /Content-Disposition: form-data; name="([^"]*)"(?:; filename="([^"]*)")?\r\n(?:[^\r\n]+\r\n)*\r\n([\s\S]*?)\r\n--/g;
+  for (const [, name, filename, value] of body.matchAll(part)) {
+    form.append(name, filename === undefined ? value : new File([value], filename));
+  }
+  return form;
+}

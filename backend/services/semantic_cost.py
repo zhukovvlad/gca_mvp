@@ -26,7 +26,12 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from config import Settings
-from models import SectionVolumeAttempt, SemanticJobAttempt, SemanticJobKind
+from models import (
+    SectionVolumeAttempt,
+    SemanticJobAttempt,
+    SemanticJobKind,
+    SheetModelAttempt,
+)
 from services.semantic_request import RenderedRequest
 
 #: Версия формулы резерва (спека §2.11): растёт при смене самой формулы (не
@@ -37,6 +42,10 @@ RESERVE_FORMULA_VERSION = 1
 #: Тариф — доллары за МИЛЛИОН токенов; деление на эту константу без
 #: округления (округление — только на показе).
 _PER_MILLION = Decimal(1_000_000)
+
+#: Деньги общие: суточный расход складывается из попыток всех очередей.
+_ATTEMPTS = (SemanticJobAttempt, SectionVolumeAttempt, SheetModelAttempt)
+_WINDOW = dt.timedelta(hours=24)
 
 
 @dataclass(frozen=True)
@@ -201,10 +210,11 @@ def spent_last_24h(db: Session, *, now: dt.datetime) -> Decimal:
     один момент времени на все точки инварианта). Пустое окно — `Decimal
     ("0")`, не `NULL`.
 
-    Деньги общие: складываются попытки каталога и запросов главного объёма."""
-    window_start = now - dt.timedelta(hours=24)
+    Деньги общие: складываются попытки каталога, запросов главного объёма и
+    ведомостей."""
+    window_start = now - _WINDOW
     total = Decimal("0")
-    for attempt in (SemanticJobAttempt, SectionVolumeAttempt):
+    for attempt in _ATTEMPTS:
         spent = db.execute(
             sa.select(
                 sa.func.sum(sa.func.coalesce(attempt.cost_usd, attempt.reserve_usd))
@@ -213,6 +223,32 @@ def spent_last_24h(db: Session, *, now: dt.datetime) -> Decimal:
         if spent is not None:
             total += spent
     return total
+
+
+def budget_frees_at(
+    db: Session, *, reserve: Decimal, budget: Decimal, now: dt.datetime
+) -> dt.datetime | None:
+    """Первый момент не раньше `now`, когда `spent_last_24h` плюс `reserve` уложится в
+    `budget`; `None` — резерв больше всего бюджета. Граница окна включительная, поэтому
+    попытка уходит из расхода сразу после `started_at + 24 ч`, а не ровно в этот момент.
+    """
+    if reserve > budget:
+        return None
+    spent: list[tuple[dt.datetime, Decimal]] = []
+    for attempt in _ATTEMPTS:
+        spent += db.execute(
+            sa.select(
+                attempt.started_at, sa.func.coalesce(attempt.cost_usd, attempt.reserve_usd)
+            ).where(attempt.started_at >= now - _WINDOW)
+        ).tuples()
+    total = sum((amount for _, amount in spent), Decimal(0))
+    moment = now
+    for started_at, amount in sorted(spent):
+        if total + reserve <= budget:
+            break
+        total -= amount
+        moment = started_at + _WINDOW + dt.timedelta(microseconds=1)
+    return moment
 
 
 def exceeds_cap(count: int, reserve_total: Decimal, cap: EventCap) -> bool:

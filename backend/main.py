@@ -35,6 +35,7 @@ from routers import review as review_router
 from routers import section_kinds as section_kinds_router
 from routers import semantic as semantic_router
 from routers import settings as settings_router
+from routers import sheets as sheets_router
 from routers import suspicious_lines as suspicious_lines_router
 from routers import tenders as tenders_router
 from routers import units
@@ -43,6 +44,7 @@ from services.maintenance import run_startup_maintenance
 from services.section_volume_runner import SectionVolumeRunner
 from services.semantic_client import ModelClient, OpenRouterClient
 from services.semantic_runner import SemanticRunner
+from services.sheet_check_runner import PartsMapRefresher, SheetCheckRunner
 from services.status_cache import status_cache, typical_rates_cache
 from services.work_prices_cache import work_prices_pool_cache
 from storage import get_storage
@@ -79,7 +81,9 @@ async def lifespan(_: FastAPI):
 
     Поток запросов главного объёма (`SectionVolumeRunner`) — при
     `RUN_SECTION_VOLUME_WORKER=true`, с теми же требованиями, клиентом того же вида и
-    тем же порядком остановки; от `RUN_SEMANTIC_WORKER` не зависит.
+    тем же порядком остановки; от `RUN_SEMANTIC_WORKER` не зависит. Так же — очередь
+    проверки ведомостей (`SheetCheckRunner`) при `RUN_SHEET_CHECK_WORKER=true`.
+    `PartsMapRefresher` модель не зовёт и работает всегда, кроме тестов.
 
     Отключается настройкой `RUN_STARTUP_MAINTENANCE=false` — так тесты не дают
     `TestClient` мутировать БД приложения: lifespan работает на реальном engine,
@@ -106,6 +110,7 @@ async def lifespan(_: FastAPI):
         for flag, runner_class in (
             ("RUN_SEMANTIC_WORKER", SemanticRunner),
             ("RUN_SECTION_VOLUME_WORKER", SectionVolumeRunner),
+            ("RUN_SHEET_CHECK_WORKER", SheetCheckRunner),
         )
         if getattr(settings, flag)
     ]
@@ -118,6 +123,10 @@ async def lifespan(_: FastAPI):
                 "восстановления при старте задания, прерванные прошлым процессом, "
                 "остались бы в статусе running навсегда"
             )
+    refresher = None
+    if settings.RUN_STARTUP_MAINTENANCE:
+        refresher = PartsMapRefresher(SessionLocal, settings=settings)
+        refresher.start()
     running = []
     for _flag, runner_class in wanted:
         client = _make_semantic_client(settings)
@@ -127,6 +136,8 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        if refresher is not None:
+            refresher.stop(timeout_s=settings.SEMANTIC_SHUTDOWN_WAIT_S)
         for runner, client in running:
             try:
                 runner.stop(timeout_s=settings.SEMANTIC_SHUTDOWN_WAIT_S)
@@ -280,6 +291,8 @@ app.include_router(suspicious_lines_router.decisions_router, dependencies=_auth_
 app.include_router(work_prices_router.router, dependencies=_auth_dep)
 # Виды разделов: чтение — любому вошедшему, записи и текст запроса — `require_admin` в роутере.
 app.include_router(section_kinds_router.router, dependencies=_auth_dep)
+# Проверка ведомости тендера до рассылки: любой вошедший, удаление — загрузивший или admin.
+app.include_router(sheets_router.router, dependencies=_auth_dep)
 
 
 @app.get("/api/health")

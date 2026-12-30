@@ -110,6 +110,18 @@ DECISION_TABLES: frozenset[str] = frozenset(
     {"kp_line_agreements", "kp_line_comments", "kp_family_rungs", "kp_line_targets", "kp_sent_files"}
 )
 
+#: Закрытый список: таблицы проверки ведомости. Их не читает ни сцена этапа, ни ставки, поэтому
+#: они вычитаются из записанного до правил сброса и `is_dirty` (спека проверки ведомости §1).
+UNRELATED_TABLES: frozenset[str] = frozenset(
+    {
+        "sheet_checks",
+        "sheet_decisions",
+        "sheet_model_requests",
+        "sheet_model_attempts",
+        "sheet_dictionary_releases",
+    }
+)
+
 #: Опция выполнения `sa.text(...).execution_options(stage_cache_read=True)`: явная пометка
 #: «это чтение» для CTE-запроса, чей текст не начинается с SELECT (спека §4.2).
 READ_OPTION = "stage_cache_read"
@@ -136,9 +148,14 @@ def mark_decision_write(session: Session) -> None:
     session.info[_MARKED_KEY] = True
 
 
+def _written(session: Session) -> set[str]:
+    """Записанное в транзакции без таблиц, кэшу безразличных."""
+    return session.info.get(_WRITES_KEY, set()) - UNRELATED_TABLES
+
+
 def is_dirty(session: Session) -> bool:
     """В текущей транзакции записано вне `DECISION_TABLES`, включая неизвестное (спека §5)."""
-    return bool(session.info.get(_WRITES_KEY, set()) - DECISION_TABLES)
+    return bool(_written(session) - DECISION_TABLES)
 
 
 def _text_is_read(statement: TextClause, execution_options: Any) -> bool:
@@ -183,7 +200,7 @@ def _on_orm_execute(state: Any) -> None:
 
 
 def _should_reset(session: Session) -> bool:
-    writes = session.info.get(_WRITES_KEY, set())
+    writes = _written(session)
     if not writes:
         return False
     return not (session.info.get(_MARKED_KEY) and writes <= DECISION_TABLES)

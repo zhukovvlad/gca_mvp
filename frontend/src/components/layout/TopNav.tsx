@@ -1,12 +1,12 @@
 import { Link, NavLink, useLocation } from "react-router-dom";
 import {
-  Home, Users, LogOut, FileText, Gavel, ListChecks, BookOpen, Layers, Building2, Coins, Menu, ChevronDown,
+  Home, Users, LogOut, FileText, Gavel, ListChecks, BookOpen, Layers, Building2, Coins, FileCheck2, Menu, ChevronDown,
   type LucideIcon,
 } from "lucide-react";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import { cn } from "@/lib/utils";
-import { isWidePagePath, WIDE_PAGE_ROUTE, WORK_PRICES_ROUTE } from "@/lib/pageWidth";
+import { isWidePagePath, SHEETS_ROUTE, WIDE_PAGE_ROUTE, WORK_PRICES_ROUTE } from "@/lib/pageWidth";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -30,6 +30,8 @@ const MAIN_NAV: NavItem[] = [
   { to: "/contracts",   icon: FileText,   label: "Договоры" },
   // Цены работ по истории договоров: чтение — и `member`, и `admin`.
   { to: WORK_PRICES_ROUTE, icon: Coins,    label: "Цены работ" },
+  // Ведомость тендера до рассылки: обе роли.
+  { to: SHEETS_ROUTE, icon: FileCheck2,    label: "Ведомости" },
 ];
 
 /** Разделы меню «Каталог и настройки»; когда роли виден один из них, он стоит прямым пунктом. */

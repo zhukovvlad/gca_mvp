@@ -515,3 +515,24 @@ describe("Карточка объекта: формы и удаление", () =
     expect(deleted).toBe("11");
   });
 });
+
+describe("Карточка объекта: ведомости до рассылки", () => {
+  it("блок стоит между данными объекта и работами, прежние части на месте", async () => {
+    server.use(cardHandler(sampleObjectCard));
+    renderCard();
+
+    const block = await screen.findByRole("heading", { name: "Ведомости до рассылки" });
+    const data = screen.getByTestId("object-data");
+    const works = screen.getByRole("heading", { name: "Работы на объекте" });
+    expect(data.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(block.compareDocumentPosition(works) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Изменить объект/ })).toBeInTheDocument();
+  });
+
+  it("member тоже видит блок и может загрузить", async () => {
+    server.use(cardHandler(sampleObjectCard));
+    renderCard(10, { initialUser: MEMBER });
+
+    expect(await screen.findByRole("button", { name: "Проверить ведомость" })).toBeInTheDocument();
+  });
+});

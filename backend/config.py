@@ -190,6 +190,25 @@ class Settings(BaseSettings):
     SECTION_VOLUME_REASONING_EFFORT: Literal["low", "medium", "high"] = "low"
     SECTION_VOLUME_MAX_TOKENS: int = Field(6000, ge=1)
 
+    # Проверка ведомости тендера моделью (спека проверки ведомости §4.1, §4.4). Тарифы —
+    # $ за миллион токенов. SHEET_CHECK_CUSTOMER_NAMES — названия компании заказчика через
+    # запятую; перед отправкой они заменяются на «[заказчик]».
+    SHEET_CHECK_MODEL: str = "anthropic/claude-sonnet-5.6"
+    SHEET_CHECK_REASONING_EFFORT: Literal["low", "medium", "high"] = "medium"
+    SHEET_CHECK_MAX_TOKENS: int = Field(12000, ge=1)
+    SHEET_CHECK_PRICE_INPUT_PER_M: Decimal = Field(Decimal("2"), ge=0)
+    SHEET_CHECK_PRICE_OUTPUT_PER_M: Decimal = Field(Decimal("10"), ge=0)
+    SHEET_CHECK_CUSTOMER_NAMES: str = ""
+    # Поток очереди ведомостей (§4.4): требует того же, что опросчик очереди. Число вызовов
+    # модели одновременно.
+    RUN_SHEET_CHECK_WORKER: bool = False
+    SHEET_CHECK_CONCURRENCY: int = Field(4, ge=1)
+
+    # Ориентир стоимости ведомости (спека §5): название вида работ, чьи договоры идут в
+    # выборку, и ставка НДС показа.
+    SHEET_ESTIMATE_WORK_TYPE: str = "Генеральный подряд"
+    SHEET_ESTIMATE_VAT: Decimal = Field(Decimal("22"), ge=0)
+
     @field_validator(
         "SEMANTIC_AUTO_ACCEPT_THRESHOLD", "SEMANTIC_SYSTEM_AUTO_ACCEPT_THRESHOLD", mode="before"
     )
