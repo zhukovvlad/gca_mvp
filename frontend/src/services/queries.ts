@@ -23,6 +23,7 @@ import {
   workTypesApi,
   type ContractListParams,
 } from "./api/domain";
+import { sheetsApi, type SheetDecisionInput, type SheetUploadInput } from "./api/sheets";
 import {
   CATALOG_REVIEW_KIND_LABEL,
   contextRefusalLabel,
@@ -123,6 +124,7 @@ import type {
   WorkPricesListResponse,
   WorkFamilyStatus,
 } from "@/types/domain";
+import type { SheetCheck, SheetTarget } from "@/types/sheets";
 
 /** Элемент `detail` при ошибке валидации Pydantic. */
 interface ValidationIssue {
@@ -4405,5 +4407,112 @@ export function useSectionRequestAction(requestId: number) {
     mutationFn: (action: "retry" | "release") => sectionKindsApi.requestAction(requestId, action),
     onSuccess: () => refreshSections(qc),
     onError: (error) => (apiErrorStatus(error) === 409 ? refreshSections(qc) : undefined),
+  });
+}
+
+// ========== Ведомости (проверка до рассылки) ==========
+
+/** `staleTime: 0` — вернувшись на экран, видим свежие счётчики: их меняет и правка объекта. */
+export function useSheets(objectId?: number) {
+  return useQuery({
+    queryKey: qk.sheets.list(objectId),
+    queryFn: () => sheetsApi.list(objectId),
+    staleTime: 0,
+  });
+}
+
+export function useSheet(id: number) {
+  return useQuery({
+    queryKey: qk.sheets.one(id),
+    queryFn: () => sheetsApi.get(id),
+    enabled: Number.isInteger(id) && id > 0,
+    staleTime: 0,
+  });
+}
+
+/** Ответ сервера — вся проверка: кладётся в кэш, списки помечаются устаревшими. */
+function useSheetWrite<Input>(id: number, write: (input: Input) => Promise<SheetCheck>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: write,
+    onSuccess: (sheet: SheetCheck) => {
+      qc.setQueryData(qk.sheets.one(id), sheet);
+      void qc.invalidateQueries({ queryKey: qk.sheets.lists });
+    },
+    onError: (error: unknown) => {
+      const code = apiErrorCode(error);
+      if (code === "sheet_changed") {
+        toast.error("Файл ведомости заменили — проверка перечитана.");
+      } else {
+        toastApiError(error);
+      }
+      // Замечания уже не те, что на экране: перечитываем.
+      if (code === "sheet_changed" || code === "item_not_found") {
+        void qc.invalidateQueries({ queryKey: qk.sheets.one(id) });
+      }
+    },
+  });
+}
+
+export function useDecideSheet(id: number) {
+  return useSheetWrite(id, (input: SheetDecisionInput) => sheetsApi.decide(id, input));
+}
+
+export function useUndoSheet(id: number) {
+  return useSheetWrite(id, ({ items, revision }: { items: string[]; revision: number }) =>
+    sheetsApi.undo(id, items, revision)
+  );
+}
+
+export function useSetSheetTarget(id: number) {
+  return useSheetWrite(id, (target: SheetTarget) => sheetsApi.setTarget(id, target));
+}
+
+/** Отказ показывает вызывающий экран: файл и форма остаются на месте. */
+export function useUploadSheet() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SheetUploadInput) => sheetsApi.upload(input),
+    onSuccess: (sheet) => {
+      qc.setQueryData(qk.sheets.one(sheet.id), sheet);
+      void qc.invalidateQueries({ queryKey: qk.sheets.lists });
+    },
+    onError: () => {},
+  });
+}
+
+export function useReplaceSheet(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { file: File; revision: number; sheetName?: string }) =>
+      sheetsApi.replaceFile(id, input.file, input.revision, input.sheetName),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.sheets.lists });
+      return qc.invalidateQueries({ queryKey: qk.sheets.one(id) });
+    },
+    onError: (error: unknown) => {
+      if (apiErrorCode(error) === "sheet_changed") {
+        void qc.invalidateQueries({ queryKey: qk.sheets.one(id) });
+      }
+    },
+  });
+}
+
+export function useDeleteSheet() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => sheetsApi.remove(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.sheets.lists }),
+    onError: toastApiError,
+  });
+}
+
+/** Исправленный файл и список правок. Имя берётся из ответа сервера. */
+export function useDownloadSheet() {
+  return useMutation({
+    mutationFn: async ({ id, what }: { id: number; what: "file" | "changes" }) =>
+      what === "file" ? sheetsApi.downloadFile(id) : sheetsApi.downloadChanges(id),
+    onSuccess: ({ blob, filename }) => saveBlob(blob, filename ?? "ведомость.xlsx"),
+    onError: toastApiError,
   });
 }

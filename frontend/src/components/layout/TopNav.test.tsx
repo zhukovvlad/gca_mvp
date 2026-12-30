@@ -74,6 +74,17 @@ describe("TopNav: ширина контейнера", () => {
     narrow.unmount();
   });
 
+  it("на «Ведомостях» и проверке — container-wide; на /sheets-x — container-page", () => {
+    for (const route of ["/sheets", "/sheets/7", "/sheets/7/estimate"]) {
+      const { container, unmount } = renderWithProviders(<TopNav />, { initialRoute: route });
+      expect(wrapper(container)).toHaveClass("container-wide");
+      unmount();
+    }
+    const narrow = renderWithProviders(<TopNav />, { initialRoute: "/sheets-x" });
+    expect(wrapper(narrow.container)).toHaveClass("container-page");
+    narrow.unmount();
+  });
+
   it("на других путях — container-page (в том числе на /families-x)", () => {
     for (const route of ["/", "/contracts", "/families-x"]) {
       const { container, unmount } = renderWithProviders(<TopNav />, { initialRoute: route });
@@ -93,15 +104,15 @@ describe("TopNav", () => {
     expect(screen.queryByText("Настройки")).not.toBeInTheDocument();
   });
 
-  it("admin: пять прямых пунктов по порядку, затем меню «Каталог и настройки» с четырьмя", async () => {
+  it("admin: шесть прямых пунктов по порядку, затем меню «Каталог и настройки» с четырьмя", async () => {
     const user = userEvent.setup();
     renderWithProviders(<TopNav />);
 
     const nav = screen.getByRole("navigation");
     const links = within(nav).getAllByRole("link");
-    expect(links.map((link) => link.textContent)).toEqual(["Главная", "Объекты", "Тендеры", "Договоры", "Цены работ"]);
+    expect(links.map((link) => link.textContent)).toEqual(["Главная", "Объекты", "Тендеры", "Договоры", "Цены работ", "Ведомости"]);
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/", "/objects", "/tenders", "/contracts", "/work-prices",
+      "/", "/objects", "/tenders", "/contracts", "/work-prices", "/sheets",
     ]);
 
     const trigger = screen.getByRole("button", { name: CATALOG });
@@ -122,14 +133,14 @@ describe("TopNav", () => {
 
     const links = within(screen.getByRole("navigation")).getAllByRole("link");
     expect(links.map((link) => link.textContent)).toEqual([
-      "Главная", "Объекты", "Тендеры", "Договоры", "Цены работ", "Ручной матчинг",
+      "Главная", "Объекты", "Тендеры", "Договоры", "Цены работ", "Ведомости", "Ручной матчинг",
     ]);
     expect(screen.queryByRole("button", { name: CATALOG })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Открыть меню разделов" }));
     const items = await screen.findAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
-      "Главная", "Объекты", "Тендеры", "Договоры", "Цены работ", "Ручной матчинг",
+      "Главная", "Объекты", "Тендеры", "Договоры", "Цены работ", "Ведомости", "Ручной матчинг",
     ]);
   });
 
@@ -154,6 +165,16 @@ describe("TopNav", () => {
     expect(screen.getByRole("link", { name: "Цены работ" })).not.toHaveClass(ACTIVE);
   });
 
+  it.each(["/sheets", "/sheets/7"])("раздел «Ведомости» подсвечен на %s", (route) => {
+    renderWithProviders(<TopNav />, { initialRoute: route });
+    expect(screen.getByRole("link", { name: "Ведомости" })).toHaveClass(ACTIVE);
+  });
+
+  it("member видит «Ведомости»", () => {
+    renderWithProviders(<TopNav />, { initialUser: MEMBER });
+    expect(screen.getByRole("link", { name: "Ведомости" })).toHaveAttribute("href", "/sheets");
+  });
+
   it("неработающих «Поиска» и «Уведомлений» нет", () => {
     renderWithProviders(<TopNav />);
     expect(screen.queryByRole("button", { name: "Поиск" })).not.toBeInTheDocument();
@@ -170,7 +191,7 @@ describe("TopNav: меню разделов для узкого окна", () =>
 
     const items = await screen.findAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
-      "Главная", "Объекты", "Тендеры", "Договоры", "Цены работ",
+      "Главная", "Объекты", "Тендеры", "Договоры", "Цены работ", "Ведомости",
       "Ручной матчинг", "Семьи и контексты", "Справочники", "Пользователи",
     ]);
     expect(screen.getByRole("menuitem", { name: "Справочники" })).toHaveAttribute("aria-current", "page");

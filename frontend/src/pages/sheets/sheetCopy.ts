@@ -1,0 +1,156 @@
+/** Все тексты «Ведомостей»: правила сервер отдаёт кодом, слова — здесь (по макету). */
+import { pluralRu } from "@/pages/families/labels";
+import { apiErrorCode, apiErrorContext, apiErrorDetail, apiErrorStatus } from "@/services/queries";
+import type { FindingKind, SheetColumn, SheetFindingGroup, SheetListItem } from "@/types/sheets";
+
+export const KIND_PLURAL: Record<FindingKind, string> = { question: "Вопросы", typo: "Опечатки", article: "Статьи" };
+export const KIND_ONE: Record<FindingKind, string> = { question: "вопрос", typo: "опечатка", article: "статья" };
+export const KIND_TITLE: Record<FindingKind, string> = { question: "Вопрос", typo: "Опечатка", article: "Статья" };
+
+export const COLUMN_LABEL: Record<SheetColumn, string> = {
+  number: "Номер раздела",
+  article: "Статья",
+  title: "Наименование",
+  comment: "Комментарий",
+  unit: "Единица",
+  quantity: "Количество",
+  offered_quantity: "Предлагаемое количество",
+};
+
+export const FORMULA_NOTE = "в ячейке расчёт, исправьте в Excel";
+
+const RULES: Record<string, { headline: string; why: string }> = {
+  quantity_one: {
+    headline: "Объём 1 без пояснения",
+    why: "Непонятно, настоящий это объём или заглушка: участники посчитают по-разному.",
+  },
+  quantity_zero: {
+    headline: "Количество 0 без пояснения",
+    why: "Один участник поставит цену, другой пропустит строку. Если работа исключена, напишите это в комментарии.",
+  },
+  month_one: {
+    headline: "Срок 1 месяц",
+    why: "Другие помесячные строки ведомости на другой срок. Участники поставят каждый свой, и суммы нельзя будет сравнить.",
+  },
+  quantity_in_title: {
+    headline: "Объём остался в наименовании",
+    why: "Площадь в названии не совпадает с количеством.",
+  },
+  number_repeat: {
+    headline: "Номер раздела повторяется",
+    why: "Участники не поймут, о каком из разделов идёт речь.",
+  },
+  same_neighbours: { headline: "Две одинаковые строки", why: "Возможно, вторая лишняя." },
+  section_unit: {
+    headline: "Единица раздела не совпадает со строками",
+    why: "Ни одна строка раздела не считается в этой единице.",
+  },
+  area_differs: {
+    headline: "Площадь расходится с объектом",
+    why: "В тексте названа другая общая площадь, чем на карточке объекта.",
+  },
+};
+
+const NO_ARTICLE = "Такого названия в классификаторе нет, выберите статью.";
+
+/** Заголовок замечания: у правил программы — суть, у остальных — название строки. */
+export function headline(group: SheetFindingGroup): string {
+  return RULES[group.rule]?.headline ?? group.title;
+}
+
+export function explanation(group: SheetFindingGroup): string | null {
+  if (group.rule === "article_missing") return group.replacement === null ? NO_ARTICLE : null;
+  return RULES[group.rule]?.why ?? group.why;
+}
+
+/** Есть ли у правила свой заголовок: тогда название строки показывается отдельно. */
+export const hasOwnHeadline = (group: SheetFindingGroup): boolean => group.rule in RULES;
+
+/** Подпись поля своего ответа. */
+export function answerLabel(group: SheetFindingGroup, unit: string | null): string {
+  if (group.rule === "month_one") return "Срок, мес";
+  if (group.column === "quantity") return unit ? `Количество, ${unit}` : "Количество";
+  if (group.column === "title") return "Наименование целиком";
+  return COLUMN_LABEL[group.column];
+}
+
+export const findingsWord = (n: number) => pluralRu(n, "замечание", "замечания", "замечаний");
+export const questionsWord = (n: number) => pluralRu(n, "вопрос", "вопроса", "вопросов");
+export const rowsWord = (n: number) => pluralRu(n, "строка", "строки", "строк");
+export const workRowsText = (n: number) => `${n} ${pluralRu(n, "строка", "строки", "строк")} работ`;
+export const sectionsText = (n: number) =>
+  n === 0 ? "без разделов" : `${n} ${pluralRu(n, "раздел", "раздела", "разделов")}`;
+
+/** «25 000,5» из десятичной строки: разряды пробелом, хвостовые нули срезаны. */
+export function formatNumber(value: string): string {
+  const [whole, fraction = ""] = value.split(".");
+  const tail = fraction.replace(/0+$/, "");
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ") + (tail ? `,${tail}` : "");
+}
+
+export const formatArea = (value: string) => `${formatNumber(value)} м²`;
+
+export function formatStamp(iso: string): string {
+  return new Date(iso).toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+const BILLION = 1e9;
+const MILLION = 1e6;
+
+/** «3,6–5,4 млрд ₽». Только показ: вилку считает сервер. */
+export function formatRange(low: string, high: string): string {
+  const billions = Number(high) >= BILLION;
+  const unit = billions ? BILLION : MILLION;
+  const show = (v: string) =>
+    (Number(v) / unit).toLocaleString("ru-RU", {
+      minimumFractionDigits: billions ? 1 : 0,
+      maximumFractionDigits: billions ? 1 : 0,
+    });
+  return `${show(low)}–${show(high)} ${billions ? "млрд" : "млн"} ₽`;
+}
+
+export function estimateText(estimate: SheetListItem["estimate"]): { range: string; note: string } | null {
+  if (!estimate.low || !estimate.high) return null;
+  return {
+    range: formatRange(estimate.low.shown, estimate.high.shown),
+    note: estimate.is_full
+      ? "Работы по ведомости"
+      : `по ${estimate.counted} ${pluralRu(estimate.counted, "статье", "статьям", "статьям")} из ${estimate.total}`,
+  };
+}
+
+/** Почему файл не принят — своя фраза на каждый код. */
+export function uploadErrorText(error: unknown): string {
+  switch (apiErrorCode(error)) {
+    case "not_xlsx":
+      return "Файл не читается как книга Excel (.xlsx). Сохраните его в этом формате и загрузите снова.";
+    case "too_large":
+      return "Слишком большой лист: не больше 20 000 строк.";
+    case "column_missing": {
+      const column = apiErrorContext<{ column: string }>(error)?.column;
+      return `Файл не подошёл: нет графы «${column}». Проверьте шапку ведомости и загрузите файл снова.`;
+    }
+    case "area_invalid":
+      return "Площадь — число больше нуля. Укажите объект или площадь, но не вместе.";
+    case "object_not_found":
+      return "Выбранного объекта больше нет. Выберите другой.";
+    case "sheet_changed":
+      return "Файл ведомости уже заменили. Проверка перечитана — загрузите файл ещё раз.";
+    case "sheet_choice":
+      return "Подходящих листов несколько — выберите один.";
+  }
+  if (apiErrorStatus(error) === 413) return "Файл слишком большой.";
+  return apiErrorDetail(error) ?? "Не удалось загрузить файл. Попробуйте ещё раз.";
+}
+
+/** Листы на выбор из отказа `sheet_choice`; другой отказ — `null`. */
+export function sheetChoices(error: unknown): string[] | null {
+  if (apiErrorCode(error) !== "sheet_choice") return null;
+  return apiErrorContext<{ sheets: string[] }>(error)?.sheets ?? null;
+}

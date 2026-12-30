@@ -1,14 +1,15 @@
 /**
  * Разделы с широкой страницей (`container-wide`, см. `index.css`): «Семьи и
- * контексты», «Ручной матчинг» и «Цены работ» (список и карточка семьи). Маршруты заданы здесь один раз — шапка
+ * контексты», «Ручной матчинг», «Цены работ» (список и карточка семьи) и «Ведомости» (список и проверка). Маршруты заданы здесь один раз — шапка
  * приложения берёт по ним тот же контейнер, что и страница, чтобы края шапки и
  * содержимого совпадали.
  */
 export const WIDE_PAGE_ROUTE = "/families";
 export const REVIEW_PAGE_ROUTE = "/review";
 export const WORK_PRICES_ROUTE = "/work-prices";
+export const SHEETS_ROUTE = "/sheets";
 
-const WIDE_PAGE_ROUTES = [WIDE_PAGE_ROUTE, REVIEW_PAGE_ROUTE, WORK_PRICES_ROUTE];
+const WIDE_PAGE_ROUTES = [WIDE_PAGE_ROUTE, REVIEW_PAGE_ROUTE, WORK_PRICES_ROUTE, SHEETS_ROUTE];
 
 /** Экраны «Против нашей цены» — этап, КП участника и файл подрядчику: их таблицы шире обычной страницы. */
 const OUR_PRICE_PATH = /^\/tenders\/\d+\/rounds\/\d+\/our-price(\/offers\/\d+(\/file)?)?\/?$/;

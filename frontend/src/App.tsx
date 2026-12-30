@@ -25,13 +25,15 @@ import ContractsPage from "@/pages/contracts/ContractsPage";
 import FamiliesPage from "@/pages/families/FamiliesPage";
 import ObjectCardPage from "@/pages/objects/ObjectCardPage";
 import ObjectsPage from "@/pages/objects/ObjectsPage";
-import { WIDE_PAGE_ROUTE, WORK_PRICES_ROUTE } from "@/lib/pageWidth";
+import { SHEETS_ROUTE, WIDE_PAGE_ROUTE, WORK_PRICES_ROUTE } from "@/lib/pageWidth";
 import MatrixPage from "@/pages/matrix/MatrixPage";
 import ProjectPassportPage from "@/pages/passport/ProjectPassportPage";
 import RouteErrorPage from "@/pages/RouteErrorPage";
 import ReportsPage from "@/pages/reports/ReportsPage";
 import ReviewPage from "@/pages/review/ReviewPage";
 import SettingsPage from "@/pages/settings/SettingsPage";
+import SheetCheckPage from "@/pages/sheets/SheetCheckPage";
+import SheetsPage from "@/pages/sheets/SheetsPage";
 import StandardsPage from "@/pages/standards/StandardsPage";
 import KpFilePage from "@/pages/tenders/our-price/KpFilePage";
 import OurPriceOfferPage from "@/pages/tenders/our-price/OurPriceOfferPage";
@@ -105,6 +107,9 @@ export const appRoutes = createRoutesFromElements(
         {/* Цены работ (спека work-prices §8.1): чтение — любому вошедшему, не под `RequireAdmin`. */}
         <Route path={WORK_PRICES_ROUTE} element={<WorkPricesListPage />} />
         <Route path={`${WORK_PRICES_ROUTE}/:familyId`} element={<WorkPricesFamilyPage />} />
+        {/* Проверка ведомости до рассылки (спека 2026-12-29 §7): любому вошедшему. */}
+        <Route path={SHEETS_ROUTE} element={<SheetsPage />} />
+        <Route path={`${SHEETS_ROUTE}/:sheetId`} element={<SheetCheckPage />} />
         {/* Строка в смете договора: ветка строки, цены считает сервер (спека 2026-12-04). */}
         <Route
           path="/contracts/:contractId/lines/:positionItemId"

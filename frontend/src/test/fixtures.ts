@@ -119,6 +119,13 @@ import type {
   ZoneChainInfo,
 } from "@/types/domain";
 import type { Position } from "@/pages/tenders/our-price/ourPriceScreen";
+import type {
+  SheetCheck,
+  SheetCounts,
+  SheetFindingGroup,
+  SheetFindingRow,
+  SheetListItem,
+} from "@/types/sheets";
 
 export const sampleAdminUsers: AdminUser[] = [
   { id: 1, email: "a.petrov@example.com", role: "admin", is_active: true, created_at: "2026-08-01T10:00:00Z" },
@@ -5786,4 +5793,252 @@ export function sectionWindowFixture(
   worker_on = true
 ): SectionKindWindow {
   return { kind, worker_on, estimates };
+}
+
+// ---------------------------------------------------------------------------
+//  Ведомости до рассылки. Всё вымышлено: репозиторий публичный.
+// ---------------------------------------------------------------------------
+
+export function sheetRow(patch: Partial<SheetFindingRow> & { key: string; row_no: number }): SheetFindingRow {
+  const row: SheetFindingRow = {
+    kind: "work",
+    number: null,
+    article: null,
+    title: "Аренда башенного крана",
+    unit: "мес",
+    quantity: "1",
+    comment: null,
+    chain: ["Подготовительные работы"],
+    section: 13,
+    part: 12,
+    text: "1",
+    editable: true,
+    choices: [],
+    context: [],
+    decision: null,
+    ...patch,
+  };
+  if (row.context.length === 0) {
+    row.context = [
+      {
+        row_no: row.row_no,
+        kind: row.kind,
+        number: row.number,
+        article: row.article,
+        title: row.title,
+        unit: row.unit,
+        quantity: row.quantity,
+        comment: row.comment,
+      },
+    ];
+  }
+  return row;
+}
+
+export function sheetGroup(
+  patch: Partial<SheetFindingGroup> & { id: string; rows: SheetFindingRow[] }
+): SheetFindingGroup {
+  return {
+    kind: "question",
+    important: false,
+    rule: "quantity_zero",
+    column: "quantity",
+    fragment: null,
+    replacement: null,
+    why: null,
+    title: patch.rows[0].title,
+    ...patch,
+  };
+}
+
+export function sheetCounts(groups: SheetFindingGroup[]): SheetCounts {
+  const open = groups.filter((g) => g.rows.some((r) => !r.decision));
+  return {
+    questions: open.filter((g) => g.kind === "question").length,
+    typos: open.filter((g) => g.kind === "typo").length,
+    articles: open.filter((g) => g.kind === "article").length,
+    open: open.length,
+  };
+}
+
+/** Замечания всех видов; порядок в списке намеренно перемешан. */
+export function sampleSheetGroups(): SheetFindingGroup[] {
+  return [
+    sheetGroup({
+      id: "typo-1",
+      kind: "typo",
+      rule: "typo",
+      column: "title",
+      fragment: "гаранития",
+      replacement: "гарантия",
+      rows: [
+        sheetRow({ key: "k-typo-1", row_no: 16, title: "Банковская гаранития на аванс", text: "Банковская гаранития на аванс", unit: "компл" }),
+      ],
+    }),
+    sheetGroup({
+      id: "q-zero",
+      rows: [sheetRow({ key: "k-zero", row_no: 20, title: "Охрана площадки", quantity: "0", text: "0" })],
+    }),
+    sheetGroup({
+      id: "art-1",
+      kind: "article",
+      rule: "article_missing",
+      column: "article",
+      replacement: "8.3. Двери, ворота, люки",
+      rows: [
+        sheetRow({
+          key: "k-art-1",
+          row_no: 61,
+          kind: "section",
+          number: "2.2.1",
+          title: "Двери наружные",
+          text: null,
+          section: 40,
+          part: 39,
+          chain: ["Фасады"],
+          choices: [
+            { code: "8.3", label: "8.3. Двери, ворота, люки" },
+            { code: "8.4", label: "8.4. Витражи" },
+          ],
+        }),
+      ],
+    }),
+    sheetGroup({
+      id: "art-2",
+      kind: "article",
+      rule: "article_missing",
+      column: "article",
+      rows: [
+        sheetRow({
+          key: "k-art-2",
+          row_no: 18,
+          kind: "section",
+          number: "1.1.2",
+          title: "Дополнительные мероприятия",
+          text: null,
+          choices: [
+            { code: "1.1", label: "1.1. Содержание площадки" },
+            { code: "1.2", label: "1.2. Обеспечение финансовых условий" },
+          ],
+        }),
+      ],
+    }),
+    sheetGroup({
+      id: "q-month",
+      important: true,
+      rule: "month_one",
+      rows: [
+        sheetRow({ key: "k-month-1", row_no: 23, title: "Аренда подъёмника" }),
+        sheetRow({ key: "k-month-2", row_no: 24, title: "Аренда подъёмника" }),
+      ],
+    }),
+    sheetGroup({
+      id: "typo-2",
+      kind: "typo",
+      rule: "typo",
+      column: "title",
+      fragment: "мусра",
+      replacement: "мусора",
+      rows: [
+        sheetRow({ key: "k-typo-2", row_no: 45, title: "Вывоз мусра", text: "Вывоз мусра", section: 40, part: 39, chain: ["Фасады"], unit: "т" }),
+      ],
+    }),
+  ];
+}
+
+export function sampleSheet(patch: Partial<SheetCheck> = {}): SheetCheck {
+  const groups = patch.groups ?? sampleSheetGroups();
+  return {
+    id: 1,
+    revision: 1,
+    filename: "Ведомость пример.xlsx",
+    object: { id: 900, title: "ЖК «Берег»", area: "30000" },
+    area: null,
+    uploaded_by: { id: 1, email: "test@example.com" },
+    uploaded_at: "2026-12-29T14:20:00+03:00",
+    can_delete: true,
+    sheet_name: "Лист1",
+    looks_like_offer: false,
+    work_rows: 42,
+    parts: [
+      { row_no: 12, number: "1", title: "Фиксированная часть" },
+      { row_no: 39, number: "2", title: "Опциональная часть" },
+    ],
+    sections: [
+      { row_no: 13, number: "1.1", title: "Подготовительные работы (аренда и прочее)", part: 12 },
+      { row_no: 30, number: "1.2", title: "Котлован", part: 12 },
+      { row_no: 40, number: "2.2", title: "Фасады", part: 39 },
+    ],
+    model: {
+      total: null,
+      done: 0,
+      running: 0,
+      queued: 0,
+      waiting_budget: 0,
+      budget_frees_at: null,
+      needs_confirm: null,
+      never_sent: true,
+      failed: 0,
+      failed_hashes: [],
+      price_usd: null,
+      retry_price_usd: "0.0000",
+      worker_on: false,
+    },
+    ...patch,
+    groups,
+    counts: sheetCounts(groups),
+  };
+}
+
+export function sampleSheetListItem(patch: Partial<SheetListItem> = {}): SheetListItem {
+  return {
+    id: 1,
+    revision: 1,
+    filename: "Ведомость пример.xlsx",
+    object: { id: 900, title: "ЖК «Берег»", area: "30000" },
+    area: null,
+    uploaded_by: { id: 1, email: "test@example.com" },
+    uploaded_at: "2026-12-29T14:20:00+03:00",
+    can_delete: true,
+    counts: { questions: 2, typos: 2, articles: 2, open: 6 },
+    estimate: {
+      reason: null,
+      month: "2026-12",
+      vat_rate: "22",
+      series: { id: 1, name: "ИПЦ" },
+      low: { net: "2950819672.13", shown: "3600000000.00" },
+      high: { net: "4426229508.20", shown: "5400000000.00" },
+      counted: 10,
+      total: 12,
+      sections_without_article: 0,
+      is_full: false,
+    },
+    ...patch,
+  };
+}
+
+export function sampleSheetList(): SheetListItem[] {
+  return [
+    sampleSheetListItem(),
+    sampleSheetListItem({
+      id: 2,
+      filename: "Ведомость паркинг.xlsx",
+      object: null,
+      can_delete: false,
+      uploaded_by: { id: 2, email: "other@example.com" },
+      counts: { questions: 0, typos: 0, articles: 0, open: 0 },
+      estimate: {
+        reason: "no_area",
+        month: "2026-12",
+        vat_rate: "22",
+        series: { id: 1, name: "ИПЦ" },
+        low: null,
+        high: null,
+        counted: 0,
+        total: 0,
+        sections_without_article: 0,
+        is_full: false,
+      },
+    }),
+  ];
 }

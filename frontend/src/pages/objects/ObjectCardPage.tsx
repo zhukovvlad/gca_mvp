@@ -19,6 +19,7 @@ import { objectImageUrl } from "@/services/api/domain";
 import { useObjectCard } from "@/services/queries";
 
 import { ObjectDeleteDialog } from "./ObjectDeleteDialog";
+import { ObjectSheetsSection } from "./ObjectSheetsSection";
 import { ObjectWorksSection } from "./ObjectWorksSection";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -147,6 +148,11 @@ export default function ObjectCardPage() {
           </Field>
         </dl>
       </Surface>
+
+      <ObjectSheetsSection
+        objectId={object.id}
+        primary={card.tenders.length === 0 && card.contracts.length === 0}
+      />
 
       <ObjectWorksSection
         card={card}

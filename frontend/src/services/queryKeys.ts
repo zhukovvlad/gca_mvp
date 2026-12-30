@@ -38,6 +38,13 @@ export const qk = {
     list: () => ["rate-classes", "list"] as const,
   },
 
+  sheets: {
+    all: ["sheets"] as const,
+    lists: ["sheets", "list"] as const,
+    list: (objectId?: number) => ["sheets", "list", objectId ?? null] as const,
+    one: (id: number) => ["sheets", "one", id] as const,
+  },
+
   objects: {
     all: ["objects"] as const,
     list: (params?: { q?: string; page?: number; page_size?: number }) =>

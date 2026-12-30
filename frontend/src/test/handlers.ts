@@ -13,6 +13,8 @@ import {
   sampleFailedJob,
   sampleImportJobs,
   sampleRunningJob,
+  sampleSheet,
+  sampleSheetList,
   sampleObjectImages,
   sampleObjects,
   sampleRateClasses,
@@ -3758,6 +3760,17 @@ function imageRef(id: unknown): { id: number; title: string; width: number; heig
 }
 
 export const handlers = [
+  // Ведомости: список (с отбором по объекту) и одна проверка.
+  http.get("/api/v1/sheets", ({ request }) => {
+    const objectId = new URL(request.url).searchParams.get("object_id");
+    const list = sampleSheetList();
+    return HttpResponse.json(objectId === null ? list : list.filter((s) => String(s.object?.id) === objectId));
+  }),
+  http.get("/api/v1/sheets/:id", ({ params }) =>
+    params.id === "1"
+      ? HttpResponse.json(sampleSheet())
+      : HttpResponse.json({ detail: { code: "not_found", message: "Ведомость не найдена." } }, { status: 404 })
+  ),
   // Виды разделов: по умолчанию их нет, описание в раскрытии раздела не показывается.
   http.get("/api/v1/section-kinds", () => HttpResponse.json([])),
   ...ladderHandlers,
