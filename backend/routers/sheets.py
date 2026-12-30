@@ -10,26 +10,38 @@ import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_FLOOR, ROUND_UP, Decimal
 from pathlib import PurePosixPath
 from typing import Literal
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, defer
 
 from auth import get_current_user, require_admin
 from config import settings
+from crud import sheet_estimate as crud_estimate
 from crud import sheet_words
 from crud import sheets as crud_sheets
 from crud.common import DomainError, iso
 from database import get_db
 from models import ObjectModel, SheetCheck, SheetDecision, SheetModelRequest, User
+from money.vat import net_to_gross, quantize_money
 from responses import xlsx_response
 from routers.domain_errors import raise_domain_error
 from routers.estimates import _read_within_limit
-from services import sheet_view
+from services import sheet_estimate, sheet_view
 from services.sheet_file import apply_edits, changes_book
 from services.sheet_outgoing import (
     Outgoing,
@@ -70,6 +82,7 @@ _MESSAGES = {
     "word_not_found": "Такого слова в ведомости нет.",
     "text_changed": "Текст изменился. Откройте окно заново.",
     "wrong_status": "Повторить можно только неудавшуюся часть.",
+    "series_not_found": "Ряд индексов не найден.",
 }
 
 
@@ -322,6 +335,131 @@ def _sheet_body(db: Session, check: SheetCheck, user: User) -> dict:
     return body
 
 
+# --- Ориентир стоимости -----------------------------------------------------
+
+#: До какой ошибки проверки точности договор считается оценённым верно.
+_ACCURACY_LIMIT = Decimal("0.2")
+
+
+def _amount(net: Decimal | None) -> dict | None:
+    """Нетто и то же в ставке показа. Округление — только здесь."""
+    if net is None:
+        return None
+    shown = net_to_gross(net, settings.SHEET_ESTIMATE_VAT)
+    return {"net": str(quantize_money(net)), "shown": str(quantize_money(shown))}
+
+
+_SHARE = Decimal("0.0001")
+
+
+def _error(value: Decimal | None) -> str | None:
+    """Доля строкой. Ошибка за пределом не печатается пределом; «-0» нет."""
+    if value is None:
+        return None
+    printed = value.quantize(_SHARE)
+    if abs(value) > _ACCURACY_LIMIT and abs(printed) <= _ACCURACY_LIMIT:
+        printed = value.quantize(_SHARE, rounding=ROUND_UP)
+    return str(printed if printed else abs(printed))
+
+
+def _coverage(value: Decimal) -> str:
+    """Вниз: покрытие ниже порога не печатается порогом. Сначала срезается шум последних
+    знаков деления, иначе полное покрытие стало бы 0.9999."""
+    return str(value.quantize(Decimal("1e-20")).quantize(_SHARE, rounding=ROUND_FLOOR))
+
+
+def _estimate_head(outcome: crud_estimate.SheetOutcome) -> dict:
+    """Общее у экрана и строки списка: из него же подпись «по N статьям из M»."""
+    result = outcome.result
+    month = outcome.month
+    articles = () if result is None else result.articles
+    return {
+        "reason": outcome.reason,
+        "month": f"{month.year:04d}-{month.month:02d}",
+        "vat_rate": number_text(settings.SHEET_ESTIMATE_VAT),
+        "series": None
+        if outcome.series is None
+        else {"id": outcome.series.id, "name": outcome.series.name},
+        "low": _amount(None if result is None else result.low_net),
+        "high": _amount(None if result is None else result.high_net),
+        "counted": sum(item.median is not None for item in articles),
+        "total": len(articles),
+        "sections_without_article": 0 if result is None else result.sections_without_article,
+        "is_full": False if result is None else result.is_full,
+    }
+
+
+def _accuracy(result: sheet_estimate.SheetEstimate, labels) -> dict:
+    compared = [item.error for item in result.backtests if item.error is not None]
+    return {
+        "limit": str(_ACCURACY_LIMIT),
+        "compared": len(compared),
+        "within": sum(abs(error) <= _ACCURACY_LIMIT for error in compared),
+        "contracts": [
+            {
+                "contract_id": item.contract_id,
+                "label": labels[item.contract_id],
+                "error": _error(item.error),
+                "coverage": _coverage(item.coverage),
+            }
+            for item in result.backtests
+        ],
+    }
+
+
+def _estimate_body(outcome: crud_estimate.SheetOutcome) -> dict:
+    result, labels = outcome.result, outcome.labels
+    body = {
+        **_estimate_head(outcome),
+        "area": _decimal(outcome.area),
+        "series": None if outcome.series is None else asdict(outcome.series),
+        "series_options": [{"id": item.id, "name": item.name} for item in outcome.options],
+        "middle": None,
+        "middle_per_sqm": None,
+        "articles": [],
+        "points": [],
+        "accuracy": None,
+        "skipped": [asdict(item) for item in outcome.skipped],
+    }
+    if result is None:
+        return body
+    medians = [item.median for item in result.articles if item.median is not None]
+    body["middle"] = _amount(result.middle_net)
+    body["middle_per_sqm"] = _amount(sheet_estimate.total_of(medians) if medians else None)
+    body["articles"] = [
+        {
+            "code": item.code,
+            "title": item.title,
+            "reason": item.reason,
+            "contracts": item.contracts,
+            "median": _amount(item.median),
+            "total": None
+            if item.median is None
+            else _amount(sheet_estimate.on_area(item.median, outcome.area)),
+            "rates": [
+                {
+                    "contract_id": contract_id,
+                    "label": labels[contract_id],
+                    "per_sqm": _amount(rate),
+                }
+                for contract_id, rate in item.rates.items()
+            ],
+        }
+        for item in result.articles
+    ]
+    body["points"] = [
+        {
+            "contract_id": item.contract_id,
+            "label": labels[item.contract_id],
+            "per_sqm": _amount(item.per_sqm),
+            "missing": list(item.missing),
+        }
+        for item in result.points
+    ]
+    body["accuracy"] = _accuracy(result, labels)
+    return body
+
+
 # --- Адреса -----------------------------------------------------------------
 
 
@@ -340,10 +478,15 @@ def list_sheets(
         query = query.where(SheetCheck.object_id == object_id)
     checks = db.scalars(query).all()
     counts = sheet_view.load_counts(db, checks, settings=settings)
+    estimates = crud_estimate.estimate_sheets(db, checks, counts)
     objects = _objects(db, [check.object_id for check in checks])
     emails = _emails(db, [check.uploaded_by for check in checks])
     body = [
-        {**_head(check, objects, emails, user), "counts": _counts(counts[check.id])}
+        {
+            **_head(check, objects, emails, user),
+            "counts": _counts(counts[check.id]),
+            "estimate": _estimate_head(estimates[check.id]),
+        }
         for check in checks
     ]
     sheet_view.save_parts_maps(db)
@@ -386,6 +529,23 @@ def get_sheet(
     except crud_sheets.SheetError as err:
         _fail(err)
     return _sheet_body(db, check, user)
+
+
+@router.get("/{check_id}/estimate")
+def get_estimate(
+    check_id: int,
+    series_id: int | None = Query(None, ge=1, le=2**63 - 1),
+    db: Session = Depends(get_db),
+):
+    try:
+        check = crud_sheets.get_check(db, check_id)
+        counts = sheet_view.load_counts(db, [check], settings=settings)
+        outcome = crud_estimate.estimate_sheets(db, [check], counts, series_id=series_id)
+    except crud_sheets.SheetError as err:
+        _fail(err)
+    body = _estimate_body(outcome[check_id])
+    sheet_view.save_parts_maps(db)
+    return body
 
 
 @router.put("/{check_id}/file")

@@ -56,7 +56,7 @@ from services.sheet_file import is_editable
 from services.sheet_outgoing import Outgoing, build_outgoing
 from services.sheet_parse import Column, SheetCell, SheetRow, rows_from_json
 from services.sheet_request import PROMPT_VERSION, SheetPart, estimate_usd
-from services.sheet_rules import RULES_VERSION, Article, Finding, run_rules
+from services.sheet_rules import RULES_VERSION, Article, Finding, article_code, run_rules
 
 #: Сколько проверок держать в памяти: список из полусотни не должен пересчитываться.
 _CACHE_SIZE = 256
@@ -97,12 +97,18 @@ class FindingGroup:
 
 @dataclass(frozen=True)
 class SheetCounts:
-    """Группы, по которым осталось решить: по видам и всего."""
+    """Группы, по которым осталось решить: по видам и всего. Рядом — то, что из строк
+    берёт ориентир стоимости: список читает их одним проходом."""
 
     questions: int
     typos: int
     articles: int
     open: int
+    #: Коды статей первого уровня у разделов ведомости.
+    article_codes: tuple[str, ...]
+    #: Разделы с собственными работами, без статьи и у себя, и выше по цепочке; работы вне
+    #: разделов — ещё один.
+    sections_without_article: int
 
 
 @dataclass(frozen=True)
@@ -512,8 +518,27 @@ def _grouped(findings: Sequence[Finding], by_row: Mapping[int, SheetRow]) -> dic
     return groups
 
 
-def _tally(open_kinds: Sequence[str]) -> SheetCounts:
+def _scope(rows: Sequence[SheetRow]) -> tuple[tuple[str, ...], int]:
+    """`article_codes` и `sections_without_article`: деньги каких разделов ориентир не видит.
+    Замечание `article_missing` сюда не идёт — оно ставится разделу под статьёй."""
+    codes: set[str] = set()
+    missing: set[int | None] = set()
+    covered: dict[int | None, bool] = {}
+    for row in rows:  # родитель всегда выше по файлу
+        if row.kind == "section":
+            code = article_code(row.article)
+            covered[row.row_no] = code is not None or covered.get(row.parent, False)
+            if code is not None:
+                codes.add(code.split(".")[0])
+        elif not covered.get(row.parent, False):
+            missing.add(row.parent)
+    return tuple(sorted(codes)), len(missing)
+
+
+def _tally(open_kinds: Sequence[str], scope: tuple[tuple[str, ...], int]) -> SheetCounts:
     return SheetCounts(
+        article_codes=scope[0],
+        sections_without_article=scope[1],
         questions=open_kinds.count("question"),
         typos=open_kinds.count("typo"),
         articles=open_kinds.count("article"),
@@ -550,7 +575,7 @@ def _compute(
                 editable=tuple(is_editable(by_row[f.row_no], f.column) for f in found),
             )
         )
-    return SheetView(tuple(groups), _tally(left))
+    return SheetView(tuple(groups), _tally(left, _scope(rows)))
 
 
 def _count(
@@ -577,7 +602,8 @@ def _count(
             findings[indexes[0]].kind
             for indexes in _grouped(findings, by_row).values()
             if not decided.issuperset(indexes)
-        ]
+        ],
+        _scope(rows),
     )
 
 

@@ -204,6 +204,11 @@ class Settings(BaseSettings):
     RUN_SHEET_CHECK_WORKER: bool = False
     SHEET_CHECK_CONCURRENCY: int = Field(4, ge=1)
 
+    # Ориентир стоимости ведомости (спека §5): название вида работ, чьи договоры идут в
+    # выборку, и ставка НДС показа.
+    SHEET_ESTIMATE_WORK_TYPE: str = "Генеральный подряд"
+    SHEET_ESTIMATE_VAT: Decimal = Field(Decimal("22"), ge=0)
+
     @field_validator(
         "SEMANTIC_AUTO_ACCEPT_THRESHOLD", "SEMANTIC_SYSTEM_AUTO_ACCEPT_THRESHOLD", mode="before"
     )
