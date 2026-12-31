@@ -11,7 +11,7 @@ from dataclasses import replace
 import pytest
 
 from config import settings
-from models import Contractor
+from models import Contractor, SheetDictionaryRelease
 from services import semantic_privacy as sp
 from services import sheet_outgoing as so
 from services import sheet_view
@@ -512,11 +512,16 @@ def test_stock_belongs_to_one_sheet_and_survives_a_failure(
     sheet_view.clear_cache()
     real, used = sheet_view.build_outgoing, []
 
+    def fail(*args, **kwargs):
+        assert used[1][1]._lookup is not None
+        raise RuntimeError("сборка прервана")
+
     def spy(db, check, *, checks, **kwargs):
         used.append((check.id, checks))
-        if len(used) == 2:
-            raise RuntimeError("сборка прервана")
-        return real(db, check, checks=checks, **kwargs)
+        with pytest.MonkeyPatch.context() as patch:
+            if len(used) == 2:  # запас к этому месту уже начат
+                patch.setattr(so, "build_parts", fail)
+            return real(db, check, checks=checks, **kwargs)
 
     monkeypatch.setattr(sheet_view, "build_outgoing", spy)
 
@@ -538,6 +543,98 @@ def test_stock_belongs_to_one_sheet_and_survives_a_failure(
     sheet_view.clear_cache()
     build(first, ["Монтаж"])
     assert used[4][1] is not used[0][1]
+
+
+_WORDS = ("Северный", "Ветер", "Северный Ветер", "Заря", "кладка")
+_NAMES = ("Северный Ветер", "Заря")
+_ACTIONS = ("hide", "show", "text", "text", "swap", "add", "drop", "release", "release", "fail")
+
+
+@pytest.mark.parametrize("limit", [so._CHECKS_LIMIT, 6000])
+def test_any_sequence_of_actions_equals_the_exact_pass(
+    client, db_session, factories, admin, limit  # noqa: F811
+):
+    """Один запас на все действия подряд, вместе с прерванными сборками."""
+    seen: set[str] = set()
+    for seed_value in (1, 2, 9):
+        rnd = random.Random(seed_value)
+
+        def text(rnd=rnd) -> str:
+            return " ".join(rnd.choice(_WORDS) for _ in range(rnd.randint(1, 2)))
+
+        items = []
+        for number in range(1, 4):  # имя складывается и в заголовке второй части
+            titles = ("Северный", "Ветер") if number == 3 else (text(), text())
+            items += [S(str(number), titles[0], unit=None), S(f"{number}.1", titles[1], unit=None)]
+            items += [W(text(), comment=rnd.choice([None, text()])) for _ in range(4)]
+        sheet_id = make(client, *items, *(W(f"Кирпич {i}") for i in range(260)))
+        check = db_session.get(so.SheetCheck, sheet_id)
+        rows = [dict(row) for row in check.rows]
+        for row in rows:
+            if "." in (row["number"] or ""):
+                row["number"] = "см"  # названия разделов в заголовке встают рядом
+        check.rows = rows
+        seed(db_session, factories, contractors=["Северный Ветер"])
+        checks = so.Checks(limit)
+        built = built_with(db_session, sheet_id, checks)
+        for step in range(12):
+            action = rnd.choice(_ACTIONS)
+            check = db_session.get(so.SheetCheck, sheet_id)
+            rows = [dict(row) for row in check.rows]
+            first, second = rnd.sample(range(18), 2)
+            if action == "hide":
+                check.hidden_words = list({*check.hidden_words, rnd.choice(["Заря", "кладка", "Ветер"])})
+            elif action == "show":
+                check.hidden_words = check.hidden_words[1:]
+            elif action == "text":
+                rows[first]["title"] = text()
+            elif action == "swap":
+                rows[first]["title"], rows[second]["title"] = (
+                    rows[second]["title"], rows[first]["title"]
+                )
+            elif action == "add":
+                factories.ContractorFactory.create(title=rnd.choice(_NAMES))
+            elif action == "drop":
+                names = so.sa.select(Contractor).where(Contractor.title.in_(_NAMES))
+                for contractor in db_session.scalars(names):
+                    contractor.title = f"Прочее {contractor.id}"
+            elif action == "release":
+                for (kind, name), record in built.releasable.items():
+                    db_session.merge(
+                        SheetDictionaryRelease(
+                            check_id=sheet_id,
+                            entry_kind=kind,
+                            entry_text=name,
+                            revision=check.revision,
+                            rows_hash=record.rows_hash,
+                            released_by=admin.id,
+                            released_at=so.sa.func.now(),
+                        )
+                    )
+            check.rows = rows
+            db_session.commit()
+            if action == "fail":
+                with pytest.MonkeyPatch.context() as patch:
+                    patch.setattr(so, rnd.choice(["build_parts", "find_marks", "_scanned"]), None)
+                    try:
+                        built_with(db_session, sheet_id, checks)
+                    except TypeError:
+                        seen.add("fail")
+            built = built_with(db_session, sheet_id, checks)
+            expected = reference(db_session, sheet_id)
+            assert built == expected, (seed_value, step, action)
+            assert checks.weight <= limit
+            seen |= {
+                name
+                for name, found in (
+                    ("held", expected.held),
+                    ("blocked", expected.blocked_rows),
+                    ("header", expected.header_blocks),
+                    ("released", any(r.released for r in expected.releasable.values())),
+                )
+                if found
+            }
+    assert seen == {"fail", "held", "blocked", "header", "released"}
 
 
 # --- Предпроверка замен -------------------------------------------------------
