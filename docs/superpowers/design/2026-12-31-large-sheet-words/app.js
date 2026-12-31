@@ -17,7 +17,7 @@ function draw(){
   const plain=l.filter(x=>x.g=="plain"),cur=l.find(x=>x.w==S.sel);
   $("#body").innerHTML=`<div class="split"><div class="words"><p class="note">Слова с большой буквы и латиницей, которых нет в других наших ведомостях. Просмотрите их подряд и нажмите на то, что похоже на имя: откроются его строки. Цифра у слова — сколько строк.</p>
   ${GROUPS.map(([k,t,p])=>{const g=l.filter(x=>x.g==k);return g.length?`<section class="grp ${k}"><h2>${t}<span>${g.length}</span></h2>${p?`<p>${p}</p>`:""}<ul class="flow">${g.map(chip).join("")}</ul></section>`:""}).join("")}
-  ${plain.length?`<section class="grp"><button class="fold" aria-expanded="${S.open}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span><b>Обычные слова в начале фразы</b> ${plain.length}.</span></button>${S.open?`<ul class="flow">${plain.map(chip).join("")}</ul>`:""}</section>`:""}</div>
+  ${plain.length?`<section class="grp"><button class="fold" aria-expanded="${S.open}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span><b>Обычные слова в начале фразы</b> ${plain.length}. Просмотрите и их: среди них может быть фамилия.</span></button>${S.open?`<ul class="flow">${plain.map(chip).join("")}</ul>`:""}</section>`:""}</div>
   <aside aria-label="Строки слова">${cur?panel(cur):'<p class="empty">Незнакомых слов не осталось.</p>'}</aside></div>`;
   $(".words").scrollTop=keep;
 }
@@ -30,7 +30,7 @@ document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)r
   else if(d.t){S.tab=d.t;draw();$(`[data-t=${d.t}]`).focus()}
   else if(d.w)pick(d.w)
   else if(d.back){S.hidden=S.hidden.filter(w=>w!=d.back);draw();$('[data-t=hidden]').focus()}
-  else if(b.classList.contains("fold")){S.open=!S.open;draw();$(".fold").focus()}
+  else if(b.classList.contains("fold")){S.open=!S.open;if(!visible().some(x=>x.w==S.sel)){S.sel=null;S.all=false}draw();$(".fold").focus()}
   else if(d.act=="all"){S.all=true;draw();$(".rows").focus()}
   else if(d.act){const v=visible(),i=v.findIndex(x=>x.w==S.sel),x=v[i],next=v[i+1]?.w??v[i-1]?.w;
     d.act=="hide"?S.hidden.push(x.w):x.r.forEach(n=>S.skipped.add(n));S.sel=next;S.all=false;draw();focusSel();
