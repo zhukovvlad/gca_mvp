@@ -86,6 +86,9 @@ class Outgoing:
     releasable: Mapping[Entry, Releasable] = field(default_factory=dict)
     blocked_rows: frozenset[int] = frozenset()  # строки, из-за которых часть не прошла
     header_blocks: Mapping[str, HeaderBlock] = field(default_factory=dict)  # по отпечатку
+    #: Название, единица и комментарий после замен, до склейки переносов. Только для групп
+    #: незнакомых слов: ни в запрос, ни в ответ не попадает.
+    broken: Mapping[int, tuple[str, str, str]] = field(default_factory=dict)
 
 
 # --- Текст ------------------------------------------------------------------
@@ -437,11 +440,21 @@ def _object_terms(title: str, priority: int) -> list[_Term]:
 _DOTTED_RE = re.compile(r"[^\W\d_]+(?:\.[^\W\d_]+)+")
 
 
-def title_spellings(db: Session) -> frozenset[str]:
-    """Короткие и точечные написания из названий всех объектов: по длине они в незнакомые
-    слова не попали бы."""
+@dataclass(frozen=True)
+class TitleNames:
+    """Что называют объекты: слова названий и написания, которые по длине в незнакомые слова
+    не попали бы (короткие и точечные)."""
+
+    words: frozenset[str]
+    spellings: frozenset[str]
+
+
+def title_names(db: Session) -> TitleNames:
+    """Читается заново на каждый ответ: новое название действует сразу."""
+    words: set[str] = set()
     found: set[str] = set()
     for title in db.scalars(sa.select(ObjectModel.title)):
+        words.update(words_of(title))
         found.update(_DOTTED_RE.findall(title))
         found.update(
             token
@@ -452,7 +465,7 @@ def title_spellings(db: Session) -> frozenset[str]:
             and _word_key(token) not in _STAGE_WORDS
             and not _ROMAN_RE.fullmatch(token)
         )
-    return frozenset(found)
+    return TitleNames(frozenset(words), frozenset(found))
 
 
 def customer_names(settings: Settings) -> list[str]:
@@ -952,6 +965,7 @@ def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Out
         releasable=releasable,
         blocked_rows=blocked_rows,
         header_blocks=header_blocks,
+        broken=replaced,
     )
 
 

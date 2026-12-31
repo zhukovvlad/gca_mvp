@@ -47,12 +47,13 @@ from services.sheet_outgoing import (
     Outgoing,
     customer_masked,
     own_objects,
-    title_spellings,
+    title_names,
     unfamiliar_words,
 )
 from services.sheet_parse import SheetRow, number_text, parse_number, rows_from_json
 from services.sheet_request import estimate_usd
 from services.sheet_rules import Article, Finding, article_code, article_label
+from services.sheet_word_groups import word_groups
 from storage import Storage, StorageFileNotFound, get_storage
 
 log = logging.getLogger(__name__)
@@ -755,9 +756,13 @@ def _outgoing_body(db: Session, check: SheetCheck) -> dict:
         .tuples()
         .all()
     )
+    titles = title_names(db)
+    # Набор известных слов держится час, а названия объектов — нынешние.
     known = sheet_words.known_words(
         db, own_objects=own_objects(db, check), now=datetime.now(UTC)
-    )
+    ) - titles.words
+    unfamiliar = unfamiliar_words(outgoing.rows, known, titles.spellings)
+    groups = word_groups(unfamiliar, outgoing.broken, titles=titles)
     # У задержанной строки нет количества в сборке, а окно его показывает.
     quantities = {
         item["row_no"]: None if item["quantity"] is None else number_text(Decimal(item["quantity"]))
@@ -789,10 +794,8 @@ def _outgoing_body(db: Session, check: SheetCheck) -> dict:
         "rows": rows,
         "parts": parts,
         "unfamiliar": [
-            {"word": word, "rows": list(found)}
-            for word, found in unfamiliar_words(
-                outgoing.rows, known, title_spellings(db)
-            ).items()
+            {"word": word, "rows": list(found), "group": groups[word]}
+            for word, found in unfamiliar.items()
         ],
         "hidden": [
             {

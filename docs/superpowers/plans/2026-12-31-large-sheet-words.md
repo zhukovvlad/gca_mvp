@@ -169,7 +169,7 @@ def word_groups(
 **Проверка**
 - `cd backend && uv run pytest -n 0 tests/unit/test_sheet_word_groups.py` — ДО 0, ПОСЛЕ ≥ 35.
 - `tests/integration/test_sheet_outgoing_api.py` — ДО 121, ПОСЛЕ ≥ 128.
-- Локально на настоящей ведомости: `name` 23, `other` 154, `latin` 304, `plain` 88.
+- Локально на настоящей ведомости: `name` 24, `other` 154, `latin` 303, `plain` 88.
 
 ### Task 3: вкладка «Незнакомые слова»
 
