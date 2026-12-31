@@ -8,6 +8,7 @@ import type {
   SheetFindingGroup,
   SheetListItem,
   SheetSkipReason,
+  SheetWordGroup,
 } from "@/types/sheets";
 
 export const KIND_PLURAL: Record<FindingKind, string> = { question: "Вопросы", typo: "Опечатки", article: "Статьи" };
@@ -247,3 +248,25 @@ export function errorText(error: string, limit: string): string {
   const atLimit = Math.abs(Number(error)) > Number(limit) && Math.round(percent) <= Number(limit) * 100;
   return `${Number(error) < 0 ? "−" : "+"}${fixed(percent, atLimit ? 1 : 0)} %`;
 }
+
+// --- Незнакомые слова ---
+
+export const WORDS_INTRO =
+  "Слова с большой буквы и латиницей, которых нет в других наших ведомостях. Просмотрите их подряд и нажмите на то, что похоже на имя: откроются его строки. Цифра у слова — сколько строк.";
+
+export const WORD_GROUP: Record<SheetWordGroup, { title: string; hint?: string }> = {
+  name: {
+    title: "Похожи на имена и места",
+    hint: "Имена, фамилии, города, слова на «-ский». Чаще это сорта и марки, но начните отсюда.",
+  },
+  other: { title: "Остальные русские слова" },
+  latin: { title: "Латиницей" },
+  plain: { title: "Обычные слова в начале фразы" },
+};
+
+export const PLAIN_INVITE = "Просмотрите и их: среди них может быть фамилия.";
+export const PICK_WORD = "Раскройте группу или выберите слово";
+export const NO_WORDS = "Незнакомых слов не осталось. Проверьте вкладку «Весь текст».";
+
+export const skipRowsText = (n: number) => (n > 1 ? `Не отправлять строки (${n})` : "Не отправлять строку");
+export const allRowsText = (n: number) => `Показать все строки (${n})`;

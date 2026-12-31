@@ -13,14 +13,17 @@ export interface TextRowData {
   comment: string;
 }
 
-/** Замены сервера (квадратные скобки) и искомое слово выделяются, сам текст не меняется. */
-function marked(text: string, word?: string): ReactNode {
+/** Буква в том же смысле, что у сервера: вместе с «²», но без цифр. */
+const LETTER = "[\\p{L}\\p{Nl}\\p{No}]";
+
+/** Замены сервера (квадратные скобки) и написания слова, целиком, выделяются; сам текст не меняется. */
+function marked(text: string, spellings: string[] = []): ReactNode {
   const masks = "\\[объект\\]|\\[адрес\\]|\\[заказчик\\]|\\[скрыто\\]";
-  const escaped = word?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pieces = text.split(new RegExp(`(${masks}${escaped ? `|${escaped}` : ""})`, "g"));
+  const words = spellings.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const pieces = text.split(new RegExp(`(${masks}${words && `|(?<!${LETTER})(?:${words})(?!${LETTER})`})`, "gu"));
   return pieces.map((piece, i) => {
     if (i % 2 === 0) return piece;
-    return piece === word ? (
+    return spellings.includes(piece) ? (
       <mark key={i} className="rounded-sm bg-warning-soft px-0.5 font-semibold text-inherit">{piece}</mark>
     ) : (
       <span key={i} className="rounded-sm border border-dashed border-border-default bg-surface-sunken px-1">{piece}</span>
@@ -28,19 +31,19 @@ function marked(text: string, word?: string): ReactNode {
   });
 }
 
-export const RowText = memo(function RowText({ row, word }: { row: TextRowData; word?: string }) {
+export const RowText = memo(function RowText({ row, spellings }: { row: TextRowData; spellings?: string[] }) {
   return (
     <>
       <span className="text-fg-secondary">{row.row_no}</span>
       <span className={cn("min-w-0 [overflow-wrap:anywhere]", row.section && "font-semibold")}>
         {row.number && `${row.number} `}
-        {marked(row.title, word)}
+        {marked(row.title, spellings)}
         {row.comment && (
-          <span className="block text-sm font-normal text-fg-secondary">Комментарий: {marked(row.comment, word)}</span>
+          <span className="block text-sm font-normal text-fg-secondary">Комментарий: {marked(row.comment, spellings)}</span>
         )}
       </span>
       <span className="text-right [overflow-wrap:anywhere]">
-        {row.quantity} {row.unit}
+        {row.quantity} {spellings ? marked(row.unit, spellings) : row.unit}
       </span>
     </>
   );

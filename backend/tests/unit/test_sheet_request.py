@@ -377,7 +377,23 @@ def test_unfamiliar_words_are_capitalised_or_latin():
 
 def test_unfamiliar_word_lists_its_rows_in_any_case():
     rows = [work(1, "Плитка Норден"), work(2, "Затирка", comment="цвет норден")]
-    assert unfamiliar_words(rows, frozenset({"плитка", "затирка"}))["Норден"] == (1, 2)
+    assert unfamiliar_words(rows, frozenset({"плитка", "затирка"}))["Норден"].rows == (1, 2)
+
+
+def test_unfamiliar_word_lists_every_spelling_of_its_rows():
+    rows = [
+        work(1, "Решётка и решетками", unit="РЕШЕТКА"),
+        work(2, "Щит", comment="Р\u0435ш\u0065тка, Решётка"),
+        work(3, None, comment="решЁтка"),
+    ]
+    found = unfamiliar_words(rows, frozenset({"щит", "решетками"}))
+    assert found == {"Решётка": ((1, 2), ("Решётка", "РЕШЕТКА", "Р\u0435ш\u0065тка"))}
+
+
+def test_title_spelling_is_listed_as_written_in_the_rows():
+    rows = [work(1, "Щит ТЫ.К и ты.к"), work(2, "Щит", comment="\u0054Ы.К, ты.книга")]
+    found = unfamiliar_words(rows, frozenset({"щит", "книга"}), frozenset({"ТЫ.К"}))
+    assert found == {"ТЫ.К": ((1, 2), ("ТЫ.К", "ты.к", "\u0054Ы.К"))}
 
 
 def test_known_word_ignores_case_and_yo():

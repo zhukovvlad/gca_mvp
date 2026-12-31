@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 
-import functools
 import hashlib
 import itertools
 import json
@@ -14,7 +13,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -36,6 +35,8 @@ from services.sheet_request import OutgoingRow, SheetPart, build_parts
 _OBJECT, _ADDRESS, _CUSTOMER, _HUMAN = MASKS
 
 Entry = tuple[str, str]  # вид и текст записи словаря
+#: Прочтения текста для поиска: сам вид и, где длина другая, место каждого знака в исходном.
+Views = tuple[tuple[str, tuple[int, ...] | None], ...]
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,9 @@ class Outgoing:
     releasable: Mapping[Entry, Releasable] = field(default_factory=dict)
     blocked_rows: frozenset[int] = frozenset()  # строки, из-за которых часть не прошла
     header_blocks: Mapping[str, HeaderBlock] = field(default_factory=dict)  # по отпечатку
+    #: Название, единица и комментарий после замен, до склейки переносов. Только для групп
+    #: незнакомых слов: ни в запрос, ни в ответ не попадает.
+    broken: Mapping[int, tuple[str, str, str]] = field(default_factory=dict)
 
 
 # --- Текст ------------------------------------------------------------------
@@ -192,17 +196,44 @@ def _variants(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(found))
 
 
-def _views(text: str) -> list[tuple[str, list[int] | None]]:
+def _views(text: str) -> Views:
     """Все виды текста для поиска и, где длина другая, место каждого знака в исходном."""
-    views: list[tuple[str, list[int] | None]] = []
+    views: list[tuple[str, tuple[int, ...] | None]] = []
     for variant in _variants(text):
         views.append((variant, None))
         if not _HYPHENATION_RE.search(variant):
             continue
         cuts = [match.span() for match in _HYPHENATION_RE.finditer(variant)]
         places = [i for i in range(len(variant)) if not any(a <= i < b for a, b in cuts)]
-        views.append(("".join(variant[i] for i in places), places))
-    return views
+        views.append(("".join(variant[i] for i in places), tuple(places)))
+    return tuple(views)
+
+
+#: Учётный вес памяти представлений на одну сборку, байт.
+_VIEWS_LIMIT = 64 * 2**20
+
+
+class _ViewsMemory:
+    """`_views` с памятью на одну сборку. Не поместившееся в предел считается каждый раз,
+    сохранённое не вытесняется."""
+
+    def __init__(self, limit: int = _VIEWS_LIMIT) -> None:
+        self.weight = 0
+        self._limit = limit
+        self._stored: dict[str, Views] = {}
+
+    def __call__(self, text: str) -> Views:
+        found = self._stored.get(text)
+        if found is None:
+            found = _views(text)
+            # 2 байта на знак; позиция карты переносов — 36 байт, она тяжелее самого текста.
+            weight = 2 * len(text) + sum(
+                2 * len(view) + 36 * len(places or ()) for view, places in found
+            )
+            if self.weight + weight <= self._limit:
+                self._stored[text] = found
+                self.weight += weight
+        return found
 
 
 def _word_key(word: str) -> str:
@@ -231,6 +262,7 @@ class _Term:
     pattern: re.Pattern[str]
     mask: str
     priority: int
+    needle: str  # без этой подстроки в `_lowered(text)` шаблон не сработает
 
 
 _TOKEN_RE = re.compile(r"[^\W\d_]+|\d+")
@@ -259,6 +291,21 @@ def _phrase_variants(phrase: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*_variants(phrase), _fold(phrase.upper(), whole=True))))
 
 
+#: Поиск без учёта регистра считает эти буквы одной с «i», а `casefold` — нет.
+_DOTLESS = str.maketrans("ıİ", "ii")
+
+
+def _lowered(text: str) -> str:
+    """Буквы, равные для поиска без учёта регистра, равны и здесь: проверено тестом по всему
+    Юникоду."""
+    return text.translate(_DOTLESS).casefold() if "ı" in text or "İ" in text else text.casefold()
+
+
+def _needle(phrase: str) -> str:
+    """Самый длинный прогон: в найденном он стоит дословно."""
+    return _lowered(max(_TOKEN_RE.findall(phrase), key=len))
+
+
 def _patterns(phrase: str) -> list[re.Pattern[str]]:
     found = (_pattern(variant) for variant in _phrase_variants(phrase))
     return [pattern for pattern in found if pattern]
@@ -266,9 +313,10 @@ def _patterns(phrase: str) -> list[re.Pattern[str]]:
 
 def _terms(source: str, phrases: Iterable[str], mask: str, priority: int) -> list[_Term]:
     return [
-        _Term(source, pattern, mask, priority)
+        _Term(source, pattern, mask, priority, _needle(variant))
         for phrase in phrases
-        for pattern in _patterns(phrase)
+        for variant in _phrase_variants(phrase)
+        if (pattern := _pattern(variant))
     ]
 
 
@@ -408,11 +456,21 @@ def _object_terms(title: str, priority: int) -> list[_Term]:
 _DOTTED_RE = re.compile(r"[^\W\d_]+(?:\.[^\W\d_]+)+")
 
 
-def title_spellings(db: Session) -> frozenset[str]:
-    """Короткие и точечные написания из названий всех объектов: по длине они в незнакомые
-    слова не попали бы."""
+@dataclass(frozen=True)
+class TitleNames:
+    """Что называют объекты: слова названий и написания, которые по длине в незнакомые слова
+    не попали бы (короткие и точечные)."""
+
+    words: frozenset[str]
+    spellings: frozenset[str]
+
+
+def title_names(db: Session) -> TitleNames:
+    """Читается заново на каждый ответ: новое название действует сразу."""
+    words: set[str] = set()
     found: set[str] = set()
-    for title in db.scalars(sa.select(ObjectModel.title)):
+    for title in map(_clean, db.scalars(sa.select(ObjectModel.title))):
+        words.update(words_of(title))
         found.update(_DOTTED_RE.findall(title))
         found.update(
             token
@@ -423,7 +481,7 @@ def title_spellings(db: Session) -> frozenset[str]:
             and _word_key(token) not in _STAGE_WORDS
             and not _ROMAN_RE.fullmatch(token)
         )
-    return frozenset(found)
+    return TitleNames(frozenset(words), frozenset(found))
 
 
 def customer_names(settings: Settings) -> list[str]:
@@ -476,12 +534,19 @@ def _replacements(db: Session, check: SheetCheck, settings: Settings) -> list[_T
     return terms
 
 
-def _replace(text: str, terms: Sequence[_Term], found: set[str]) -> str:
+def _replace(
+    text: str,
+    terms: Sequence[_Term],
+    found: set[str],
+    views_of: Callable[[str], Views] = _views,
+) -> str:
     """Все замены по местам исходного текста за один проход; пересекающиеся места сливаются
     в одно, и метку даёт старший источник. `found` пополняется сработавшими."""
     spans = []
-    views = _views(text)
-    for term, (view, places) in itertools.product(terms, views):
+    views = [(view, places, _lowered(view)) for view, places in views_of(text)]
+    for term, (view, places, low) in itertools.product(terms, views):
+        if term.needle not in low:
+            continue
         for match in term.pattern.finditer(view):
             start, end = match.start(), match.end()
             if places is not None:
@@ -611,9 +676,9 @@ _MARK_PATTERNS = tuple(
 )
 
 
-def find_marks(text: str) -> tuple[str, ...]:
+def find_marks(text: str, views_of: Callable[[str], Views] = _views) -> tuple[str, ...]:
     """Признаки реквизитов и адресов в тексте (дизайн §7, шаг 2)."""
-    views = [(view, view.casefold()) for view, _ in _views(text)]
+    views = [(view, view.casefold()) for view, _ in views_of(text)]
     found: dict[str, None] = {}
     # Обычными циклами: генераторы на каждой паре «шаблон — вид» стоили секунду на ведомость.
     for code, needles, pattern in _MARK_PATTERNS:
@@ -637,23 +702,33 @@ class _Lookup:
 
     dictionary: PrivacyDictionary
     originals: Mapping[PrivacyEntry, frozenset[Entry]]
+    runs: Mapping[PrivacyEntry, tuple[str, ...]]  # прогоны букв и цифр каждой записи
 
-    def narrowed(self, texts: Sequence[str]) -> _Lookup:
-        """Только записи, все слова которых есть где-то в тексте: построчный поиск по всему
-        словарю шёл бы секунды. Отбор по подстрокам не может потерять совпадение — само оно
-        проверяется потом `scan_texts`."""
-        joined = "\n".join(view for text in texts for view, _ in _views(text)).casefold()
+    def narrowed(
+        self, texts: Sequence[str], views_of: Callable[[str], Views] = _views
+    ) -> _Lookup:
+        """Только записи, все прогоны которых есть где-то в тексте: точный поиск по всему
+        словарю шёл бы секунды. Отбор не может потерять совпадение: шаблон поиска содержит
+        каждый прогон дословно, а `scan_texts` меняет лишь регистр, кавычки и пробелы."""
+        joined = "\n".join(view for text in texts for view, _ in views_of(text)).casefold()
         entries = tuple(
             entry
             for entry in self.dictionary.entries
-            if all(token in joined for token in _TOKEN_RE.findall(entry.text))
+            if all(run in joined for run in self.runs[entry])
         )
-        return _Lookup(PrivacyDictionary(entries, self.dictionary.digest), self.originals)
+        return _Lookup(
+            PrivacyDictionary(entries, self.dictionary.digest), self.originals, self.runs
+        )
 
-    def find(self, texts: Sequence[str]) -> list[Entry]:
-        views = [view for text in texts for view, _ in _views(text)]
+    def find(
+        self, texts: Sequence[str], views_of: Callable[[str], Views] = _views
+    ) -> list[Entry]:
+        dictionary = self.narrowed(texts, views_of).dictionary
+        if not dictionary.entries:
+            return []
+        views = [view for text in texts for view, _ in views_of(text)]
         found: set[Entry] = set()
-        for match in scan_texts(self.dictionary, views, "sheet"):
+        for match in scan_texts(dictionary, views, "sheet"):
             found |= self.originals[PrivacyEntry(match.kind, match.text)]
         return sorted(found)
 
@@ -668,7 +743,83 @@ def _lookup(dictionary: PrivacyDictionary) -> _Lookup:
     return _Lookup(
         PrivacyDictionary(entries, dictionary.digest),
         {entry: frozenset(found) for entry, found in originals.items()},
+        {entry: tuple(_TOKEN_RE.findall(entry.text)) for entry in entries},
     )
+
+
+#: Учётный вес запаса ответов на одну ведомость, байт.
+_CHECKS_LIMIT = 16 * 2**20
+
+
+class Checks:
+    """Ответы проверки по точному тексту: свои для этой сборки и запас от прошлой.
+
+    Признаки зависят только от текста, записи словаря — от текстов и самого словаря, поэтому
+    готовый ответ не может отличаться от нового. Хранится лишь то, что понадобилось последней
+    сборке; не поместившееся в предел проверяется каждый раз. Одна сборка за раз."""
+
+    def __init__(self, limit: int = _CHECKS_LIMIT) -> None:
+        self.weight = 0
+        self._limit = limit
+        self._digest: str | None = None
+        self._marks: dict[str, tuple[str, ...]] = {}
+        self._entries: dict[tuple[str, ...], tuple[Entry, ...]] = {}
+        self.finish()
+
+    def start(self, lookup: _Lookup, views_of: Callable[[str], Views]) -> None:
+        same = self._digest == lookup.dictionary.digest
+        self._old_marks = self._marks
+        self._old_entries = self._entries if same else {}
+        self._marks, self._entries, self.weight = {}, {}, 0
+        self._digest = lookup.dictionary.digest
+        self._lookup, self._views_of = lookup, views_of
+
+    def finish(self) -> None:
+        """Прошлый запас и словарь больше не нужны."""
+        self._old_marks: Mapping[str, tuple[str, ...]] = {}
+        self._old_entries: Mapping[tuple[str, ...], tuple[Entry, ...]] = {}
+        self._lookup: _Lookup | None = None
+        self._narrowed: _Lookup | None = None
+        self._views_of: Callable[[str], Views] = _views
+        self._expected: frozenset[tuple[str, ...]] = frozenset()
+
+    def expect(self, units: Iterable[tuple[str, ...]]) -> None:
+        """Общий отбор записей для единиц, ответа на которые нет."""
+        self._expected = frozenset(
+            unit for unit in units if unit not in self._entries and unit not in self._old_entries
+        )
+        self._narrowed = self._lookup.narrowed(
+            [text for unit in self._expected for text in unit], self._views_of
+        )
+
+    def _fits(self, texts: Iterable[str]) -> bool:
+        weight = 200 + sum(2 * len(text) for text in texts)
+        if self.weight + weight > self._limit:
+            return False
+        self.weight += weight
+        return True
+
+    def marks(self, text: str) -> tuple[str, ...]:
+        found = self._marks.get(text)
+        if found is None:
+            found = self._old_marks.get(text)
+            if found is None:
+                found = find_marks(text, self._views_of)
+            if self._fits((text,)):
+                self._marks[text] = found
+        return found
+
+    def entries(self, texts: tuple[str, ...]) -> tuple[Entry, ...]:
+        found = self._entries.get(texts)
+        if found is None:
+            found = self._old_entries.get(texts)
+            if found is None:
+                # Отобранное для других текстов здесь потеряло бы совпадение.
+                lookup = self._narrowed if texts in self._expected else self._lookup
+                found = tuple(lookup.find(texts, self._views_of))
+            if self._fits(texts):
+                self._entries[texts] = found
+        return found
 
 
 def _rows_hash(rows: Sequence[OutgoingRow], shown: Mapping[int, ShownRow]) -> str:
@@ -698,10 +849,9 @@ def _scanned(line: str) -> tuple[str, str, str]:
 
 def _blocked(
     parts: Sequence[SheetPart],
-    lookup: _Lookup,
+    checks: Checks,
     released: Mapping[Entry, frozenset[int]],
     section_names: Mapping[int, str],
-    marks_of: Callable[[str], tuple[str, ...]],
 ) -> tuple[frozenset[str], frozenset[int], dict[str, HeaderBlock]]:
     """Признаки и словарь по всему телу, кроме инструкции: отпечатки частей, которые не
     прошли, строки, на которых нашлось, и причины по заголовку. Отпущенная запись
@@ -711,8 +861,12 @@ def _blocked(
         "\n".join([part.header, *(words for words, _, _ in lines)])
         for part, lines in zip(parts, scanned, strict=True)
     ]
-    lookup = lookup.narrowed(
-        [*bodies, *(glued for lines in scanned for _, _, glued in lines)]
+    checks.expect(
+        [
+            *((part.header,) for part in parts),
+            *((body,) for body in bodies),
+            *((words, glued) for lines in scanned for words, _, glued in lines),
+        ]
     )
     blocked: set[str] = set()
     bad_rows: set[int] = set()
@@ -721,23 +875,24 @@ def _blocked(
         rows = set()
         for row_no, (words, full, glued) in zip(part.row_nos, lines, strict=True):
             unreleased = any(
-                row_no not in released.get(entry, ()) for entry in lookup.find((words, glued))
+                row_no not in released.get(entry, ())
+                for entry in checks.entries((words, glued))
             )
-            if unreleased or any(map(marks_of, (words, full, glued))):
+            if unreleased or any(map(checks.marks, (words, full, glued))):
                 rows.add(row_no)
-        marks = marks_of(part.header)
+        marks = checks.marks(part.header)
         entries = []
-        for entry in lookup.find((part.header,)):
+        for entry in checks.entries((part.header,)):
             header = part.header
             for row_no in released.get(entry, ()):
                 if name := section_names.get(row_no):
                     header = header.replace(name, "§")
-            if entry in lookup.find((header,)):
+            if entry in checks.entries((header,)):
                 entries.append(entry)
         if not (rows or marks or entries):
             # Найдено только в теле целиком, на стыке: причина та же, что у заголовка.
-            marks = marks_of(body)
-            entries = [entry for entry in lookup.find((body,)) if entry not in released]
+            marks = checks.marks(body)
+            entries = [e for e in checks.entries((body,)) if e not in released]
         if marks or entries:
             headers[part.request_hash] = HeaderBlock(marks, tuple(entries))
         if rows or marks or entries:
@@ -773,8 +928,12 @@ def own_objects(db: Session, check: SheetCheck) -> frozenset[int]:
     )
 
 
-def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Outgoing:
-    """Всё, что уходит по ведомости сейчас: строки, части и то, что не уходит и почему."""
+def build_outgoing(
+    db: Session, check: SheetCheck, *, settings: Settings, checks: Checks | None = None
+) -> Outgoing:
+    """Всё, что уходит по ведомости сейчас: строки, части и то, что не уходит и почему.
+    `checks` — запас ответов от прошлой сборки, на результат не влияет."""
+    views_of = _ViewsMemory()  # только на эту сборку
     source = rows_from_json(check.rows)
     by_row = {row.row_no: row for row in source}
     terms = _replacements(db, check, settings)
@@ -793,7 +952,8 @@ def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Out
     for row in source:
         found: set[str] = set()
         texts = tuple(
-            _replace(_clean(text), terms, found) for text in (row.title, row.unit, row.comment)
+            _replace(_clean(text), terms, found, views_of)
+            for text in (row.title, row.unit, row.comment)
         )
         for word in found:
             hidden[word].append(row.row_no)
@@ -811,8 +971,9 @@ def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Out
         )
         for row_no, texts in replaced.items()
     }
-    lookup = _lookup(build_privacy_dictionary(db))
-    narrowed = lookup.narrowed([text for texts in fields.values() for text in texts])
+    checks = checks or Checks()
+    checks.start(_lookup(build_privacy_dictionary(db)), views_of)
+    checks.expect(fields.values())
 
     def outgoing_row(row: SheetRow, *, sent: bool) -> OutgoingRow:
         text = shown[row.row_no]
@@ -830,7 +991,7 @@ def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Out
             starts_part=row.kind == "section" and _article_depth(row.article) == 1,
         )
 
-    entries_of = {row_no: narrowed.find(texts) for row_no, texts in fields.items()}
+    entries_of = {row_no: checks.entries(texts) for row_no, texts in fields.items()}
     with_entry: dict[Entry, list[OutgoingRow]] = {}
     for row in source:
         for entry in entries_of[row.row_no]:
@@ -862,12 +1023,11 @@ def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Out
     }
 
     skipped = {json.dumps(item, ensure_ascii=False) for item in check.skipped_rows}
-    marks_of = functools.cache(find_marks)  # одна строка проверяется не раз; только на сборку
     held: list[Held] = []
     rows: list[OutgoingRow] = []
     for row in source:
         marks = tuple(
-            dict.fromkeys(code for text in fields[row.row_no] for code in marks_of(text))
+            dict.fromkeys(code for text in fields[row.row_no] for code in checks.marks(text))
         )
         entry = next((e for e in entries_of[row.row_no] if e not in released), None)
         if marks:
@@ -884,7 +1044,7 @@ def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Out
         for row in rows
         if row.kind == "section" and row.sent
     }
-    blocked_parts, blocked_rows, header_blocks = _blocked(parts, lookup, released, names, marks_of)
+    blocked_parts, blocked_rows, header_blocks = _blocked(parts, checks, released, names)
     return Outgoing(
         rows=tuple(rows),
         parts=parts,
@@ -900,6 +1060,7 @@ def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Out
         releasable=releasable,
         blocked_rows=blocked_rows,
         header_blocks=header_blocks,
+        broken=replaced,
     )
 
 
@@ -914,13 +1075,19 @@ def sendable_part(outgoing: Outgoing, request_hash: str) -> SheetPart | None:
 # --- Незнакомые слова -------------------------------------------------------
 
 
+class UnfamiliarWord(NamedTuple):
+    rows: tuple[int, ...]
+    spellings: tuple[str, ...]  # все написания слова в этих строках, как в тексте
+
+
 def unfamiliar_words(
     rows: Sequence[OutgoingRow], known: frozenset[str], spellings: frozenset[str] = frozenset()
-) -> Mapping[str, tuple[int, ...]]:
+) -> Mapping[str, UnfamiliarWord]:
     """Слова с большой буквы и латиницей из отправляемых строк, которых нет в `known`, и
     написания из `spellings` (названия объектов) любой длины."""
     found: dict[str, list[int]] = {}
     written: dict[str, str] = {}
+    forms: dict[str, dict[str, None]] = {}
     for row in rows:
         if not row.sent:
             continue
@@ -934,22 +1101,30 @@ def unfamiliar_words(
                     continue
                 if word[0].isupper() or _LATIN_RE.search(word):
                     written.setdefault(key, word)
+                forms.setdefault(key, {})[word] = None
                 numbers = found.setdefault(key, [])
                 if not numbers or numbers[-1] != row.row_no:
                     numbers.append(row.row_no)
-    result = {word: tuple(found[key]) for key, word in written.items()}
+    result = {
+        word: UnfamiliarWord(tuple(found[key]), tuple(forms[key])) for key, word in written.items()
+    }
     for spelling in sorted(spellings):
         # Точечное имя — в любом регистре, двухбуквенное — только как в названии.
         pattern = re.compile(
             rf"(?<![^\W\d_]){re.escape(_fold(spelling))}(?![^\W\d_])",
             re.IGNORECASE if "." in spelling else 0,
         )
-        numbers = [
-            row.row_no
+        places = [
+            (row.row_no, text[match.start() : match.end()])  # `_fold` длины не меняет
             for row in rows
             if row.sent
-            and any(pattern.search(_fold(t)) for t in (row.title, row.unit, row.comment) if t)
+            for text in (row.title, row.unit, row.comment)
+            if text
+            for match in pattern.finditer(_fold(text))
         ]
-        if numbers:
-            result[spelling] = tuple(numbers)
+        if places:
+            numbers, texts = zip(*places, strict=True)
+            result[spelling] = UnfamiliarWord(
+                tuple(dict.fromkeys(numbers)), tuple(dict.fromkeys(texts))
+            )
     return result

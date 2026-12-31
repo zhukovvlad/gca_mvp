@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import time
 
 import pytest
@@ -12,7 +13,8 @@ import sqlalchemy as sa
 from config import settings
 from crud import sheet_words
 from models import SheetCheck, SheetDictionaryRelease, UserRole
-from services.sheet_outgoing import build_outgoing, sendable_part
+from services import sheet_word_groups as groups_module
+from services.sheet_outgoing import build_outgoing, sendable_part, unfamiliar_words
 from tests.integration.test_sheets_api import (
     API,
     _client,
@@ -1003,3 +1005,147 @@ def test_dotted_name_of_any_object_is_unfamiliar(client, db_session, factories):
 def test_short_words_without_such_an_object_are_not_shown(client, db_session):
     sheet_id = make(client, W("Щит ТЫ.К и НС"))
     assert unknown(window(client, sheet_id)) == {"Щит"}
+
+
+# --- Группы незнакомых слов --------------------------------------------------
+
+
+def grouped(data: dict) -> dict[str, str]:
+    return {item["word"]: item["group"] for item in data["unfamiliar"]}
+
+
+def rename(db_session, obj, title: str) -> None:
+    obj.title = title
+    db_session.commit()
+
+
+def test_every_unfamiliar_word_has_a_group(client, db_session, factories, home):
+    factories.ObjectFactory.create(title="Nordica UB")
+    db_session.commit()
+    sheet_id = make(
+        client,
+        W("Полка настенная, Абырвалг, UB, axis, Nordica"),
+        W("Стеллаж\nКровля / Затирка", comment="1. Настил у Щит"),
+        object_id=str(home.id),
+    )
+    assert grouped(window(client, sheet_id)) == {
+        "Полка": "plain",
+        "Абырвалг": "other",
+        "axis": "latin",
+        "Nordica": "name",
+        "UB": "name",
+        "Стеллаж": "plain",
+        "Кровля": "plain",  # после переноса в ячейке
+        "Затирка": "other",  # после знака «/», набранного в ячейке
+        "Настил": "plain",
+        "Щит": "other",
+    }
+
+
+def test_groups_do_not_change_the_words_their_rows_and_order(client, db_session):
+    sheet_id = make(client, W("Полка Абырвалг axis"), W("Щит и Полка"))
+    built = outgoing(db_session, sheet_id)
+    expected = unfamiliar_words(built.rows, frozenset())
+    shown = window(client, sheet_id)["unfamiliar"]
+    assert [
+        (item["word"], (tuple(item["rows"]), tuple(item["spellings"]))) for item in shown
+    ] == list(expected.items())
+
+
+def test_window_gives_the_spellings_of_a_word(client, db_session):
+    sheet_id = make(client, W("Полка"), W("Щит ПОЛКА", comment="полка"))
+    [item] = [i for i in window(client, sheet_id)["unfamiliar"] if i["word"] == "Полка"]
+    assert item["rows"] == [FIRST, FIRST + 1]
+    assert item["spellings"] == ["Полка", "ПОЛКА", "полка"]
+
+
+def test_word_in_a_removed_row_does_not_count(client, db_session):
+    sheet_id = make(client, W("Полка настенная"), W("Щит и Полка"))
+    assert grouped(window(client, sheet_id))["Полка"] == "other"
+    data = changed(client, sheet_id, skip=[FIRST + 1])
+    assert grouped(data) == {"Полка": "plain"}
+
+
+def test_word_in_a_held_row_does_not_count(client, db_session, factories):
+    factories.ContractorFactory.create(title="Меткаподряд")
+    db_session.commit()
+    sheet_id = make(client, W("Полка настенная"), W("Щит Меткаподряд и Полка"))
+    assert grouped(window(client, sheet_id)) == {"Полка": "plain"}
+
+
+def test_renamed_object_takes_effect_before_the_known_words_refresh(
+    client, db_session, factories, home
+):
+    other = estimate_of(db_session, factories, "Затирка Южная", "Плитка")
+    sheet_id = make(client, W("Кровля"), W("Плитка"), W("Затирка"), object_id=str(home.id))
+    before = grouped(window(client, sheet_id))
+    assert before == {"Кровля": "plain", "Затирка": "name"}  # «Плитка» знакома
+    rename(db_session, other, "Кровля Плитка")
+    assert grouped(window(client, sheet_id)) == {
+        "Кровля": "name",
+        "Плитка": "name",
+        "Затирка": "plain",
+    }
+
+
+def test_new_object_takes_effect_before_the_known_words_refresh(
+    client, db_session, factories, home
+):
+    estimate_of(db_session, factories, "Дальний", "Плитка")
+    sheet_id = make(client, W("Кровля"), W("Плитка"), object_id=str(home.id))
+    assert grouped(window(client, sheet_id)) == {"Кровля": "plain"}
+    factories.ObjectFactory.create(title="Кровля Плитка")
+    db_session.commit()
+    assert grouped(window(client, sheet_id)) == {"Кровля": "name", "Плитка": "name"}
+
+
+@pytest.mark.parametrize("title", ["Кро\u0301вля Южная", "Кров\u00adля Южная", "Кров\u200bля Южная"])
+def test_title_with_invisible_signs_is_still_a_name(client, db_session, factories, home, title):
+    factories.ObjectFactory.create(title=title)
+    db_session.commit()
+    sheet_id = make(client, W("Кровля"), object_id=str(home.id))
+    assert grouped(window(client, sheet_id)) == {"Кровля": "name"}
+
+
+def test_object_titles_are_read_once_per_answer(client, db_session, factories, home):
+    sheet_id = make(client, W("Полка"), object_id=str(home.id))
+    window(client, sheet_id)
+    statements = []
+
+    def record(*args):
+        statements.append(" ".join(args[2].split()))
+
+    connection = db_session.connection()
+    sa.event.listen(connection, "before_cursor_execute", record)
+    try:
+        window(client, sheet_id)
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", record)
+    # Один раз названия читает словарь приватности, один — ответ окна.
+    assert statements.count("SELECT objects.title FROM objects") == 2
+
+
+def test_texts_before_joining_stay_inside(client, db_session):
+    sheet_id = make(client, W("Полка\nКровля"))
+    built = outgoing(db_session, sheet_id)
+    assert built.broken[FIRST][0] == "Полка\nКровля"
+    response = client.get(f"{API}/{sheet_id}/outgoing")
+    assert "broken" not in response.json()
+    assert "Полка\\nКровля" not in response.text
+    sent = json.dumps([part.body for part in built.parts], ensure_ascii=False)
+    assert "Полка / Кровля" in sent
+    assert "Полка\\nКровля" not in sent
+
+
+def test_window_opens_without_the_dictionary(client, db_session, monkeypatch, caplog):
+    def fail():
+        raise RuntimeError("словарь не загрузился")
+
+    groups_module._remembered.cache_clear()
+    monkeypatch.setattr(groups_module, "_analyzer", fail)
+    sheet_id = make(client, W("Полка Зюбринский axis"))
+    with caplog.at_level(logging.WARNING, logger=groups_module.__name__):
+        data = window(client, sheet_id)
+    assert grouped(data) == {"Полка": "other", "Зюбринский": "name", "axis": "latin"}
+    assert caplog.records
+    assert "Полка" not in caplog.text and "полка" not in caplog.text

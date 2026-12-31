@@ -561,13 +561,13 @@ class TestBuildOutsideTheLock:
         real = sheet_view.build_outgoing
         free = []
 
-        def _probe(db, check, *, settings):
+        def _probe(db, check, **kwargs):
             with world.factory() as other:
                 other.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
                 other.execute(sa.select(SemanticWorkerState).with_for_update(nowait=True)).all()
                 other.rollback()
             free.append(True)
-            return real(db, check, settings=settings)
+            return real(db, check, **kwargs)
 
         monkeypatch.setattr(sheet_view, "build_outgoing", _probe)
         client = world.run()
@@ -738,10 +738,10 @@ class TestOneAssembly:
         real = sheet_view.build_outgoing
         calls: list = []
 
-        def _slow(db, check, *, settings):
+        def _slow(db, check, **kwargs):
             calls.append(check.id)
             time.sleep(0.5)
-            return real(db, check, settings=settings)
+            return real(db, check, **kwargs)
 
         monkeypatch.setattr(sheet_view, "build_outgoing", _slow)
         results: list = []
@@ -758,6 +758,55 @@ class TestOneAssembly:
             thread.join(TIMEOUT)
         assert len(results) == 4 and calls == [sheet_id]
 
+    @pytest.mark.parametrize("cleared", [False, True])
+    def test_two_texts_of_one_sheet_do_not_share_the_stock_at_once(
+        self, world, monkeypatch, cleared
+    ):
+        """Запас ответов меняется по ходу сборки: вторая сборка ведомости ждёт первую, даже
+        если текст другой или память сбросили посреди сборки."""
+        sheet_id = world.make(*ONE)
+        sheet_view.clear_cache()
+        real = sheet_view.build_outgoing
+        inside, go = threading.Event(), threading.Event()
+        busy: set[int] = set()
+        overlaps: list = []
+
+        def _held(db, check, *, checks, **kwargs):
+            overlaps.append(id(checks) in busy or bool(busy))
+            busy.add(id(checks))
+            inside.set()
+            assert go.wait(TIMEOUT)
+            try:
+                return real(db, check, checks=checks, **kwargs)
+            finally:
+                busy.discard(id(checks))
+
+        monkeypatch.setattr(sheet_view, "build_outgoing", _held)
+        results: dict[str, object] = {}
+
+        def _assemble(name):
+            with world.factory() as db:
+                check = db.get(SheetCheck, sheet_id)
+                results[name] = sheet_view.cached_outgoing(db, check, settings=S)
+
+        first = threading.Thread(target=_assemble, args=("first",), daemon=True)
+        first.start()
+        assert inside.wait(TIMEOUT)
+        world.execute(
+            sa.update(SheetCheck).where(SheetCheck.id == sheet_id).values(hidden_words=["Вывоз"])
+        )
+        if cleared:
+            sheet_view.clear_cache()
+        second = threading.Thread(target=_assemble, args=("second",), daemon=True)
+        second.start()
+        second.join(0.5)
+        go.set()
+        for thread in (first, second):
+            thread.join(TIMEOUT)
+        assert len(overlaps) >= 2 and not any(overlaps)
+        assert results["second"] == world.built(sheet_id)
+        assert results["second"].hidden["Вывоз"]
+
     def test_parts_map_keeps_the_fingerprint_of_the_accepted_assembly(
         self, world, monkeypatch
     ):
@@ -766,8 +815,8 @@ class TestOneAssembly:
         real = sheet_view.build_outgoing
         calls: list = []
 
-        def _changed_meanwhile(db, check, *, settings):
-            built = real(db, check, settings=settings)
+        def _changed_meanwhile(db, check, **kwargs):
+            built = real(db, check, **kwargs)
             calls.append(check.id)
             if len(calls) == 1:
                 world.add(lambda f: f.ContractorFactory.create(title="Выдуманный подрядчик"))
@@ -1072,9 +1121,9 @@ def _count_builds(monkeypatch) -> list:
     calls: list = []
     real = sheet_view.build_outgoing
 
-    def _spy(db, check, *, settings):
+    def _spy(db, check, **kwargs):
         calls.append(check.id)
-        return real(db, check, settings=settings)
+        return real(db, check, **kwargs)
 
     monkeypatch.setattr(sheet_view, "build_outgoing", _spy)
     return calls
@@ -1177,10 +1226,10 @@ class TestPartsMap:
         world.add(lambda f: f.ContractorFactory.create(title="Выдуманный подрядчик"))
         real = sheet_view.build_outgoing
 
-        def _fails(db, check, *, settings):
+        def _fails(db, check, **kwargs):
             if check.id == broken:
                 raise RuntimeError("не собралась")
-            return real(db, check, settings=settings)
+            return real(db, check, **kwargs)
 
         monkeypatch.setattr(sheet_view, "build_outgoing", _fails)
         assert self._refreshed(
@@ -2167,10 +2216,10 @@ class TestRelay:
         gone = _queued(world, W("Кладка столбов"))
         real = sheet_view.cached_outgoing
 
-        def _delete_the_other(db, check, *, settings):
+        def _delete_the_other(db, check, **kwargs):
             if check.id == kept:
                 world.client.delete(f"{API}/{gone}")
-            return real(db, check, settings=settings)
+            return real(db, check, **kwargs)
 
         monkeypatch.setattr(sheet_view, "cached_outgoing", _delete_the_other)
         with world.factory() as db:
