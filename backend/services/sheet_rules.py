@@ -11,7 +11,7 @@ from typing import Literal
 from crud.units import ALIASES_SEED, normalize_unit_key
 from services.sheet_parse import Column, SheetRow, number_text
 
-RULES_VERSION: int = 1
+RULES_VERSION: int = 2
 
 _MEASURABLE = frozenset({"M", "M2", "M3", "TON", "KG"})
 _PLACE_RE = re.compile(
@@ -92,6 +92,11 @@ def _question(
     inputs: tuple[str, ...] = (),
 ) -> Finding:
     return Finding(rule, "question", important, row.row_no, column, fragment, None, None, inputs)
+
+
+def _is_header(below: Sequence[SheetRow]) -> bool:
+    """Общий заголовок: прямо под ним только разделы, и статья есть у каждого."""
+    return bool(below) and all(row.kind == "section" and row.article for row in below)
 
 
 def _article_missing(
@@ -182,8 +187,12 @@ def run_rules(
     """Замечания по таблице §3.1, по порядку строк файла."""
     by_row = {row.row_no: row for row in rows}
     works_of: dict[int, list[SheetRow]] = {}
+    rows_below: dict[int, list[SheetRow]] = {}
     for row in rows:
-        if row.kind == "work" and row.parent is not None:
+        if row.parent is None:
+            continue
+        rows_below.setdefault(row.parent, []).append(row)
+        if row.kind == "work":
             works_of.setdefault(row.parent, []).append(row)
 
     found = _quantity_rules(rows)
@@ -193,7 +202,7 @@ def run_rules(
     for row in rows:
         if row.kind == "section":
             missing = _article_missing(row, by_row.get(row.parent), articles, below_of)
-            if missing:
+            if missing and not _is_header(rows_below.get(row.row_no, ())):
                 found.append(missing)
             if row.number in numbers:
                 found.append(_question("number_repeat", row, "number"))

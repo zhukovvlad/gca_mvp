@@ -125,6 +125,13 @@ describe("Проверка: раскладки и порядок", () => {
     expect(within(panel()).getByRole("heading", { name: "Количество 0 без пояснения" })).toBeInTheDocument();
   });
 
+  it("раздел без статьи: сказано, что графа пустая, а при готовой замене пояснения нет", async () => {
+    renderCheck("?f=art-2");
+    await ready();
+    expect(line("art-2")).toHaveTextContent("Графа «Статья» пустая.");
+    expect(line("art-1")).not.toHaveTextContent("Графа «Статья» пустая.");
+  });
+
   it("названий правил и кодов на экране нет", async () => {
     renderCheck();
     await ready();

@@ -58,7 +58,8 @@ const RULES: Record<string, { headline: string; why: string }> = {
   },
 };
 
-const NO_ARTICLE = "Такого названия в классификаторе нет, выберите статью.";
+const NO_ARTICLE =
+  "Графа «Статья» пустая. Статьи с таким же названием в классификаторе нет, выберите её вручную.";
 
 /** Заголовок замечания: у правил программы — суть, у остальных — название строки. */
 export function headline(group: SheetFindingGroup): string {
