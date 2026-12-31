@@ -7,12 +7,20 @@ from __future__ import annotations
 import functools
 import logging
 import re
+import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
 from services.sheet_answer import MASKS
-from services.sheet_outgoing import _LATIN_RE, _LINE_BREAKS_RE, _WORD_RE, TitleNames, _word_key
+from services.sheet_outgoing import (
+    _ACCENTED_RE,
+    _LATIN_RE,
+    _LINE_BREAKS_RE,
+    _WORD_RE,
+    TitleNames,
+    _word_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,13 +40,24 @@ _PHRASE_START_RE = re.compile(
 )
 #: Длиннее — не слово, а слипшийся текст: такое не запоминается.
 _REMEMBERED_LENGTH = 64
+#: Перенос внутри слова, с любым дефисом и любым переводом строки.
+_SPLIT_RE = re.compile(rf"(?<=[^\W\d_]){_DASH}\s*{_LINE_BREAKS_RE.pattern}\s*(?=[^\W\d_])")
+#: Стоит на его месте: в ведомости такого знака не бывает.
+_SPLIT = "\ue000"
+
+_loading = threading.Lock()
 
 
 @functools.cache
-def _analyzer():
+def _loaded():
     import pymorphy3
 
     return pymorphy3.MorphAnalyzer()
+
+
+def _analyzer():
+    with _loading:  # одновременные первые запросы не загружают словарь дважды
+        return _loaded()
 
 
 def _parse(word: str) -> tuple[bool, bool]:
@@ -73,7 +92,7 @@ class _Uses:
     rows: set[int] = field(default_factory=set)  # где употребление найдено
     latin: bool = False
     shouted: bool = False
-    inside: bool = False  # с большой буквы не в начале фразы
+    inside: bool = False  # с большой буквы не в начале фразы или кусок перенесённого слова
 
 
 def _uses(
@@ -86,15 +105,17 @@ def _uses(
         for text in broken.get(row_no, ()):
             for mask in MASKS:
                 text = text.replace(mask, "[]")  # не буквы, но и не пустое начало фразы
-            for line in _LINE_BREAKS_RE.split(text):
+            for line in _LINE_BREAKS_RE.split(_SPLIT_RE.sub(_SPLIT, text)):
                 for match in _WORD_RE.finditer(line):
                     word = match[0]
                     uses = found.get(key_of(word))
                     if uses is None:
                         continue
                     uses.rows.add(row_no)
-                    if _LATIN_RE.search(word):
+                    if _LATIN_RE.search(word) or _ACCENTED_RE.search(word):
                         uses.latin = True
+                    if _SPLIT in line[max(match.start() - 1, 0) : match.end() + 1]:
+                        uses.inside = True  # «Сокол-» и «ов»: по куску слово не узнать
                     if word.isupper():
                         uses.shouted = True
                     elif word[0].isupper() and not _PHRASE_START_RE.fullmatch(

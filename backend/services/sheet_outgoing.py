@@ -453,7 +453,7 @@ def title_names(db: Session) -> TitleNames:
     """Читается заново на каждый ответ: новое название действует сразу."""
     words: set[str] = set()
     found: set[str] = set()
-    for title in db.scalars(sa.select(ObjectModel.title)):
+    for title in map(_clean, db.scalars(sa.select(ObjectModel.title))):
         words.update(words_of(title))
         found.update(_DOTTED_RE.findall(title))
         found.update(

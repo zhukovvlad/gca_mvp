@@ -1090,6 +1090,14 @@ def test_new_object_takes_effect_before_the_known_words_refresh(
     assert grouped(window(client, sheet_id)) == {"Кровля": "name", "Плитка": "name"}
 
 
+@pytest.mark.parametrize("title", ["Кро\u0301вля Южная", "Кров\u00adля Южная", "Кров\u200bля Южная"])
+def test_title_with_invisible_signs_is_still_a_name(client, db_session, factories, home, title):
+    factories.ObjectFactory.create(title=title)
+    db_session.commit()
+    sheet_id = make(client, W("Кровля"), object_id=str(home.id))
+    assert grouped(window(client, sheet_id)) == {"Кровля": "name"}
+
+
 def test_object_titles_are_read_once_per_answer(client, db_session, factories, home):
     sheet_id = make(client, W("Полка"), object_id=str(home.id))
     window(client, sheet_id)

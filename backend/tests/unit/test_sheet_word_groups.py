@@ -51,6 +51,11 @@ def test_word_with_an_ordinary_and_a_proper_reading_is_a_name(word):
     assert one(word) == "name"
 
 
+@pytest.mark.parametrize("word", ["Артем", "Артём", "Щелково", "Королев"])
+def test_proper_reading_is_found_with_and_without_yo(word):
+    assert one(word) == "name"
+
+
 @pytest.mark.parametrize(
     "word",
     [
@@ -149,6 +154,10 @@ def test_another_spelling_with_the_same_key_inside_is_other():
     assert one("Решетка", "Решетка", "Стеллаж и Решётка") == "other"
 
 
+def test_another_spelling_inside_the_same_row_is_other():
+    assert fields("Решетка", title="Решетка", comment="цвет Решётка") == "other"
+
+
 def test_lowercase_inside_does_not_matter():
     assert one("Полка", "Полка", "новая полка") == "plain"
 
@@ -157,10 +166,24 @@ def test_one_shouted_use_is_other():
     assert one("Полка", "Полка", "ПОЛКА") == "other"
 
 
-def test_word_split_by_a_line_break_keeps_its_uses():
-    broken = {1: ("Мель-\nник", "", "")}
-    found = word_groups({"Мель": (1,)}, broken, titles=NOTHING)
-    assert found["Мель"] == "plain"
+def test_dash_after_a_space_is_not_hyphenation():
+    assert one("Полка", "Полка -\nнастенная") == "plain"
+
+
+@pytest.mark.parametrize(
+    ("word", "text"), [
+        ("Сокол", "Сокол-\nов"),
+        ("Сокол", "Сокол\u2011\vов"),
+        ("Садов", "1. Садов-\r\n ников"),
+        ("Полка", "Анто-\nПолка"),
+    ]
+)
+def test_part_of_a_word_split_by_hyphenation_is_not_plain(word, text):
+    assert one(word, text) == "other"  # целиком это фамилия
+
+
+def test_latin_letter_with_a_mark_is_latin():
+    assert one("Пол\u00ebт") == "latin"  # «ë» латинская
 
 
 def test_word_that_is_not_found_in_a_row_is_other():
