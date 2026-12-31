@@ -199,6 +199,8 @@ export type SheetWordGroup = "name" | "latin" | "plain" | "other";
 export interface WordItem {
   word: string;
   rows: number[];
+  /** Все написания слова в этих строках, как в тексте. */
+  spellings: string[];
   group: SheetWordGroup;
 }
 

@@ -13,7 +13,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -1075,13 +1075,19 @@ def sendable_part(outgoing: Outgoing, request_hash: str) -> SheetPart | None:
 # --- Незнакомые слова -------------------------------------------------------
 
 
+class UnfamiliarWord(NamedTuple):
+    rows: tuple[int, ...]
+    spellings: tuple[str, ...]  # все написания слова в этих строках, как в тексте
+
+
 def unfamiliar_words(
     rows: Sequence[OutgoingRow], known: frozenset[str], spellings: frozenset[str] = frozenset()
-) -> Mapping[str, tuple[int, ...]]:
+) -> Mapping[str, UnfamiliarWord]:
     """Слова с большой буквы и латиницей из отправляемых строк, которых нет в `known`, и
     написания из `spellings` (названия объектов) любой длины."""
     found: dict[str, list[int]] = {}
     written: dict[str, str] = {}
+    forms: dict[str, dict[str, None]] = {}
     for row in rows:
         if not row.sent:
             continue
@@ -1095,22 +1101,30 @@ def unfamiliar_words(
                     continue
                 if word[0].isupper() or _LATIN_RE.search(word):
                     written.setdefault(key, word)
+                forms.setdefault(key, {})[word] = None
                 numbers = found.setdefault(key, [])
                 if not numbers or numbers[-1] != row.row_no:
                     numbers.append(row.row_no)
-    result = {word: tuple(found[key]) for key, word in written.items()}
+    result = {
+        word: UnfamiliarWord(tuple(found[key]), tuple(forms[key])) for key, word in written.items()
+    }
     for spelling in sorted(spellings):
         # Точечное имя — в любом регистре, двухбуквенное — только как в названии.
         pattern = re.compile(
             rf"(?<![^\W\d_]){re.escape(_fold(spelling))}(?![^\W\d_])",
             re.IGNORECASE if "." in spelling else 0,
         )
-        numbers = [
-            row.row_no
+        places = [
+            (row.row_no, text[match.start() : match.end()])  # `_fold` длины не меняет
             for row in rows
             if row.sent
-            and any(pattern.search(_fold(t)) for t in (row.title, row.unit, row.comment) if t)
+            for text in (row.title, row.unit, row.comment)
+            if text
+            for match in pattern.finditer(_fold(text))
         ]
-        if numbers:
-            result[spelling] = tuple(numbers)
+        if places:
+            numbers, texts = zip(*places, strict=True)
+            result[spelling] = UnfamiliarWord(
+                tuple(dict.fromkeys(numbers)), tuple(dict.fromkeys(texts))
+            )
     return result

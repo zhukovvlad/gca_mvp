@@ -1047,7 +1047,16 @@ def test_groups_do_not_change_the_words_their_rows_and_order(client, db_session)
     built = outgoing(db_session, sheet_id)
     expected = unfamiliar_words(built.rows, frozenset())
     shown = window(client, sheet_id)["unfamiliar"]
-    assert [(item["word"], tuple(item["rows"])) for item in shown] == list(expected.items())
+    assert [
+        (item["word"], (tuple(item["rows"]), tuple(item["spellings"]))) for item in shown
+    ] == list(expected.items())
+
+
+def test_window_gives_the_spellings_of_a_word(client, db_session):
+    sheet_id = make(client, W("Полка"), W("Щит ПОЛКА", comment="полка"))
+    [item] = [i for i in window(client, sheet_id)["unfamiliar"] if i["word"] == "Полка"]
+    assert item["rows"] == [FIRST, FIRST + 1]
+    assert item["spellings"] == ["Полка", "ПОЛКА", "полка"]
 
 
 def test_word_in_a_removed_row_does_not_count(client, db_session):

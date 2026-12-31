@@ -762,7 +762,9 @@ def _outgoing_body(db: Session, check: SheetCheck) -> dict:
         db, own_objects=own_objects(db, check), now=datetime.now(UTC)
     ) - titles.words
     unfamiliar = unfamiliar_words(outgoing.rows, known, titles.spellings)
-    groups = word_groups(unfamiliar, outgoing.broken, titles=titles)
+    groups = word_groups(
+        {word: item.rows for word, item in unfamiliar.items()}, outgoing.broken, titles=titles
+    )
     # У задержанной строки нет количества в сборке, а окно его показывает.
     quantities = {
         item["row_no"]: None if item["quantity"] is None else number_text(Decimal(item["quantity"]))
@@ -794,8 +796,13 @@ def _outgoing_body(db: Session, check: SheetCheck) -> dict:
         "rows": rows,
         "parts": parts,
         "unfamiliar": [
-            {"word": word, "rows": list(found), "group": groups[word]}
-            for word, found in unfamiliar.items()
+            {
+                "word": word,
+                "rows": list(item.rows),
+                "spellings": list(item.spellings),
+                "group": groups[word],
+            }
+            for word, item in unfamiliar.items()
         ],
         "hidden": [
             {

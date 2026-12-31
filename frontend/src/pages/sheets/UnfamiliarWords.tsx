@@ -237,7 +237,7 @@ function WordRows({
       <ul key={item.word} tabIndex={-1} className="min-h-0 flex-1 overflow-auto">
         {(allRows ? rows : rows.slice(0, WORD_ROWS)).map((row) => (
           <li key={row.row_no} className={ROW}>
-            <RowText row={row} word={item.word} />
+            <RowText row={row} spellings={item.spellings} />
           </li>
         ))}
         {!allRows && rows.length > WORD_ROWS && (

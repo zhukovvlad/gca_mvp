@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { afterAction, currentWord, keyTarget, visibleWords, wordSections, type WordItem } from "./wordsModel";
 
-const item = (word: string, group: WordItem["group"]): WordItem => ({ word, group, rows: [1] });
+const item = (word: string, group: WordItem["group"]): WordItem => ({ word, group, rows: [1], spellings: [word] });
 const ITEMS = [item("Гамма", "plain"), item("Norden", "latin"), item("Орлов", "name"), item("Дюбель", "other"), item("Петров", "name")];
 const words = (list: WordItem[]) => list.map((i) => i.word);
 

@@ -13,7 +13,7 @@ import SheetCheckPage from "./SheetCheckPage";
 
 const NEVER = sampleModelState({ never_sent: true, total: null, needs_confirm: null, price_usd: null, done: 0 });
 
-const word = (w: string, group: SheetWordGroup, rows: number[]): WordItem => ({ word: w, group, rows });
+const word = (w: string, group: SheetWordGroup, rows: number[]): WordItem => ({ word: w, group, rows, spellings: [w] });
 
 /** По слову на строку; у «Орлов» две строки. Порядок ответа не совпадает с порядком групп. */
 const WORDS = [
@@ -146,6 +146,23 @@ describe("Вкладка «Незнакомые слова»", () => {
       });
     const { dialog } = await open({ outgoing });
     expect(panel(dialog).querySelector("mark")).toHaveTextContent("компл");
+  });
+
+  it("выделены все написания слова целиком, а более длинное слово рядом — нет", async () => {
+    const outgoing = () =>
+      answer([{ ...word("Полка", "other", [7, 8]), spellings: ["Полка", "ПОЛКА", "полка"] }], {
+        parts: [
+          sampleOutgoingPart({
+            row_nos: [7, 8],
+            lines: ["1|работа|Полками, Полка²; Полка-1|ПОЛКА|2|полка полкам", "2|работа|[объект] ПОЛКА2 подПолка|м|1|"],
+          }),
+        ],
+      });
+    const { dialog } = await open({ outgoing });
+    const marks = within(panel(dialog))
+      .getAllByRole("listitem")
+      .map((row) => [...row.querySelectorAll("mark")].map((m) => m.textContent));
+    expect(marks).toEqual([["Полка", "полка", "ПОЛКА"], ["ПОЛКА"]]);
   });
 
   it("21 строка: видно 20 и кнопка; у другого слова список снова свёрнут", async () => {
