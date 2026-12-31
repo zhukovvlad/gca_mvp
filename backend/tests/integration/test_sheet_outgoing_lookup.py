@@ -90,7 +90,7 @@ CASES = {
     "перенос внутри слова": ({"contractors": ["Северный Ветер"]}, [W("Монтаж Север-\nный Ветер")]),
     "стык названия и комментария": (
         {"contractors": ["Северный Ветер"]},
-        [W("Монтаж Северный", unit=None, quantity=None, comment="Ветер"), W("Кладка")],
+        [W("Монтаж Северный", comment="Ветер"), W("Кладка")],  # между ними единица
     ),
     "стык названия и единицы": (
         {"contractors": ["Северный Ветер"]},
@@ -113,11 +113,13 @@ def test_assembly_equals_the_exact_pass(client, db_session, factories, name):  #
     assert outgoing(db_session, sheet_id) == expected
 
 
-def test_name_only_in_a_header_equals_the_exact_pass(client, db_session, factories):  # noqa: F811
+def header_only_sheet(client, db_session, factories, *extra) -> int:  # noqa: F811
+    """«Северный Ветер» складывается только в заголовке второй части."""
     seed(db_session, factories, contractors=["Северный Ветер"])
     items = [
         S("1", "Участок Северный", unit=None),
         S("1.1", "Стены"),
+        *extra,
         *(W(f"Работа {i}") for i in range(300)),
     ]
     sheet_id = make(client, *items)
@@ -127,8 +129,27 @@ def test_name_only_in_a_header_equals_the_exact_pass(client, db_session, factori
     rows[1]["title"] = "Ветер"
     check.rows = rows
     db_session.commit()
+    return sheet_id
+
+
+def test_name_only_in_a_header_equals_the_exact_pass(client, db_session, factories):  # noqa: F811
+    sheet_id = header_only_sheet(client, db_session, factories)
     expected = reference(db_session, sheet_id)
     assert expected.header_blocks and not expected.held
+    assert outgoing(db_session, sheet_id) == expected
+
+
+def test_entry_released_in_a_row_still_blocks_a_header(  # noqa: F811
+    client, db_session, factories, admin  # noqa: F811
+):
+    """Проверка тела целиком отпущенную запись пропускает: ловит только проверка заголовка."""
+    sheet_id = header_only_sheet(client, db_session, factories, W("Монтаж Северный Ветер"))
+    release_all(client, admin, sheet_id)
+    expected = reference(db_session, sheet_id)
+    entry = ("contractor", "северный ветер")
+    assert not expected.held and expected.releasable[entry].released
+    assert [block.entries for block in expected.header_blocks.values()] == [(entry,)]
+    assert expected.blocked_parts == {expected.parts[1].request_hash}
     assert outgoing(db_session, sheet_id) == expected
 
 
