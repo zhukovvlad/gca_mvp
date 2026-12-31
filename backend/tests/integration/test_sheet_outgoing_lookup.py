@@ -1,0 +1,329 @@
+"""Быстрая сборка текста равна точному проходу (спека больших ведомостей §1). Эталон —
+`scan_texts` по всем записям словаря без отбора и без памяти — живёт только здесь. Все
+названия и номера вымышленные."""
+from __future__ import annotations
+
+import random
+
+import pytest
+
+from services import semantic_privacy as sp
+from services import sheet_outgoing as so
+from services.semantic_privacy import PrivacyDictionary, PrivacyEntry, scan_texts
+from tests.integration.test_sheet_outgoing_api import (
+    _clean,  # noqa: F401 — фикстура
+    admin,  # noqa: F401 — фикстура
+    client,  # noqa: F401 — фикстура
+    long_section,
+    make,
+    outgoing,
+    release_all,
+)
+from tests.sheet_files import S, W
+
+pytestmark = pytest.mark.integration
+
+ViewsMemory = so._ViewsMemory  # до подмен
+
+
+# --- Эталон ------------------------------------------------------------------
+
+
+def exact_find(lookup, texts):
+    views = [view for text in texts for view, _ in so._views(text)]
+    found = set()
+    for match in scan_texts(lookup.dictionary, views, "sheet"):
+        found |= lookup.originals[PrivacyEntry(match.kind, match.text)]
+    return sorted(found)
+
+
+def reference(db_session, sheet_id: int):
+    """Сборка точным проходом: без отбора записей и без памяти представлений."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(so._Lookup, "narrowed", lambda self, texts, views_of=None: self)
+        patch.setattr(so._Lookup, "find", lambda self, texts, views_of=None: exact_find(self, texts))
+        patch.setattr(so, "_ViewsMemory", lambda: so._views)
+        return outgoing(db_session, sheet_id)
+
+
+def limited(monkeypatch, limit: int) -> list:
+    """Сборки с памятью на `limit` байт; список — памяти по порядку сборок."""
+    made: list = []
+
+    def memory():
+        made.append(ViewsMemory(limit))
+        return made[-1]
+
+    monkeypatch.setattr(so, "_ViewsMemory", memory)
+    return made
+
+
+# --- Равенство точному проходу ----------------------------------------------
+
+
+def seed(db_session, factories, *, contractors=(), objects=(), contracts=(), tenders=()):
+    for title in contractors:
+        factories.ContractorFactory.create(title=title)
+    for title in objects:
+        factories.ObjectFactory.create(title=title, address="")
+    for number in contracts:
+        factories.ContractFactory.create(contract_number=number)
+    for number in tenders:
+        factories.TenderFactory.create(tender_number=number)
+    db_session.commit()
+
+
+CASES = {
+    "объект": ({"objects": ["Тихая Гавань"]}, [W("Забор у Тихая Гавань"), W("Кладка")]),
+    "подрядчик": ({"contractors": ["ООО «Северный Ветер»"]}, [W("Монтаж Северный Ветер")]),
+    "номер договора": ({"contracts": ["ГП-77/5"]}, [W("по ГП\u201177/5"), W("Кладка")]),
+    "номер тендера": ({"tenders": ["Т-4455"]}, [W("лот Т\u20134455"), W("Кладка")]),
+    "кавычки": ({"contractors": ["Дом «Синяя Птица»"]}, [W('Щит дом "Синяя" Птица')]),
+    "апостроф": ({"contractors": ["O'Nordik"]}, [W("Насос O’Nordik")]),
+    "слитно с числом": ({"objects": ["ЖК1"]}, [W("Корпус ЖК1")]),
+    "число через пробел": ({"objects": ["ЖК1"]}, [W("Корпус ЖК 1")]),
+    "число через дефис": ({"objects": ["ЖК1"]}, [W("Корпус ЖК-1")]),
+    "форма внутри имени": (
+        {"contractors": ["Северный Ветер"]}, [W("Двери Северный (ООО) Ветер")]
+    ),
+    "латинские двойники": ({"contractors": ["Берёзка"]}, [W("Щит Бер\u0065зк\u0061")]),
+    "перенос внутри слова": ({"contractors": ["Северный Ветер"]}, [W("Монтаж Север-\nный Ветер")]),
+    "стык названия и комментария": (
+        {"contractors": ["Северный Ветер"]},
+        [W("Монтаж Северный", unit=None, quantity=None, comment="Ветер"), W("Кладка")],
+    ),
+    "стык названия и единицы": (
+        {"contractors": ["Северный Ветер"]},
+        [W("Монтаж Северный", unit="Ветер", quantity=None), W("Кладка")],
+    ),
+    "стык строк тела": (
+        {"contractors": ["Норден Работа"]},
+        [W("Кладка", comment="Норден"), W("Штукатурка")],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_assembly_equals_the_exact_pass(client, db_session, factories, name):  # noqa: F811
+    entries, items = CASES[name]
+    seed(db_session, factories, **entries)
+    sheet_id = make(client, *items)
+    expected = reference(db_session, sheet_id)
+    assert expected.held or expected.blocked_parts
+    assert outgoing(db_session, sheet_id) == expected
+
+
+def test_name_only_in_a_header_equals_the_exact_pass(client, db_session, factories):  # noqa: F811
+    seed(db_session, factories, contractors=["Северный Ветер"])
+    items = [
+        S("1", "Участок Северный", unit=None),
+        S("1.1", "Стены"),
+        *(W(f"Работа {i}") for i in range(300)),
+    ]
+    sheet_id = make(client, *items)
+    check = db_session.get(so.SheetCheck, sheet_id)
+    rows = [dict(row) for row in check.rows]
+    rows[1]["number"] = "см"  # номер не отправляется — названия в заголовке встают рядом
+    rows[1]["title"] = "Ветер"
+    check.rows = rows
+    db_session.commit()
+    expected = reference(db_session, sheet_id)
+    assert expected.header_blocks and not expected.held
+    assert outgoing(db_session, sheet_id) == expected
+
+
+def test_released_entry_in_a_row_and_a_header(client, db_session, factories, admin):  # noqa: F811
+    seed(db_session, factories, contractors=["Фасад"])
+    sheet_id = make(client, *long_section("Фасад"))
+    release_all(client, admin, sheet_id)
+    expected = reference(db_session, sheet_id)
+    assert [found.released for found in expected.releasable.values()] == [True]
+    assert expected.parts[1].header.endswith("1 Фасад")
+    assert outgoing(db_session, sheet_id) == expected
+
+
+# --- Свойство ----------------------------------------------------------------
+
+_ENTRIES = (
+    ("contract", "гп-77/5"),
+    ("contractor", "северный ветер"),
+    ("contractor", "берёзка"),
+    ("contractor", "o nordik"),
+    ("object", "жк 1"),
+    ("object", "роса"),
+    ("tender", "т-4455"),
+    ("tender", "888-ту"),
+)
+
+_PIECES = (
+    "Северный", "СЕВЕР", "ный", "Ветер", "берёзка", "Березка", "Бер\u0065зка", "жк", "1", "7", "77",
+    "5", "гп", "т", "4455", "888", "ту", "o", "nordik", "роса", "\u0050\u004f\u0043\u0041", "ООО",
+    "кладка", "Гп-77/5", "Т-4455", "888-ТУ", "жк1", "O'Nordik", "Северный Ветер",
+)
+_GLUE = (" ", " ", " ", "", "-", "\u2013", "«", "»", '"', "'", "/", "\n", "-\n", " (ООО) ", ", ")
+
+
+def random_texts(seed_value: int, count: int) -> list[str]:
+    rnd = random.Random(seed_value)
+    return [
+        "".join(rnd.choice(_PIECES) + rnd.choice(_GLUE) for _ in range(rnd.randint(1, 7)))
+        for _ in range(count)
+    ]
+
+
+def fictional_lookup():
+    entries = tuple(PrivacyEntry(kind, text) for kind, text in _ENTRIES)
+    return so._lookup(PrivacyDictionary(entries, "x"))
+
+
+def test_find_equals_the_exact_pass_on_random_texts():
+    lookup = fictional_lookup()
+    texts = random_texts(1, 3000)
+    hits, kinds = 0, set()
+    for first, second in zip(texts, reversed(texts), strict=True):
+        unit = (first, second[:9])
+        expected = exact_find(lookup, unit)
+        assert lookup.find(unit) == expected, unit
+        assert lookup.narrowed(unit).find(unit) == expected, unit
+        hits += bool(expected)
+        kinds.update(kind for kind, _ in expected)
+    assert hits >= len(texts) / 4
+    assert kinds == {"contract", "contractor", "object", "tender"}
+
+
+def test_runs_are_split_like_in_the_privacy_search():
+    texts = random_texts(2, 2000) + ["a_b1в2 ǅ-x²³ ½ Ⅳ 五6"]
+    for text in texts:
+        for view in (text, text.casefold()):
+            assert so._TOKEN_RE.findall(view) == sp._WORD_RUN_RE.findall(view), view
+
+
+# --- Отбор на единице проверки ----------------------------------------------
+
+
+def test_exact_search_gets_an_entry_only_where_all_its_runs_are(
+    client, db_session, factories, monkeypatch  # noqa: F811
+):
+    seed(db_session, factories, contractors=["Северный Ветер"])
+    items = [
+        W("Монтаж Северный Ветер"),
+        W("Ветер"),
+        W("Северный фасад"),
+        *(W(f"Работа {i}") for i in range(40)),
+    ]
+    sheet_id = make(client, *items)
+    calls = []
+
+    def spy(dictionary, texts, where):
+        calls.append((dictionary.entries, "\n".join(texts).casefold()))
+        return scan_texts(dictionary, texts, where)
+
+    monkeypatch.setattr(so, "scan_texts", spy)
+    built = outgoing(db_session, sheet_id)
+    assert [item.row_no for item in built.held] == [built.rows[0].row_no]
+    assert calls
+    for entries, joined in calls:
+        assert entries and "северный" in joined and "ветер" in joined
+    # строка с именем и тело части: остальные сорок с лишним единиц точный поиск не видят
+    assert len(calls) < 6
+
+
+# --- Память представлений ----------------------------------------------------
+
+
+@pytest.fixture
+def computed(monkeypatch) -> list[str]:
+    """Тексты, для которых представления считались заново."""
+    seen: list[str] = []
+    original = so._views
+
+    def views(text):
+        seen.append(text)
+        return original(text)
+
+    monkeypatch.setattr(so, "_views", views)
+    return seen
+
+
+def test_stored_views_are_not_computed_again(computed):
+    memory = so._ViewsMemory()
+    first = memory("Щит Заря")
+    weight = memory.weight
+    assert memory("Щит Заря") is first
+    assert computed == ["Щит Заря"] and memory.weight == weight > 0
+
+
+@pytest.mark.parametrize("text", ["Щит Заря", "Бе-\nрег", "a"])
+def test_views_over_the_limit_are_not_stored(computed, text):
+    memory = so._ViewsMemory(0)
+    assert memory(text) == memory(text) == so._views(text)
+    assert computed[:2] == [text, text] and memory.weight == 0
+
+
+def test_what_is_stored_stays_when_the_limit_is_reached(computed):
+    probe = so._ViewsMemory()
+    probe("Кладка")
+    memory = so._ViewsMemory(probe.weight)
+    for text in ("Кладка", "Штукатурка", "Штукатурка", "Кладка"):
+        memory(text)
+    assert memory.weight == probe.weight
+    assert computed == ["Кладка", "Кладка", "Штукатурка", "Штукатурка"]
+
+
+def test_hyphenation_map_is_weighed():
+    plain, broken = so._ViewsMemory(), so._ViewsMemory()
+    plain("Перенос слова")
+    broken("Пере-\nнос слова")
+    places = sum(len(places) for _, places in so._views("Пере-\nнос слова") if places)
+    assert places and broken.weight - plain.weight >= 36 * places
+
+
+def hyphenated_sheet(client, db_session, factories) -> int:  # noqa: F811
+    seed(db_session, factories, contractors=["Северный Ветер"])
+    return make(
+        client,
+        W("Монтаж Север-\nный Ветер"),
+        W("Кладка пере-\nгородок", comment="по про-\nекту"),
+        *(W(f"Работа Норден {i}") for i in range(20)),
+    )
+
+
+def test_assembly_computes_the_views_of_a_text_once(client, db_session, factories, computed):  # noqa: F811
+    sheet_id = hyphenated_sheet(client, db_session, factories)
+    computed.clear()
+    outgoing(db_session, sheet_id)
+    assert computed and len(computed) == len(set(computed))
+
+
+@pytest.mark.parametrize("share", [0, 0.3, 0.9])
+def test_assembly_within_a_small_limit_equals_the_exact_pass(
+    client, db_session, factories, monkeypatch, share  # noqa: F811
+):
+    sheet_id = hyphenated_sheet(client, db_session, factories)
+    expected = reference(db_session, sheet_id)
+    assert expected.held
+    full = limited(monkeypatch, so._VIEWS_LIMIT)
+    outgoing(db_session, sheet_id)
+    limit = int(full[0].weight * share)
+    made = limited(monkeypatch, limit)
+    assert outgoing(db_session, sheet_id) == expected
+    assert len(made) == 1 and made[0].weight <= limit
+    assert made[0].weight < full[0].weight
+
+
+def test_memory_does_not_outlive_the_assembly(client, db_session, factories, monkeypatch):  # noqa: F811
+    sheet_id = hyphenated_sheet(client, db_session, factories)
+    made = limited(monkeypatch, so._VIEWS_LIMIT)
+    outgoing(db_session, sheet_id)
+    clean = made[0].weight
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("сборка прервана")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(so, "build_parts", fail)
+        with pytest.raises(RuntimeError):
+            outgoing(db_session, sheet_id)
+    outgoing(db_session, sheet_id)
+    assert len(made) == 3 and len({id(memory) for memory in made}) == 3
+    assert made[2].weight == clean > 0
