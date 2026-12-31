@@ -42,7 +42,7 @@ export function outgoingView(data: SheetOutgoing, showAll: boolean) {
 
   const shown = new Set(parts.flatMap((p) => p.row_nos));
   const unfamiliar = data.unfamiliar
-    .map((u) => ({ word: u.word, rows: u.rows.filter((no) => shown.has(no)) }))
+    .map((u) => ({ ...u, rows: u.rows.filter((no) => shown.has(no)) }))
     .filter((u) => u.rows.length > 0);
 
   return {

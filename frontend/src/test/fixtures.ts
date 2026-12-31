@@ -6117,8 +6117,8 @@ export function sampleOutgoing(patch: Partial<SheetOutgoing> = {}): SheetOutgoin
       }),
     ],
     unfamiliar: [
-      { word: "Norden", rows: [13] },
-      { word: "Axis", rows: [20] },
+      { word: "Norden", rows: [13], group: "latin" },
+      { word: "Axis", rows: [20], group: "latin" },
     ],
     hidden: [
       { word: "ЖК «Берег»", mask: "[объект]", rows: [13], manual: false },

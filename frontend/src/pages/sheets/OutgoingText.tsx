@@ -40,7 +40,7 @@ export const RowText = memo(function RowText({ row, word }: { row: TextRowData; 
         )}
       </span>
       <span className="text-right [overflow-wrap:anywhere]">
-        {row.quantity} {row.unit}
+        {row.quantity} {word ? marked(row.unit, word) : row.unit}
       </span>
     </>
   );

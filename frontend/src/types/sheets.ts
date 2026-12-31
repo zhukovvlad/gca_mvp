@@ -193,12 +193,21 @@ export interface SheetOutgoingPart {
   state: SheetPartState;
 }
 
+/** `name` — похоже на имя или место, `plain` — обычное слово в начале фразы, `other` — прочие русские. */
+export type SheetWordGroup = "name" | "latin" | "plain" | "other";
+
+export interface WordItem {
+  word: string;
+  rows: number[];
+  group: SheetWordGroup;
+}
+
 export interface SheetOutgoing {
   revision: number;
   customer_names_missing: boolean;
   rows: SheetOutgoingRow[];
   parts: SheetOutgoingPart[];
-  unfamiliar: { word: string; rows: number[] }[];
+  unfamiliar: WordItem[];
   hidden: { word: string; mask: string; rows: number[]; manual: boolean }[];
   held: {
     row_no: number;

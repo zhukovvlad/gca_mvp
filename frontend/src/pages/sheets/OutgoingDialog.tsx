@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { X } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -19,51 +19,20 @@ import {
 import { RecalcOverlay } from "@/pages/tenders/our-price/RecalcOverlay";
 import type { SheetCheck, SheetOutgoing, SheetOutgoingChange } from "@/types/sheets";
 
-import { ROW_GRID, RowText, type TextRowData } from "./OutgoingText";
+import { ROW_GRID, RowText } from "./OutgoingText";
+import { UnfamiliarWords } from "./UnfamiliarWords";
 import { outgoingView } from "./outgoingModel";
 import { MASK_SOURCE, NO_CUSTOMER_NAMES, entryText, marksText, partsText, rowsWord, usdText } from "./sheetCopy";
+import { afterAction, currentWord, visibleWords, wordSections, type WordItem } from "./wordsModel";
 
 const LIST_ITEM = "border-b border-border-subtle px-3.5 py-2.5 sm:px-5";
 /** Строки вне экрана браузер не раскладывает: текст бывает в 1 500 строк. */
 const TEXT_ITEM = "border-b border-border-subtle px-3.5 py-1.5 [content-visibility:auto] [contain-intrinsic-size:auto_40px] sm:px-5";
-/** Сколько строк слова видно сразу. */
-const WORD_ROWS = 3;
-
 const Nothing = ({ children }: { children: ReactNode }) => <p className="px-5 py-7 text-fg-secondary">{children}</p>;
 
 interface Actions {
   change: (change: Omit<SheetOutgoingChange, "revision">, onDone?: () => void) => void;
   busy: boolean;
-}
-
-function Word({ item, rows, actions }: { item: { word: string; rows: number[] }; rows: TextRowData[]; actions: Actions }) {
-  const [open, setOpen] = useState(false);
-  const many = item.rows.length > 1;
-  return (
-    <li className={`${LIST_ITEM} grid gap-2 md:grid-cols-[170px_minmax(0,1fr)_330px] md:gap-5`}>
-      <b className="pt-1 [overflow-wrap:anywhere]">{item.word}</b>
-      <div className="grid min-w-0 content-start gap-1.5 pt-1">
-        {(open ? rows : rows.slice(0, WORD_ROWS)).map((row) => (
-          <div key={row.row_no} className={ROW_GRID}>
-            <RowText row={row} word={item.word} />
-          </div>
-        ))}
-        {!open && rows.length > WORD_ROWS && (
-          <Button variant="link" className="h-auto justify-start p-0 text-sm" onClick={() => setOpen(true)}>
-            Показать все строки ({rows.length})
-          </Button>
-        )}
-      </div>
-      <div className="flex flex-wrap content-start items-start gap-2 md:justify-end">
-        <Button variant="outline" disabled={actions.busy} onClick={() => actions.change({ hide: [item.word] })}>
-          Скрыть слово
-        </Button>
-        <Button variant="outline" disabled={actions.busy} onClick={() => actions.change({ skip: item.rows })}>
-          {many ? `Не отправлять строки (${item.rows.length})` : "Не отправлять строку"}
-        </Button>
-      </div>
-    </li>
-  );
 }
 
 function WholeText({ view, actions }: { view: ReturnType<typeof outgoingView>; actions: Actions }) {
@@ -239,31 +208,62 @@ function Body({ sheet, onClose, onSent }: { sheet: SheetCheck; onClose: () => vo
   const admin = useCurrentUser().data?.role === "admin";
   const [tab, setTab] = useState("unfamiliar");
   const [showAll, setShowAll] = useState(false);
+  // Выбор на вкладке слов живёт здесь: сама вкладка при переключении снимается.
+  const [choice, setChoice] = useState({ word: null as string | null, allRows: false, plainOpen: false });
 
-  // Кнопка действия гаснет или исчезает вместе со строкой, и фокус выпадает из окна: возвращаем на вкладку.
+  // Кнопка действия гаснет или исчезает вместе со строкой, и фокус выпадает из окна: возвращаем его.
   const tabList = useRef<HTMLDivElement>(null);
-  const acted = useRef(false);
+  const wordsRoot = useRef<HTMLDivElement>(null);
+  const acted = useRef<"words" | "other" | null>(null);
 
   const data = query.data;
-  const view = data && outgoingView(data, showAll);
+  const view = useMemo(() => data && outgoingView(data, showAll), [data, showAll]);
+  const sections = useMemo(() => wordSections(view?.unfamiliar ?? []), [view]);
+  const visible = visibleWords(sections, choice.plainOpen);
+  const word = currentWord(visible, choice.word);
+  // Выбранное слово пропало из списка или спряталось с группой — выбор переходит и не возвращается.
+  if (view && word !== choice.word) setChoice({ ...choice, word, allRows: false });
+  const pickWord = useCallback(
+    (next: string | null) => setChoice((c) => (c.word === next ? c : { ...c, word: next, allRows: false })),
+    []
+  );
   const busy = change.isPending || release.isPending || send.isPending || query.isFetching;
   const stale = send.isError && apiErrorCode(send.error) === "text_changed";
 
   useEffect(() => {
     if (busy || !acted.current) return;
-    acted.current = false;
-    if (document.activeElement === document.body || document.activeElement?.getAttribute("role") === "dialog") {
-      tabList.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    const from = acted.current;
+    acted.current = null;
+    const active = document.activeElement;
+    const lost = active === document.body || active?.getAttribute("role") === "dialog";
+    const tab = () => tabList.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    const root = wordsRoot.current;
+    if (from === "words" && (lost || root?.contains(active))) {
+      // Выбранное слово, без видимых — кнопка свёрнутой группы, без слов — вкладка.
+      const target =
+        root?.querySelector<HTMLElement>('[data-word][aria-pressed="true"]') ??
+        root?.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]');
+      (target ?? tab())?.focus();
+    } else if (lost) {
+      tab()?.focus();
     }
-  }, [busy, data]);
+    // Быстрый ответ приходит одной отрисовкой с началом запроса: его выдаёт только время отправки.
+  }, [busy, data, change.submittedAt, release.submittedAt]);
 
   const actions: Actions = {
     busy,
     change: (patch, onDone) => {
-      acted.current = true;
+      acted.current = "other";
       send.reset();
       change.mutate({ revision: data!.revision, ...patch }, { onSuccess: onDone });
     },
+  };
+
+  /** Действие над выбранным словом: при успехе выбор идёт дальше, при отказе остаётся. */
+  const actOnWord = (item: WordItem, patch: Omit<SheetOutgoingChange, "revision">) => {
+    const next = afterAction(visible, item.word);
+    actions.change(patch, () => pickWord(next));
+    acted.current = "words";
   };
 
   let footer = "";
@@ -333,25 +333,23 @@ function Body({ sheet, onClose, onSent }: { sheet: SheetCheck; onClose: () => vo
           {/* Слой лежит на неподвижной обёртке, прокручивается список внутри неё. */}
           <div className="flex min-h-0 flex-1 flex-col border-t border-border-subtle *:flex *:min-h-0 *:flex-1 *:flex-col">
             <RecalcOverlay active={change.isPending || release.isPending || query.isFetching} label="Собираем текст заново…">
-              <div className="min-h-0 flex-1 overflow-auto">
-                <TabsContent value="unfamiliar">
-                  <p className="px-3.5 pt-2.5 text-fg-secondary sm:px-5">
-                    Слова с большой буквы и латиницей, которых нет в других наших ведомостях. Чаще это марки, но здесь видны и имена.
-                  </p>
-                  {view.unfamiliar.length === 0 ? (
-                    <Nothing>Незнакомых слов не осталось. Проверьте вкладку «Весь текст».</Nothing>
-                  ) : (
-                    <ul>
-                      {view.unfamiliar.map((item) => (
-                        <Word
-                          key={item.word}
-                          item={item}
-                          rows={item.rows.map((no) => view.rows.get(no)!).filter(Boolean)}
-                          actions={actions}
-                        />
-                      ))}
-                    </ul>
-                  )}
+              {/* У слов прокручиваются по отдельности список и строки, у остальных вкладок — вся. */}
+              <div className={tab === "unfamiliar" ? "flex min-h-0 flex-1 flex-col" : "min-h-0 flex-1 overflow-auto"}>
+                <TabsContent value="unfamiliar" className="flex min-h-0 flex-col">
+                  <UnfamiliarWords
+                    sections={sections}
+                    rows={view.rows}
+                    selected={word}
+                    plainOpen={choice.plainOpen}
+                    allRows={choice.allRows}
+                    busy={busy}
+                    rootRef={wordsRoot}
+                    onPick={pickWord}
+                    onPlainOpen={(plainOpen) => setChoice((c) => ({ ...c, plainOpen }))}
+                    onAllRows={() => setChoice((c) => ({ ...c, allRows: true }))}
+                    onHide={(item) => actOnWord(item, { hide: [item.word] })}
+                    onSkip={(item) => actOnWord(item, { skip: item.rows })}
+                  />
                 </TabsContent>
                 <TabsContent value="text">
                   <WholeText view={view} actions={actions} />
@@ -370,7 +368,7 @@ function Body({ sheet, onClose, onSent }: { sheet: SheetCheck; onClose: () => vo
                     onRelease={
                       admin
                         ? (entry) => {
-                            acted.current = true;
+                            acted.current = "other";
                             release.mutate({
                               revision: data.revision,
                               kind: entry.kind,
