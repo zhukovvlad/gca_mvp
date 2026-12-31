@@ -4,11 +4,17 @@
 from __future__ import annotations
 
 import random
+import re
+import sys
+from dataclasses import replace
 
 import pytest
 
+from config import settings
+from models import Contractor
 from services import semantic_privacy as sp
 from services import sheet_outgoing as so
+from services import sheet_view
 from services.semantic_privacy import PrivacyDictionary, PrivacyEntry, scan_texts
 from tests.integration.test_sheet_outgoing_api import (
     _clean,  # noqa: F401 — фикстура
@@ -38,11 +44,12 @@ def exact_find(lookup, texts):
 
 
 def reference(db_session, sheet_id: int):
-    """Сборка точным проходом: без отбора записей и без памяти представлений."""
+    """Сборка точным проходом: без отборов, без памяти представлений и без запаса ответов."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(so._Lookup, "narrowed", lambda self, texts, views_of=None: self)
         patch.setattr(so._Lookup, "find", lambda self, texts, views_of=None: exact_find(self, texts))
         patch.setattr(so, "_ViewsMemory", lambda: so._views)
+        patch.setattr(so, "_needle", lambda phrase: "")
         return outgoing(db_session, sheet_id)
 
 
@@ -348,3 +355,217 @@ def test_memory_does_not_outlive_the_assembly(client, db_session, factories, mon
     outgoing(db_session, sheet_id)
     assert len(made) == 3 and len({id(memory) for memory in made}) == 3
     assert made[2].weight == clean > 0
+
+
+# --- Запас ответов между сборками ---------------------------------------------
+
+
+def built_with(db_session, sheet_id: int, checks):
+    db_session.expire_all()
+    check = db_session.get(so.SheetCheck, sheet_id)
+    try:
+        return so.build_outgoing(db_session, check, settings=settings, checks=checks)
+    finally:
+        checks.finish()
+
+
+@pytest.fixture
+def searched(monkeypatch) -> dict[str, list]:
+    """Что проверялось заново: тексты признаков и единицы словаря."""
+    seen: dict[str, list] = {"marks": [], "entries": []}
+    marks, find = so.find_marks, so._Lookup.find
+
+    def find_marks(text, *args):
+        seen["marks"].append(text)
+        return marks(text, *args)
+
+    def find_entries(self, texts, *args):
+        seen["entries"].append(tuple(texts))
+        return find(self, texts, *args)
+
+    monkeypatch.setattr(so, "find_marks", find_marks)
+    monkeypatch.setattr(so._Lookup, "find", find_entries)
+    return seen
+
+
+def stocked_sheet(client, db_session, factories):  # noqa: F811
+    """Ведомость с именем подрядчика и запас ответов после первой сборки."""
+    seed(db_session, factories, contractors=["Северный Ветер"])
+    sheet_id = make(
+        client,
+        W("Монтаж Северный Ветер"),
+        W("Щит Заря", comment="Норден"),
+        *(W(f"Работа {i}") for i in range(20)),
+    )
+    checks = so.Checks()
+    built_with(db_session, sheet_id, checks)
+    return sheet_id, checks
+
+
+def test_unchanged_sheet_is_not_checked_again(client, db_session, factories, searched):  # noqa: F811
+    sheet_id, checks = stocked_sheet(client, db_session, factories)
+    assert searched["marks"] and searched["entries"]
+    for seen in searched.values():
+        seen.clear()
+    built = built_with(db_session, sheet_id, checks)
+    assert searched == {"marks": [], "entries": []}
+    assert built == reference(db_session, sheet_id)
+
+
+def test_hidden_word_rechecks_only_its_row_and_part(client, db_session, factories, searched):  # noqa: F811
+    sheet_id, checks = stocked_sheet(client, db_session, factories)
+    for seen in searched.values():
+        seen.clear()
+    db_session.get(so.SheetCheck, sheet_id).hidden_words = ["Заря"]
+    db_session.commit()
+    built = built_with(db_session, sheet_id, checks)
+    assert searched["marks"] and searched["entries"]
+    texts = [*searched["marks"], *("\n".join(unit) for unit in searched["entries"])]
+    assert all("Щит" in text for text in texts)
+    assert built.rows[1].title == "Щит [скрыто]"
+    assert built == reference(db_session, sheet_id)
+
+
+def test_new_dictionary_entry_is_found_in_an_unchanged_row(client, db_session, factories):  # noqa: F811
+    sheet_id, checks = stocked_sheet(client, db_session, factories)
+    seed(db_session, factories, contractors=["Норден"])
+    built = built_with(db_session, sheet_id, checks)
+    assert [item.row_no for item in built.held] == [row.row_no for row in built.rows[:2]]
+    assert built == reference(db_session, sheet_id)
+
+
+def test_removed_dictionary_entry_no_longer_holds_a_row(client, db_session, factories):  # noqa: F811
+    sheet_id, checks = stocked_sheet(client, db_session, factories)
+    contractor = db_session.scalars(
+        so.sa.select(Contractor).where(Contractor.title == "Северный Ветер")
+    ).one()
+    contractor.title = "Тихая Гавань"
+    db_session.commit()
+    built = built_with(db_session, sheet_id, checks)
+    assert not built.held and built == reference(db_session, sheet_id)
+
+
+def test_changed_row_text_is_checked_again(client, db_session, factories):  # noqa: F811
+    sheet_id, checks = stocked_sheet(client, db_session, factories)
+    check = db_session.get(so.SheetCheck, sheet_id)
+    rows = [dict(row) for row in check.rows]
+    rows[2]["title"] = "ул. Садовая, 5"
+    rows[3]["comment"] = "Северный Ветер"
+    check.rows = rows
+    db_session.commit()
+    built = built_with(db_session, sheet_id, checks)
+    assert len(built.held) == 3 and built == reference(db_session, sheet_id)
+
+
+def test_release_with_stocked_answers(client, db_session, factories, admin):  # noqa: F811
+    seed(db_session, factories, contractors=["Фасад"])
+    sheet_id = make(client, *long_section("Фасад"))
+    checks = so.Checks()
+    assert built_with(db_session, sheet_id, checks).held
+    release_all(client, admin, sheet_id)
+    built = built_with(db_session, sheet_id, checks)
+    assert not built.held and built == reference(db_session, sheet_id)
+
+
+@pytest.mark.parametrize("share", [0, 0.3, 0.9])
+def test_stock_within_a_small_limit_equals_the_exact_pass(client, db_session, factories, share):  # noqa: F811
+    sheet_id, full = stocked_sheet(client, db_session, factories)
+    limit = int(full.weight * share)
+    checks = so.Checks(limit)
+    expected = reference(db_session, sheet_id)
+    assert expected.held
+    for _ in range(3):
+        assert built_with(db_session, sheet_id, checks) == expected
+        assert checks.weight <= limit < full.weight
+
+
+def test_stock_keeps_only_the_answers_of_the_last_assembly(client, db_session, factories):  # noqa: F811
+    sheet_id, checks = stocked_sheet(client, db_session, factories)
+    weight = checks.weight
+    assert any("Заря" in text for text in checks._marks)
+    db_session.get(so.SheetCheck, sheet_id).hidden_words = ["Заря"]
+    db_session.commit()
+    built_with(db_session, sheet_id, checks)
+    assert not any("Заря" in text for text in checks._marks)
+    assert not any("Заря" in text for unit in checks._entries for text in unit)
+    db_session.get(so.SheetCheck, sheet_id).hidden_words = []
+    db_session.commit()
+    built_with(db_session, sheet_id, checks)
+    assert checks.weight == weight > 0
+
+
+def test_unexpected_text_is_searched_by_the_whole_dictionary():
+    """Общий отбор сделан для других текстов: записи нового в нём нет."""
+    checks = so.Checks()
+    checks.start(fictional_lookup(), so._views)
+    checks.expect([("кладка",)])
+    assert checks.entries(("Берёзка",)) == (("contractor", "берёзка"),)
+
+
+def test_stock_belongs_to_one_sheet_and_survives_a_failure(
+    client, db_session, factories, monkeypatch  # noqa: F811
+):
+    seed(db_session, factories, contractors=["Северный Ветер"])
+    first, second = (
+        make(client, W("Монтаж Северный Ветер"), W(f"Кладка {name}")) for name in ("А1", "Б2")
+    )
+    sheet_view.clear_cache()
+    real, used = sheet_view.build_outgoing, []
+
+    def spy(db, check, *, checks, **kwargs):
+        used.append((check.id, checks))
+        if len(used) == 2:
+            raise RuntimeError("сборка прервана")
+        return real(db, check, checks=checks, **kwargs)
+
+    monkeypatch.setattr(sheet_view, "build_outgoing", spy)
+
+    def build(sheet_id, hidden):
+        check = db_session.get(so.SheetCheck, sheet_id)
+        check.hidden_words = hidden
+        db_session.commit()
+        built = sheet_view.cached_outgoing(db_session, check, settings=settings)
+        assert built == reference(db_session, sheet_id)
+
+    build(first, [])
+    with pytest.raises(RuntimeError):
+        build(first, ["Монтаж"])
+    assert used[1][1]._lookup is None  # и после ошибки прошлое отпущено
+    build(first, ["Монтаж"])
+    build(second, [])
+    assert [sheet for sheet, _ in used] == [first, first, first, second]
+    assert used[0][1] is used[1][1] is used[2][1] is not used[3][1]
+    sheet_view.clear_cache()
+    build(first, ["Монтаж"])
+    assert used[4][1] is not used[0][1]
+
+
+# --- Предпроверка замен -------------------------------------------------------
+
+
+def test_letters_equal_for_the_search_are_equal_for_the_needle():
+    cased = "".join(
+        char
+        for char in map(chr, range(sys.maxunicode + 1))
+        if char.lower() != char or char.upper() != char or char.casefold() != char
+    )
+    assert len(cased) > 2000
+    for char in cased:
+        for match in re.findall(re.escape(char), cased, re.IGNORECASE):
+            assert so._lowered(match) == so._lowered(char), (char, match)
+
+
+def test_replacement_with_the_needle_equals_the_one_without():
+    texts = random_texts(3, 1500)
+    phrases = ["Северный Ветер", "берёзка", "ЖК1", "PОCA", "o'Nordik", "7", "гп-77/5"]
+    terms = [
+        term for phrase in phrases for term in so._terms(phrase, [phrase], "[скрыто]", 4)
+    ]
+    plain = [replace(term, needle="") for term in terms]
+    changed = 0
+    for text in texts:
+        found, expected = set(), set()
+        assert so._replace(text, terms, found) == so._replace(text, plain, expected), text
+        assert found == expected
+        changed += bool(found)
+    assert changed > len(texts) / 4

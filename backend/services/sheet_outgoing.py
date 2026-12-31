@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 
-import functools
 import hashlib
 import itertools
 import json
@@ -263,6 +262,7 @@ class _Term:
     pattern: re.Pattern[str]
     mask: str
     priority: int
+    needle: str  # без этой подстроки в `_lowered(text)` шаблон не сработает
 
 
 _TOKEN_RE = re.compile(r"[^\W\d_]+|\d+")
@@ -291,6 +291,21 @@ def _phrase_variants(phrase: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*_variants(phrase), _fold(phrase.upper(), whole=True))))
 
 
+#: Поиск без учёта регистра считает эти буквы одной с «i», а `casefold` — нет.
+_DOTLESS = str.maketrans("ıİ", "ii")
+
+
+def _lowered(text: str) -> str:
+    """Буквы, равные для поиска без учёта регистра, равны и здесь: проверено тестом по всему
+    Юникоду."""
+    return text.translate(_DOTLESS).casefold() if "ı" in text or "İ" in text else text.casefold()
+
+
+def _needle(phrase: str) -> str:
+    """Самый длинный прогон: в найденном он стоит дословно."""
+    return _lowered(max(_TOKEN_RE.findall(phrase), key=len))
+
+
 def _patterns(phrase: str) -> list[re.Pattern[str]]:
     found = (_pattern(variant) for variant in _phrase_variants(phrase))
     return [pattern for pattern in found if pattern]
@@ -298,9 +313,10 @@ def _patterns(phrase: str) -> list[re.Pattern[str]]:
 
 def _terms(source: str, phrases: Iterable[str], mask: str, priority: int) -> list[_Term]:
     return [
-        _Term(source, pattern, mask, priority)
+        _Term(source, pattern, mask, priority, _needle(variant))
         for phrase in phrases
-        for pattern in _patterns(phrase)
+        for variant in _phrase_variants(phrase)
+        if (pattern := _pattern(variant))
     ]
 
 
@@ -527,8 +543,10 @@ def _replace(
     """Все замены по местам исходного текста за один проход; пересекающиеся места сливаются
     в одно, и метку даёт старший источник. `found` пополняется сработавшими."""
     spans = []
-    views = views_of(text)
-    for term, (view, places) in itertools.product(terms, views):
+    views = [(view, places, _lowered(view)) for view, places in views_of(text)]
+    for term, (view, places, low) in itertools.product(terms, views):
+        if term.needle not in low:
+            continue
         for match in term.pattern.finditer(view):
             start, end = match.start(), match.end()
             if places is not None:
@@ -729,6 +747,81 @@ def _lookup(dictionary: PrivacyDictionary) -> _Lookup:
     )
 
 
+#: Учётный вес запаса ответов на одну ведомость, байт.
+_CHECKS_LIMIT = 16 * 2**20
+
+
+class Checks:
+    """Ответы проверки по точному тексту: свои для этой сборки и запас от прошлой.
+
+    Признаки зависят только от текста, записи словаря — от текстов и самого словаря, поэтому
+    готовый ответ не может отличаться от нового. Хранится лишь то, что понадобилось последней
+    сборке; не поместившееся в предел проверяется каждый раз. Одна сборка за раз."""
+
+    def __init__(self, limit: int = _CHECKS_LIMIT) -> None:
+        self.weight = 0
+        self._limit = limit
+        self._digest: str | None = None
+        self._marks: dict[str, tuple[str, ...]] = {}
+        self._entries: dict[tuple[str, ...], tuple[Entry, ...]] = {}
+        self.finish()
+
+    def start(self, lookup: _Lookup, views_of: Callable[[str], Views]) -> None:
+        same = self._digest == lookup.dictionary.digest
+        self._old_marks = self._marks
+        self._old_entries = self._entries if same else {}
+        self._marks, self._entries, self.weight = {}, {}, 0
+        self._digest = lookup.dictionary.digest
+        self._lookup, self._views_of = lookup, views_of
+
+    def finish(self) -> None:
+        """Прошлый запас и словарь больше не нужны."""
+        self._old_marks: Mapping[str, tuple[str, ...]] = {}
+        self._old_entries: Mapping[tuple[str, ...], tuple[Entry, ...]] = {}
+        self._lookup: _Lookup | None = None
+        self._narrowed: _Lookup | None = None
+        self._views_of: Callable[[str], Views] = _views
+        self._expected: frozenset[tuple[str, ...]] = frozenset()
+
+    def expect(self, units: Iterable[tuple[str, ...]]) -> None:
+        """Общий отбор записей для единиц, ответа на которые нет."""
+        self._expected = frozenset(
+            unit for unit in units if unit not in self._entries and unit not in self._old_entries
+        )
+        self._narrowed = self._lookup.narrowed(
+            [text for unit in self._expected for text in unit], self._views_of
+        )
+
+    def _fits(self, texts: Iterable[str]) -> bool:
+        weight = 200 + sum(2 * len(text) for text in texts)
+        if self.weight + weight > self._limit:
+            return False
+        self.weight += weight
+        return True
+
+    def marks(self, text: str) -> tuple[str, ...]:
+        found = self._marks.get(text)
+        if found is None:
+            found = self._old_marks.get(text)
+            if found is None:
+                found = find_marks(text, self._views_of)
+            if self._fits((text,)):
+                self._marks[text] = found
+        return found
+
+    def entries(self, texts: tuple[str, ...]) -> tuple[Entry, ...]:
+        found = self._entries.get(texts)
+        if found is None:
+            found = self._old_entries.get(texts)
+            if found is None:
+                # Отобранное для других текстов здесь потеряло бы совпадение.
+                lookup = self._narrowed if texts in self._expected else self._lookup
+                found = tuple(lookup.find(texts, self._views_of))
+            if self._fits(texts):
+                self._entries[texts] = found
+        return found
+
+
 def _rows_hash(rows: Sequence[OutgoingRow], shown: Mapping[int, ShownRow]) -> str:
     """Отпечаток точного текста строк: что в них увидел администратор."""
     texts = [
@@ -756,11 +849,9 @@ def _scanned(line: str) -> tuple[str, str, str]:
 
 def _blocked(
     parts: Sequence[SheetPart],
-    lookup: _Lookup,
+    checks: Checks,
     released: Mapping[Entry, frozenset[int]],
     section_names: Mapping[int, str],
-    marks_of: Callable[[str], tuple[str, ...]],
-    views_of: Callable[[str], Views] = _views,
 ) -> tuple[frozenset[str], frozenset[int], dict[str, HeaderBlock]]:
     """Признаки и словарь по всему телу, кроме инструкции: отпечатки частей, которые не
     прошли, строки, на которых нашлось, и причины по заголовку. Отпущенная запись
@@ -770,8 +861,12 @@ def _blocked(
         "\n".join([part.header, *(words for words, _, _ in lines)])
         for part, lines in zip(parts, scanned, strict=True)
     ]
-    lookup = lookup.narrowed(
-        [*bodies, *(glued for lines in scanned for _, _, glued in lines)], views_of
+    checks.expect(
+        [
+            *((part.header,) for part in parts),
+            *((body,) for body in bodies),
+            *((words, glued) for lines in scanned for words, _, glued in lines),
+        ]
     )
     blocked: set[str] = set()
     bad_rows: set[int] = set()
@@ -781,23 +876,23 @@ def _blocked(
         for row_no, (words, full, glued) in zip(part.row_nos, lines, strict=True):
             unreleased = any(
                 row_no not in released.get(entry, ())
-                for entry in lookup.find((words, glued), views_of)
+                for entry in checks.entries((words, glued))
             )
-            if unreleased or any(map(marks_of, (words, full, glued))):
+            if unreleased or any(map(checks.marks, (words, full, glued))):
                 rows.add(row_no)
-        marks = marks_of(part.header)
+        marks = checks.marks(part.header)
         entries = []
-        for entry in lookup.find((part.header,), views_of):
+        for entry in checks.entries((part.header,)):
             header = part.header
             for row_no in released.get(entry, ()):
                 if name := section_names.get(row_no):
                     header = header.replace(name, "§")
-            if entry in lookup.find((header,), views_of):
+            if entry in checks.entries((header,)):
                 entries.append(entry)
         if not (rows or marks or entries):
             # Найдено только в теле целиком, на стыке: причина та же, что у заголовка.
-            marks = marks_of(body)
-            entries = [e for e in lookup.find((body,), views_of) if e not in released]
+            marks = checks.marks(body)
+            entries = [e for e in checks.entries((body,)) if e not in released]
         if marks or entries:
             headers[part.request_hash] = HeaderBlock(marks, tuple(entries))
         if rows or marks or entries:
@@ -833,8 +928,11 @@ def own_objects(db: Session, check: SheetCheck) -> frozenset[int]:
     )
 
 
-def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Outgoing:
-    """Всё, что уходит по ведомости сейчас: строки, части и то, что не уходит и почему."""
+def build_outgoing(
+    db: Session, check: SheetCheck, *, settings: Settings, checks: Checks | None = None
+) -> Outgoing:
+    """Всё, что уходит по ведомости сейчас: строки, части и то, что не уходит и почему.
+    `checks` — запас ответов от прошлой сборки, на результат не влияет."""
     views_of = _ViewsMemory()  # только на эту сборку
     source = rows_from_json(check.rows)
     by_row = {row.row_no: row for row in source}
@@ -873,8 +971,9 @@ def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Out
         )
         for row_no, texts in replaced.items()
     }
-    lookup = _lookup(build_privacy_dictionary(db))
-    narrowed = lookup.narrowed([text for texts in fields.values() for text in texts], views_of)
+    checks = checks or Checks()
+    checks.start(_lookup(build_privacy_dictionary(db)), views_of)
+    checks.expect(fields.values())
 
     def outgoing_row(row: SheetRow, *, sent: bool) -> OutgoingRow:
         text = shown[row.row_no]
@@ -892,7 +991,7 @@ def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Out
             starts_part=row.kind == "section" and _article_depth(row.article) == 1,
         )
 
-    entries_of = {row_no: narrowed.find(texts, views_of) for row_no, texts in fields.items()}
+    entries_of = {row_no: checks.entries(texts) for row_no, texts in fields.items()}
     with_entry: dict[Entry, list[OutgoingRow]] = {}
     for row in source:
         for entry in entries_of[row.row_no]:
@@ -924,13 +1023,11 @@ def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Out
     }
 
     skipped = {json.dumps(item, ensure_ascii=False) for item in check.skipped_rows}
-    # Одна строка проверяется не раз; только на сборку.
-    marks_of = functools.cache(functools.partial(find_marks, views_of=views_of))
     held: list[Held] = []
     rows: list[OutgoingRow] = []
     for row in source:
         marks = tuple(
-            dict.fromkeys(code for text in fields[row.row_no] for code in marks_of(text))
+            dict.fromkeys(code for text in fields[row.row_no] for code in checks.marks(text))
         )
         entry = next((e for e in entries_of[row.row_no] if e not in released), None)
         if marks:
@@ -947,9 +1044,7 @@ def build_outgoing(db: Session, check: SheetCheck, *, settings: Settings) -> Out
         for row in rows
         if row.kind == "section" and row.sent
     }
-    blocked_parts, blocked_rows, header_blocks = _blocked(
-        parts, lookup, released, names, marks_of, views_of
-    )
+    blocked_parts, blocked_rows, header_blocks = _blocked(parts, checks, released, names)
     return Outgoing(
         rows=tuple(rows),
         parts=parts,

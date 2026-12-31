@@ -241,6 +241,27 @@ export function afterAction(visible: WordItem[], selected: string): string | nul
 **Проверка**
 - `just check-agents-index` — 18 из 18. CI ветки — все наборы зелёные.
 
+### Task 5: запас ответов проверки (добавлена 31.12.2026 по замеру приёмки)
+
+**Files**
+- Edit: `backend/services/sheet_outgoing.py`, `backend/services/sheet_view.py`
+- Test: `backend/tests/integration/test_sheet_outgoing_lookup.py`, `backend/tests/integration/test_sheet_queue.py`
+
+**Interfaces**
+- Производит: `Checks(limit)`, `build_outgoing(..., checks: Checks | None = None)`; `_Term.needle`.
+
+**Утверждения**
+- Сборка с запасом равна точному проходу во всех случаях §4 спеки; новая запись словаря находится в неизменившейся строке.
+- Предел запаса соблюдён, у другой ведомости запас свой, ошибка сборки его не портит.
+- Предпроверка замен не теряет ни одной замены.
+
+**Имена**
+- «Запас ответов» — ответы проверки, оставшиеся от прошлой сборки той же ведомости.
+
+**Проверка**
+- `uv run pytest -n 0 tests/integration/test_sheet_outgoing_lookup.py tests/integration/test_sheet_outgoing_api.py tests/integration/test_sheet_queue.py`
+- Замер «Скрыть слово» в браузере, см. задачу 4.
+
 ## Команды проверки
 
 - По задаче: указаны в самой задаче.

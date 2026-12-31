@@ -53,7 +53,7 @@ from services.semantic_privacy import build_privacy_dictionary
 from services.sheet_answer import accepted_findings
 from services.sheet_decisions import CellEdit, Decision, build_edits, item_keys, standing
 from services.sheet_file import is_editable
-from services.sheet_outgoing import Outgoing, build_outgoing
+from services.sheet_outgoing import Checks, Outgoing, build_outgoing
 from services.sheet_parse import Column, SheetCell, SheetRow, rows_from_json
 from services.sheet_request import PROMPT_VERSION, SheetPart, estimate_usd
 from services.sheet_rules import RULES_VERSION, Article, Finding, article_code, run_rules
@@ -62,6 +62,8 @@ from services.sheet_rules import RULES_VERSION, Article, Finding, article_code, 
 _CACHE_SIZE = 256
 #: Сборки текста: на большой ведомости это мегабайты, а нужны они только недавним.
 _BUILDS_SIZE = 16
+#: Запасы ответов проверки: у недавних ведомостей, каждый с пределом веса.
+_CHECKS_SIZE = 4
 #: Графы, которые читает перепроверка ответа модели.
 _MODEL_COLUMNS: frozenset[str] = frozenset({"title", "comment", "unit", "quantity"})
 #: Несохранённые `parts_map` сессии — пишет их `save_parts_maps`.
@@ -124,6 +126,8 @@ _views: OrderedDict[tuple, SheetView] = OrderedDict()
 #: Счётчики проверок, посчитанные по урезанным строкам.
 _counts: OrderedDict[tuple, SheetCounts] = OrderedDict()
 _builds: OrderedDict[tuple, Outgoing] = OrderedDict()
+#: Ответы проверки текста по ведомостям; берутся под замком сборки.
+_checks: OrderedDict[tuple, Checks] = OrderedDict()
 #: Замки сборки по проверкам: после смены словаря потоки не собирают один текст вчетвером.
 _build_locks: dict[int, threading.Lock] = {}
 
@@ -133,6 +137,7 @@ def clear_cache() -> None:
         _views.clear()
         _counts.clear()
         _builds.clear()
+        _checks.clear()
 
 
 def _cached[T](cache: OrderedDict[tuple, T], key: tuple) -> T | None:
@@ -289,7 +294,12 @@ def _accepted(
             fresh = db.scalars(
                 sa.select(ObjectModel).execution_options(populate_existing=True)
             ).all()
-            built = build_outgoing(db, check, settings=settings)
+            checks = _cached(_checks, (check.id,)) or Checks()
+            try:
+                built = build_outgoing(db, check, settings=settings, checks=checks)
+            finally:
+                checks.finish()
+            _remember(_checks, (check.id,), checks, _CHECKS_SIZE)
             del fresh
             # Входы сменились во время сборки — под прежний отпечаток она не кладётся.
             if input_key(db, check, settings=settings) == key:

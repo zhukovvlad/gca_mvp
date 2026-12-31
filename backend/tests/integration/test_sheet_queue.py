@@ -561,13 +561,13 @@ class TestBuildOutsideTheLock:
         real = sheet_view.build_outgoing
         free = []
 
-        def _probe(db, check, *, settings):
+        def _probe(db, check, **kwargs):
             with world.factory() as other:
                 other.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
                 other.execute(sa.select(SemanticWorkerState).with_for_update(nowait=True)).all()
                 other.rollback()
             free.append(True)
-            return real(db, check, settings=settings)
+            return real(db, check, **kwargs)
 
         monkeypatch.setattr(sheet_view, "build_outgoing", _probe)
         client = world.run()
@@ -738,10 +738,10 @@ class TestOneAssembly:
         real = sheet_view.build_outgoing
         calls: list = []
 
-        def _slow(db, check, *, settings):
+        def _slow(db, check, **kwargs):
             calls.append(check.id)
             time.sleep(0.5)
-            return real(db, check, settings=settings)
+            return real(db, check, **kwargs)
 
         monkeypatch.setattr(sheet_view, "build_outgoing", _slow)
         results: list = []
@@ -766,8 +766,8 @@ class TestOneAssembly:
         real = sheet_view.build_outgoing
         calls: list = []
 
-        def _changed_meanwhile(db, check, *, settings):
-            built = real(db, check, settings=settings)
+        def _changed_meanwhile(db, check, **kwargs):
+            built = real(db, check, **kwargs)
             calls.append(check.id)
             if len(calls) == 1:
                 world.add(lambda f: f.ContractorFactory.create(title="Выдуманный подрядчик"))
@@ -1072,9 +1072,9 @@ def _count_builds(monkeypatch) -> list:
     calls: list = []
     real = sheet_view.build_outgoing
 
-    def _spy(db, check, *, settings):
+    def _spy(db, check, **kwargs):
         calls.append(check.id)
-        return real(db, check, settings=settings)
+        return real(db, check, **kwargs)
 
     monkeypatch.setattr(sheet_view, "build_outgoing", _spy)
     return calls
@@ -1177,10 +1177,10 @@ class TestPartsMap:
         world.add(lambda f: f.ContractorFactory.create(title="Выдуманный подрядчик"))
         real = sheet_view.build_outgoing
 
-        def _fails(db, check, *, settings):
+        def _fails(db, check, **kwargs):
             if check.id == broken:
                 raise RuntimeError("не собралась")
-            return real(db, check, settings=settings)
+            return real(db, check, **kwargs)
 
         monkeypatch.setattr(sheet_view, "build_outgoing", _fails)
         assert self._refreshed(
@@ -2167,10 +2167,10 @@ class TestRelay:
         gone = _queued(world, W("Кладка столбов"))
         real = sheet_view.cached_outgoing
 
-        def _delete_the_other(db, check, *, settings):
+        def _delete_the_other(db, check, **kwargs):
             if check.id == kept:
                 world.client.delete(f"{API}/{gone}")
-            return real(db, check, settings=settings)
+            return real(db, check, **kwargs)
 
         monkeypatch.setattr(sheet_view, "cached_outgoing", _delete_the_other)
         with world.factory() as db:
