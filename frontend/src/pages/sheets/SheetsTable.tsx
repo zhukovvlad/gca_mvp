@@ -19,7 +19,7 @@ import type { SheetListItem } from "@/types/sheets";
 
 import { SheetTargetDialog } from "./SheetTargetDialog";
 import { useSheetDownload } from "./useSheetDownload";
-import { estimateText, findingsWord, formatArea, formatStamp, questionsWord } from "./sheetCopy";
+import { estimateText, findingsWord, formatArea, formatStamp, missingIndexText, questionsWord } from "./sheetCopy";
 
 const SUB = "block text-sm font-normal text-fg-secondary";
 
@@ -70,7 +70,12 @@ function Estimate({ sheet, onArea }: { sheet: SheetListItem; onArea: () => void 
       </Button>
     );
   }
-  return <span className="text-fg-secondary">{sheet.estimate.reason ? "нет расчёта" : "мало договоров"}</span>;
+  const { reason, missing_index_years: years } = sheet.estimate;
+  return (
+    <span className="text-fg-secondary">
+      {reason ? "нет расчёта" : years.length > 0 ? missingIndexText(years) : "мало договоров"}
+    </span>
+  );
 }
 
 /** На узком экране строка таблицы становится карточкой, а подписи граф — частью ячейки. */

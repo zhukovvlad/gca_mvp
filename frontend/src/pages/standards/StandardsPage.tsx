@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 
 import { Pager } from "@/components/domain/Pager";
@@ -60,6 +61,8 @@ function today(): string {
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
+const TABS = ["rates", "classes", "work-types", "object-images", "inflation"];
+
 /**
  * Экран «Справочники» (AGENTS.md §7.3; спека «Объект первым» §4.6), право `admin` —
  * маршрут обёрнут `RequireAdmin`.
@@ -68,11 +71,14 @@ function today(): string {
  * объектов, виды работ, картинки объектов и индексы инфляции. Классы живут здесь по
  * решению §6.1 — §7.3 описывает этот экран как «классы, ставки, периоды».
  *
+ * Вкладку можно открыть ссылкой: `?tab=inflation`.
+ *
  * Фильтр «действующие на дату» использует тот же полуинтервал `[valid_from,
  * valid_to)`, что EXCLUDE-констрейнт и VIEW отклонений: иначе экран показывал бы
  * действующим не то, по чему считается отклонение.
  */
 export default function StandardsPage() {
+  const [params] = useSearchParams();
   const [searchInput, setSearchInput] = useState("");
   const [rateClassId, setRateClassId] = useState<string>(ALL_CLASSES);
   const [activeOnly, setActiveOnly] = useState(false);
@@ -106,7 +112,7 @@ export default function StandardsPage() {
         subtitle="Нормативы расценок, классы объектов, виды работ, картинки объектов и индексы инфляции"
       />
 
-      <Tabs defaultValue="rates" className="mt-6">
+      <Tabs defaultValue={TABS.find((tab) => tab === params.get("tab")) ?? "rates"} className="mt-6">
         <TabsList>
           <TabsTrigger value="rates">Нормативы</TabsTrigger>
           <TabsTrigger value="classes">Классы объектов</TabsTrigger>

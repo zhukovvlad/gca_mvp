@@ -215,9 +215,15 @@ export const SKIP_REASON: Record<SheetSkipReason, string> = {
   no_area: "нет общей площади",
   no_vat_base: "нет базы НДС",
   no_date: "нет даты допсоглашения",
-  no_index: "нет индекса инфляции за нужный год",
+  no_index: "нет индекса инфляции",
   no_estimate: "нет сметы",
 };
+
+/** «нет индекса инфляции за 2026 и 2027 годы». */
+export function missingIndexText(years: number[]): string {
+  const listed = years.length > 1 ? `${years.slice(0, -1).join(", ")} и ${years.at(-1)}` : String(years[0]);
+  return `${SKIP_REASON.no_index} за ${listed} ${years.length > 1 ? "годы" : "год"}`;
+}
 
 export const NO_ESTIMATE_REASON: Record<"no_work_type" | "no_series", string> = {
   no_work_type: "Не заведён вид работ «Генеральный подряд», сравнить не с чем.",

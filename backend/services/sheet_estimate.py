@@ -45,6 +45,7 @@ class SkippedContract:
     contract_id: int
     label: str
     reason: Literal["no_area", "no_vat_base", "no_date", "no_index", "no_estimate"]
+    years: tuple[int, ...] = ()  # при `no_index` — годы, которых нет в ряду
 
 
 @dataclass(frozen=True)

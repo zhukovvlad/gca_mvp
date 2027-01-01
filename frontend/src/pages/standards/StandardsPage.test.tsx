@@ -69,6 +69,14 @@ describe("Экран «Справочники» (спека «Объект пе�
     ]);
   });
 
+  it.each([
+    ["?tab=inflation", "Индексы инфляции"],
+    ["?tab=нет-такой", "Нормативы"],
+  ])("ссылка %s открывает вкладку «%s»", (search, name) => {
+    renderWithProviders(<StandardsPage />, { initialRoute: `/standards${search}` });
+    expect(screen.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("«Новый норматив» есть только во вкладке «Нормативы»", async () => {
     const user = userEvent.setup();
     renderWithProviders(<StandardsPage />);

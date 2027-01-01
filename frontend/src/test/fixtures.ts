@@ -6018,6 +6018,7 @@ export function sampleSheetListItem(patch: Partial<SheetListItem> = {}): SheetLi
       total: 12,
       sections_without_article: 0,
       is_full: false,
+      missing_index_years: [],
     },
     ...patch,
   };
@@ -6044,6 +6045,7 @@ export function sampleSheetList(): SheetListItem[] {
         total: 0,
         sections_without_article: 0,
         is_full: false,
+        missing_index_years: [],
       },
     }),
   ];
@@ -6171,6 +6173,7 @@ export function sampleEstimate(patch: Partial<SheetEstimate> = {}): SheetEstimat
     total: 4,
     sections_without_article: 3,
     is_full: false,
+    missing_index_years: [],
     articles: [
       {
         ...article("1", "Подготовительные работы"),
@@ -6203,8 +6206,8 @@ export function sampleEstimate(patch: Partial<SheetEstimate> = {}): SheetEstimat
       ],
     },
     skipped: [
-      { contract_id: 7, label: "Объект пример 7", reason: "no_estimate" },
-      { contract_id: 8, label: "Объект пример 8", reason: "no_area" },
+      { contract_id: 7, label: "Объект пример 7", reason: "no_estimate", years: [] },
+      { contract_id: 8, label: "Объект пример 8", reason: "no_area", years: [] },
     ],
     ...patch,
   };

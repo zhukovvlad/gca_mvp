@@ -297,6 +297,20 @@ describe("Ведомости: список", () => {
 });
 
 describe("Ведомости: сколько было замечаний", () => {
+  it("ориентира нет из-за индекса — в списке назван год", async () => {
+    const item = sampleSheetListItem();
+    server.use(
+      http.get("/api/v1/sheets", () =>
+        HttpResponse.json([
+          { ...item, estimate: { ...item.estimate, low: null, high: null, counted: 0, missing_index_years: [2027] } },
+        ])
+      )
+    );
+    renderPage();
+    expect(await screen.findByText("нет индекса инфляции за 2027 год")).toBeInTheDocument();
+    expect(screen.queryByText("мало договоров")).not.toBeInTheDocument();
+  });
+
   it("под «Всё разобрано» — «было N»", async () => {
     renderWithProviders(<SheetsPage />, { initialRoute: "/sheets" });
     const row = (await screen.findByRole("link", { name: "Ведомость паркинг.xlsx" })).closest("tr")!;
