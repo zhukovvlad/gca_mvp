@@ -4,9 +4,10 @@ import { delay, http, HttpResponse } from "msw";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
+import { useUpdateInflationSeries } from "@/services/queries";
 import { sampleEstimate, sampleSheet } from "@/test/fixtures";
 import { server } from "@/test/server";
-import { renderWithProviders } from "@/test/utils";
+import { DEFAULT_TEST_USER, renderWithProviders } from "@/test/utils";
 import type { SheetEstimate } from "@/types/sheets";
 
 import SheetCheckPage from "./SheetCheckPage";
@@ -17,8 +18,14 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname + location.search}</div>;
 }
 
-function show(estimate: (seriesId: string | null) => SheetEstimate = () => sampleEstimate(), route = "/sheets/1/estimate") {
+function show(
+  estimate: (seriesId: string | null) => SheetEstimate = () => sampleEstimate(),
+  route = "/sheets/1/estimate",
+  role: "admin" | "member" = "admin"
+) {
+  const user = { ...DEFAULT_TEST_USER, role };
   server.use(
+    http.get("/api/auth/me", () => HttpResponse.json(user)),
     http.get("/api/v1/sheets/1/estimate", ({ request }) =>
       HttpResponse.json(estimate(new URL(request.url).searchParams.get("series_id")))
     )
@@ -31,7 +38,7 @@ function show(estimate: (seriesId: string | null) => SheetEstimate = () => sampl
       </Routes>
       <LocationProbe />
     </>,
-    { initialRoute: route }
+    { initialRoute: route, initialUser: user }
   );
 }
 
@@ -106,6 +113,61 @@ describe("Ориентир: сумма и оговорки", () => {
     expect(box).toHaveTextContent("Ни одну статью посчитать не по чему");
     expect(box).toHaveTextContent("Лифты: мало договоров: 2");
     expect(screen.queryByRole("list", { name: "Договоры по цене за м²" })).not.toBeInTheDocument();
+  });
+
+  const withoutIndex = (years: number[], patch: Partial<SheetEstimate> = {}) =>
+    sampleEstimate({
+      month: "2027-01",
+      low: null,
+      high: null,
+      middle: null,
+      middle_per_sqm: null,
+      counted: 0,
+      points: [],
+      articles: [{ ...sampleEstimate().articles[3], contracts: 0 }],
+      accuracy: { limit: "0.2", compared: 0, within: 0, contracts: [] },
+      missing_index_years: years,
+      skipped: [
+        { contract_id: 1, label: "Объект пример 1", reason: "no_index", years },
+        { contract_id: 2, label: "Объект пример 2", reason: "no_index", years },
+        { contract_id: 8, label: "Объект пример 8", reason: "no_area", years: [] },
+      ],
+      ...patch,
+    });
+
+  it("нет индекса за год — назван год, а не «мало договоров»; администратору ссылка", async () => {
+    show(() => withoutIndex([2027]));
+    const box = await summary();
+    expect(box).toHaveTextContent("Нет индекса инфляции за 2027 год");
+    expect(box).toHaveTextContent("вне расчёта 2 договора: их цены не привести к январю 2027. Ряд «ИПЦ».");
+    expect(box).toHaveTextContent("Ещё вне расчёта:Объект пример 8: нет общей площади");
+    expect(box).not.toHaveTextContent(/По 0 статьям|Ни одну статью|мало договоров|Объект пример 1|Проверить точность/);
+    expect(await within(box).findByRole("link", { name: "Добавить год в справочник" })).toHaveAttribute(
+      "href",
+      "/standards?tab=inflation"
+    );
+    expect(within(box).getByRole("button", { name: "Фактическая инфляция" })).toBeInTheDocument();
+  });
+
+  it("не администратору — к кому идти, без ссылки; лет несколько", async () => {
+    show(() => withoutIndex([2023, 2026, 2027]), undefined, "member");
+    const box = await summary();
+    expect(box).toHaveTextContent("Нет индекса инфляции за 2023, 2026 и 2027 годы");
+    expect(box).toHaveTextContent("Год в справочник добавляет администратор.");
+    expect(within(box).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("индекса нет только у части договоров — вилка на месте, год назван у договора", async () => {
+    show(() =>
+      sampleEstimate({
+        missing_index_years: [2023],
+        skipped: [{ contract_id: 7, label: "Объект пример 7", reason: "no_index", years: [2023] }],
+      })
+    );
+    const box = await summary();
+    expect(box).toHaveTextContent("3,6–5,4 млрд ₽");
+    expect(box).toHaveTextContent("Объект пример 7: нет индекса инфляции за 2023 год");
+    expect(box).toHaveTextContent("Лифты: мало договоров: 2");
   });
 
   it.each([
@@ -246,6 +308,30 @@ describe("Ориентир: ряд и переход", () => {
     await summary();
     expect(screen.getByRole("link", { name: "Ориентир стоимости" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Проверка ведомости");
+  });
+
+  it("год внесли в справочник — ориентир перечитывается", async () => {
+    let reads = 0;
+    server.use(http.patch("/api/v1/inflation-series/1", () => HttpResponse.json({})));
+    const estimate = () => (reads++, sampleEstimate());
+    function Save() {
+      const update = useUpdateInflationSeries();
+      return <button onClick={() => update.mutate({ id: 1, input: {} })}>Сохранить ряд</button>;
+    }
+    server.use(http.get("/api/v1/sheets/1/estimate", () => HttpResponse.json(estimate())));
+    renderWithProviders(
+      <>
+        <Save />
+        <Routes>
+          <Route path="/sheets/:sheetId/estimate" element={<SheetEstimatePage />} />
+        </Routes>
+      </>,
+      { initialRoute: "/sheets/1/estimate" }
+    );
+    await summary();
+    expect(reads).toBe(1);
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить ряд" }));
+    await waitFor(() => expect(reads).toBe(2));
   });
 
   it("ведомости нет — так и сказано", async () => {

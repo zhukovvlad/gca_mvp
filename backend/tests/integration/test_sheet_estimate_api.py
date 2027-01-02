@@ -297,8 +297,35 @@ def test_every_hole_is_named_and_the_rest_are_counted(client, db_session, make, 
         (no_index.id, "no_index"),
     }
     assert all(s["label"].startswith("Объект пример") for s in body["skipped"])
+    assert {tuple(s["years"]) for s in body["skipped"] if s["reason"] != "no_index"} == {()}
     assert article(body, "1")["contracts"] == 3
     assert article(body, "1")["median"]["net"] == "1500.00"
+
+
+def test_years_without_an_index_are_named_on_the_screen_and_in_the_list(
+    client, db_session, make, series
+):
+    """Наступил год, которого в ряду нет: из расчёта выпали все, и год назван. Год, который
+    нужен только другому договору, этому не приписан."""
+    recent = make.contract({"1": 1_000_000})
+    old = make.contract({"1": 1_000_000}, signed=dt.date(2023, 5, 1))
+    sheet = upload(
+        client,
+        db_session,
+        sheet_items("1"),
+        area="1000",
+        uploaded_at=dt.datetime(2027, 1, 1, 9, 0, tzinfo=dt.UTC),
+    )
+
+    body = read(client, sheet)
+
+    assert {s["contract_id"]: s["years"] for s in body["skipped"]} == {
+        recent.id: [2027],
+        old.id: [2023, 2024, 2027],
+    }
+    assert body["low"] is None
+    assert body["missing_index_years"] == [2023, 2024, 2027]
+    assert listed(client)[sheet]["missing_index_years"] == [2023, 2024, 2027]
 
 
 def test_a_zero_vat_base_is_a_known_rate(client, db_session, make, series):
@@ -754,6 +781,7 @@ def test_the_list_shows_the_same_range_as_the_screen(client, db_session, factori
             "total",
             "sections_without_article",
             "is_full",
+            "missing_index_years",
         ):
             assert rows[sheet][key] == body[key], key
         assert rows[sheet]["series"] == {"id": series, "name": "Вымышленный ряд"}

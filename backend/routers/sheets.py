@@ -393,6 +393,7 @@ def _estimate_head(outcome: crud_estimate.SheetOutcome) -> dict:
         "total": len(articles),
         "sections_without_article": 0 if result is None else result.sections_without_article,
         "is_full": False if result is None else result.is_full,
+        "missing_index_years": sorted({y for item in outcome.skipped for y in item.years}),
     }
 
 

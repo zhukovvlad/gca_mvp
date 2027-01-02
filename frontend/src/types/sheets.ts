@@ -43,6 +43,8 @@ export interface SheetEstimateHead {
   total: number;
   sections_without_article: number;
   is_full: boolean;
+  /** Годы, которых нет в ряду: из-за них договоры выпали из расчёта. */
+  missing_index_years: number[];
 }
 
 export interface SheetHead {
@@ -272,5 +274,5 @@ export interface SheetEstimate extends Omit<SheetEstimateHead, "series"> {
   articles: SheetArticleEstimate[];
   points: SheetPoint[];
   accuracy: SheetAccuracy | null;
-  skipped: { contract_id: number; label: string; reason: SheetSkipReason }[];
+  skipped: { contract_id: number; label: string; reason: SheetSkipReason; years: number[] }[];
 }

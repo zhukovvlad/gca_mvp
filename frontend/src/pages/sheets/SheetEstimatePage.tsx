@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { EmptyState } from "@/components/ui-domain/EmptyState";
@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui-domain/Skeleton";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useCurrentUser } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { pluralRu } from "@/pages/families/labels";
 import { useSetSheetTarget, useSheet, useSheetEstimate } from "@/services/queries";
@@ -26,6 +27,7 @@ import {
   formatArea,
   formatRange,
   millions,
+  missingIndexText,
   moneyText,
   monthDative,
   thousands,
@@ -60,6 +62,8 @@ function AreaForm({ sheet }: { sheet: SheetCheck }) {
 const articleReason = (a: SheetArticleEstimate) =>
   a.reason === "excluded" ? "не считаем по договорам" : `мало договоров: ${a.contracts}`;
 
+const blockedByIndex = (estimate: SheetEstimate) => !estimate.low && estimate.missing_index_years.length > 0;
+
 function Accuracy({ estimate }: { estimate: SheetEstimate }) {
   const accuracy = estimate.accuracy;
   if (!accuracy) return null;
@@ -83,8 +87,36 @@ function Accuracy({ estimate }: { estimate: SheetEstimate }) {
   );
 }
 
+/** Год вносит администратор: ему — ссылка на справочник, остальным — к кому идти. */
+function AddYear() {
+  const admin = useCurrentUser().data?.role === "admin";
+  return admin ? (
+    <Link to="/standards?tab=inflation" className="text-fg underline focus-ring">Добавить год в справочник</Link>
+  ) : (
+    <>Год в справочник добавляет администратор.</>
+  );
+}
+
+/** Расчёта нет, и виноват индекс: год назван вместо списка «мало договоров: 0». */
+function NoIndex({ estimate }: { estimate: SheetEstimate }) {
+  const count = estimate.skipped.filter((c) => c.reason === "no_index").length;
+  const reason = missingIndexText(estimate.missing_index_years);
+  return (
+    <div className="max-w-[52ch]">
+      <p className="text-lg font-semibold">{reason[0].toUpperCase() + reason.slice(1)}</p>
+      <p className="text-fg-secondary">
+        Поэтому вне расчёта {count} {pluralRu(count, "договор", "договора", "договоров")}: их цены не привести к{" "}
+        {monthDative(estimate.month)}. Ряд «{estimate.series!.name}».
+      </p>
+      <p className="mt-1 text-fg-secondary"><AddYear /></p>
+    </div>
+  );
+}
+
 function Inside({ estimate, fromObject, onChange }: { estimate: SheetEstimate; fromObject: boolean; onChange: () => void }) {
-  const uncounted = estimate.articles.filter((a) => a.median === null);
+  const noIndex = blockedByIndex(estimate);
+  const uncounted = noIndex ? [] : estimate.articles.filter((a) => a.median === null);
+  const skipped = noIndex ? estimate.skipped.filter((c) => c.reason !== "no_index") : estimate.skipped;
   const sections = estimate.sections_without_article;
   return (
     <div className="min-w-0 flex-[1_1_260px] text-sm text-fg-secondary">
@@ -110,16 +142,17 @@ function Inside({ estimate, fromObject, onChange }: { estimate: SheetEstimate; f
           {sections} {pluralRu(sections, "раздел", "раздела", "разделов")} без статьи — в сумму не вошли.
         </p>
       )}
-      {estimate.skipped.length > 0 && (
+      {skipped.length > 0 && (
         <>
-          <p className="mt-1">Договоры вне расчёта:</p>
+          <p className="mt-1">{noIndex ? "Ещё вне расчёта:" : "Договоры вне расчёта:"}</p>
           <ul>
-            {estimate.skipped.map((c) => (
+            {skipped.map((c) => (
               <li key={c.contract_id}>
-                {c.label}: {SKIP_REASON[c.reason]}
+                {c.label}: {c.years.length > 0 ? missingIndexText(c.years) : SKIP_REASON[c.reason]}
               </li>
             ))}
           </ul>
+          {skipped.some((c) => c.reason === "no_index") && <p className="mt-1"><AddYear /></p>}
         </>
       )}
     </div>
@@ -146,12 +179,14 @@ function Summary({
     <section aria-label="Ориентир стоимости" className="rounded-lg border border-border-subtle bg-surface px-5 py-4">
       <div className="flex flex-wrap items-start gap-x-12 gap-y-4">
         <div className="min-w-0">
-          <p className="text-fg-secondary">
-            {estimate.is_full
-              ? "Работы по ведомости"
-              : `По ${estimate.counted} ${pluralRu(estimate.counted, "статье", "статьям", "статьям")} из ${estimate.total}`}
-            , с НДС {estimate.vat_rate} %
-          </p>
+          {!blockedByIndex(estimate) && (
+            <p className="text-fg-secondary">
+              {estimate.is_full
+                ? "Работы по ведомости"
+                : `По ${estimate.counted} ${pluralRu(estimate.counted, "статье", "статьям", "статьям")} из ${estimate.total}`}
+              , с НДС {estimate.vat_rate} %
+            </p>
+          )}
           {range ? (
             <>
               <p className="text-4xl leading-tight font-medium whitespace-nowrap">
@@ -161,11 +196,13 @@ function Summary({
                 середина {moneyText(middle!.shown)}, {thousands(middle_per_sqm!.shown, 0)} тыс. ₽/м²
               </p>
             </>
+          ) : blockedByIndex(estimate) ? (
+            <NoIndex estimate={estimate} />
           ) : (
             <p className="max-w-[36ch] text-lg font-semibold">Ни одну статью посчитать не по чему</p>
           )}
         </div>
-        <Accuracy estimate={estimate} />
+        {!blockedByIndex(estimate) && <Accuracy estimate={estimate} />}
         <Inside estimate={estimate} fromObject={fromObject} onChange={onArea} />
         <div className="md:ml-auto">
           <p className="mb-1 text-sm text-fg-secondary">Цены договоров к {monthDative(estimate.month)}</p>

@@ -1496,6 +1496,7 @@ export function useUpdateInflationSeries() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: qk.inflationSeries.all });
       qc.invalidateQueries({ queryKey: qk.comparison.all });
+      qc.invalidateQueries({ queryKey: qk.sheets.all });
       toast.success("Ряд индексов сохранён");
     },
     onError: toastApiError,

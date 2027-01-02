@@ -227,6 +227,7 @@ def price(source: Source, target: YearMonth) -> Sample:
         }
         area = contract.area_total_sp
         reason = None
+        years: tuple[int, ...] = ()
         if not found:
             reason = "no_estimate"
         elif area is None or not area > 0:
@@ -235,14 +236,15 @@ def price(source: Source, target: YearMonth) -> Sample:
             reason = "no_vat_base"
         elif None in periods.values():
             reason = "no_date"
-        elif any(
-            year not in coefficients
-            for period in periods.values()
-            for year in required_years(period, target)
-        ):
-            reason = "no_index"
+        else:
+            needed = {y for period in periods.values() for y in required_years(period, target)}
+            years = tuple(sorted(needed - coefficients.keys()))
+            if years:
+                reason = "no_index"
         if reason is not None:
-            skipped.append((contract.object_id, SkippedContract(contract.id, label, reason)))
+            skipped.append(
+                (contract.object_id, SkippedContract(contract.id, label, reason, years))
+            )
             continue
         factors = {
             estimate_id: coefficient(year_exponents(period, target), coefficients)
